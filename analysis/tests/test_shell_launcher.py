@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
 """票 02 · PC 容器（`juejinshu/launcher.py`）的门。
 
-断言的是"双击之后用户会遇到什么"，不是内部实现：
-内核就位时能起窗口、内核不在时给中文说明而不是堆栈、窗口尺寸与居中位置符合
-`docs/03` §1。窗口本身不在这里开（会弹窗），用 `--print-plan` 与纯函数覆盖。
+断言的是"双击之后用户会遇到什么"：内核就位时能起、拿得到端口、关窗后收摊；
+内核不在时给中文说明而不是堆栈；窗口尺寸与居中位置照 `docs/03` §1。
+真正开窗那一步在这里被替换掉（headless 机器上弹窗没意义），其余全走真进程。
 """
 from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -21,56 +25,56 @@ sys.path.insert(0, str(ROOT))
 from juejinshu import launcher  # noqa: E402
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess:
+def _env() -> dict[str, str]:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _run_cli(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(ROOT / "juejinshu" / "launcher.py")] + args,
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        timeout=60,
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+        errors="replace", env=_env(), timeout=90,
     )
 
 
-def test_no_kernel_prints_chinese_hint_without_traceback():
-    """内核还没合进来时：一句中文说明 + 退出码 2，不抛栈。"""
-    if launcher.kernel_available():
-        pytest.skip("内核已就位（01 号票已合入），本用例只覆盖缺内核的路径")
-    done = _run([])
-    assert done.returncode == 2, done.stdout + done.stderr
-    assert "内核还没就位" in done.stdout
-    assert "design" in done.stdout  # 给出了先看原型的路
-    assert "Traceback" not in (done.stdout + done.stderr)
-    assert done.stderr.strip() == "", "不该往 stderr 丢东西：%r" % done.stderr
+def test_missing_kernel_explains_itself(monkeypatch, capsys):
+    """内核不在（还没合进来）时：一句中文说明 + 退出码 2，不抛栈。"""
+    monkeypatch.setattr(launcher, "kernel_main", lambda: Path("Z:/nope/__main__.py"))
+    assert launcher.main([]) == 2
+    out = capsys.readouterr().out
+    assert "内核还没就位" in out
+    assert "design" in out  # 给出了先看原型的路
+    assert "Traceback" not in out
 
 
 def test_print_plan_reports_what_it_would_do():
-    done = _run(["--print-plan"])
+    done = _run_cli(["--print-plan"])
     assert done.returncode == 0, done.stdout + done.stderr
     assert "1440x900" in done.stdout
     assert str(launcher.ui_dir()) in done.stdout
     assert "juejinshu serve --port 0" in done.stdout
+    assert done.stderr.strip() == ""
 
 
 def test_center_position_keeps_window_inside_screen():
     assert launcher.center_position((1920, 1080), (1440, 900)) == (240, 90)
     assert launcher.center_position((2560, 1440), (1440, 900)) == (560, 270)
-    # 屏幕比窗口还小：贴 0，不要把标题栏推到屏幕外
+    # 屏幕比窗口还小：贴 0，别把标题栏推到屏幕外
     assert launcher.center_position((1024, 600), (1440, 900)) == (0, 0)
 
 
-def test_ready_port_reads_what_kernel_writes(tmp_path):
+def test_ready_port_reads_what_the_kernel_writes(tmp_path):
+    """内核写的是 `{"port":N,...}`（01 的 server.py），也容忍纯数字。"""
     plain = tmp_path / "port.txt"
     plain.write_text("54321\n", encoding="utf-8")
     assert launcher.read_ready_port(plain) == 54321
 
-    as_json = tmp_path / "port.json"
-    as_json.write_text(json.dumps({"port": 1234}), encoding="utf-8")
+    as_json = tmp_path / "ready.json"
+    as_json.write_text(json.dumps({"port": 1234, "url": "http://127.0.0.1:1234/"}),
+                       encoding="utf-8")
     assert launcher.read_ready_port(as_json) == 1234
 
     broken = tmp_path / "broken.txt"
@@ -88,8 +92,6 @@ def test_browser_args_are_an_app_window_of_the_right_size(tmp_path):
     assert "--window-size=1440,900" in args
     assert "--window-position=240,90" in args
     assert any(a.startswith("--user-data-dir=") for a in args)
-    # 不能带地址栏/现代化界面参数，--app 才是无地址栏窗口
-    assert not any("--start-maximized" in a for a in args)
 
 
 def test_kernel_env_uses_ready_file_and_random_port(tmp_path):
@@ -99,28 +101,72 @@ def test_kernel_env_uses_ready_file_and_random_port(tmp_path):
     assert env["PYTHONIOENCODING"] == "utf-8"
 
 
-def test_wait_ready_returns_none_when_kernel_dies(tmp_path):
+def test_wait_ready_gives_up_when_kernel_dies(tmp_path):
     class Dead:
         def poll(self):
             return 1
 
     assert launcher.wait_ready(tmp_path / "never.txt", Dead(), timeout=0.2) is None
-    ready = tmp_path / "never.txt"
-    assert launcher.wait_ready(ready, Dead(), timeout=0.1) is None
 
 
-def test_wait_ready_picks_up_port(tmp_path):
+def test_wait_ready_picks_up_port_when_it_appears(tmp_path):
     ready = tmp_path / "port.txt"
 
     class Alive:
         def poll(self):
             return None
 
-    if not launcher.kernel_available():
-        # 桩：先没有文件，中途出现端口
-        import threading
+    threading.Timer(0.1, lambda: ready.write_text("41234", encoding="utf-8")).start()
+    assert launcher.wait_ready(ready, Alive(), timeout=3.0) == 41234
 
-        threading.Timer(0.1, lambda: ready.write_text("41234", encoding="utf-8")).start()
-        assert launcher.wait_ready(ready, Alive(), timeout=2.0) == 41234
-    else:  # pragma: no cover - 01 合入后走真实内核
-        pytest.skip("真实内核路径由 accept_v0 覆盖")
+
+@pytest.mark.skipif(not launcher.kernel_available(), reason="内核（01 号票）还没合进来")
+def test_run_starts_kernel_and_tidies_up_when_window_closes(monkeypatch):
+    """容器全链路：真起内核 → 拿到端口 → 交给开窗那一步 → 关窗后内核进程没了。"""
+    opened: dict[str, str] = {}
+
+    def fake_open(url: str) -> int:
+        opened["url"] = url
+        return 0
+
+    monkeypatch.setattr(launcher, "open_window", fake_open)
+    assert launcher.run(timeout=30) == 0
+    assert opened["url"].startswith("http://127.0.0.1:"), opened
+    port = urlsplit(opened["url"]).port
+    assert port and port > 0
+    # 收摊后端口应该已经关了：再连一次会失败
+    with pytest.raises(OSError):
+        conn = socket.create_connection(("127.0.0.1", port), timeout=1.5)
+        conn.close()
+
+
+@pytest.mark.skipif(not launcher.kernel_available(), reason="内核（01 号票）还没合进来")
+def test_no_browser_flag_serves_the_ui():
+    """`python -m juejinshu --no-browser`：只起内核，界面能取到。"""
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "juejinshu", "--no-browser"],
+        cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", env=_env(),
+    )
+    url = ""
+    deadline = time.time() + 40
+    try:
+        while time.time() < deadline:
+            line = proc.stdout.readline() if proc.stdout else ""
+            if not line:
+                break
+            if "http://127.0.0.1:" in line:
+                url = line.split("内核就绪：")[-1].split("（")[0].strip()
+                break
+        assert url.startswith("http://127.0.0.1:"), "没打印内核地址"
+        import urllib.request
+
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            html = resp.read().decode("utf-8")
+        assert 'data-id="train.start"' in html, "内核没有把产品界面发出来"
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()

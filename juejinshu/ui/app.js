@@ -61,6 +61,8 @@
     /* token 两套各自一份（docs/02 §10：日间与夜间各存一套 radius/fontScale）。
        只有「与默认值不同」的键才写进 inline style，否则切主题会被 inline 值挡住。 */
     tokens: { day: {}, night: {} },
+    tokensFromUser: false, // 用户调过色就不再让内核默认值覆盖
+    kernelTokensKey: "",
     pushed: false,
     failures: 0,
     toastTimer: 0,
@@ -72,7 +74,9 @@
       hideDate: true,
       hideName: true,
       random: true
-    }
+    },
+    /* 最近发给内核的命令（只保留尾部）：界面排障与门断言「动作真的发出去了」用。 */
+    sent: []
   };
   JJS.state = state;
   JJS.KEYMAP = KEYMAP;
@@ -158,12 +162,6 @@
     return state.tokens[themeName] || (state.tokens[themeName] = {});
   }
 
-  function hasTokens() {
-    return TOKEN_KEYS.some(function (k) {
-      return state.tokens.day[k] != null || state.tokens.night[k] != null;
-    });
-  }
-
   /* 把当前主题这一套 token 刷到 body 上；没值的键撤掉，让 CSS 里的默认值接管。 */
   function paintTokens() {
     var root = document.body.style;
@@ -190,6 +188,7 @@
 
   /* 调色改动只作用于当前主题（另一套保持自己那份，切换时各用各的） */
   function applyTokens(tokens, opts) {
+    state.tokensFromUser = true;
     applyTokenSet(state.theme, tokens, opts);
   }
 
@@ -215,6 +214,8 @@
 
   function resetTokens() {
     state.tokens = { day: {}, night: {} };
+    state.tokensFromUser = false;
+    state.kernelTokensKey = "";
     paintTokens();
     try { localStorage.removeItem(LS.tokens); } catch (e) {}
     setText('[data-test="settings.font_scale"]', "中");
@@ -375,7 +376,9 @@
       setText('[data-test="home.stat.sessions"]', String(stats.sessions | 0) + " 局");
       setText('[data-test="home.stat.winrate"]', Number(stats.win_rate || 0).toFixed(1) + "%");
       setText('[data-test="home.stat.return"]', pct(stats.cum_return));
-      setText('[data-test="home.stat.drawdown"]', "-" + Math.abs(Number(stats.max_drawdown || 0)).toFixed(2) + "%");
+      var dd = Number(stats.max_drawdown || 0);
+      setText('[data-test="home.stat.drawdown"]',
+        dd === 0 ? "0.00%" : "-" + Math.abs(dd).toFixed(2) + "%");
     }
     renderDataSummary(snap);
     renderArchives(snap);
@@ -387,8 +390,11 @@
     var text;
     if (data.ready === false) text = "资源库未就绪";
     else if (!data.ready) text = "资源库状态未知";
-    else {
-      text = "资源库就绪 · " + (data.symbols | 0) + " 只 · " + (data.daily_start || "—") + " → " + (data.daily_end || "—");
+    else if (!data.symbols || !data.daily_start || !data.daily_end) {
+      // 资源库在、清单还没读（03 号票）：说清楚，别显示 0 只 / — → —
+      text = "资源库就绪 · 行情清单待接入";
+    } else {
+      text = "资源库就绪 · " + (data.symbols | 0) + " 只 · " + data.daily_start + " → " + data.daily_end;
     }
     setText('[data-test="data.summary"]', text);
     var dot = $(".data-bar .dot");
@@ -746,13 +752,17 @@
 
   function onSnapshotTheme(snap) {
     var t = snap.theme || {};
-    if (t.tokens && !hasTokens()) {
-      // 内核给的是两套（docs/02 §10）；两套都收下，切主题时才各用各的
-      if (t.tokens.day || t.tokens.night) {
-        applyTokenSet("day", t.tokens.day, { persist: false });
-        applyTokenSet("night", t.tokens.night, { persist: false });
-      } else if (t.tokens.bg) {
-        applyTokenSet(state.theme, t.tokens, { persist: false });
+    if (t.tokens && !state.tokensFromUser) {
+      // 内核给的是两套（docs/02 §10）；两套都收下按内容变化刷新，切主题时才各用各的
+      var key = JSON.stringify(t.tokens);
+      if (key !== state.kernelTokensKey) {
+        state.kernelTokensKey = key;
+        if (t.tokens.day || t.tokens.night) {
+          applyTokenSet("day", t.tokens.day, { persist: false });
+          applyTokenSet("night", t.tokens.night, { persist: false });
+        } else if (t.tokens.bg) {
+          applyTokenSet(state.theme, t.tokens, { persist: false });
+        }
       }
     }
     var name = t.theme;
@@ -791,7 +801,8 @@
   JJS.setScreen = function (name) { setScreen(name); };
   JJS.openTweaks = openTweaks;
 
-  function send(cmd, args) {
+  function send(cmd, args, opts) {
+    var quiet = !!(opts && opts.quiet);
     return fetch(API.command, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -800,15 +811,18 @@
     })
       .then(function (res) { return res.json(); })
       .then(function (data) {
+        state.sent.push({ cmd: cmd, ok: !!(data && data.ok) });
+        if (state.sent.length > 50) state.sent.shift();
         if (data && data.snapshot) applySnapshot(data.snapshot);
-        if (!data || data.ok !== true) {
+        if ((!data || data.ok !== true) && !quiet) {
           var err = (data && data.error) || {};
           toast(err.text || "命令没有生效：" + cmd);
         }
         return data;
       })
       .catch(function () {
-        toast("内核连接中断，这次操作没有生效");
+        state.sent.push({ cmd: cmd, ok: false });
+        if (!quiet) toast("内核连接中断，这次操作没有生效");
         return { ok: false };
       });
   }
@@ -982,7 +996,7 @@
     on("archive.close", function () { $("#archive-drawer").hidden = true; });
     on("app.toast", function () {
       byId("app.toast").hidden = true;
-      send("ui.dismiss", {});
+      send("ui.dismiss", {}, { quiet: true }); // 关提示失败就安静：不能再弹一条提示
     });
     on("train.start", function () {
       send("train.start", startArgs());
@@ -1092,6 +1106,7 @@
         if (saved.day || saved.night) {
           state.tokens.day = saved.day || {};
           state.tokens.night = saved.night || {};
+          state.tokensFromUser = true; // 上次调过的色优先，别被内核默认值盖掉
         }
         paintTokens();
       }

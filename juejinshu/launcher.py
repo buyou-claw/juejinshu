@@ -80,11 +80,11 @@ def kernel_available() -> bool:
     return kernel_main().is_file()
 
 
-def spawn_kernel(ready_file: Path, log_file: Path) -> subprocess.Popen:
+def spawn_kernel(ready_file: Path, log_file: Path, port: int | None = 0) -> subprocess.Popen:
     log_file.parent.mkdir(parents=True, exist_ok=True)
     log = log_file.open("w", encoding="utf-8", errors="replace")
     return subprocess.Popen(
-        [sys.executable, "-m", "juejinshu", "serve", "--port", "0"],
+        [sys.executable, "-m", "juejinshu", "serve", "--port", str(0 if port is None else port)],
         cwd=str(repo_root()),
         env=kernel_env(ready_file),
         stdout=log,
@@ -230,7 +230,8 @@ def tail(path: Path, lines: int = 12) -> str:
     return "\n".join(text[-lines:])
 
 
-def run(timeout: float = READY_TIMEOUT) -> int:
+def run(timeout: float = READY_TIMEOUT, port: int | None = None, open_browser: bool = True) -> int:
+    """起内核 → 开窗 → 收摊。`__main__` 的 `run` 子命令转到这里（`--no-browser` 只起内核）。"""
     if not kernel_available():
         return fail_no_kernel()
 
@@ -238,19 +239,23 @@ def run(timeout: float = READY_TIMEOUT) -> int:
     log_file = jjs_root() / "logs" / "kernel-stdout.log"
     proc = None
     try:
-        proc = spawn_kernel(ready_file, log_file)
-        port = wait_ready(ready_file, proc, timeout)
-        if not port:
+        proc = spawn_kernel(ready_file, log_file, port)
+        actual = wait_ready(ready_file, proc, timeout)
+        if not actual:
             print("内核没起来：{} 秒内没拿到端口。".format(int(timeout)), flush=True)
             print("日志：{}".format(log_file), flush=True)
             snippet = tail(log_file)
             if snippet:
                 print("最后几行：\n" + snippet, flush=True)
             return 1
-        url = "http://127.0.0.1:{}/".format(port)
+        url = "http://127.0.0.1:{}/".format(actual)
         print("内核就绪：{}（进程 {}）".format(url, proc.pid), flush=True)
-        code = open_window(url)
-        return 0 if code == 0 else 0  # 关窗是正常收摊，不算失败
+        if not open_browser:
+            print("按 --no-browser 只起内核；Ctrl+C 收摊。", flush=True)
+            proc.wait()
+            return 0
+        open_window(url)
+        return 0  # 关窗就是正常收摊，不算失败
     except KeyboardInterrupt:
         return 0
     finally:
@@ -260,13 +265,16 @@ def run(timeout: float = READY_TIMEOUT) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="juejinshu", description="掘金鼠双盲测试 · PC 容器")
     parser.add_argument("--timeout", type=float, default=READY_TIMEOUT, help="等内核报端口的秒数")
+    parser.add_argument("--port", type=int, default=None, help="内核端口，0=随机（默认）")
+    parser.add_argument("--no-browser", action="store_true", help="只起内核，不开窗口")
     parser.add_argument("--print-plan", action="store_true", help="只打印将要做什么，不起进程")
     args = parser.parse_args(argv)
 
     if args.print_plan:
         ready = Path(tempfile.gettempdir()) / "jjs-ready-plan" / "port.txt"
         print("内核可用：{}".format(kernel_available()))
-        print("内核命令：{} -m juejinshu serve --port 0".format(sys.executable))
+        print("内核命令：{} -m juejinshu serve --port {}".format(
+            sys.executable, 0 if args.port is None else args.port))
         print("就绪文件：{}".format(ready))
         browser = pick_browser()
         print("浏览器：{}".format(browser or "（没找到 msedge.exe）"))
@@ -275,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         print("界面目录：{}".format(ui_dir()))
         return 0
 
-    return run(args.timeout)
+    return run(args.timeout, port=args.port, open_browser=not args.no_browser)
 
 
 if __name__ == "__main__":
