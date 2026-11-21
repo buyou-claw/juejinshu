@@ -184,14 +184,14 @@
 
       <div class="chart-toolbar">
         <div class="periods">
-          <button data-id="chart.period.5m" disabled title="周期由 08 号票接入">5分</button>
-          <button data-id="chart.period.15m" disabled title="周期由 08 号票接入">15分</button>
-          <button data-id="chart.period.30m" disabled title="周期由 08 号票接入">30分</button>
-          <button data-id="chart.period.60m" disabled title="周期由 08 号票接入">60分</button>
-          <button data-id="chart.period.120m" disabled title="周期由 08 号票接入">120分</button>
-          <button data-id="chart.period.1d" class="on">日</button>
-          <button data-id="chart.period.1w" disabled title="周期由 08 号票接入">周</button>
-          <button data-id="chart.period.1M" disabled title="周期由 08 号票接入">月</button>
+          <button data-id="chart.period.5m" title="5 分钟">5分</button>
+          <button data-id="chart.period.15m" title="15 分钟（5 分钟聚合）">15分</button>
+          <button data-id="chart.period.30m" title="30 分钟（5 分钟聚合）">30分</button>
+          <button data-id="chart.period.60m" title="60 分钟（5 分钟聚合）">60分</button>
+          <button data-id="chart.period.120m" title="120 分钟（5 分钟聚合）">120分</button>
+          <button data-id="chart.period.1d" class="on" title="日线">日</button>
+          <button data-id="chart.period.1w" title="周线（日线聚合，只到游标日）">周</button>
+          <button data-id="chart.period.1M" title="月线（日线聚合，只到游标日）">月</button>
         </div>
         <span class="toolbar-label">周期 <b data-test="chart.period_label">日</b></span>
         <div class="zoombar">
@@ -200,9 +200,22 @@
           <button data-id="chart.zoom.in" disabled title="缩放由 05 号票接入">+</button>
         </div>
         <div class="ind-chips">
-          <button data-id="chart.indicator.main" disabled title="指标由 08 号票接入">MA</button>
-          <button data-id="chart.indicator.sub" disabled title="指标由 08 号票接入">MACD</button>
-          <button data-id="chart.indicator.menu" disabled title="指标菜单由 08 号票接入">指标 ▾</button>
+          <button data-id="chart.indicator.main" data-test="chart.indicator.main" title="主图指标（点开换）">MA</button>
+          <button data-id="chart.indicator.sub" data-test="chart.indicator.sub" title="副图指标（点开换）">MACD</button>
+          <button data-id="chart.indicator.menu" aria-expanded="false" title="指标菜单（29 个）">指标 ▾</button>
+        </div>
+        <div class="ind-menu" data-id="chart.indicator.panel" hidden>
+          <div class="im-row im-head">
+            <span>主图</span><b data-test="chart.indicator.main_label">MA</b>
+            <span class="im-note">叠加在 K 线上</span>
+          </div>
+          <div class="im-items" data-slot="main"></div>
+          <div class="im-row im-head">
+            <span>副图</span><b data-test="chart.indicator.sub_label">MACD</b>
+            <span class="im-note">主图 60% · 量窗 13% · 副图 27%</span>
+          </div>
+          <div class="im-items" data-slot="sub"></div>
+          <div class="im-params" data-id="chart.indicator.params"></div>
         </div>
       </div>
 

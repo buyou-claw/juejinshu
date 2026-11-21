@@ -437,6 +437,7 @@ body[data-touch="true"] kbd.key{ display: none; }
   padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
+  position: relative;
 }
 .periods, .ind-chips{ display: flex; align-items: center; gap: 3px; }
 .periods button, .ind-chips button{
@@ -452,6 +453,45 @@ body[data-touch="true"] kbd.key{ display: none; }
 .periods button.on{ background: var(--panel2); color: var(--accent); font-weight: 600; }
 .periods button[disabled], .ind-chips button[disabled]{ opacity: .45; cursor: not-allowed; }
 .ind-chips button{ border: 1px solid var(--line); }
+.ind-chips button.on{ background: var(--panel2); color: var(--accent); border-color: var(--accent); }
+
+/* 指标菜单（08）：主图 6 / 副图 23 + 参数编辑。下拉在工具条下面，不挤占图高（docs/02 §4） */
+.ind-menu{
+  position: absolute; top: calc(100% - 1px); right: 12px; z-index: 8;
+  width: 468px; max-height: 336px; overflow: auto;
+  padding: 8px 10px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow);
+}
+.ind-menu[hidden]{ display: none; }
+.im-row{ display: flex; align-items: center; gap: 8px; padding: 3px 2px;
+  font-size: 11.5px; color: var(--muted); }
+.im-row b{ color: var(--fg); font-size: 12px; font-family: var(--num); }
+.im-note{ margin-left: auto; font-size: 10.5px; color: var(--muted); }
+.im-items{ display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 0 8px; }
+.im-item{
+  appearance: none; border: 1px solid var(--line); background: transparent;
+  color: var(--fg); cursor: pointer;
+  font-size: calc(11.5px * var(--fs));
+  padding: 3px 7px; border-radius: 6px;
+  font-family: var(--num);
+}
+.im-item:hover{ background: var(--panel2); }
+.im-item.on{ border-color: var(--accent); color: var(--accent); background: var(--panel2); font-weight: 600; }
+.im-params{ display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 7px;
+  border-top: 1px solid var(--line); }
+.im-group{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.im-group > span{ font-size: 11px; color: var(--muted); font-family: var(--num); }
+.im-param{ display: flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); }
+.im-param input{
+  width: 50px; padding: 2px 4px;
+  font-family: var(--num); font-size: 11px;
+  color: var(--fg); background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.im-empty{ font-size: 11px; color: var(--muted); }
 
 .toolbar-label{ font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .toolbar-label b{ color: var(--fg); font-weight: 600; }

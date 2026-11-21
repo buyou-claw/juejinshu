@@ -338,9 +338,14 @@ def test_disabled_controls_explain_themselves(home):
             "document.querySelector('[data-id=\"%s\"]').title" % sid
         )
     assert home.eval_js("document.querySelector('[data-id=\"order.buy\"]').disabled") is False
-    for sid in ("chart.period.5m", "chart.zoom.in", "chart.indicator.menu"):
+    # 08 已接周期与指标（`chart.period.*` / `chart.indicator.*` 不再置灰），这里只剩 05 的缩放
+    for sid in ("chart.zoom.in",):
         assert home.eval_js("document.querySelector('[data-id=\"%s\"]').disabled" % sid) is True
         assert home.eval_js("document.querySelector('[data-id=\"%s\"]').title" % sid).strip()
+    assert home.eval_js(
+        "document.querySelector('[data-id=\"chart.period.5m\"]').disabled") is False
+    assert home.eval_js(
+        "document.querySelector('[data-id=\"chart.indicator.menu\"]').disabled") is False
     # 实战屏现在露出的是占位图区，不是空白
     assert home.eval_js("document.getElementById('chart-placeholder').hidden") is False
     home.eval_js("JJS.setScreen('settle')")

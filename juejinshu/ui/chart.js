@@ -1,18 +1,26 @@
-/* chart.js · K 线渲染（票 04 落地；05 缩放 / 08 指标 / 13 标注在这上面扩展）
+/* chart.js · K 线渲染（票 04 落地；05 缩放 / 08 周期与指标 / 13 标注在这上面扩展）
    ============================================================================
    `JJS.chart.render(bars, opts)` —— 唯一入口。数据**只能**来自快照的 `chart.bars`
-   （内核已按已揭示根数裁好，`docs/03` §10），本文件不算任何指标、不造任何数据。
+   （内核已按已揭示根数裁好，`docs/03` §10），本文件不算任何指标、不造任何数据：
+   指标的序列是内核算好递进来的（`chart.indicators.main_lines / sub_lines`）。
 
    opts（全部可选，为后面几票留的钩子）：
      hideDate   隐藏日期时横轴只给 `T-N`（`docs/04` §8 的 ORIGIN_TICK）
      visible    只看尾部 N 根（05 的缩放；缺省 = 全部已揭示）
-     lines      [{color, data:[v|null,…]}]，与可见段等长；08 算好的均线这样递进来
+     lines      [{key,color,kind,data:[v|null,…]}]，主图叠加（MA/BOLL/KTN…）；08 递进来
+     subLines   同形状，副图（2 面 3 区的第 3 区）；08 递进来
+     mainKey    主图指标键（图例用）
+     subKey     副图指标键（图例用）
+     params     {指标键: {参数名: 值}}（图例上印「MACD 12 26 9」）
      period     周期键（`1d` …），只在图例上用
      decimals   价格小数位（默认 2）
 
+   版面（`docs/02` §4）：主图 60% / 量窗 13% / 副图 27%（`RATIO`），间隙固定；
+   三块共用同一条横轴，所以缩放（05）只改 `opts.visible`，不用重排。
+
    宿主：`[data-id="chart.canvas"]`（`.chart-wrap`）。颜色一律取 token
-   （`--up/--down/--line/--muted/--chart-bg/--accent/--fg`），本文件不写死颜色，
-   也不改布局 —— 尺寸取自宿主的 clientWidth/clientHeight。
+   （`--up/--down/--line/--muted/--chart-bg/--accent/--fg`），本文件不写死颜色
+   （`adr/0003`：双主题只换 token），也不改布局 —— 尺寸取自宿主的 clientWidth/clientHeight。
 */
 (function () {
   "use strict";
@@ -20,6 +28,9 @@
   var JJS = (window.JJS = window.JJS || {});
   var NS = "http://www.w3.org/2000/svg";
   var HOST = '[data-id="chart.canvas"]';
+  /* docs/02 §4：K 线（主图 60% / VOL 13% / MACD 27%）。数组顺序即自上而下的堆叠顺序。 */
+  var RATIO = { price: 0.60, vol: 0.13, sub: 0.27 };
+  var GAPS = { priceVol: 10, volSub: 18 };
   var svgByWrap = new WeakMap();
   /* 最近一次画的东西：窗口尺寸变了要按同一份数据重画（不重新取数） */
   var lastBars = [];
@@ -27,15 +38,24 @@
   var lastKey = "";
   var painted = { w: 0, h: 0 };
 
-  /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/画布尺寸，任一变了才重画。
-     界面 4 Hz 取快照，461 根 K 线每秒重画 4 次纯属浪费；而训练中的 bars 是
-     「只追加、末根可被替换」，所以这几项足够覆盖真实变化。 */
+  /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/画布尺寸/周期/指标与参数，
+     任一变了才重画。界面 4 Hz 取快照，461 根 K 线每秒重画 4 次纯属浪费；而训练中的
+     bars 是「只追加、末根可被替换」，这几项足够覆盖真实变化（改指标参数会改 series）。 */
   function paintKey(all, opts, w, h) {
     var first = all[0] || {};
     var last = all[all.length - 1] || {};
+    var sig = (opts.lines || []).map(function (line) {
+      var data = (line && line.data) || [];
+      return (line.key || "") + "=" + (data.length ? String(data[data.length - 1]) : "");
+    }).join(",");
+    var subSig = (opts.subLines || []).map(function (line) {
+      var data = (line && line.data) || [];
+      return (line.key || "") + "=" + (data.length ? String(data[data.length - 1]) : "");
+    }).join(",");
     return [w, h, document.body.dataset.theme || "", opts.hideDate ? 1 : 0,
             opts.visible || 0, all.length, first.t, first.c, last.t, last.c,
-            (opts.lines || []).length].join("|");
+            opts.period || "", opts.mainKey || "", opts.subKey || "",
+            JSON.stringify(opts.params || {}), sig, subSig].join("|");
   }
 
   function host() {
@@ -79,11 +99,57 @@
     });
   }
 
-  /* 横轴刻度：隐藏日期只给 `T-N`（绝不出现月份），否则给 MM-DD */
+  /* 横轴刻度：隐藏日期只给 `T-N`（绝不出现月份），否则给 MM-DD（分钟周期给 HH:MM） */
   function tickLabel(bar, index, total, hideDate) {
     if (hideDate || !bar || !bar.t) return "T-" + (total - index);
     var text = String(bar.t);
+    if (text.length >= 16) return text.slice(11);          // 分钟：只要 HH:MM
     return text.length >= 10 ? text.slice(5) : text;
+  }
+
+  /* 主题给的线条色（`adr/0003`：颜色只从 token 来）；指标自己钉死的色（MA5/10/20）优先 */
+  function palette(colors) {
+    return [colors.fg, colors.accent, colors.up, colors.down, colors.muted];
+  }
+
+  function lineColor(line, colors, index) {
+    if (line && line.color) return line.color;
+    var list = palette(colors);
+    return list[index % list.length];
+  }
+
+  /* 把一串 `[值|null]` 画成折线；`null` 断开（前导预热与停牌都不连线） */
+  function pathOf(values, xAt, yAt, count) {
+    var path = "";
+    var started = false;
+    for (var i = 0; i < count; i++) {
+      var val = values ? values[i] : null;
+      var n = Number(val);
+      if (val == null || !isFinite(n)) { started = false; continue; }
+      path += (started ? "L" : "M") + xAt(i) + " " + yAt(n) + " ";
+      started = true;
+    }
+    return path;
+  }
+
+  /* 一组线（主图或副图）的取值区间；`kind=bar` 的线要把 0 包进来 */
+  function extent(lines, count, includeZero) {
+    var hi = -Infinity, lo = Infinity;
+    (lines || []).forEach(function (line) {
+      var data = (line && line.data) || [];
+      for (var i = 0; i < count; i++) {
+        var v = Number(data[i]);
+        if (data[i] == null || !isFinite(v)) continue;
+        if (v > hi) hi = v;
+        if (v < lo) lo = v;
+      }
+      if (line && line.kind === "bar") includeZero = true;
+    });
+    if (includeZero) {
+      if (isFinite(hi) && hi < 0) hi = 0;
+      if (isFinite(lo) && lo > 0) lo = 0;
+    }
+    return { hi: hi, lo: lo };
   }
 
   function render(bars, opts) {
@@ -127,23 +193,29 @@
     var digits = o.decimals == null ? 2 : o.decimals;
     var padL = 10, padR = 62, padT = 14, padB = 24;
     var innerW = Math.max(40, w - padL - padR);
-    var innerH = Math.max(40, h - padT - padB);
+    var innerH = Math.max(60, h - padT - padB);
     var step = innerW / data.length;
     var bodyW = Math.max(1.6, Math.min(18, step * 0.58));
 
+    /* ── 版面：主图 60% / 量窗 13% / 副图 27%（docs/02 §4） ─────────────── */
+    var priceH = innerH * RATIO.price;
+    var volH = innerH * RATIO.vol;
+    var gap1 = GAPS.priceVol;
+    var gap2 = GAPS.volSub;
+    var subH = Math.max(28, innerH - priceH - volH - gap1 - gap2);
+    var volY = padT + priceH + gap1;
+    var subY = volY + volH + gap2;
+
+    var lines = o.lines || [];
+    var subLines = o.subLines || [];
+    var mainExtent = extent(lines, data.length, false);
     var hi = -Infinity, lo = Infinity;
     data.forEach(function (d) {
       if (d.h > hi) hi = d.h;
       if (d.l < lo) lo = d.l;
     });
-    (o.lines || []).forEach(function (line) {
-      (line && line.data ? line.data : []).forEach(function (v) {
-        var n = Number(v);
-        if (!isFinite(n) || n === 0) return;
-        if (n > hi) hi = n;
-        if (n < lo) lo = n;
-      });
-    });
+    if (isFinite(mainExtent.hi)) hi = Math.max(hi, mainExtent.hi);
+    if (isFinite(mainExtent.lo)) lo = Math.min(lo, mainExtent.lo);
     if (!isFinite(hi) || !isFinite(lo) || hi === lo) {
       hi = (isFinite(hi) ? hi : 0) + 1;
       lo = isFinite(lo) ? lo : 0;
@@ -151,13 +223,17 @@
     }
     var pad = (hi - lo) * 0.08;
     var maxP = hi + pad, minP = lo - pad;
-    var yP = function (v) { return padT + innerH * (1 - (v - minP) / (maxP - minP)); };
+    var yP = function (v) {
+      return padT + priceH * (1 - (v - minP) / (maxP - minP));
+    };
     var xC = function (i) { return padL + step * i + step / 2; };
+    var yAt = function (v) { return yP(v).toFixed(1); };
+    var xAt = function (i) { return xC(i).toFixed(1); };
 
     var out = [];
     out.push('<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="' + colors.bg + '"/>');
 
-    // 网格 + 右侧价格轴
+    /* ── 主图：网格 + 右侧价格轴 ─────────────────────────────────────────── */
     var g, v, y;
     for (g = 0; g <= 4; g++) {
       v = minP + (maxP - minP) * g / 4;
@@ -170,11 +246,11 @@
     var cols = Math.min(6, data.length);
     for (g = 1; g <= cols; g++) {
       var gx = padL + innerW * g / (cols + 1);
-      out.push('<line x1="' + gx + '" y1="' + padT + '" x2="' + gx + '" y2="' + (padT + innerH) +
+      out.push('<line x1="' + gx + '" y1="' + padT + '" x2="' + gx + '" y2="' + (padT + priceH) +
         '" stroke="' + colors.line + '" stroke-width="1" stroke-dasharray="3 5" opacity=".45"/>');
     }
 
-    // 蜡烛：影线 + 实体（红涨绿跌，docs/02 §1 的语义不在可调范围）
+    /* ── 蜡烛：影线 + 实体（红涨绿跌，docs/02 §1 的语义不在可调范围）───────── */
     data.forEach(function (d, i) {
       var x = xC(i);
       var col = d.c >= d.o ? colors.up : colors.down;
@@ -186,23 +262,20 @@
         '" height="' + Math.max(1, yBot - yTop) + '" fill="' + col + '" rx="0.8"/>');
     });
 
-    // 08 递进来的线（均线之类）：与可见段等长，null 断开
-    (o.lines || []).forEach(function (line) {
+    /* ── 主图指标线（MA/BOLL/BBI/KTN/EXPMA/SAR）：叠加在价格上 ──────────── */
+    lines.forEach(function (line, index) {
       if (!line || !line.data) return;
-      var path = "", started = false;
-      line.data.slice(0, data.length).forEach(function (val, i) {
-        var n = Number(val);
-        if (val == null || !isFinite(n)) { started = false; return; }
-        path += (started ? "L" : "M") + xC(i).toFixed(1) + " " + yP(n).toFixed(1) + " ";
-        started = true;
-      });
+      var values = line.data.slice(from, from + data.length);
+      if (line.kind === "bar") return;                       // 主图没有柱状指标
+      var path = pathOf(values, xAt, yAt, data.length);
       if (path) {
-        out.push('<path d="' + path.trim() + '" fill="none" stroke="' + (line.color || colors.muted) +
-          '" stroke-width="' + (line.width || 1.2) + '" stroke-linejoin="round" opacity=".9"/>');
+        out.push('<path d="' + path.trim() + '" fill="none" stroke="' +
+          lineColor(line, colors, index) + '" stroke-width="' + (line.width || 1.2) +
+          '" stroke-linejoin="round" opacity=".9"/>');
       }
     });
 
-    // 最新价：虚线 + 右侧标签
+    /* ── 最新价：虚线 + 右侧标签 ────────────────────────────────────────── */
     var last = data[data.length - 1];
     var lastY = yP(last.c);
     out.push('<line x1="' + padL + '" y1="' + lastY + '" x2="' + (w - padR) + '" y2="' + lastY +
@@ -212,15 +285,75 @@
     out.push('<text x="' + (w - padR + 29) + '" y="' + (lastY + 3.5) + '" fill="#fff" font-size="10.5" ' +
       'text-anchor="middle" font-family="Bahnschrift,sans-serif">' + num(last.c, digits) + "</text>");
 
-    // 横轴：T-N（隐藏日期）或 MM-DD；只在能放下的密度上标
+    /* ── 量窗（13%）：成交量柱 + 均量线 ───────────────────────────────────── */
+    var maxV = 0;
+    data.forEach(function (d) { if (d.v > maxV) maxV = d.v; });
+    var yV = function (value) {
+      return volY + volH - (maxV > 0 ? (value / maxV) * volH * 0.92 : 0);
+    };
+    out.push('<line x1="' + padL + '" y1="' + (volY + volH) + '" x2="' + (w - padR) +
+      '" y2="' + (volY + volH) + '" stroke="' + colors.line + '" stroke-width="1"/>');
+    data.forEach(function (d, i) {
+      var bh = Math.max(0.6, (volY + volH) - yV(d.v));
+      out.push('<rect x="' + (xC(i) - bodyW / 2) + '" y="' + yV(d.v) + '" width="' + bodyW +
+        '" height="' + bh + '" fill="' + (d.c >= d.o ? colors.up : colors.down) +
+        '" opacity=".55" rx="0.6"/>');
+    });
+    out.push('<text x="' + padL + '" y="' + (volY - 3) + '" fill="' + colors.muted +
+      '" font-size="10" font-family="Bahnschrift,sans-serif">VOL</text>');
+
+    /* ── 副图（27%）：独立零轴 + 线条/柱状（MACD 的柱、VOL 的柱都在这里）───── */
+    if (subLines.length) {
+      var subExtent = extent(subLines, data.length, true);
+      var sHi = isFinite(subExtent.hi) ? subExtent.hi : 1;
+      var sLo = isFinite(subExtent.lo) ? subExtent.lo : -1;
+      if (sHi === sLo) { sHi += 1; sLo -= 1; }
+      var sPad = (sHi - sLo) * 0.1;
+      sHi += sPad;
+      sLo -= sPad;
+      var yS = function (value) {
+        return subY + subH * (1 - (value - sLo) / (sHi - sLo));
+      };
+      var zeroY = yS(0);
+      out.push('<line x1="' + padL + '" y1="' + zeroY + '" x2="' + (w - padR) + '" y2="' + zeroY +
+        '" stroke="' + colors.line + '" stroke-width="1" stroke-dasharray="2 4" opacity=".8"/>');
+      subLines.forEach(function (line, index) {
+        if (!line || !line.data) return;
+        var values = line.data.slice(from, from + data.length);
+        var color = lineColor(line, colors, index);
+        if (line.kind === "bar") {
+          for (var i = 0; i < data.length; i++) {
+            var raw = Number(values[i]);
+            if (values[i] == null || !isFinite(raw)) continue;
+            var top = Math.min(zeroY, yS(raw));
+            var height = Math.max(0.6, Math.abs(yS(raw) - zeroY));
+            out.push('<rect x="' + (xC(i) - bodyW / 2) + '" y="' + top + '" width="' + bodyW +
+              '" height="' + height + '" fill="' + color + '" opacity=".75" rx="0.6"/>');
+          }
+          return;
+        }
+        var path = pathOf(values, xAt, function (value) { return yS(value).toFixed(1); },
+          data.length);
+        if (path) {
+          out.push('<path d="' + path.trim() + '" fill="none" stroke="' + color +
+            '" stroke-width="1.2" stroke-linejoin="round" opacity=".95"/>');
+        }
+      });
+      var subTitle = (o.subKey || "副图") + subCaption(o.params, o.subKey);
+      out.push('<text x="' + padL + '" y="' + (subY + 10) + '" fill="' + colors.muted +
+        '" font-size="10" font-family="Bahnschrift,sans-serif">' + esc(subTitle) + "</text>");
+    }
+
+    /* ── 横轴：T-N（隐藏日期）或 MM-DD；只在能放下的密度上标 ─────────────── */
+    var axisY = padT + priceH + volH + gap2 + subH + 14;
     var everyN = Math.max(1, Math.ceil(data.length / 8));
     for (var i = 0; i < data.length; i += everyN) {
-      out.push('<text x="' + xC(i) + '" y="' + (h - 7) + '" fill="' + colors.muted +
+      out.push('<text x="' + xC(i) + '" y="' + axisY + '" fill="' + colors.muted +
         '" font-size="10" text-anchor="middle" font-family="Bahnschrift,sans-serif">' +
         esc(tickLabel(data[i], i, data.length, !!o.hideDate)) + "</text>");
     }
     if ((data.length - 1) % everyN !== 0) {
-      out.push('<text x="' + xC(data.length - 1) + '" y="' + (h - 7) + '" fill="' + colors.muted +
+      out.push('<text x="' + xC(data.length - 1) + '" y="' + axisY + '" fill="' + colors.muted +
         '" font-size="10" text-anchor="end" font-family="Bahnschrift,sans-serif">' +
         esc(tickLabel(last, data.length - 1, data.length, !!o.hideDate)) + "</text>");
     }
@@ -228,7 +361,18 @@
     svg.innerHTML = out.join("");
     svg.setAttribute("data-count", String(data.length));
     svg.setAttribute("data-last", num(last.c, digits));
+    svg.setAttribute("data-period", String(o.period || "1d"));
+    svg.setAttribute("data-main", String(o.mainKey || ""));
+    svg.setAttribute("data-sub", String(o.subKey || ""));
     return data.length;
+  }
+
+  /* 图例上的「参数串」：`MACD 12 26 9`（docs/04 §5 的默认值顺序，界面不自己排） */
+  function subCaption(params, key) {
+    var mine = params && key ? params[key] : null;
+    if (!mine || typeof mine !== "object") return "";
+    var values = Object.keys(mine).map(function (name) { return mine[name]; });
+    return values.length ? " " + values.join(" ") : "";
   }
 
   function reset() {
@@ -246,6 +390,7 @@
     host: host,
     render: render,
     reset: reset,
+    RATIO: RATIO,                          // docs/02 §4 的 60/13/27（测试与 05 都读它）
     markers: function (/* snapshot */) { /* 10/13：买卖点与备注 */ },
     crosshair: function (/* on */) { /* 05：十字光标 */ },
     ruler: function (/* on, mode */) { /* 13：尺子 */ },
@@ -253,11 +398,16 @@
     renderSnapshot: function (snapshot) {
       var chart = (snapshot && snapshot.chart) || {};
       var session = (snapshot && snapshot.session) || {};
+      var indicators = chart.indicators || {};
       return render(chart.bars || [], {
         hideDate: session.hide_date !== false,
         visible: chart.zoom && chart.zoom.visible,
         period: chart.period,
-        lines: (chart.indicators && chart.indicators.lines) || []
+        mainKey: indicators.main,
+        subKey: indicators.sub,
+        params: indicators.params,
+        lines: indicators.main_lines || indicators.lines || [],
+        subLines: indicators.sub_lines || []
       });
     }
   };
