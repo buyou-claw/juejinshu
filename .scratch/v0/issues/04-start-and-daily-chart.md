@@ -90,3 +90,17 @@
 - 真窗口（headless Edge 1440×900，真库）：开局到首屏 **116 ms**（461 根已揭示）；
   正文扫描无 `2\d\d\d-\d\d-\d\d`、无 `sh\d{6}/sz\d{6}`；横轴刻度全是 `T-\d+`；蜡烛 400+ 个 SVG 节点
 - 截图留证：`analysis/reports/t04-live-day.png`、`t04-live-night.png`（`*.png` 已 gitignore）
+
+## 交付证据（2026-11-21，合入 `v0-integration`）
+
+- 分支 `ticket/04-start-live-chart`（`74f837f`）→ 集成分支 merge commit `6990f87`（`--no-ff`，无冲突）
+- `python analysis\run_tests.py` → **355 passed**（收票实测 115 s，连跑两轮）；带 `YF_RESOURCE_LIB` → **354 passed, 1 skipped**（58 s）
+- 100 次随机开局：19.9 ms/次、窗口恒 313 根、假名 100/100 不同
+- 状态条与末根一致：现价 37.00 / 涨跌 -0.40 / 涨幅 -1.07%（前收 37.40）
+- 双盲：快照与页面正文均无日期、无 sh/sz 代码、无真名；`chart.bars[].t` 全空
+- 真窗口开局到首屏 116 ms（判据 < 2 s）
+- 收票补测（真窗口 idle 冒烟）：`session.index=0` / `symbol=null` / `data.ready=true` / `symbols=3803`、
+  `chart.bars=0`、`status.expired` 隐藏 —— 契约 §7「未开局」口径对得上
+- 收票时修掉 `test_live_ui.py::test_expired_badge_follows_the_snapshot_latch` 的竞态：界面 4 Hz 轮询会在
+  apply 与读徽标之间把服务器那份（未到期）盖回来（探针实测 1/40 ≈ 2.5%，apply→读 间隔中位 9.8 ms）；
+  apply 与读并进同一次 eval 后 0/40。这是测试写法问题，不是实现缺陷。

@@ -4,6 +4,8 @@
 都按这些名字对齐。设置里的值是「下一局的默认参数」，不影响已开局（`docs/02` §6）。
 
 坏文件、坏取值都**逐字段回退默认**并记日志，不弹窗、不崩（`docs/03` §3）。
+`settings.update` 走 `parse_update()`：**严格**（坏值给中文错误、一个字节都不写），
+因为那是用户按下去的动作；`load()` 才是宽容的那一侧（文件是机读状态，不是命令）。
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths, store
+from .errors import KernelError
 from .store import append_log
 
 
@@ -41,19 +44,52 @@ class Settings:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "Settings":
-        base = {f.name: (data or {})[f.name] for f in dataclasses.fields(cls)
-                if f.name in (data or {})}
-        return cls(**base).validated()
+        """宽容读入：坏字段回默认并记日志（`docs/03` §3：坏文件不弹窗、不崩）。"""
+        raw = data or {}
+        base: dict[str, Any] = {}
+        for name in FIELD_META:
+            if name not in raw:
+                continue
+            value, ok = _coerce(name, raw[name])
+            if not ok:
+                append_log(f"[WARN] config.json 的 {name}={raw[name]!r} 不合法；"
+                           f"该字段用默认值 {value!r}")
+            base[name] = value
+        return cls(**base)
 
     def validated(self) -> "Settings":
         """逐字段纠错：非法 / 缺失 / 类型不对 → 该字段回默认值。"""
         fixed: dict[str, Any] = {}
         for name in FIELD_META:
-            fixed[name] = _coerce(name, getattr(self, name))
+            fixed[name] = _coerce(name, getattr(self, name))[0]
         return Settings(**fixed)
 
 
 DEFAULT = Settings()
+
+# ---------------------------------------------------------------- 设置页的落位
+# `docs/03` §6 的 15 个 `settings.field.<name>` 定稿名，**逐字照抄、不许改名**：
+# 训练 9（= v1 `Settings` 字段名）+ 外观 2 + 数据 3 + 关于 1（只读显示行）。
+PAGE_FIELDS: tuple[str, ...] = (
+    "initial_cash", "span_days", "fee_rate", "allow_short", "allow_t0", "price_limit",
+    "pool_filter", "keep_lines", "set_stop_on_buy",
+    "theme", "font_scale",
+    "resource_path", "minute_pack", "records_dir",
+    "version",
+)
+
+SECTIONS: tuple[str, ...] = ("appearance", "training", "data", "about")
+
+# 每一段露哪些字段（`docs/02` §6 的表；数据段与关于段只有只读行）
+SECTION_FIELDS: dict[str, tuple[str, ...]] = {
+    "appearance": ("theme", "font_scale"),
+    "training": PAGE_FIELDS[:9],
+    "data": ("resource_path", "minute_pack", "records_dir"),
+    "about": ("version",),
+}
+
+# 字号档位（`docs/02` §6「小/中/大」）：界面点一下轮一档，内核只认这三个值。
+FONT_SCALES: tuple[tuple[float, str], ...] = ((0.9, "小"), (1.0, "中"), (1.15, "大"))
 
 # 字段元数据：标签给设置页、range 给校验、section 给四个 tab。
 FIELD_META: dict[str, dict[str, Any]] = {
@@ -82,26 +118,77 @@ FIELD_META: dict[str, dict[str, Any]] = {
 }
 
 
-def _coerce(name: str, value: Any) -> Any:
-    """按字段元数据把一个值纠正成合法值；纠不了就用默认值。"""
+def _coerce(name: str, value: Any) -> tuple[Any, bool]:
+    """按字段元数据把一个值纠正成合法值。
+
+    返回 `(值, 是否合法)`：合法就数值化，不合法就 `(默认值, False)`。
+    宽容的 `load()` 用它逐字段回退；严格的 `parse_value()` 在 `ok=False` 时抛错。
+    """
     default = getattr(DEFAULT, name)
     meta = FIELD_META[name]
     kind = meta["kind"]
     if kind == "bool":
-        return value if isinstance(value, bool) else default
+        return (value, True) if isinstance(value, bool) else (default, False)
     if kind == "enum":
-        return value if value in meta["choices"] else default
+        return (value, True) if value in meta["choices"] else (default, False)
     if isinstance(value, bool):  # bool 是 int 的子类，先排掉
-        return default
+        return default, False
     try:
         number = int(value) if kind == "int" else float(value)
     except (TypeError, ValueError):
-        return default
+        return default, False
     if number != number:  # NaN
-        return default
+        return default, False
     if not (meta["min"] <= number <= meta["max"]):
-        return default
+        return default, False
+    return number, True
+
+
+def parse_value(name: str, raw: Any) -> Any:
+    """严格解析一个字段值；不合法抛 `KernelError("BAD_SETTINGS", 中文)`。
+
+    与 `_coerce` 的差别只在失败侧：`settings.update` 是用户按下去的动作，
+    坏值必须当面说清楚，不能悄悄改成默认值再回一句「成功」。
+    """
+    if name not in FIELD_META:
+        raise KernelError("BAD_SETTINGS", f"设置里没有这一项：{name}")
+    meta = FIELD_META[name]
+    label, kind = meta["label"], meta["kind"]
+    if kind == "bool":
+        if not isinstance(raw, bool):
+            raise KernelError("BAD_SETTINGS", f"{label} 只能是开或关")
+        return raw
+    if kind == "enum":
+        choices = " / ".join(meta["choices"])
+        if raw not in meta["choices"]:
+            raise KernelError("BAD_SETTINGS", f"{label} 只能是 {choices}")
+        return raw
+    if isinstance(raw, bool):
+        raise KernelError("BAD_SETTINGS", f"{label} 必须是数字")
+    try:
+        number = int(raw) if kind == "int" else float(raw)
+    except (TypeError, ValueError):
+        raise KernelError("BAD_SETTINGS", f"{label} 必须是数字") from None
+    if number != number:
+        raise KernelError("BAD_SETTINGS", f"{label} 必须是数字")
+    low, high = meta["min"], meta["max"]
+    if not (low <= number <= high):
+        raise KernelError("BAD_SETTINGS", f"{label} 应在 {low} ~ {high} 之间")
     return number
+
+
+def parse_update(values: Any) -> dict[str, Any]:
+    """把 `settings.update` 的 `values` 整段校验成合法值（全成或全不成）。"""
+    if not isinstance(values, dict):
+        raise KernelError("BAD_SETTINGS", "values 必须是一个对象")
+    return {str(name): parse_value(str(name), raw) for name, raw in values.items()}
+
+
+def update(settings: Settings, values: Any) -> Settings:
+    """按 `values` 生成一份新 `Settings`（不落盘；调用方负责 `save()`）。"""
+    data = settings.to_dict()
+    data.update(parse_update(values))
+    return Settings(**data)
 
 
 def load(path: Path | str | None = None) -> Settings:
@@ -124,5 +211,9 @@ def meta_payload() -> dict[str, Any]:
     return {
         "fields": FIELD_META,
         "order": list(FIELD_META),
-        "sections": ["appearance", "training", "data", "about"],
+        "sections": list(SECTIONS),
+        # 设置页的四段落位（`docs/02` §6 / `docs/03` §6）：字段名逐字照定稿表
+        "section_fields": {name: list(fields) for name, fields in SECTION_FIELDS.items()},
+        "page_fields": list(PAGE_FIELDS),
+        "font_scales": [{"v": v, "label": label} for v, label in FONT_SCALES],
     }
