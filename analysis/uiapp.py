@@ -248,19 +248,19 @@ class App:
 
     # -- 界面动作 ---------------------------------------------------
     def click(self, data_id: str) -> None:
-        self._need_cdp().click(f'[data-id="{data_id}"]')
+        self._need_cdp().click(_pick(data_id))
 
     def text(self, test_key: str) -> str:
-        return self._need_cdp().text(f'[data-test="{test_key}"]')
+        return self._need_cdp().text(_test_sel(test_key))
 
     def bounding_box(self, data_id: str) -> dict[str, float] | None:
-        return self._need_cdp().bounding_box(f'[data-id="{data_id}"]')
+        return self._need_cdp().bounding_box(_pick(data_id))
 
     def type_text(self, data_id: str, text: str) -> None:
-        self._need_cdp().type_text(f'[data-id="{data_id}"]', text)
+        self._need_cdp().type_text(_pick(data_id), text)
 
     def wait_for(self, data_id: str, timeout: float = 10.0) -> bool:
-        return self._need_cdp().wait_for(f'[data-id="{data_id}"]', timeout)
+        return self._need_cdp().wait_for(_pick(data_id), timeout)
 
     def wait_until(self, pred: Callable[[], bool], timeout: float = 10.0,
                    interval: float = 0.05) -> bool:
@@ -285,7 +285,7 @@ class App:
     def exists(self, data_id: str) -> bool:
         """元素在不在 DOM 里（不看可见性）。"""
         return bool(self._need_cdp().eval_js(
-            "document.querySelector(%s) !== null" % json.dumps(_sel(data_id))))
+            "document.querySelector(%s) !== null" % json.dumps(_pick(data_id))))
 
     def visible(self, data_id: str) -> bool:
         """元素**可见**（有盒子、没被 `hidden`/`display:none` 藏起来）。"""
@@ -294,35 +294,54 @@ class App:
             " if (!el) return false;"
             " if (el.hidden) return false;"
             " const r = el.getBoundingClientRect();"
-            " return r.width > 0 && r.height > 0; })()" % json.dumps(_sel(data_id))))
+            " return r.width > 0 && r.height > 0; })()" % json.dumps(_pick(data_id))))
 
     def value(self, data_id: str) -> str:
         """输入控件的 `value`（`text()` 读的是 textContent，对 input 没用）。"""
         raw = self._need_cdp().eval_js(
-            "(document.querySelector(%s) || {}).value" % json.dumps(_sel(data_id)))
+            "(document.querySelector(%s) || {}).value" % json.dumps(_pick(data_id)))
         return "" if raw is None else str(raw)
 
     def attr(self, data_id: str, name: str) -> Any:
         return self._need_cdp().eval_js(
             "(document.querySelector(%s) || {}).getAttribute(%s)"
-            % (json.dumps(_sel(data_id)), json.dumps(name)))
+            % (json.dumps(_pick(data_id)), json.dumps(name)))
 
     def body_text(self) -> str:
         return str(self._need_cdp().eval_js("document.body.innerText") or "")
 
-    def press(self, key: str, times: int = 1) -> None:
-        """真键盘事件（`Input.dispatchKeyEvent`）：方向键、Enter、Esc 都走这条。"""
+    def press(self, key: str, times: int = 1, modifiers: int = 0) -> None:
+        """真键盘事件（`Input.dispatchKeyEvent`）：方向键、Enter、Esc、Ctrl+A 都走这条。
+
+        `modifiers` 是 CDP 的位掩码：Alt=1 / Ctrl=2 / Meta=4 / Shift=8。
+        单字符键自动补 `code`/`text`（`press("a", modifiers=2)` = 全选）。
+        """
         spec = _KEY_SPECS.get(key)
         if spec is None:
-            raise AppError(f"门里没登记这个键：{key}")
+            if len(key) != 1:
+                raise AppError(f"门里没登记这个键：{key}")
+            spec = {"key": key, "code": "Key" + key.upper(),
+                    "windowsVirtualKeyCode": ord(key.upper()),
+                    "nativeVirtualKeyCode": ord(key.upper()),
+                    "text": key, "unmodifiedText": key}
         conn = self._need_cdp()
         for _ in range(max(1, int(times))):
-            conn._send("Input.dispatchKeyEvent", dict(spec, type="keyDown"))
-            conn._send("Input.dispatchKeyEvent", dict(spec, type="keyUp"))
+            conn._send("Input.dispatchKeyEvent",
+                       dict(spec, type="keyDown", modifiers=int(modifiers)))
+            conn._send("Input.dispatchKeyEvent",
+                       dict(spec, type="keyUp", modifiers=int(modifiers)))
+
+    def fill(self, data_id: str, text: str) -> None:
+        """把输入框清空后换成 `text`：点进去 → Ctrl+A → 打字（与用户手改一致）。"""
+        self._need_cdp()._rect(_pick(data_id))
+        self._need_cdp().eval_js(
+            "document.querySelector(%s).focus()" % json.dumps(_pick(data_id)))
+        self.press("a", modifiers=2)
+        self.type_text(data_id, text)
 
     def wheel(self, data_id: str, delta: int = -120) -> None:
         """真滚轮：派到元素中心（`Input.dispatchMouseEvent` type=mouseWheel）。"""
-        rect = self._need_cdp()._rect(_sel(data_id))
+        rect = self._need_cdp()._rect(_pick(data_id))
         x = round(rect["x"] + rect["width"] / 2, 2)
         y = round(rect["y"] + rect["height"] / 2, 2)
         self._need_cdp()._send("Input.dispatchMouseEvent", {
@@ -332,7 +351,7 @@ class App:
 
     def right_click(self, data_id: str) -> None:
         """真右键：按下/抬起都在元素中心，浏览器自己合成 `contextmenu`。"""
-        rect = self._need_cdp()._rect(_sel(data_id))
+        rect = self._need_cdp()._rect(_pick(data_id))
         x = round(rect["x"] + rect["width"] / 2, 2)
         y = round(rect["y"] + rect["height"] / 2, 2)
         send = self._need_cdp()._send
@@ -370,7 +389,16 @@ class App:
             " el.value = %s;"
             " el.dispatchEvent(new Event('input', {bubbles: true}));"
             " el.dispatchEvent(new Event('change', {bubbles: true}));"
-            " return true; })()" % (json.dumps(_sel(data_id)), json.dumps(str(value))))
+            " return true; })()" % (json.dumps(_pick(data_id)), json.dumps(str(value))))
+
+    def intercept_file_chooser(self) -> None:
+        """把系统的文件选择框截在 CDP 这一层（不开原生框、不打断页面）。
+
+        门点 `input[type=file]` 时产品会 `input.click()` 拉起系统对话框；headless 里
+        这个框没有界面，它的「取消」还可能晚到一步、把我们刚塞进去的 `files` 清掉
+        （实测 1/3 概率）。开着拦截就没有这一步：框不出、页面照跑，`set_files` 说了算。
+        """
+        self._need_cdp()._send("Page.setInterceptFileChooserDialog", {"enabled": True})
 
     def set_files(self, target: str, path: str | Path) -> None:
         """把盘上的一个文件「选」进 `input[type=file]`，并让界面自己收到 `change`。
@@ -384,7 +412,7 @@ class App:
         （`#archive-import-file` 这类没有 `data-id` 的控件走这条）。
         """
         source = Path(path)
-        selector = target if target[:1] in "#[." else _sel(target)
+        selector = _pick(target)
         payload = base64.b64encode(source.read_bytes()).decode("ascii")
         mime = ("application/zip" if source.suffix.lower() == ".zip"
                 else "application/octet-stream")
@@ -432,6 +460,20 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def _sel(data_id: str) -> str:
     """`data-id` → 选择器。控件编号不含引号（`docs/03` §6 的字符集），直接拼。"""
     return f'[data-id="{data_id}"]'
+
+
+def _test_sel(key: str) -> str:
+    """`data-test` → 选择器。"""
+    return f'[data-test="{key}"]'
+
+
+def _pick(target: str) -> str:
+    """门的动作口接受两种写法：`data-id`（如 `order.buy`）或显式 CSS 选择器。
+
+    判别式是首字符：控件编号的字符集是 `[A-Za-z0-9_.]`（`docs/03` §6），
+    **不可能**以 `#` / `[` / `.` 开头，所以这条规则对既有调用完全等价。
+    """
+    return target if target[:1] in "#[." else _sel(target)
 
 
 # 门的键位表：`docs/02` §7.4 用到的几个（方向键是缩放的另一半）
