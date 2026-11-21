@@ -30,16 +30,16 @@ python analysis\run_tests.py analysis/tests/test_accept_v0.py -q                
 python analysis\run_tests.py analysis/tests/test_accept_run.py analysis/tests/test_accept_host.py -q
 ```
 
-### 二、一次真实运行的尾行（2026-11-22 00:07:24，随机种子）
+### 二、一次真实运行的尾行（2026-11-22T00:21:33+08:00，`--seed 20260101`，与仓库里那份报告逐字对应）
 
 ```
-[accept_v0] 红：note.reason、menu.indicator_params、csv.export、tools.journal、ui.tablet_buttons｜失败 5 步｜覆盖 34/39｜165750 ms｜seed=1804636422｜报告 E:\ai_project\juejinshu-worktrees\t14\analysis\reports\accept_v0.json
+[accept_v0] 红：note.reason、menu.indicator_params、csv.export、tools.journal、ui.tablet_buttons｜失败 5 步｜覆盖 34/39｜91557 ms｜seed=20260101｜报告 E:\ai_project\juejinshu-worktrees\t14\analysis\reports\accept_v0.json
 ```
 
-- 开局：`✓ flow.random_start  随机开局 619 ms：跨度 442 交易日、假名 GP68933920、正文无日期/代码`
+- 开局：`✓ flow.random_start  随机开局 215 ms：跨度 311 交易日、假名 GP85814348、正文无日期/代码`
 - 结构：39 步 = `docs/03` §14 的 31 个行键 + 7 个流程键 + `docs/01` §4 的「画线工具不给入口」1 条
-- 结算三连：`✓ settle.summary`（跨度 442 天 · 4 笔）→ `✓ settle.full_stats`（14 项全有值）→ `✓ settle.jump`
-- 耗时：约 166 s（推 442 根到到期约 39 s、两次关内核重起、一个平板实例各占一部分）
+- 结算三连：`✓ settle.summary` → `✓ settle.full_stats`（14 项全有值）→ `✓ settle.jump`（点第 2 行 → 那一根）
+- 耗时：91557 ms（其中「推到到期」占了 39051 ms，共 311 根；另有两次关内核重起、一个平板实例）。负载重时会到 160–210 s，门里的等待都是 30–120 s
 
 ### 三、`--selfcheck`：改坏一条断言就红
 
@@ -60,10 +60,10 @@ python analysis\run_tests.py analysis/tests/test_accept_run.py analysis/tests/te
 |---|---|---|
 | start.entry | pass | 首页就绪，唯一入口 `train.start` 可点 |
 | start.params | pass | 资金 500000 生效；高级设置可展开（5 项 chip） |
-| start.span | pass | 跨度 442 个交易日（300–500 自定义，本次随机到 442） |
+| start.span | pass | 跨度 311 个交易日（300–500 自定义；`--seed 20260101` 抽到 311） |
 | start.blind | pass | 双盲两开关独立可关可开；做空已开启 |
 | shell.route | pass | 四屏路由 home→settings→home / archive / tools |
-| flow.random_start | pass | 跨度 442、假名 GP68933920、正文无日期/代码（开局后扫描） |
+| flow.random_start | pass | 跨度 311、假名 GP85814348、正文无日期/代码（开局后扫描） |
 | chart.daily | pass | 日｜MA+MACD｜461 根｜蜡烛 1385 根 |
 | chart.periods | pass | 8 个周期都切过：5分/15分/30分/60分/120分/日/周/月 |
 | chart.indicators | pass | 29/29 个指标各点开一次（主图 6 + 副图 23） |
@@ -83,14 +83,14 @@ python analysis\run_tests.py analysis/tests/test_accept_run.py analysis/tests/te
 | tools.trade_history | pass | 4 行 × 7 列（时间/动作/价格/数量/金额/费用/理由） |
 | **tools.journal** | **fail** | 日志只列有理由的成交（`adr/0005`），四笔 `reason` 全空（票 10 连带项） |
 | **csv.export** | **fail** | 内核没登记 `csv.export`（`UNKNOWN_CMD`），界面提示「导出功能未就绪」（票 10） |
-| session.expiry | pass | 第 442/442 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交） |
+| session.expiry | pass | 第 311/311 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交，38.8 s） |
 | session.finish | pass | 三选一 → 结算，phase=reviewing（游标锁在 total-1；结算前又扫了一次双盲） |
 | settle.summary | pass | 6 项（收益/胜率/盈亏比/回撤/笔数/历时）齐全，摘要含「跨度 · 训练历时 · 笔数」 |
 | settle.full_stats | pass | 14 项展开，14 个键都有值 |
 | settle.jump | pass | 点第 2 行 → 第 5 根（`markers[].index` 与 `session.index` 同套） |
 | tools.orig_detail | pass | 1 行 × 11 列（只读 · history.ini） |
 | archive.list | pass | 首页 1 行存档 → 详情 11 列（逐字照 `docs/04` §7） |
-| archive.resume | pass | 重起 846 ms → 续训接上第 441 根（= 存档时的游标）→ 放弃回 idle |
+| archive.resume | pass | 重起 413 ms → 续训接上第 310 根（= 存档时的游标）→ 放弃回 idle |
 | archive.pack | pass | 包 B1.zip（3 项）→ 删 → 导入：收益率一致 |
 | archive.delete | pass | 取消不动、确认才删（1 → 0） |
 | settings.four | pass | 四段都切过；费率 0.003 → 0.004 |
@@ -104,20 +104,20 @@ python analysis\run_tests.py analysis/tests/test_accept_run.py analysis/tests/te
 {
   "ok": false,
   "version": "2.0.0",
-  "started_at": "2026-11-22T00:07:24+08:00",
-  "duration_ms": 165750,
-  "seed": 1804636422,
+  "started_at": "2026-11-22T00:21:33+08:00",
+  "duration_ms": 91557,
+  "seed": 20260101,
   "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib",
   "git": {
     "branch": "ticket/14-accept-v0",
-    "head": "a52d024"
+    "head": "4e66701"
   },
   "steps": [
     {
       "key": "start.entry",
       "status": "pass",
       "detail": "首页就绪，唯一入口 train.start 可点（资源库就绪 · 正在读取行情清单…）",
-      "ms": 457
+      "ms": 535
     },
 ```
 
@@ -148,7 +148,7 @@ a52d024 Merge branch 'v0-integration' into ticket/14-accept-v0
 
 ### 九、跑批情况（诚实记录）
 
-- 全量 `python analysis\run_tests.py`（`ACCEPT_V0_SKIP_SLOW=1`）：936 passed / 1 failed / 3 skipped；两次跑批各闪 1 条**既有** UI 用例
+- 全量 `python analysis\run_tests.py`（`ACCEPT_V0_SKIP_SLOW=1`）：936 passed / 1 failed / 3 skipped（展开见下）；两次跑批各闪 1 条**既有** UI 用例
   （`test_indicators_ui::test_period_buttons_switch_the_chart_and_the_label`、
   `test_replay_ui::test_speeds_really_scale_the_number_of_bars_advanced`、
   `test_shell_ui::test_home_numbers_come_from_the_snapshot`），单跑全绿 —— 负载下的时序抖动，与本票改动无关

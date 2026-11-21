@@ -55,7 +55,6 @@ PERIOD_LABELS = {"5m": "5分", "15m": "15分", "30m": "30分", "60m": "60分",
                  "120m": "120分", "1d": "日", "1w": "周", "1M": "月"}
 FLOW_KEYS = ("flow.random_start", "settle.full_stats", "settle.jump",
              "archive.pack", "theme.daynight", "theme.persist", "ui.tablet_buttons")
-FAST = os.environ.get("ACCEPT_V0_FAST", "").strip() not in ("", "0")
 
 #: `docs/03` §14 的 31 个行键（逐字，顺序即文档顺序）
 COVERAGE_KEYS = (
@@ -607,12 +606,6 @@ def _chart_xy(g: Gate, ratio_x: float, ratio_y: float = 0.3) -> tuple[float, flo
     return round(x, 2), round(y, 2)
 
 
-def app_box(g: Gate, ident: str) -> dict[str, float]:
-    box = g.app.bounding_box(ident)
-    expect(box is not None, "取不到 %s 的盒子" % ident)
-    return dict(box)
-
-
 def step_menu_annotation(g: Gate) -> str:
     """§2 文字标注：右键 → 文字标注 → 点一根 K 线 → 写 → 存。"""
     app = g.app
@@ -1022,6 +1015,28 @@ def _click_archive_row(g: Gate) -> None:
     app.click('[data-id="home.archive.row"][data-archive-id]:not([data-archive-id=""])')
 
 
+def _open_archive(g: Gate, widget: str, timeout: float = 30.0) -> None:
+    """打开存档抽屉并把某条记录选上，直到 `widget` 这个按钮**真能点**（不是只在 DOM 里）。
+
+    `wait_for` 只问「元素在不在」，抽屉关着时里面的按钮也在 DOM 里（0 尺寸）——
+    拿它判「能点」会假通过，随后的 click 才炸。这里一律用 `visible`，并且重开一次兜底。
+    """
+    app = g.app
+    if not app.visible("archive.detail"):
+        app.click("nav.archive")
+        app.wait_until(lambda: app.visible("archive.detail"), timeout=15)
+    if app.wait_until(lambda: app.visible(widget), timeout=8):
+        return
+    if _archive_rows(app):
+        _click_archive_row(g)
+    if app.wait_until(lambda: app.visible(widget), timeout=timeout):
+        return
+    raise StepFail("%s 不可点（抽屉=%r，rows=%d，archiveId=%r，home.archives=%r）" % (
+        widget, app.visible("archive.detail"), _archive_rows(app),
+        app.eval_js("JJS.state.archiveId"),
+        [item.get("id") for item in app.snapshot()["home"]["archives"]]))
+
+
 def step_archive_list(g: Gate) -> str:
     """§3 存档列表：首页「最近存档」一行 → 详情 11 列（逐字照 `docs/04` §7）。"""
     app = g.app
@@ -1031,9 +1046,7 @@ def step_archive_list(g: Gate) -> str:
     expect(_archive_rows(app) >= 1,
            "home.archive.row：期望至少 1 行真存档，实际 %d 行" % _archive_rows(app))
     row = txt(app, "home.archive.row")
-    _click_archive_row(g)
-    expect(app.wait_until(lambda: app.visible("archive.detail"), timeout=30),
-           "点存档行：期望 archive.detail 打开")
+    _open_archive(g, "archive.delete")      # 只要选中了记录，这个按钮就可点（续训还要求有明细）
     heads = app.eval_js(
         "Array.from(document.querySelectorAll('#dd-columns-head th'))"
         ".map(function (th) { return th.textContent.trim(); })")
@@ -1066,8 +1079,7 @@ def step_archive_resume(g: Gate) -> str:
     archives = snap["home"]["archives"]
     expect(len(archives) == g.ctx.get("archive_rows"),
            "重起后存档条数：期望 %r，实际 %d" % (g.ctx.get("archive_rows"), len(archives)))
-    _click_archive_row(g)
-    expect(app.wait_for("archive.resume", 30), "存档详情里没有 archive.resume")
+    _open_archive(g, "archive.resume")
     app.click("archive.resume")
     expect(wait_phase(app, "training", 60), "archive.resume 后没进 training（phase=%r）"
            % app.snapshot().get("phase"))
@@ -1119,9 +1131,7 @@ def step_archive_pack(g: Gate) -> str:
     app.click("archive.close")
 
     # 导入：点按钮 → 给文件选择框塞真文件 → 界面 FileReader → archive.import
-    if not app.visible("archive.detail"):
-        app.click("nav.archive")
-    app.wait_until(lambda: app.visible("archive.detail"), timeout=30)
+    _open_archive(g, "archive.import")
     app.intercept_file_chooser()      # 系统文件框不开（否则它的「取消」会清掉 files）
     app.click("archive.import")
     time.sleep(0.3)
@@ -1148,8 +1158,7 @@ def step_archive_delete(g: Gate) -> str:
     ensure_clean(g)
     before = len(app.snapshot()["home"]["archives"])
     expect(before >= 1, "没有存档可删（前置流程没跑通）")
-    _click_archive_row(g)
-    expect(app.wait_for("archive.delete", 30), "存档详情里没有 archive.delete")
+    _open_archive(g, "archive.delete")
     app.click("archive.delete")
     expect(app.wait_until(lambda: app.visible("confirm.dialog"), timeout=30),
            "archive.delete：期望弹二次确认")
@@ -1326,6 +1335,10 @@ def step_ui_tablet_buttons(g: Gate) -> str:
         tablet.click("train.start")
         expect(tablet.wait_until(lambda: tablet.snapshot()["phase"] == "training", 120),
                "平板能力下点 train.start 没进 training")
+        expect(tablet.wait_until(
+            lambda: tablet.eval_js("document.body.dataset.screen") == "live", 60),
+            "平板能力下没切到实战屏（screen=%r）"
+            % tablet.eval_js("document.body.dataset.screen"))
         measured = []
         for ident in roster:
             if ident == "order.submit":
