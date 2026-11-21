@@ -158,7 +158,18 @@ def start(app: uiapp.App) -> dict:
 
 
 def reset_ui(app: uiapp.App) -> None:
+    """把界面上的浮层全收掉（右键菜单 + 指标面板 + 气泡）。
+
+    票 10/13 之后「右键 → 指标参数」会真的把指标面板打开，`JJS.menu.closeAll()`
+    只关右键层那一份；面板留着会盖住操作条，下一条用例点「下一根」就被它吞掉
+    （2026-11-21 实测 `test_menu_closes_on_blank_click...` 因此变红）。
+    """
     app.eval_js("JJS.menu.closeAll()")
+    app.eval_js(
+        "if (JJS.screens && JJS.screens.live && JJS.screens.live.setMenu)"
+        " JJS.screens.live.setMenu(false);"
+        " if (JJS.menu && JJS.menu.closeNote) JJS.menu.closeNote();"
+    )
 
 
 # ---------------------------------------------------------------- 1. 8 项菜单
@@ -196,7 +207,11 @@ def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
         if kind == "panel":
             assert visible(app, panel), item + " 没有出现它该出现的面板"
         else:
-            assert text_of(app, "toast.text") != "", item + " 没有提示"
+            # 导出现在已经真的能跑（票 10）：提示条或 `settlement.csv_path` 二者之一就算过，
+            # 写文件+快照回来可能要一两秒，所以等它而不是立刻读。
+            assert wait(app, lambda: text_of(app, "toast.text") != ""
+                       or bool((app.snapshot().get("settlement") or {}).get("csv_path")), 10), \
+                item + " 没有提示"
         reset_ui(app)
 
     # 大盘对照：开 → 快照里有 overlay；再点一次 → 关
