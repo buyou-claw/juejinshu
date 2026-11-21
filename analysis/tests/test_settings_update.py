@@ -249,7 +249,9 @@ def test_settings_change_does_not_touch_the_running_session(root):
 
     开局要真行情（票 04 的 `train.start` 走 `periods.directory_pack`），所以这条在本机
     没有资源库时 **skip** 并写明原因；在装了资源库的机器（`YF_RESOURCE_LIB`）与 `accept_v0`
-    的机器上会真跑起来 —— 断言一个字都别删。合并票 04 之前它还会因为 `NOT_IMPLEMENTED` 跳过。
+    的机器上会真跑起来 —— 断言一个字都别删。**只放行环境类错误码**
+    （`RESOURCE_MISSING` / `DATA_NOT_READY`）：`train.start` 因回归抛出别的码时必须红，
+    不许被洗成 skip（评审 N1）。
     """
     ctx = make_ctx(root)
     try:
@@ -258,8 +260,8 @@ def test_settings_change_does_not_touch_the_running_session(root):
             "hide_date": True, "hide_name": True, "random_pick": True,
         })
     except KernelError as exc:
-        if exc.code == "NOT_IMPLEMENTED":
-            pytest.skip("train.start 仍是 NOT_IMPLEMENTED（票 04 未落地）")
+        if exc.code not in ("RESOURCE_MISSING", "DATA_NOT_READY"):
+            raise
         pytest.skip(f"开局起不来（{exc.code}: {exc.text}）：这台机器没有行情资源库，"
                     "留给 accept_v0 / 有真库的机器跑；断言保持原样")
 
