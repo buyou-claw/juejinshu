@@ -13,9 +13,9 @@
 
 GBK + CRLF。**注意两处文档与 v1 代码的出入，本实现按 v1 走**：
 
-1. `[JyData{k}]` 的键是 **7 个**（`JyDate/StartDate/Startid/EndDate/FileName/CSZJ/YkNum`），
-   不是 7 以外的数；票面写「八个键」—— 第八个是 v2 增补的 `Status`（见下），
-   前 7 个键名与顺序与 v1 `save_archives()` 逐字一致，v1 读得回来。
+1. `[JyData{k}]` 的键是 **8 个**：前 7 个（`JyDate/StartDate/Startid/EndDate/FileName/CSZJ/YkNum`）
+   与 v1 `save_archives()` 逐字同序、v1 读得回来；第 8 个 `Status` 是 v2 增补，
+   读写口径与兼容性见 `adr/0009`（v1 读盘忽略未知键、回写会抹掉；本版缺键按 `已完成` 兜底）。
 2. `docs/04` 说 `to_dict()` 20 个键，v1 `engine.py:1321-1346` 实际是 **18 个**；
    本版按 v1 的 18 个键逐字写（少一个键 v1 的 `from_dict` 就 KeyError）。
 
