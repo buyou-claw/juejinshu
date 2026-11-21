@@ -210,22 +210,65 @@
         <div class="state-slot" data-slot="live"></div>
         <div class="chart-wrap" data-id="chart.canvas">
           <svg class="chart-svg" data-role="kline" aria-hidden="true"></svg>
-          <div class="chart-legend"><span data-test="chart.bars">—</span></div>
+          <div class="chart-legend">
+            <span data-test="chart.bars">—</span>
+            <span data-test="chart.ruler"></span>
+            <span data-test="chart.stop"></span>
+            <span data-test="chart.overlay"></span>
+          </div>
           <div class="chart-placeholder" id="chart-placeholder">
             <div class="ph-inner">K 线区 · 周期 / 指标 / 买卖点由 04 · 05 · 08 号票接入</div>
           </div>
           <div class="chart-crosshair" data-id="chart.crosshair" hidden></div>
+
+          <!-- 13 号票：右键层。8 项 = docs/02 §7.3（没有画线工具） -->
           <div class="ctx-menu" data-id="chart.menu" hidden>
-            <button data-id="menu.annotation" disabled title="右键层由 13 号票接入">文字标注 <kbd>Alt+点击</kbd></button>
-            <button data-id="menu.ruler.wave" disabled title="右键层由 13 号票接入">波段尺 <kbd>R</kbd></button>
-            <button data-id="menu.ruler.measure" disabled title="右键层由 13 号票接入">量度尺 <kbd>M</kbd></button>
-            <button data-id="menu.stop" disabled title="右键层由 13 号票接入">止损线</button>
+            <button data-id="menu.annotation">文字标注 <kbd>Alt+点击</kbd></button>
+            <button data-id="menu.ruler.wave">波段尺 <kbd>R</kbd></button>
+            <button data-id="menu.ruler.measure">量度尺 <kbd>M</kbd></button>
+            <button data-id="menu.stop" data-test="menu.stop">止损线</button>
             <div class="sep"></div>
-            <button data-id="menu.indicator.params" disabled title="右键层由 13 号票接入">指标参数</button>
-            <button data-id="menu.overlay" disabled title="右键层由 13 号票接入">大盘对照 <kbd>F3</kbd></button>
-            <button data-id="menu.chart.settings" disabled title="右键层由 13 号票接入">图表设置</button>
-            <button data-id="menu.csv" disabled title="导出由 10 号票接入">导出 CSV</button>
+            <button data-id="menu.indicator.params">指标参数</button>
+            <button data-id="menu.overlay" data-test="menu.overlay">大盘对照 <kbd>F3</kbd></button>
+            <button data-id="menu.chart.settings">图表设置</button>
+            <button data-id="menu.csv">导出 CSV</button>
           </div>
+
+          <!-- 13 号票：选点态提示（标注 / 尺子 / 止损共用一条） -->
+          <div class="chart-hint" id="chart-hint" data-id="mark.hint" hidden>
+            <span data-test="mark.hint">—</span>
+            <button class="btn-quiet small" data-id="mark.hint.cancel">取消</button>
+          </div>
+
+          <!-- 13 号票：文字标注输入（点选一根 K 线后浮出来） -->
+          <div class="mark-editor" id="mark-editor" data-id="mark.editor.panel" hidden>
+            <input class="inp" data-id="mark.editor" type="text" maxlength="60"
+                   placeholder="写一句标注" aria-label="文字标注">
+            <button class="btn-primary small" data-id="mark.save">保存</button>
+            <button class="btn-quiet small" data-id="mark.cancel">取消</button>
+          </div>
+
+          <!-- 13 号票：图表设置（面板比固定，线宽可调；不进设置页） -->
+          <div class="chart-settings" id="chart-settings" data-id="chart.settings.panel" hidden>
+            <div class="cs-head">
+              <span>图表设置</span>
+              <button class="tw-x" data-id="chart.settings.close" aria-label="关闭">×</button>
+            </div>
+            <div class="cs-row"><span>面板比</span><b data-test="chart.settings.ratio">主图 60% · VOL 13% · MACD 27%</b></div>
+            <div class="cs-row"><span>线宽</span>
+              <span class="cs-btns">
+                <button class="seg-btn on" data-id="chart.settings.width.1">1</button>
+                <button class="seg-btn" data-id="chart.settings.width.1.5">1.5</button>
+                <button class="seg-btn" data-id="chart.settings.width.2">2</button>
+              </span>
+            </div>
+            <p class="tw-note">面板比由版式固定（docs/02 §4）；线宽只影响这张图，不写进设置。</p>
+          </div>
+        </div>
+        <!-- 13 号票：买入时按「买入设止损」提示一行（07 的下单框接上后搬进框里） -->
+        <div class="stop-hint" id="stop-hint" data-id="order.stop_hint" hidden>
+          <span data-test="stop.hint">—</span>
+          <button class="btn-quiet small" data-id="order.stop_hint.close">知道了</button>
         </div>
         <template id="tpl-marker">
           <button class="marker" data-id="chart.marker" data-side="" data-seq="" title="">
@@ -498,18 +541,32 @@
     </div>
   </aside>
 
-  <!-- 工具窗（13 号票填数据） -->
+  <!-- 工具窗（13 号票：交易记录 / 交易日志 / 原版明细） -->
   <aside class="tools-window" data-id="tools.window" id="tools-window" hidden>
     <header class="drawer-head">
       <span>工具</span>
       <button class="tw-x" data-id="tools.close" aria-label="关闭">×</button>
     </header>
     <div class="tools-tabs">
-      <button data-id="tools.trade_history" aria-selected="true" disabled title="交易记录由 13 号票接入">交易记录</button>
-      <button data-id="tools.journal" disabled title="日志由 13 号票接入">日志</button>
-      <button data-id="tools.orig_detail" disabled title="原版明细由 13 号票接入">原版明细</button>
+      <button data-id="tools.trade_history" aria-selected="false">交易记录</button>
+      <button data-id="tools.journal" aria-selected="false">日志</button>
+      <button data-id="tools.orig_detail" aria-selected="false">原版明细</button>
     </div>
-    <p class="tw-note">工具窗数据由 13 号票接入；本票只放骨架。</p>
+    <div class="tools-body">
+      <section class="tools-pane" data-pane="trade_history" hidden>
+        <p class="tools-empty" data-test="tools.trade_history">暂无成交记录</p>
+        <div class="tools-table" data-role="trade_history"></div>
+      </section>
+      <section class="tools-pane" data-pane="journal" hidden>
+        <p class="tools-empty" data-test="tools.journal">暂无交易日志</p>
+        <div class="tools-table" data-role="journal"></div>
+      </section>
+      <section class="tools-pane" data-pane="orig_detail" hidden>
+        <p class="tools-head-line" data-test="tools.orig_detail.head">—</p>
+        <p class="tools-empty" data-test="tools.orig_detail">还没有原版存档索引（records\history.ini）</p>
+        <div class="tools-table scroll" data-role="orig_detail"></div>
+      </section>
+    </div>
   </aside>
 
   <!-- 弹层骨架：本票只放 DOM，行为归 07 / 10 / 13 号票 -->
