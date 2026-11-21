@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>掘金鼠双盲测试</title>
+<link rel="stylesheet" href="ui/styles.css">
+</head>
+<body data-theme="day" data-screen="home" data-touch="false">
+
+<div class="app" id="app">
+
+  <!-- ── 顶部状态条：48px（docs/02 §2）────────────────────────────── -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">掘</span>
+      <span class="brand-name">掘金鼠</span>
+      <span class="brand-sub">双盲测试</span>
+    </div>
+    <nav class="nav-actions">
+      <button class="ghost" data-id="nav.home">首页</button>
+      <button class="ghost" data-id="nav.back">返回</button>
+      <button class="ghost" data-id="nav.tools">工具</button>
+      <button class="ghost" data-id="nav.archive">存档</button>
+      <button class="ghost" data-id="nav.settings">设置</button>
+      <button class="ghost theme-btn" data-id="theme.toggle">夜间</button>
+    </nav>
+  </header>
+
+  <main id="screens">
+
+    <!-- ── ① 首页（docs/02 §3）──────────────────────────────────── -->
+    <section class="screen home" data-screen="home">
+      <div class="home-body">
+
+        <div class="stat-row">
+          <div class="stat">
+            <div class="k">累计局数</div>
+            <div class="v num" data-test="home.stat.sessions">—</div>
+            <div class="d">全部存档</div>
+          </div>
+          <div class="stat">
+            <div class="k">胜率</div>
+            <div class="v num" data-test="home.stat.winrate">—</div>
+            <div class="d">按笔统计</div>
+          </div>
+          <div class="stat">
+            <div class="k">累计收益率</div>
+            <div class="v num" data-test="home.stat.return">—</div>
+            <div class="d">全部存档合计</div>
+          </div>
+          <div class="stat">
+            <div class="k">最大回撤</div>
+            <div class="v num" data-test="home.stat.drawdown">—</div>
+            <div class="d">单局最深</div>
+          </div>
+        </div>
+
+        <div class="state-slot" data-slot="home"></div>
+
+        <!-- 开始卡 -->
+        <div class="start-card">
+          <h2>掘金鼠双盲测试</h2>
+          <p class="sub">随机 A 股 · 隐藏日期与名称 · 每根 K 线一次决策</p>
+
+          <div class="chips">
+            <button class="chip" data-id="train.chip.cash" aria-expanded="false">初始资金 <b data-test="start.cash">¥100,000</b></button>
+            <button class="chip" data-id="train.chip.span" aria-expanded="false">跨度 <b data-test="start.span">313 个交易日</b></button>
+            <button class="chip" data-id="train.chip.short" aria-expanded="false">做空 <b data-test="start.short">关闭</b></button>
+            <button class="chip" data-id="train.chip.hide" aria-expanded="false">隐藏 <b data-test="start.hide">日期 · 名称</b></button>
+            <button class="chip" data-id="train.chip.random" aria-expanded="false">随机选股 <b data-test="start.random">开</b></button>
+          </div>
+
+          <div class="chip-panel" id="chip-panel" hidden>
+            <div class="cp" data-panel="cash" hidden>
+              <span class="cp-label">初始资金（下一局生效）</span>
+              <div class="cp-row">
+                <button class="seg-btn" data-id="train.cash.50000" data-cash="50000">¥50,000</button>
+                <button class="seg-btn on" data-id="train.cash.100000" data-cash="100000">¥100,000</button>
+                <button class="seg-btn" data-id="train.cash.500000" data-cash="500000">¥500,000</button>
+                <input class="inp" type="number" min="1000" step="1000" value="100000"
+                       data-id="train.cash.input" aria-label="初始资金">
+              </div>
+            </div>
+            <div class="cp" data-panel="span" hidden>
+              <span class="cp-label">训练跨度（个交易日）</span>
+              <div class="cp-row">
+                <button class="seg-btn on" data-id="train.span.313" data-span-mode="313">313（默认）</button>
+                <button class="seg-btn" data-id="train.span.custom" data-span-mode="custom">自定义 300–500</button>
+                <button class="seg-btn" data-id="train.span.unlimited" data-span-mode="unlimited">不限</button>
+                <input class="inp" type="number" min="300" max="500" step="1" value="400" disabled
+                       data-id="train.span.input" aria-label="自定义跨度（300–500）" title="选「自定义」后可填 300–500">
+              </div>
+            </div>
+            <div class="cp" data-panel="short" hidden>
+              <span class="cp-label">做空</span>
+              <div class="cp-row">
+                <button class="seg-btn on" data-id="train.toggle.short" aria-pressed="false">不允许做空</button>
+              </div>
+            </div>
+            <div class="cp" data-panel="hide" hidden>
+              <span class="cp-label">双盲隐藏</span>
+              <div class="cp-row">
+                <button class="seg-btn on" data-id="train.toggle.hide_date" aria-pressed="true">隐藏日期</button>
+                <button class="seg-btn on" data-id="train.toggle.hide_name" aria-pressed="true">隐藏名称</button>
+              </div>
+            </div>
+            <div class="cp" data-panel="random" hidden>
+              <span class="cp-label">选股</span>
+              <div class="cp-row">
+                <button class="seg-btn on" data-id="train.toggle.random" aria-pressed="true">随机选股</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="start-actions">
+            <button class="cta" data-id="train.start">
+              开始训练 <kbd class="key" data-key="Enter">Enter</kbd>
+            </button>
+            <button class="link" data-id="train.advanced" aria-expanded="false">高级设置 ▾</button>
+          </div>
+
+          <div class="advanced-panel" id="advanced-panel" hidden>
+            <span class="cp-label">开局高级参数（来自快照 `start.advanced`）</span>
+            <div class="adv-rows" id="adv-rows"><span class="dim">—</span></div>
+          </div>
+        </div>
+
+        <!-- 最近存档 -->
+        <div class="panel-card archive-card">
+          <div class="panel-head">
+            <h3>最近存档</h3>
+            <span class="dim" data-test="data.summary">—</span>
+          </div>
+          <div class="arch-head">
+            <span>时间 · 跨度</span><span>收益</span><span>胜率</span><span></span>
+          </div>
+          <div class="arch-list" id="archive-list">
+            <template id="tpl-archive-row">
+              <button class="arch-row" data-id="home.archive.row" data-archive-id="">
+                <span class="when" data-test="home.archive.row"></span>
+                <span class="ret num"></span>
+                <span class="win num"></span>
+                <span class="open">打开回看</span>
+              </button>
+            </template>
+            <div class="state-slot" data-slot="archive"></div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ── ② 实战（docs/02 §4）────────────────────────────────────── -->
+    <section class="screen live" data-screen="live" hidden>
+      <div class="live-top">
+        <div class="quote-row">
+          <span class="sym" data-test="session.symbol_label">—</span>
+          <span class="q"><i>现价</i><b class="num" data-test="status.price">—</b></span>
+          <span class="q"><i>涨跌</i><b class="num" data-test="status.change">—</b></span>
+          <span class="q"><i>涨幅</i><b class="num" data-test="status.change_pct">—</b></span>
+          <span class="q"><i>开盘</i><b class="num" data-test="status.open">—</b></span>
+          <span class="q"><i>最高</i><b class="num" data-test="status.high">—</b></span>
+          <span class="q"><i>最低</i><b class="num" data-test="status.low">—</b></span>
+        </div>
+        <div class="progress">
+          <span class="prog-text" data-test="status.progress">—</span>
+          <span class="expired" data-id="status.expired" hidden>已到期 · 只可平仓</span>
+          <div class="bar"><i id="progress-fill"></i></div>
+        </div>
+        <div class="acct">
+          <span class="acct-cell"><i>资金</i><b class="num" data-test="account.cash">—</b></span>
+          <span class="acct-cell"><i>持仓</i><b class="num" data-id="account.qty" data-test="account.qty">0</b></span>
+          <span class="acct-cell"><i>成本</i><b class="num" data-test="account.cost">—</b></span>
+          <span class="acct-cell"><i>T+1</i><b class="num" data-test="account.t1">—</b></span>
+          <button class="ghost" data-id="status.tools" title="训练统计（13 号票接入）">统计</button>
+        </div>
+      </div>
+
+      <div class="chart-toolbar">
+        <div class="periods">
+          <button data-id="chart.period.5m" disabled title="周期由 08 号票接入">5分</button>
+          <button data-id="chart.period.15m" disabled title="周期由 08 号票接入">15分</button>
+          <button data-id="chart.period.30m" disabled title="周期由 08 号票接入">30分</button>
+          <button data-id="chart.period.60m" disabled title="周期由 08 号票接入">60分</button>
+          <button data-id="chart.period.120m" disabled title="周期由 08 号票接入">120分</button>
+          <button data-id="chart.period.1d" class="on">日</button>
+          <button data-id="chart.period.1w" disabled title="周期由 08 号票接入">周</button>
+          <button data-id="chart.period.1M" disabled title="周期由 08 号票接入">月</button>
+        </div>
+        <span class="toolbar-label">周期 <b data-test="chart.period_label">日</b></span>
+        <div class="zoombar">
+          <button data-id="chart.zoom.out" disabled title="缩放由 05 号票接入">−</button>
+          <button class="zoom-pct" data-id="chart.zoom.pct" title="恢复 100%"><span data-test="chart.zoom_label">100%</span></button>
+          <button data-id="chart.zoom.in" disabled title="缩放由 05 号票接入">+</button>
+        </div>
+        <div class="ind-chips">
+          <button data-id="chart.indicator.main" disabled title="指标由 08 号票接入">MA</button>
+          <button data-id="chart.indicator.sub" disabled title="指标由 08 号票接入">MACD</button>
+          <button data-id="chart.indicator.menu" disabled title="指标菜单由 08 号票接入">指标 ▾</button>
+        </div>
+      </div>
+
+      <div class="live-main">
+        <div class="state-slot" data-slot="live"></div>
+        <div class="chart-wrap" data-id="chart.canvas">
+          <div class="chart-legend"><span data-test="chart.bars">—</span></div>
+          <div class="chart-crosshair" data-id="chart.crosshair" hidden></div>
+          <div class="ctx-menu" data-id="chart.menu" hidden>
+            <button data-id="menu.annotation" disabled title="右键层由 13 号票接入">文字标注 <kbd>Alt+点击</kbd></button>
+            <button data-id="menu.ruler.wave" disabled title="右键层由 13 号票接入">波段尺 <kbd>R</kbd></button>
+            <button data-id="menu.ruler.measure" disabled title="右键层由 13 号票接入">量度尺 <kbd>M</kbd></button>
+            <button data-id="menu.stop" disabled title="右键层由 13 号票接入">止损线</button>
+            <div class="sep"></div>
+            <button data-id="menu.indicator.params" disabled title="右键层由 13 号票接入">指标参数</button>
+            <button data-id="menu.overlay" disabled title="右键层由 13 号票接入">大盘对照 <kbd>F3</kbd></button>
+            <button data-id="menu.chart.settings" disabled title="右键层由 13 号票接入">图表设置</button>
+            <button data-id="menu.csv" disabled title="导出由 10 号票接入">导出 CSV</button>
+          </div>
+        </div>
+        <template id="tpl-marker">
+          <button class="marker" data-id="chart.marker" data-side="" data-seq="" title="">
+            <span class="marker-dot"></span>
+          </button>
+        </template>
+      </div>
+
+      <footer class="action-bar">
+        <div class="act-group">
+          <button class="act buy" data-id="order.buy"><span>买入</span><kbd class="key" data-key="B">B</kbd></button>
+          <button class="act sell" data-id="order.sell"><span>卖出</span><kbd class="key" data-key="M">M</kbd></button>
+          <button class="act off" data-id="order.short" disabled title="开局未勾选「允许做空」"><span>开空</span><kbd class="key" data-key="X">X</kbd></button>
+          <button class="act off" data-id="order.cover" disabled title="开局未勾选「允许做空」"><span>平空</span><kbd class="key" data-key="C">C</kbd></button>
+          <button class="act" data-id="order.hold"><span>持有</span><kbd class="key" data-key="H">H</kbd></button>
+        </div>
+        <div class="act-group grow">
+          <button class="act" data-id="replay.next"><span>下一根</span><kbd class="key" data-key="N">N</kbd></button>
+          <button class="act" data-id="replay.play"><span>播放</span><kbd class="key" data-key="A">A</kbd></button>
+          <div class="speed">
+            <button class="on" data-id="replay.speed.1">1×</button>
+            <button data-id="replay.speed.2">2×</button>
+            <button data-id="replay.speed.4">4×</button>
+          </div>
+        </div>
+        <button class="act end" data-id="session.finish"><span>结束并结算</span><kbd class="key" data-key="Enter">Enter</kbd></button>
+      </footer>
+    </section>
+
+    <!-- ── ③ 结算（docs/02 §5）────────────────────────────────────── -->
+    <section class="screen settle" data-screen="settle" hidden>
+      <div class="result-body">
+        <div class="score-card">
+          <div class="k">本局收益</div>
+          <div class="big num" data-id="settle.return" data-test="settle.return">—</div>
+          <div class="dim" data-test="settle.summary">—</div>
+          <div class="score-metrics" data-test="settle.stats">
+            <div><div class="k">胜率</div><div class="v num" id="settle-win">—</div></div>
+            <div><div class="k">盈亏比</div><div class="v num" id="settle-pf">—</div></div>
+            <div><div class="k">最大回撤</div><div class="v num" id="settle-dd">—</div></div>
+            <div><div class="k">交易次数</div><div class="v num" id="settle-trades">—</div></div>
+            <div><div class="k">训练历时</div><div class="v num" id="settle-dur">—</div></div>
+            <div><div class="k">空仓天数</div><div class="v num" id="settle-flat">—</div></div>
+          </div>
+          <button class="link" data-id="settle.stats.toggle" aria-expanded="false">完整统计（14 项） ▾</button>
+          <div class="full-stats" id="settle-full" hidden>
+            <div class="fs-row"><span>资金余额</span><b class="num">—</b></div>
+            <div class="fs-row"><span>持仓市值</span><b class="num">—</b></div>
+            <div class="fs-row"><span>总资产</span><b class="num">—</b></div>
+            <div class="fs-row"><span>账户盈亏</span><b class="num">—</b></div>
+            <div class="fs-row"><span>盈亏比率</span><b class="num">—</b></div>
+            <div class="fs-row"><span>收益率</span><b class="num">—</b></div>
+            <div class="fs-row"><span>月均收益率</span><b class="num">—</b></div>
+            <div class="fs-row"><span>年均收益率</span><b class="num">—</b></div>
+            <div class="fs-row"><span>最大回撤</span><b class="num">—</b></div>
+            <div class="fs-row"><span>交易次数</span><b class="num">—</b></div>
+            <div class="fs-row"><span>胜率</span><b class="num">—</b></div>
+            <div class="fs-row"><span>盈亏比</span><b class="num">—</b></div>
+            <div class="fs-row"><span>平均盈亏</span><b class="num">—</b></div>
+            <div class="fs-row"><span>训练历时</span><b class="num">—</b></div>
+          </div>
+        </div>
+
+        <div class="result-main">
+          <div class="trades panel-card">
+            <div class="panel-head">
+              <h3>买卖点与理由</h3>
+              <span class="dim">点一行跳到那根 K 线</span>
+            </div>
+            <div class="trade-head">
+              <span>时间</span><span>动作</span><span>价格</span><span>理由</span><span>收益率</span>
+            </div>
+            <div class="trade-list" id="trade-list" data-test="settle.trades">
+              <div class="state-slot" data-slot="settle"></div>
+            </div>
+            <template id="tpl-settle-row">
+              <button class="trade-row" data-id="settle.marker.row" data-seq="">
+                <span class="dim" data-test="settle.marker.time"></span>
+                <span class="tag"></span>
+                <span class="num" data-test="settle.marker.price"></span>
+                <span class="dim" data-test="settle.marker.reason"></span>
+                <span class="num" data-test="settle.marker.return"></span>
+              </button>
+            </template>
+          </div>
+          <div class="actions-row">
+            <button class="btn-primary" data-id="settle.replay" disabled title="回看由 05 号票接入">回看 K 线</button>
+            <button class="btn-quiet" data-id="settle.again" disabled title="再来一局由 04 号票接入">再来一局</button>
+            <button class="btn-quiet" data-id="settle.csv" disabled title="导出由 10 号票接入">导出 CSV</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── ④ 设置（docs/02 §6）────────────────────────────────────── -->
+    <section class="screen settings" data-screen="settings" hidden>
+      <div class="settings-tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-id="settings.tab.appearance">外观</button>
+        <button role="tab" aria-selected="false" data-id="settings.tab.training">训练</button>
+        <button role="tab" aria-selected="false" data-id="settings.tab.data">数据</button>
+        <button role="tab" aria-selected="false" data-id="settings.tab.about">关于</button>
+      </div>
+      <div class="settings-body">
+
+        <div class="set-pane" data-pane="appearance">
+          <section class="set-card">
+            <h4>外观</h4>
+            <div class="set-row">
+              <span>主题</span>
+              <button class="seg-btn dark" data-id="settings.field.theme"><span data-test="settings.theme">日间</span></button>
+            </div>
+            <div class="set-row">
+              <span>字号</span>
+              <button class="seg-btn dark" data-id="settings.field.font_scale"><span data-test="settings.font_scale">中</span></button>
+            </div>
+            <div class="set-row">
+              <span>调色</span>
+              <button class="btn-quiet small" data-id="theme.tweaks">打开调色面板</button>
+            </div>
+            <div class="set-row">
+              <span>主题文件</span>
+              <span class="row-actions">
+                <button class="btn-quiet small" data-id="theme.reset">重置</button>
+                <button class="btn-quiet small" data-id="theme.export" disabled title="主题导出由 12 号票接入">导出</button>
+                <button class="btn-quiet small" data-id="theme.import" disabled title="主题导入由 12 号票接入">导入</button>
+              </span>
+            </div>
+            <p class="set-note">调色只改颜色与圆角字号，不改布局；日间与夜间各存一套。图表均线色与红涨绿跌固定，不在可调范围。</p>
+          </section>
+        </div>
+
+        <div class="set-pane" data-pane="training" hidden>
+          <section class="set-card">
+            <h4>训练（下一局的默认参数）</h4>
+            <div class="set-row"><span>初始资金</span><span class="v num" data-id="settings.field.initial_cash">—</span></div>
+            <div class="set-row"><span>训练跨度</span><span class="v" data-id="settings.field.span_days">—</span></div>
+            <div class="set-row"><span>交易费率</span><span class="v" data-id="settings.field.fee_rate">—</span></div>
+            <div class="set-row"><span>允许做空</span><span class="v" data-id="settings.field.allow_short">—</span></div>
+            <div class="set-row"><span>允许 T+0</span><span class="v" data-id="settings.field.allow_t0">—</span></div>
+            <div class="set-row"><span>涨跌停限制</span><span class="v" data-id="settings.field.price_limit">—</span></div>
+            <div class="set-row"><span>随机选股池</span><span class="v" data-id="settings.field.random_pool">—</span></div>
+            <div class="set-row"><span>保留画线</span><span class="v" data-id="settings.field.keep_drawings">—</span></div>
+            <div class="set-row"><span>买入设止损</span><span class="v" data-id="settings.field.auto_stop">—</span></div>
+            <p class="set-note">这里的值只对「下一局」生效，不影响已开局的训练；开局面板里改的那次只对那一局生效。</p>
+          </section>
+        </div>
+
+        <div class="set-pane" data-pane="data" hidden>
+          <section class="set-card">
+            <h4>数据</h4>
+            <div class="set-row"><span>资源库路径</span><span class="v ellipsis" data-id="settings.field.resource_path">—</span></div>
+            <div class="set-row"><span>分钟数据包</span><span class="v" data-id="settings.field.minute_pack">—</span></div>
+            <div class="set-row"><span>存档目录</span><span class="v ellipsis" data-id="settings.field.records_dir">—</span></div>
+            <div class="set-row">
+              <span>数据包</span>
+              <span class="row-actions">
+                <button class="btn-quiet small" data-id="settings.data.pack_import" disabled title="导入由 12 号票接入">导入数据包</button>
+                <button class="btn-quiet small" data-id="settings.data.pack_export" disabled title="导出由 12 号票接入">导出存档包</button>
+              </span>
+            </div>
+            <p class="set-note">资源库缺失时首页显示「未就绪」提示，不会崩；路径由 JJS_RESOURCE_LIB 或程序目录旁的 resource_lib 决定。</p>
+          </section>
+        </div>
+
+        <div class="set-pane" data-pane="about" hidden>
+          <section class="set-card">
+            <h4>关于</h4>
+            <div class="set-row"><span>版本</span><span class="v num" data-id="settings.field.version">2.0.0</span></div>
+            <div class="set-row"><span>数据来源</span><span class="v">原版数据包 + 自建离线行情库</span></div>
+            <div class="set-row"><span>键位</span><span class="v">B 买 · M 卖 · X 开空 · C 平空 · H 持有 · N 下一根 · A 播放 · 1/2/4 速度 · Enter 结算 · Esc 返回</span></div>
+            <p class="set-note">掘金鼠双盲测试 · 离线双盲 K 线训练器。不联网、无账号，成交与理由都保存在本机。</p>
+          </section>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 四态：一块节点搬到当前屏的 slot 里，同一时刻只露一处 -->
+  <div class="state-layer" id="state-layer" hidden>
+    <div class="state state-loading" data-id="state.loading" hidden>
+      <div class="spinner"></div>
+      <p class="state-text" id="state-loading-text">存档加载中…</p>
+    </div>
+    <div class="state state-empty" data-id="state.empty" hidden>
+      <p class="state-text" id="state-empty">还没有训练记录，开始第一局</p>
+    </div>
+    <div class="state state-error" data-id="state.error" hidden>
+      <p class="state-title" id="state-error-title">找不到行情资源库</p>
+      <p class="state-hint" id="state-error-hint"></p>
+      <button class="btn-quiet small" data-id="state.error.retry">重试</button>
+    </div>
+  </div>
+
+  <!-- 提示：命令失败/数据未就绪时出现 -->
+  <div class="toast" data-id="app.toast" role="status" hidden>
+    <span data-test="toast.text"></span>
+    <span class="toast-x">×</span>
+  </div>
+
+  <!-- 调色面板（docs/02 §6 外观 / §10 token） -->
+  <aside class="tw-panel" id="tw-panel" hidden>
+    <header class="tw-head"><span>调色</span>
+      <button class="tw-x" data-id="theme.tweaks.close" aria-label="关闭">×</button>
+    </header>
+    <div class="tw-body">
+      <label class="tw-row">底色 <input type="color" data-id="theme.color.bg"></label>
+      <label class="tw-row">面板 <input type="color" data-id="theme.color.panel"></label>
+      <label class="tw-row">文字 <input type="color" data-id="theme.color.fg"></label>
+      <label class="tw-row">强调 <input type="color" data-id="theme.color.accent"></label>
+      <label class="tw-row">涨 <input type="color" data-id="theme.color.up"></label>
+      <label class="tw-row">跌 <input type="color" data-id="theme.color.down"></label>
+      <label class="tw-row">分隔线 <input type="color" data-id="theme.color.line"></label>
+      <label class="tw-row">次文字 <input type="color" data-id="theme.color.muted"></label>
+      <label class="tw-row">圆角 <input type="range" min="2" max="20" step="1" data-id="theme.radius">
+        <span class="tw-val" data-test="theme.radius">14</span></label>
+      <label class="tw-row">字号 <input type="range" min="0.85" max="1.3" step="0.05" data-id="theme.fontScale">
+        <span class="tw-val" data-test="theme.fontScale">1.00</span></label>
+      <p class="tw-note">均线色与红涨绿跌固定，不在可调范围。</p>
+    </div>
+  </aside>
+
+  <!-- 存档详情（打开回看；11 号票填 11 列与续训） -->
+  <aside class="drawer" id="archive-drawer" hidden>
+    <header class="drawer-head">
+      <span>存档</span>
+      <button class="tw-x" data-id="archive.close" aria-label="关闭">×</button>
+    </header>
+    <div class="drawer-body">
+      <div class="drawer-detail" data-id="archive.detail">
+        <div class="dd-row"><span>时间</span><b id="dd-time">—</b></div>
+        <div class="dd-row"><span>跨度</span><b id="dd-span">—</b></div>
+        <div class="dd-row"><span>收益</span><b id="dd-return">—</b></div>
+        <div class="dd-row"><span>胜率</span><b id="dd-win">—</b></div>
+        <div class="dd-row"><span>股票</span><b id="dd-symbol">—</b></div>
+        <div class="dd-actions">
+          <button class="btn-quiet small" data-id="archive.resume" disabled title="续训由 11 号票接入">继续训练</button>
+          <button class="btn-quiet small" data-id="archive.delete" disabled title="删除由 11 号票接入">删除</button>
+          <button class="btn-quiet small" data-id="archive.export" disabled title="导出由 11 号票接入">导出</button>
+          <button class="btn-quiet small" data-id="archive.import" disabled title="导入由 11 号票接入">导入</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 工具窗（13 号票填数据） -->
+  <aside class="tools-window" data-id="tools.window" id="tools-window" hidden>
+    <header class="drawer-head">
+      <span>工具</span>
+      <button class="tw-x" data-id="tools.close" aria-label="关闭">×</button>
+    </header>
+    <div class="tools-tabs">
+      <button data-id="tools.trade_history" aria-selected="true" disabled title="交易记录由 13 号票接入">交易记录</button>
+      <button data-id="tools.journal" disabled title="日志由 13 号票接入">日志</button>
+      <button data-id="tools.orig_detail" disabled title="原版明细由 13 号票接入">原版明细</button>
+    </div>
+    <p class="tw-note">工具窗数据由 13 号票接入；本票只放骨架。</p>
+  </aside>
+
+  <!-- 弹层骨架：本票只放 DOM，行为归 07 / 10 / 13 号票 -->
+  <div class="modal" id="order-dialog" data-id="order.dialog" hidden>
+    <div class="modal-card">
+      <h3>下单</h3>
+      <label class="modal-row">数量 <input type="number" data-id="order.qty" disabled title="下单框由 07 号票接入"></label>
+      <label class="modal-row">价格 <input type="number" data-id="order.price" disabled title="下单框由 07 号票接入"></label>
+      <div class="modal-actions">
+        <button class="btn-primary" data-id="order.submit" disabled title="下单框由 07 号票接入">提交</button>
+        <button class="btn-quiet" data-id="order.cancel" disabled title="下单框由 07 号票接入">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="note-bubble" id="note-bubble" data-id="note.bubble" hidden>
+    <textarea data-id="note.editor" placeholder="写一句为什么" disabled title="理由气泡由 10 号票接入"></textarea>
+    <div class="modal-actions">
+      <button class="btn-primary" data-id="note.save" disabled title="理由气泡由 10 号票接入">保存</button>
+      <button class="btn-quiet" data-id="note.cancel" disabled title="理由气泡由 10 号票接入">取消</button>
+    </div>
+  </div>
+
+  <div class="modal" id="confirm-dialog" data-id="confirm.dialog" hidden>
+    <div class="modal-card">
+      <h3 id="confirm-title">确认</h3>
+      <p class="dim" id="confirm-text">—</p>
+      <div class="modal-actions">
+        <button class="btn-primary" data-id="confirm.yes">继续</button>
+        <button class="btn-quiet" data-id="confirm.no">取消</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="ui/app.js" defer></script>
+<script src="ui/chart.js" defer></script>
+<script src="ui/screens.live.js" defer></script>
+<script src="ui/screens.settle.js" defer></script>
+<script src="ui/screens.settings.js" defer></script>
+<script src="ui/menu.js" defer></script>
+</body>
+</html>
