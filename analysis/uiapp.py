@@ -314,7 +314,9 @@ class App:
         """真键盘事件（`Input.dispatchKeyEvent`）：方向键、Enter、Esc、Ctrl+A 都走这条。
 
         `modifiers` 是 CDP 的位掩码：Alt=1 / Ctrl=2 / Meta=4 / Shift=8。
-        单字符键自动补 `code`/`text`（`press("a", modifiers=2)` = 全选）。
+        带修饰键时按 `rawKeyDown` 发（**不带 `text`**）：否则 Chromium 会把 `text`
+        当字符插进焦点元素里 —— `Ctrl+A` 会在 textarea 里先打进一个 `a`
+        （实测把理由写成了「a跌破均线减仓」）。
         """
         spec = _KEY_SPECS.get(key)
         if spec is None:
@@ -326,10 +328,16 @@ class App:
                     "text": key, "unmodifiedText": key}
         conn = self._need_cdp()
         for _ in range(max(1, int(times))):
+            if modifiers:
+                payload = {k: v for k, v in spec.items()
+                           if k not in ("text", "unmodifiedText")}
+                payload["type"] = "rawKeyDown"
+            else:
+                payload = dict(spec, type="keyDown")
+            conn._send("Input.dispatchKeyEvent", dict(payload, modifiers=int(modifiers)))
             conn._send("Input.dispatchKeyEvent",
-                       dict(spec, type="keyDown", modifiers=int(modifiers)))
-            conn._send("Input.dispatchKeyEvent",
-                       dict(spec, type="keyUp", modifiers=int(modifiers)))
+                       dict({k: v for k, v in spec.items() if k != "text"},
+                            type="keyUp", modifiers=int(modifiers)))
 
     def fill(self, data_id: str, text: str) -> None:
         """把输入框清空后换成 `text`：点进去 → Ctrl+A → 打字（与用户手改一致）。"""
@@ -364,17 +372,29 @@ class App:
                                           "button": "right", "buttons": 0,
                                           "clickCount": 1})
 
-    def click_xy(self, x: float, y: float) -> None:
-        """按视口坐标点一下（图表取点用：标注/尺子/止损要点在画布的具体位置）。"""
+    def click_xy(self, x: float, y: float, count: int = 1) -> None:
+        """按视口坐标点一下（图表取点用：标注/尺子/止损要点在画布的具体位置）。
+
+        `count=2` 派的是**真双击**（第二下带 `clickCount=2`，浏览器才会合成 `dblclick`）——
+        理由气泡的「看点 / 双击进编辑」两态就靠它（`docs/02` §7.2）。
+        """
         send = self._need_cdp()._send
         send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
                                           "button": "none"})
-        send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
-                                          "button": "left", "buttons": 1,
-                                          "clickCount": 1})
-        send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
-                                          "button": "left", "buttons": 0,
-                                          "clickCount": 1})
+        for step in range(1, max(1, int(count)) + 1):
+            send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
+                                              "button": "left", "buttons": 1,
+                                              "clickCount": step})
+            send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
+                                              "button": "left", "buttons": 0,
+                                              "clickCount": step})
+
+    def double_click(self, selector_or_id: str) -> None:
+        """在元素中心双击（`click_xy(count=2)` 的便捷写法）。"""
+        rect = self._need_cdp()._rect(_pick(selector_or_id))
+        x = round(rect["x"] + rect["width"] / 2, 2)
+        y = round(rect["y"] + rect["height"] / 2, 2)
+        self.click_xy(x, y, count=2)
 
     def commit_value(self, data_id: str, value: str) -> None:
         """给 `input[type=range|color]` 这类**不可打字**的控件设值并提交。

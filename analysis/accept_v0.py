@@ -560,24 +560,88 @@ def step_nav_back(g: Gate) -> str:
 
 
 def step_note_reason(g: Gate) -> str:
-    """§1 买卖点理由：点图上标记 → 气泡 → 写一句 → 存（票 10 的落位）。"""
+    """§1 买卖点理由：折叠 → 点开看 → 再点收起 → 双击编辑写一句 → 存 → 图上出圆点。
+
+    判据逐字照 `docs/02` §7.2 的四个状态（折叠 / 展开 / 收起 / 编辑）+ `adr/0005`
+    （理由写进**该笔成交**的 `reason`，与 CSV「交易理由」同源）。
+    """
     app = g.app
     ensure_live(g)
+    ensure_clean(g)
     markers = app.snapshot()["chart"]["markers"]
     expect(markers, "chart.markers 是空的（四向那四笔应该各有一个标记）")
+    expect(app.count('[data-id="chart.marker"]') >= 1,
+           "chart.marker：期望图上有标记按钮，实际 0 个")
+    expect(app.attr("chart.marker", "data-index") not in (None, ""),
+           "chart.marker[data-index]：期望有窗口相对下标，实际 %r"
+           % app.attr("chart.marker", "data-index"))
+
+    # ① 折叠（默认）：气泡不显示，标记没有理由（三角，无圆点）
+    expect(not app.visible("note.bubble"), "默认态：期望气泡收起，实际已展开")
+    expect(app.attr("chart.marker", "data-has-reason") == "0",
+           "默认态 data-has-reason：期望 0，实际 %r" % app.attr("chart.marker", "data-has-reason"))
+
+    # ② 展开：点标记 → 气泡显示理由（空理由时逐字是「添加理由」）
     app.click("chart.marker")
     expect(app.wait_until(lambda: app.visible("note.bubble"), timeout=30),
-           "点 chart.marker：期望 note.bubble 弹出（现在 %r）"
-           % ("仍隐藏" if not app.visible("note.bubble") else "可见"))
-    expect(app.exists("note.editor") and not app.attr("note.editor", "disabled"),
-           "note.editor：期望可输入，实际 disabled=%r（title=%r）"
-           % (app.attr("note.editor", "disabled"), app.attr("note.editor", "title")))
-    app.fill("note.editor", "测试理由：跌破均线减仓")
+           "点 chart.marker：期望 note.bubble 展开")
+    expect(wait_text(app, "note.reason", lambda text: text != ""),
+           "note.reason：展开后应有文案")
+    hint = txt(app, "note.reason")
+    expect(hint == "添加理由", "空理由展开时 note.reason：期望「添加理由」，实际 %r" % hint)
+    # 气泡开的是**哪一笔**由内核说（`dialogs.note.seq`）：四个标记挨得近，命中区会互相压住
+    seq = str(((app.snapshot().get("dialogs") or {}).get("note") or {}).get("seq") or "")
+    expect(seq, "note.open 之后 dialogs.note 里没有 seq（实际 %r）"
+           % (app.snapshot().get("dialogs") or {}).get("note"))
+
+    # ③ 收起：再点一次标记，气泡回折叠
+    app.click("chart.marker")
+    expect(app.wait_until(lambda: not app.visible("note.bubble"), timeout=30),
+           "再点 chart.marker：期望气泡收起")
+
+    # ④ 编辑：双击 → 气泡里变输入框 + 保存/取消（PC 的规矩，平板才是长按）
+    app.double_click("chart.marker")
+    expect(app.wait_until(lambda: app.visible("note.editor"), timeout=30),
+           "双击 chart.marker：期望 note.editor 出现（data-editing=%r）"
+           % app.attr("note.bubble", "data-editing"))
+    expect(app.visible("note.save") and app.visible("note.cancel"),
+           "编辑态：期望 note.save / note.cancel 都可点")
+    reason = "跌破均线减仓"
+    app.fill("note.editor", reason)
+    expect(app.value("note.editor") == reason,
+           "note.editor 里的内容：期望 %r，实际 %r" % (reason, app.value("note.editor")))
     app.click("note.save")
-    ok = app.wait_until(
-        lambda: any(item.get("reason") for item in app.snapshot()["chart"]["markers"]), timeout=30)
-    expect(ok, "note.save：期望 chart.markers[].reason 有值，实际全是空")
-    return "理由气泡可用，存进 chart.markers[].reason"
+
+    # ⑤ 落到该笔成交（`adr/0005` 同源）
+    def saved() -> dict:
+        for item in app.snapshot()["chart"]["markers"]:
+            if str(item.get("seq")) == seq:
+                return item
+        return {}
+
+    ok = app.wait_until(lambda: saved().get("reason") == reason, timeout=30)
+    expect(ok, "note.save：期望 seq=%s 那一笔的 reason == %r，实际 %r（全部 %r）" % (
+        seq, reason, saved().get("reason"),
+        [item.get("reason") for item in app.snapshot()["chart"]["markers"]]))
+    expect(saved().get("has_reason") is True,
+           "markers[].has_reason：期望 true，实际 %r" % saved().get("has_reason"))
+    # 图上那一颗标记也要跟着长圆点：按 **seq** 找元素（四个标记挨得近，DOM 顺序≠seq 顺序）
+    marker_sel = '[data-id="chart.marker"][data-seq="%s"]' % seq
+    expect(app.wait_until(
+        lambda: app.attr(marker_sel, "data-has-reason") == "1", timeout=30),
+        "chart.marker[data-seq=%s][data-has-reason]：期望 1（有理由才有小圆点），实际 %r"
+        % (seq, app.attr(marker_sel, "data-has-reason")))
+    expect(app.wait_until(lambda: not app.visible("note.bubble"), timeout=30),
+           "note.save 之后：期望气泡收起")
+
+    # ⑥ 存完再点一次：气泡还能展开（能再看这条理由）
+    app.click(marker_sel)
+    expect(app.wait_until(lambda: app.visible("note.bubble"), timeout=30),
+           "存完再点标记：期望气泡能再展开")
+    app.press("Escape")
+    g.shot("05-note")
+    return "折叠→展开（「%s」）→收起→双击编辑→ seq=%s 存 %r → 图上圆点出现" % (
+        hint, seq, reason)
 
 
 def _right_click_menu(g: Gate, item: str) -> None:
@@ -676,32 +740,44 @@ def step_menu_stop(g: Gate) -> str:
 
 
 def step_menu_indicator_params(g: Gate) -> str:
-    """§2 指标参数：右键「指标参数」→ 参数面板打开，改 MA 的 N 即时生效。
+    """§2 指标参数：右键「指标参数」→ 参数面板打开 → 改一个参数即时生效。
 
-    `docs/02` §7.3 把这个入口定在右键层；面板本身是 `chart.indicator.panel`
-    （`chart.indicator.menu` 打开的也是它）。右键这条链路要能直通，否则用户得先
-    发现工具条上的菜单 —— 判据就是「右键点完，面板必须开着」。
+    `docs/02` §7.3 把这个入口定在右键层；面板就是 `chart.indicator.panel`
+    （`JJS.chart.paramsPanel()` → `setMenu(true)`），里面按**当前主/副图指标**给输入框。
+    所以判据不能写死 MA：前面 29 个指标轮过一遍之后，主图是谁就是谁。
     """
     app = g.app
     _right_click_menu(g, "menu.indicator.params")
     opened = app.wait_until(lambda: app.visible("chart.indicator.panel"), timeout=30)
     if not opened:
-        toast = txt(app, "toast.text")
         raise StepFail(
-            "menu.indicator.params：点完 chart.indicator.panel 没打开"
-            "（toast=%r；`menu.js` 走的是 `JJS.chart.paramsPanel()`，`chart.js` 没导出这个函数）"
-            % toast)
-    selector = '[data-key="MA"][data-name="N"]'
-    expect(app.exists(selector), "参数面板里没有 MA 的 N 输入框")
-    before = app.snapshot()["chart"]["indicators"]["params"].get("MA", {}).get("N")
-    app.commit_value(selector, "8")
+            "menu.indicator.params：点完 chart.indicator.panel 没打开（toast=%r）"
+            % txt(app, "toast.text"))
+    main = str(app.snapshot()["chart"]["indicators"]["main"])
+    first = app.eval_js(
+        "(() => {const el = document.querySelector('[data-id=\"chart.indicator.params\"]'"
+        " + ' [data-key=\"' + %s + '\"]');"
+        " if (!el) return null;"
+        " return [el.getAttribute('data-key'), el.getAttribute('data-name'), el.value];})()"
+        % json.dumps(main))
+    expect(first, "参数面板里没有主图指标 %r 的输入框（面板里有：%r）"
+           % (main, app.eval_js(
+               "Array.from(document.querySelectorAll"
+               "('[data-id=\"chart.indicator.params\"] [data-name]'))"
+               ".map(function (el) { return el.getAttribute('data-key'); })")))
+    key, name, before = str(first[0]), str(first[1]), str(first[2])
+    selector = '[data-key="%s"][data-name="%s"]' % (key, name)
+    target = 7 if before != "7" else 9
+    app.commit_value(selector, str(target))
     ok = app.wait_until(
-        lambda: app.snapshot()["chart"]["indicators"]["params"].get("MA", {}).get("N") == 8,
-        timeout=30)
-    expect(ok, "chart.indicator.params.MA.N：期望 8，实际 %r（改前 %r）" % (
-        app.snapshot()["chart"]["indicators"]["params"].get("MA", {}).get("N"), before))
+        lambda: app.snapshot()["chart"]["indicators"]["params"].get(key, {}).get(name)
+        == int(target), timeout=30)
+    expect(ok, "chart.indicator.params.%s.%s：期望 %s，实际 %r（改前 %r）" % (
+        key, name, target,
+        app.snapshot()["chart"]["indicators"]["params"].get(key, {}).get(name), before))
     app.click("chart.indicator.menu")
-    return "右键「指标参数」直达面板；MA.N %r → 8" % (before,)
+    app.wait_until(lambda: not app.visible("chart.indicator.panel"), timeout=10)
+    return "右键「指标参数」直达面板；%s.%s：%s → %s" % (key, name, before, target)
 
 
 def step_menu_overlay(g: Gate) -> str:
@@ -793,8 +869,16 @@ def step_tools_trade_history(g: Gate) -> str:
     heads = app.eval_js(
         "Array.from(document.querySelectorAll('[data-role=\"trade_history\"] thead th'))"
         ".map(function (th) { return th.textContent.trim(); })")
-    expect(len(heads) == 7, "交易记录列数：期望 7 列，实际 %d（%r）" % (len(heads), heads))
-    return "交易记录 %d 行 × %d 列：%s" % (rows, len(heads), "/".join(heads))
+    # 票 10 在 7 列之后补了「操作」（删一笔理由/成交），所以判据是「前 7 列逐字 + 允许追加列」
+    base = ("时间", "动作", "价格", "数量", "金额", "费用", "理由")
+    expect(tuple(heads[:len(base)]) == base,
+           "交易记录列名：期望前 %d 列为 %r，实际 %r" % (len(base), list(base), heads))
+    expect(len(heads) >= len(base),
+           "交易记录列数：期望 ≥%d 列，实际 %d（%r）" % (len(base), len(heads), heads))
+    extra = heads[len(base):]
+    return "交易记录 %d 行 × %d 列：%s%s" % (
+        rows, len(heads), "/".join(heads),
+        "（票 10 追加：%s）" % "/".join(extra) if extra else "")
 
 
 def step_tools_journal(g: Gate) -> str:
@@ -840,23 +924,43 @@ def step_tools_orig_detail(g: Gate) -> str:
     return "原版明细 %d 行 × %d 列（%s）" % (rows, len(heads), head[:24])
 
 
+def _csv_rows(path: Path) -> list[list[str]]:
+    """读导出的 CSV（`docs/04` §9：utf-8-sig、逗号、CRLF）。"""
+    import csv as csv_mod
+
+    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+        return [row for row in csv_mod.reader(handle) if row]
+
+
 def step_csv_export(g: Gate) -> str:
-    """§2 导出 CSV（右键 + 结算页两处），15 列、与原版一致（票 10 的落位）。"""
+    """§2 导出 CSV（右键那一发）：落盘 + 15 列（v1 的 14 列 + 交易理由，`docs/04` §9）。"""
     app = g.app
     ensure_live(g)
-    if app.visible("tools.window"):
-        app.click("tools.close")
+    ensure_clean(g)
     _right_click_menu(g, "menu.csv")
-    time.sleep(0.4)  # 等 toast 与命令回执
+    # 票 10 的口径：训练中导出 → `ui.toast.text` = 「已导出：<绝对路径>」
+    ok = wait_text(app, "toast.text", lambda text: text.startswith("已导出"), timeout=30)
     toast = txt(app, "toast.text")
-    expect(toast != "" or bool(app.snapshot()["settlement"]),
-           "menu.csv：点完既没有提示也没有 settlement（界面没接这一发）")
-    expect("未就绪" not in toast and "没" not in toast,
-           "menu.csv：内核没这条命令（UNKNOWN_CMD），界面提示 %r" % toast)
-    path = app.snapshot().get("settlement") or {}
-    expect(bool(path.get("csv_path")), "csv.export：期望 settlement.csv_path 有值，实际 %r"
-           % path.get("csv_path"))
-    return "CSV 导出：%s" % toast
+    expect(ok, "menu.csv：期望提示「已导出：<路径>」，实际 %r" % toast)
+    raw = toast.split("：", 1)[-1].strip().strip("「」\"'")
+    path = Path(raw)
+    expect(path.is_file(), "导出的 CSV 不存在：%r（toast=%r）" % (str(path), toast))
+    rows = _csv_rows(path)
+    expect(len(rows) >= 2, "CSV：期望表头 + ≥1 行成交，实际 %d 行" % len(rows))
+    head = rows[0]
+    expect(len(head) == 15, "CSV 列数：期望 15（序号 + 13 个 TRADE_COLUMNS + 交易理由），实际 %d"
+           % len(head))
+    expect(head[-1] == "交易理由", "CSV 末列：期望「交易理由」，实际 %r" % head[-1])
+    expect(head[0] == "序号", "CSV 首列：期望「序号」，实际 %r" % head[0])
+    reasons = app.snapshot()["trades"]
+    with_reason = [trade for trade in reasons if str(trade.get("reason") or "").strip()]
+    if with_reason:
+        expect(any(reason for reason in (row[-1] for row in rows[1:]) if reason.strip()),
+               "CSV 的「交易理由」列是空的，但账本里有 %d 笔理由（`adr/0005` 同源）"
+               % len(with_reason))
+    g.ctx["csv_path"] = str(path)
+    return "%s：%d 行 × %d 列（%s…%s）" % (
+        path.name, len(rows), len(head), head[0], head[-1])
 
 
 def step_session_expiry(g: Gate) -> str:
@@ -937,7 +1041,20 @@ def step_settle_summary(g: Gate) -> str:
            "settle.trades：期望成交明细，实际 %r" % T(got, "settle.trades"))
     markers = app.snapshot()["settlement"]["markers"]
     expect(len(markers) == 4, "settlement.markers：期望 4 条（四向），实际 %d" % len(markers))
-    return "%s｜%s｜6 项 %r" % (T(got, "settle.return"), T(got, "settle.summary")[:34], six)
+    # 结算页也有「导出 CSV」这一发（`docs/01` §2 的第二个落位）：点完要有路径
+    csv_btn = app.visible("settle.csv")
+    expect(csv_btn, "settle.csv：结算页的「导出 CSV」不可点")
+    app.click("settle.csv")
+    ok = app.wait_until(
+        lambda: bool((app.snapshot().get("settlement") or {}).get("csv_path")), timeout=30)
+    expect(ok, "settle.csv：期望 settlement.csv_path 有值，实际 %r"
+           % ((app.snapshot().get("settlement") or {}).get("csv_path"),))
+    settled_csv = Path(str(app.snapshot()["settlement"]["csv_path"]))
+    expect(settled_csv.is_file(), "settlement.csv_path 指向的文件不存在：%r" % str(settled_csv))
+    expect(wait_text(app, "settle.csv_path", lambda text: text.strip() != ""),
+           "settle.csv_path：期望界面显示导出路径，实际 %r" % txt(app, "settle.csv_path"))
+    return "%s｜%s｜6 项 %r｜结算页导出 %s" % (
+        T(got, "settle.return"), T(got, "settle.summary")[:30], six, settled_csv.name)
 
 
 def step_settle_full_stats(g: Gate) -> str:
@@ -982,14 +1099,22 @@ ARCHIVE_COLUMNS = ("存档编号", "训练日期", "起止K线", "天数", "初�
 
 
 def ensure_clean(g: Gate) -> None:
-    """收掉会影响点顶部按钮的浮层（存档抽屉 / 工具窗 / 调色面板 / 图菜单）。"""
+    """收掉会影响点顶部按钮的浮层（存档抽屉 / 工具窗 / 调色面板 / 图菜单 / 指标面板）。"""
     app = g.app
-    for ident, opener in (("chart.settings.panel", None), ("chart.menu", None),
-                          ("mark.editor.panel", None), ("tools.window", "tools.close"),
+    for ident, opener in (("chart.settings.panel", "chart.settings.close"),
+                          ("mark.editor.panel", "mark.cancel"),
+                          ("tools.window", "tools.close"),
                           ("archive.detail", "archive.close")):
-        if opener and app.visible(ident):
+        if app.visible(ident):
             app.click(opener)
             app.wait_until(lambda: not app.visible(ident), timeout=10)
+    # 指标面板与图菜单没有「×」：用各自的开关/ESC 收（面板悬在图上会吃掉后面的点击）
+    if app.visible("chart.indicator.panel"):
+        app.click("chart.indicator.menu")
+        app.wait_until(lambda: not app.visible("chart.indicator.panel"), timeout=10)
+    if app.visible("chart.menu"):
+        app.press("Escape")
+        app.wait_until(lambda: not app.visible("chart.menu"), timeout=10)
     if app.visible("theme.tweaks"):
         app.click("theme.tweaks.close")
         app.wait_until(lambda: not app.visible("theme.tweaks"), timeout=10)
@@ -1102,8 +1227,7 @@ def step_archive_pack(g: Gate) -> str:
     if screen(app) != "home":
         app.click("nav.home")
     wait_screen(app, "home", 30)
-    _click_archive_row(g)
-    expect(app.wait_for("archive.export", 30), "存档详情里没有 archive.export")
+    _open_archive(g, "archive.export")
     records = g.root / "records"
     before = {path.name for path in records.glob("*.zip")}
     app.click("archive.export")
@@ -1290,9 +1414,22 @@ def step_theme_persist(g: Gate) -> str:
         lambda: str(app.eval_js(
             "getComputedStyle(document.body).getPropertyValue('--accent').trim()")).lower()
         == target, timeout=30)
-    expect(ok, "重起后 --accent：期望仍是 %s，实际 %r"
-           % (target, app.eval_js(
-               "getComputedStyle(document.body).getPropertyValue('--accent').trim()")))
+    if not ok:
+        state = app.eval_js(
+            "(() => ({theme: document.body.dataset.theme,"
+            " accent: getComputedStyle(document.body).getPropertyValue('--accent').trim(),"
+            " snapTheme: (JJS.state.snap && JJS.state.snap.theme && JJS.state.snap.theme.theme)"
+            " || null, screen: document.body.dataset.screen}))()")
+        saved = {}
+        try:
+            saved = json.loads(theme_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        raise StepFail("重起后 --accent：期望仍是 %s，实际 %r；界面=%r；theme.json.theme=%r，"
+                       "day.accent=%r，night.accent=%r"
+                       % (target, state.get("accent"), state, saved.get("theme"),
+                          (saved.get("day") or {}).get("accent"),
+                          (saved.get("night") or {}).get("accent")))
     app.click("nav.settings")
     app.click("theme.tweaks")
     app.wait_until(lambda: app.visible("theme.color.accent"), timeout=30)
