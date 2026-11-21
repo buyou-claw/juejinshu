@@ -7,8 +7,8 @@
   全部与快照的 `settlement` 一致（界面不算口径，只加 `¥` 和 `%`）；
 * 右卡买卖点列表按 `settlement.markers` 一行一条，空理由就是空；
 * **点一行 → 屏切回实战屏，且 `session.index` 等于那一行的下标**（判据 5）；
-* 底部三按钮：回看 K 线 → 实战屏；再来一局 → 回首页；导出 CSV → 未实现时
-  「导出功能未就绪」；0 笔成交走空态「无成交（0 笔）」。
+* 底部三按钮：回看 K 线 → 实战屏；再来一局 → 回首页；导出 CSV → 落盘并把路径
+  报在提示条里（票 10 接上之后；逐格格式在 `test_csv_*` 里钉）；0 笔成交走空态「无成交（0 笔）」。
 
 需要真成交的几条（右卡列表、点行跳转）用 `order.submit` 造单：那条命令归票 07，
 本票分支上没有时**明确跳过并说明缺什么**（不是静默通过）。
@@ -228,7 +228,12 @@ def test_replay_button_goes_back_to_the_live_screen(app, orders_ready):
 
 
 @requires_lib
-def test_csv_button_says_not_ready_until_ticket_10(app, orders_ready):
+def test_csv_button_exports_and_reports_the_path(app, orders_ready):
+    """票 10 接上之后：点「导出 CSV」真的落盘，路径进 `settlement.csv_path` 与提示条。
+
+    （这里原来断言的是「导出功能未就绪」的桩期行为；桩拆掉就换断言 —— 先例见
+    `test_domain_stubs.py`。内容层面的逐格格式在 `test_csv_*` 里钉。）
+    """
     _settle_through_the_ui(app)
     app.eval_js("document.querySelector('[data-id=\"app.toast\"]').hidden = true")
     app.click("settle.csv")
@@ -236,7 +241,9 @@ def test_csv_button_says_not_ready_until_ticket_10(app, orders_ready):
         lambda: app.eval_js(
             "document.querySelector('[data-id=\"app.toast\"]').hidden") is False,
         timeout=6), "点导出 CSV 没有任何反应"
-    assert app.text("toast.text") == CSV_NOT_READY
+    path = app.snapshot()["settlement"]["csv_path"]
+    assert path and Path(path).is_file(), "导出的文件要真的在盘上"
+    assert app.text("toast.text") == "已导出：" + path
 
 
 @requires_lib

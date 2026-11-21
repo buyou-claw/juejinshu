@@ -28,6 +28,11 @@
   var SETTINGS = '[data-id="chart.settings.panel"]';
   var STOP_HINT = '[data-id="order.stop_hint"]';
   var ORDER = '[data-id="order.dialog"]';
+  /* 票 10：理由气泡（`dialogs.note`）与图上标记 */
+  var NOTE = '[data-id="note.bubble"]';
+  var MARKER = '[data-id="chart.marker"]';
+  var NOTE_EMPTY = "添加理由";
+  var NOTE_GAP = 18;                       // 气泡锚在标记上方 18px（docs/02 §4）
 
   var MENU_ITEMS = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure",
                     "menu.stop", "menu.indicator.params", "menu.overlay",
@@ -36,6 +41,7 @@
   var OVERLAY_INDEX = "sh000001";          // `docs/03` §5 定稿：大盘对照用上证指数
   var OVERLAY_HINT = "这一段的指数行情不完整，画不了对照线";
   var CSV_NOT_READY = "导出功能未就绪";
+  var CSV_PREFIX = "已导出：";             // 与内核提示条同一句（票 10）
   var LINE_WIDTHS = [1, 1.5, 2];
   var HINTS = {
     annotation: "点一根 K 线，写下这一根的标注",
@@ -60,6 +66,7 @@
   var stopPrompt = null;  // 买入时的止损提示 {price}
   var pane = null;        // 工具窗当前那一页（本地交互；快照只给数据）
   var orderSeq = null;    // 上一次填进输入框的那一单的 seq（轮询不回填用户输入）
+  var noteEditKey = null; // 上一次回填理由输入框的「seq:编辑态」（同 orderSeq，防轮询擦字）
 
   function $(sel) { return document.querySelector(sel); }
   function byId(id) { return document.querySelector('[data-id="' + id + '"]'); }
@@ -299,11 +306,17 @@
     syncSettings();
   }
 
-  /** 导出结果 → 一句中文（10 号票的 `csv.export` 落地后，这里不用改）。 */
+  /** 导出结果 → 一句中文（`csv.export` 的落盘路径：复盘态在 `settlement.csv_path`，
+   *  训练中只有内核提示条里的「已导出：<路径>」—— 两处读同一个值，说法也就一致）。 */
   function csvMessage(res) {
     if (res && res.ok === true) {
-      var path = res.snapshot && res.snapshot.settlement && res.snapshot.settlement.csv_path;
-      return path ? "已导出：" + path : "已导出交易记录 CSV";
+      var snap = res.snapshot || {};
+      var path = (snap.settlement && snap.settlement.csv_path) || "";
+      if (!path) {
+        var pushed = (snap.ui && snap.ui.toast && snap.ui.toast.text) || "";
+        if (String(pushed).indexOf(CSV_PREFIX) === 0) path = String(pushed).slice(CSV_PREFIX.length);
+      }
+      return path ? CSV_PREFIX + path : "已导出交易记录 CSV";
     }
     var code = (res && res.error && res.error.code) || "";
     if (code === "NOT_IMPLEMENTED" || code === "UNKNOWN_CMD" || !res) return CSV_NOT_READY;
@@ -317,6 +330,123 @@
       toast(csvMessage(res));
       return res;
     });
+  }
+
+  /* ── 票 10：买卖点理由气泡（`docs/02` §7.2 的四态）─────────────────────
+     折叠（三角 + 有理由时的圆点）→ 点标记展开 → 再点/点空白收起 → 双击进编辑。
+     状态全在快照的 `dialogs.note = {seq, text, editing}` 里（界面不自己记真相）：
+       * 单击标记：`note.open {seq}`（已开着就 `note.close` = 收起）
+       * 双击标记：`note.open {seq, editing:true}`（气泡里变输入框）
+       * 保存：`note.save {seq, text}`；取消：再发一次 `note.open {seq}` 回到看的那一态
+       * 点空白 / Esc：`note.close`
+     理由只有一份（`adr/0005`）：写进那笔成交的 `reason`，图上圆点、交易日志、
+     CSV、结算右卡读的都是它。 */
+
+  function notePayload() {
+    return ((snapshot() || {}).dialogs || {}).note || null;
+  }
+
+  function markerFor(seq) {
+    var nodes = $$(MARKER);
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute("data-seq") === String(seq)) return nodes[i];
+    }
+    return null;
+  }
+
+  /** 把气泡摆在标记上方 18px（放不下就翻到下方）；标记不在窗口里就贴着图左上。 */
+  function placeBubble(payload) {
+    var bubble = $(NOTE);
+    var wrap = $(WRAP);
+    if (!bubble || !wrap) return;
+    bubble.hidden = false;
+    var host = wrap.getBoundingClientRect();
+    var box = bubble.getBoundingClientRect();
+    var marker = markerFor(payload && payload.seq);
+    var mbox = marker ? marker.getBoundingClientRect() : null;
+    var anchorX = mbox ? (mbox.left + mbox.width / 2) : (host.left + 90);
+    var anchorY = mbox ? mbox.top : (host.top + host.height * 0.45);
+    var left = Math.max(8, Math.min(anchorX - box.width / 2,
+                                     Math.max(8, window.innerWidth - box.width - 8)));
+    var top = anchorY - box.height - NOTE_GAP;
+    if (top < 8) {
+      /* 上方放不下就翻到标记下面 —— 要留出整个命中区（24px）再过 18px，
+         否则气泡会盖住标记，用户「再点一次收起」的那一下会点在气泡上。 */
+      top = Math.min(anchorY + 24 + NOTE_GAP, window.innerHeight - box.height - 8);
+    }
+    bubble.style.left = left + "px";
+    bubble.style.top = top + "px";
+  }
+
+  /** 按快照画气泡：没有 `dialogs.note` 就整条藏起来。 */
+  function renderNote(snap) {
+    var bubble = $(NOTE);
+    if (!bubble) return;
+    var payload = (snap && snap.dialogs && snap.dialogs.note) || null;
+    if (!payload) {
+      bubble.hidden = true;
+      bubble.setAttribute("data-editing", "0");
+      noteEditKey = null;
+      return;
+    }
+    var editing = !!payload.editing;
+    var text = String(payload.text == null ? "" : payload.text);
+    bubble.setAttribute("data-editing", editing ? "1" : "0");
+    var view = bubble.querySelector('[data-test="note.reason"]');
+    if (view) {
+      view.textContent = text || NOTE_EMPTY;      // 空理由点开显示「添加理由」
+      view.hidden = editing;
+      view.classList.toggle("dim", !text);
+    }
+    var input = byId("note.editor");
+    if (input) {
+      input.hidden = !editing;
+      input.disabled = !editing;
+      var key = String(payload.seq) + ":" + (editing ? "1" : "0");
+      if (editing && key !== noteEditKey) {
+        noteEditKey = key;                        // 4 Hz 轮询不许擦掉用户正在敲的字
+        input.value = text;
+        input.focus();
+        input.select();
+      }
+      if (!editing) noteEditKey = null;
+    }
+    var actions = bubble.querySelector(".modal-actions");
+    if (actions) actions.hidden = !editing;
+    placeBubble(payload);
+  }
+
+  function openNote(seq, editing) {
+    var args = { seq: Number(seq) };
+    if (editing) args.editing = true;
+    return send("note.open", args, { quiet: true });
+  }
+
+  function closeNote() {
+    if (!notePayload()) return Promise.resolve(null);
+    return send("note.close", {}, { quiet: true });
+  }
+
+  function saveNote() {
+    var payload = notePayload();
+    if (!payload) return Promise.resolve(null);
+    var input = byId("note.editor");
+    var text = input ? String(input.value == null ? "" : input.value) : "";
+    return send("note.save", { seq: payload.seq, text: text }, { quiet: true });
+  }
+
+  /** 取消编辑 = 回到「看」的那一态（气泡留着，理由一个字都没改）。 */
+  function cancelNote() {
+    var payload = notePayload();
+    if (!payload) return Promise.resolve(null);
+    return openNote(payload.seq, false);
+  }
+
+  /** 点标记：开着同一条就收起，否则展开（双击的编辑态由 dblclick 那条接手）。 */
+  function toggleNote(seq) {
+    var payload = notePayload();
+    if (payload && String(payload.seq) === String(seq)) return closeNote();
+    return openNote(seq, false);
   }
 
   /* ── 图表设置（线宽；面板比是版式固定的只读行）────────────────────── */
@@ -362,7 +492,8 @@
   /** 成交明细：**按时间倒序**（新的一笔在最上面；同一天按 `seq` 倒序）。
    *
    *  数据来自快照 `tools.trade_history`（= `trades`，票 07 落地后就有真行）。
-   *  列 = 时间/动作/价格/数量/金额/费用/理由 —— 理由列的数据归票 10，这里只留位置。
+   *  列 = 时间/动作/价格/数量/金额/费用/理由 + 操作（票 10：每行一个「删」按钮，
+   *  `data-id="trade.delete"` + `data-seq`；理由跟着那一笔一起消失，`adr/0005`）。
    */
   function tradeRows(rows) {
     return (rows || []).slice().sort(function (a, b) {
@@ -370,18 +501,61 @@
     });
   }
 
+  /** 一行的「删」按钮（克隆模板；模板里那份是 DOM 里唯一的一个 `trade.delete`）。 */
+  function deleteButton(seq) {
+    var tpl = document.getElementById("tpl-trade-delete");
+    var node = (tpl && tpl.content && tpl.content.firstElementChild)
+      ? tpl.content.firstElementChild.cloneNode(true) : null;
+    if (!node) {
+      node = document.createElement("button");
+      node.className = "btn-quiet small";
+      node.setAttribute("data-id", "trade.delete");
+      node.setAttribute("title", "删掉这一笔（理由一起删掉）");
+      node.textContent = "删";
+    }
+    node.setAttribute("data-seq", String(seq == null ? "" : seq));
+    return node;
+  }
+
   function renderTradeHistory(rows) {
     var list = tradeRows(rows);
     var empty = $('[data-test="tools.trade_history"]');
     if (empty) empty.hidden = list.length > 0;
-    table($('[data-role="trade_history"]'), TRADE_COLUMNS,
-      list.map(function (row) {
-        var fees = row.fees || {};
-        var fee = row.fee_total == null ? fees.total : row.fee_total;
-        return [row.time || "—", row.action || "—", fixed(row.price),
-                row.qty == null ? "—" : String(row.qty),
-                fixed(row.amount), fixed(fee), row.reason || ""];
-      }));
+    var host = $('[data-role="trade_history"]');
+    if (!host) return;
+    host.innerHTML = "";
+    if (!list.length) return;
+    var table = document.createElement("table");
+    table.className = "tools-grid";
+    var head = document.createElement("thead");
+    var headRow = document.createElement("tr");
+    TRADE_COLUMNS.concat(["操作"]).forEach(function (name) {
+      var th = document.createElement("th");
+      th.textContent = name;
+      headRow.appendChild(th);
+    });
+    head.appendChild(headRow);
+    table.appendChild(head);
+    var body = document.createElement("tbody");
+    list.forEach(function (row) {
+      var fees = row.fees || {};
+      var fee = row.fee_total == null ? fees.total : row.fee_total;
+      var cells = [row.time || "—", row.action || "—", fixed(row.price),
+                   row.qty == null ? "—" : String(row.qty),
+                   fixed(row.amount), fixed(fee), row.reason || ""];
+      var tr = document.createElement("tr");
+      cells.forEach(function (text) {
+        var td = document.createElement("td");
+        td.textContent = String(text);
+        tr.appendChild(td);
+      });
+      var action = document.createElement("td");
+      action.appendChild(deleteButton(row.seq));
+      tr.appendChild(action);
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    host.appendChild(table);
   }
 
   function renderJournal(rows) {
@@ -617,6 +791,7 @@
     renderTools(snap);
     renderLegend(snap);
     renderOrder(snap);
+    renderNote(snap);
     syncStopPrompt();
     renderStopHint();
     syncMenuLabels();
@@ -641,12 +816,30 @@
     /* 取点只认画布本身：点在它的浮层（菜单/输入框/提示条/设置）上不算点 K 线 */
     var canvas = document.querySelector("svg.chart-svg");
     if (canvas) canvas.addEventListener("click", onChartClick);
+    /* 票 10：双击标记 = 进编辑（PC 的规矩；平板是长按 600ms，本期只写 PC 分支） */
+    if (wrap) {
+      wrap.addEventListener("dblclick", function (ev) {
+        var marker = ev.target && ev.target.closest
+          ? ev.target.closest(MARKER) : null;
+        if (!marker) return;
+        ev.preventDefault();
+        openNote(marker.getAttribute("data-seq"), true);
+      });
+    }
     /* 点空白关菜单：**不** preventDefault/stopPropagation —— 后续点击照常生效 */
     document.addEventListener("click", function (ev) {
       var el = menuEl();
+      var note = notePayload();
+      var target = ev.target;
+      var insideMenu = target && target.closest && target.closest(MENU);
+      if (note) {
+        /* 气泡 / 标记上的点击不收起气泡（标记自己那条 toggle 负责开合） */
+        var insideNote = target && target.closest
+          && (target.closest(NOTE) || target.closest(MARKER));
+        if (!insideNote) closeNote();
+      }
       if (!el || el.hidden) return;
-      var inside = ev.target && ev.target.closest && ev.target.closest(MENU);
-      if (!inside) closeMenu();
+      if (!insideMenu) closeMenu();
     });
     /* Esc：先收界面上的浮层（捕获阶段，抢在 app.js 的「回主界面」前面） */
     document.addEventListener("keydown", function (ev) {
@@ -660,6 +853,13 @@
       }
       var win = $(TOOLS);
       var toolsOpen = !!(win && !win.hidden);
+      /* 票 10：理由气泡在最上层（编辑中也一样）：Esc 只收起气泡 */
+      if (notePayload()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeNote();
+        return;
+      }
       var hot = menuOpen() || modeOpen() || editIndex != null
         || (($(SETTINGS) || {}).hidden === false) || toolsOpen;
       if (!hot) return;
@@ -726,6 +926,20 @@
     on("order.stop_hint.close", function () { stopPrompt = null; renderStopHint(); });
     on("order.buy", promptStopOnBuy);
 
+    /* 票 10：理由气泡（单击开合 / 双击进编辑 / 保存 / 取消） */
+    on("chart.marker", function (el) {
+      if (!el || !el.getAttribute) return;
+      toggleNote(el.getAttribute("data-seq"));
+    });
+    on("note.save", saveNote);
+    on("note.cancel", cancelNote);
+    /* 票 10：交易记录里每行的「删」→ `trade.delete {seq}`（理由跟着消失） */
+    on("trade.delete", function (el) {
+      var seq = el && el.getAttribute ? el.getAttribute("data-seq") : "";
+      if (seq === "" || seq == null) return;
+      send("trade.delete", { seq: Number(seq) });
+    });
+
     /* 07 下单框：提交 / 取消 / 点遮罩=取消（关闭对话框不产生成交） */
     on("order.submit", orderSubmit);
     on("order.cancel", orderCancel);
@@ -741,6 +955,15 @@
       input.addEventListener("keydown", function (ev) {
         if (ev.key === "Enter") { ev.preventDefault(); saveEditor(); }
         if (ev.key === "Escape") { ev.preventDefault(); closeEditor(); disarm(); }
+        ev.stopPropagation();
+      });
+    }
+    /* 票 10：理由输入框 —— Enter 保存、Esc 取消（都不再往 app.js 的全局键位漏） */
+    var noteInput = byId("note.editor");
+    if (noteInput) {
+      noteInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); saveNote(); }
+        else if (ev.key === "Escape") { ev.preventDefault(); cancelNote(); }
         ev.stopPropagation();
       });
     }
@@ -772,8 +995,14 @@
     orderCancel: orderCancel,
     orderPayload: orderPayload,
     renderOrder: renderOrder,
-    /* 10 的理由气泡留位 */
-    openNote: function (/* seq */) { /* 10 */ },
+    /* 10 的理由气泡（`dialogs.note`；门按 `note.bubble/editor/save/cancel` 点） */
+    openNote: openNote,
+    closeNote: closeNote,
+    saveNote: saveNote,
+    cancelNote: cancelNote,
+    toggleNote: toggleNote,
+    notePayload: notePayload,
+    renderNote: renderNote,
     confirm: function (/* opts */) { /* 04/09：screens.live.js 会接上 */ },
     /* 票 13 的公开面（门与别的票按名字用） */
     arms: function () { return mode ? mode.kind : null; },

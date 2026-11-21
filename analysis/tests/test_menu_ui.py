@@ -158,7 +158,18 @@ def start(app: uiapp.App) -> dict:
 
 
 def reset_ui(app: uiapp.App) -> None:
+    """把界面上的浮层全收掉（右键菜单 + 指标面板 + 气泡）。
+
+    票 10/13 之后「右键 → 指标参数」会真的把指标面板打开，`JJS.menu.closeAll()`
+    只关右键层那一份；面板留着会盖住操作条，下一条用例点「下一根」就被它吞掉
+    （2026-11-21 实测 `test_menu_closes_on_blank_click...` 因此变红）。
+    """
     app.eval_js("JJS.menu.closeAll()")
+    app.eval_js(
+        "if (JJS.screens && JJS.screens.live && JJS.screens.live.setMenu)"
+        " JJS.screens.live.setMenu(false);"
+        " if (JJS.menu && JJS.menu.closeNote) JJS.menu.closeNote();"
+    )
 
 
 # ---------------------------------------------------------------- 1. 8 项菜单
@@ -173,7 +184,7 @@ def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
         "menu.ruler.wave": ("panel", "mark.hint"),
         "menu.ruler.measure": ("panel", "mark.hint"),
         "menu.stop": ("panel", "mark.hint"),
-        "menu.indicator.params": ("toast", None),
+        "menu.indicator.params": ("panel", "chart.indicator.panel"),
         "menu.chart.settings": ("panel", "chart.settings.panel"),
         "menu.csv": ("toast", None),
     }
@@ -196,7 +207,11 @@ def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
         if kind == "panel":
             assert visible(app, panel), item + " 没有出现它该出现的面板"
         else:
-            assert text_of(app, "toast.text") != "", item + " 没有提示"
+            # 导出现在已经真的能跑（票 10）：提示条或 `settlement.csv_path` 二者之一就算过，
+            # 写文件+快照回来可能要一两秒，所以等它而不是立刻读。
+            assert wait(app, lambda: text_of(app, "toast.text") != ""
+                       or bool((app.snapshot().get("settlement") or {}).get("csv_path")), 10), \
+                item + " 没有提示"
         reset_ui(app)
 
     # 大盘对照：开 → 快照里有 overlay；再点一次 → 关
@@ -474,8 +489,12 @@ def test_overlay_draws_a_normalized_line_and_can_be_turned_off(app):
 # ---------------------------------------------------------------- 6. 导出 CSV
 
 @requires_lib
-def test_export_csv_says_not_ready_instead_of_crashing(app):
-    """判据 7：导出实现归票 10；还没实现时给「导出功能未就绪」，不崩。"""
+def test_export_csv_writes_the_file_and_reports_the_path(app):
+    """判据 7：导出的实现归票 10 —— 现在它真的落盘，并把路径报在提示条里，不崩。
+
+    （票 10 接上之前这里断言的是「导出功能未就绪」；桩拆掉之后改成验真结果，
+    写法照 `test_domain_stubs.py` 里「桩被接上就换断言」的先例。）
+    """
     start(app)
     reset_ui(app)
     app.eval_js("(window.__toast='', document.querySelector('[data-test=\"toast.text\"]')"
@@ -483,7 +502,11 @@ def test_export_csv_says_not_ready_instead_of_crashing(app):
     right_click_chart(app)
     app.click("menu.csv")
     assert wait(app, lambda: text_of(app, "toast.text") != "", 6), "点导出没有任何提示"
-    assert text_of(app, "toast.text") == "导出功能未就绪", text_of(app, "toast.text")
+    text = text_of(app, "toast.text")
+    assert text.startswith("已导出："), text
+    path = Path(text[len("已导出："):])
+    assert path.is_file() and path.suffix == ".csv", path
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf"), "utf-8-sig"
     # 页面没崩：快照还拿得到、菜单还能再开
     assert app.snapshot()["version"] == "2.0.0"
     right_click_chart(app)

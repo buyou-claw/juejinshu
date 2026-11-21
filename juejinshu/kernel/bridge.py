@@ -24,6 +24,8 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "mark.ruler",
     # 票 09 增补（`docs/03` §5「只增不改」）：结算屏点一行 → 游标定位到那根 K 线
     "settle.jump",
+    # 票 10 增补（`docs/03` §5「只增不改」）：删掉一笔成交（理由一起消失，账本重放）
+    "trade.delete",
     "archive.list", "archive.save", "archive.resume", "archive.delete",
     "archive.export", "archive.import",
     "csv.export",

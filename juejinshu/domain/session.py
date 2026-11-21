@@ -393,7 +393,8 @@ class Session:
         return len(active)
 
     def _record_trade(self, side: str, qty: int, price: float, order: dict[str, Any],
-                      fill: dict[str, Any], reason: str) -> dict[str, Any]:
+                      fill: dict[str, Any], reason: str,
+                      *, basis: float = 0.0) -> dict[str, Any]:
         bar = self.bar()
         date = int(bar.date) if bar is not None else 0
         trade = {
@@ -413,6 +414,11 @@ class Session:
             "cash_after": float(fill["cash_after"]),
             "pnl": fill["pnl"],
             "pnl_pct": fill["pnl_pct"],
+            # 成本价 / 参考成本（CSV 第 6/12 列，`docs/04` §9.1）：这一笔成交时那条腿的
+            # 单位成本 —— 开仓取成交后的 `leg.cost`，平仓取平仓前的 `leg.cost`（v1 同口径）。
+            # 只在会话内部流转，**不进快照**（`trades[]` 的键由 `live.TRADE_KEYS` 定）。
+            "cost_basis": float(basis),
+            "ref_cost": float(basis),
             "reason": str(reason or ""),
         }
         self.trades.append(trade)
@@ -556,12 +562,15 @@ class Session:
             force=force,
         )
         leg = self.short if name in ("short", "cover") else self.long
+        basis_before = float(leg.cost)
         fill = trading.apply_fill(leg, self.cash, name, shares, unit,
                                   self._fee_rate(), self.code or "")
         self.cash = fill["cash_after"]
         if fill["pnl"] is not None:
             self.realized += float(fill["pnl"])
-        trade = self._record_trade(name, shares, unit, order, fill, reason)
+        # 成本价：开仓取成交后的腿成本（含费用摊薄），平仓取平仓前的腿成本（v1 同口径）
+        basis = float(leg.cost) if name in trading.OPENING_SIDES else basis_before
+        trade = self._record_trade(name, shares, unit, order, fill, reason, basis=basis)
         self._snapshot_equity()
         return trade
 
@@ -626,6 +635,154 @@ class Session:
                 out.append(self.submit_order(side, leg.qty, unit, force=True,
                                              reason="结束训练强平"))
         return out
+
+    # -- 买卖点理由与删除成交（票 10，`adr/0005` 单源）------------------
+    def find_trade(self, seq: Any) -> dict[str, Any]:
+        """按成交序号找那一笔（`trades[].seq`，界面行上的 `data-seq`）。"""
+        try:
+            wanted = int(seq)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_ARGS", "成交序号要是整数") from None
+        for trade in self.trades:
+            if int(trade.get("seq") or 0) == wanted:
+                return trade
+        raise KernelError("BAD_ARGS", f"没有这一笔成交：{wanted}")
+
+    def set_reason(self, seq: Any, text: Any) -> dict[str, Any]:
+        """写/改那一笔成交的理由（图上气泡、CSV、交易日志、结算右卡都读它）。
+
+        空串 = 把理由清掉（气泡回到「添加理由」）。返回那一笔的副本。
+        """
+        self._require_open()
+        trade = self.find_trade(seq)
+        trade["reason"] = str(text or "").strip()
+        return dict(trade)
+
+    def delete_trade(self, seq: Any) -> dict[str, Any]:
+        """删掉一笔成交（票 10 的 `trade.delete`）：理由跟着一起没有。
+
+        删完把账本按**剩下的成交**重放一遍（`_replay_book`），所以现金/持仓/权益曲线/
+        统计自动回退到「这一笔没发生过」的状态。**唯一算术仍在 `domain/trading.py`**：
+        重放调的是同一个 `trading.apply_fill`。
+
+        会先做一次**空跑校验**（`_check_replay`）：如果后面的平仓要靠被删的这一笔才有仓，
+        就拒绝（`ORDER_REJECTED`）并说清先删哪一笔 —— 允许的话会造出「无仓平仓」的假账。
+        """
+        self._require_open()
+        trade = self.find_trade(seq)
+        remaining = [row for row in self.trades if row is not trade]
+        self._check_replay(remaining)
+        self.trades = remaining
+        self._replay_book()
+        return {"seq": int(trade.get("seq") or 0), "trades": len(self.trades),
+                "cash": float(self.cash), "qty": int(self.long.qty + self.short.qty)}
+
+    @staticmethod
+    def _side_of(trade: dict[str, Any]) -> str:
+        """成交方向：优先 `side`；老数据只有四字 `action` 时反查（`docs/04` §11）。"""
+        side = str(trade.get("side") or "")
+        if side in trading.SIDES:
+            return side
+        for name, action in trading.ACTIONS.items():
+            if action == str(trade.get("action") or ""):
+                return name
+        return ""
+
+    def _trade_order(self) -> list[dict[str, Any]]:
+        """按发生顺序排（同一根里按序号；`index` 是绝对下标）。"""
+        return sorted(self.trades,
+                      key=lambda row: (int(row.get("index") or 0), int(row.get("seq") or 0)))
+
+    def _check_replay(self, trades: Sequence[dict[str, Any]]) -> None:
+        """空跑一遍持仓增减：平仓数量超过当时的持仓就拒绝删除（账本不许出现假平仓）。"""
+        held = {"long": 0, "short": 0}
+        for row in sorted(trades,
+                          key=lambda item: (int(item.get("index") or 0),
+                                            int(item.get("seq") or 0))):
+            side = self._side_of(row)
+            qty = int(row.get("qty") or 0)
+            if side == "buy":
+                held["long"] += qty
+            elif side == "short":
+                held["short"] += qty
+            elif side == "sell":
+                if qty > held["long"]:
+                    raise KernelError(
+                        "ORDER_REJECTED",
+                        f"第 {row.get('seq')} 笔平仓要靠被删的那一笔才有仓；"
+                        "先删掉它，再删这一笔")
+                held["long"] -= qty
+            elif side == "cover":
+                if qty > held["short"]:
+                    raise KernelError(
+                        "ORDER_REJECTED",
+                        f"第 {row.get('seq')} 笔平仓要靠被删的那一笔才有仓；"
+                        "先删掉它，再删这一笔")
+                held["short"] -= qty
+
+    def _replay_book(self) -> None:
+        """按剩下的成交把这一局重放一遍（删成交之后用）。
+
+        从 `_start` 走到「最后一笔成交所在那根」（游标可能被 `seek()` 挪到更早，
+        所以终点取两者较大），逐根：先把这一根上的成交按序落到账本，再记一次权益。
+        过程与正常推进**同一套调用**（`trading.apply_fill` + `_snapshot_equity`），
+        所以重放出来的现金/持仓/权益曲线/统计与「本来就是这样打的」逐值一致。
+        """
+        if not self._opened:
+            return
+        initial = float(getattr(self.settings, "initial_cash", 100000.0))
+        self.cash = initial
+        self.long = trading.Leg()
+        self.short = trading.Leg()
+        self.realized = 0.0
+        self.equity_curve = []
+        self.day_hold = {}
+        self.trade_days = set()
+        saved = self._cursor
+        last = max([saved, self._start]
+                   + [int(row.get("index") or 0) for row in self.trades])
+        last = min(last, len(self._bars) - 1)
+        pending = self._trade_order()
+        try:
+            for position in range(self._start, last + 1):
+                self._cursor = position
+                # 与 `next_bar()` 同一套：真的换了日才把「当日开仓数量」归零（T+1 判据）
+                if (position > self._start
+                        and self._bars[position].date != self._bars[position - 1].date):
+                    self.long.today = 0
+                    self.short.today = 0
+                while pending and int(pending[0].get("index") or 0) <= position:
+                    self._replay_fill(pending.pop(0))
+                self._snapshot_equity()
+        finally:
+            self._cursor = saved
+
+    def _replay_fill(self, trade: dict[str, Any]) -> None:
+        """把一笔老成交重新落到账本上（金额/费用/盈亏/成本价按重放结果刷新）。"""
+        side = self._side_of(trade)
+        if side not in trading.SIDES:
+            return
+        leg = self.short if side in ("short", "cover") else self.long
+        basis_before = float(leg.cost)
+        fees = trade.get("fees") if isinstance(trade.get("fees"), dict) else {}
+        rate = float(fees.get("rate") or self._fee_rate())
+        fill = trading.apply_fill(leg, self.cash, side, int(trade.get("qty") or 0),
+                                  float(trade.get("price") or 0.0), rate, self.code or "")
+        self.cash = fill["cash_after"]
+        if fill["pnl"] is not None:
+            self.realized += float(fill["pnl"])
+        basis = float(leg.cost) if side in trading.OPENING_SIDES else basis_before
+        trade.update({
+            "amount": float(fill["amount"]),
+            "fees": dict(fill["fees"]),
+            "fee_total": float(fill["fee_total"]),
+            "cash_after": float(fill["cash_after"]),
+            "pnl": fill["pnl"],
+            "pnl_pct": fill["pnl_pct"],
+            "cost_basis": basis,
+            "ref_cost": basis,
+        })
+        self.trade_days.add(int(trade.get("date") or 0))
 
     def seek(self, index: Any) -> dict[str, Any]:
         """复盘定位到第 `index` 根（相对窗口起点，即快照里的 `session.index`）。

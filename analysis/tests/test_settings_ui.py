@@ -285,6 +285,14 @@ def test_pack_export_is_greyed_out_with_a_reason(tmp_path):
         app.wait_for("train.start", timeout=15)
         cap = app.snapshot()["settings"]["pack_export"]
         _open_settings(app, "data")
+        # 4 Hz 轮询：按钮的 disabled 由 `settings.pack_export.available` 画上去，
+        # 打开设置页后要等那一帧落地再读（否则读到的是 HTML 里的初始 disabled）。
+        assert app.wait_until(
+            lambda: app.eval_js(
+                "document.querySelector('[data-id=\"settings.data.pack_export\"]').disabled"
+            ) is (not cap["available"]),
+            timeout=10,
+        ), "按钮的可点状态和 settings.pack_export.available 不一致"
         disabled = app.eval_js(
             "document.querySelector('[data-id=\"settings.data.pack_export\"]').disabled")
         assert disabled is (not cap["available"])

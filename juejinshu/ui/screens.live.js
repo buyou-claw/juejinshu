@@ -622,8 +622,12 @@
     document.addEventListener("click", function (ev) {
       if (!menuOpen) return;
       var el = ev.target;
+      /* 点在这三处都不收：指标菜单自己、工具条上的指标 chip、以及**图表右键菜单**。
+         第三条是「右键 → 指标参数」的必经之路：菜单项处理完会把参数面板打开，
+         而那次点击还会冒泡到这里，若照收就变成「刚开就关」（2026-11-21 实测如此）。 */
       if (el && el.closest && (el.closest(".ind-menu")
-        || el.closest('[data-id^="chart.indicator."]'))) return;
+        || el.closest('[data-id^="chart.indicator."]')
+        || el.closest('[data-id="chart.menu"]'))) return;
       setMenu(false);
     });
     document.addEventListener("keydown", function (ev) {
@@ -689,6 +693,12 @@
   }
 
   JJS.screens = JJS.screens || {};
+  /* 右键「指标参数」的入口（`adr/0002` 的入口三层）：
+     `menu.js` 按约定调 `JJS.chart.paramsPanel()`（`docs/03` §7.3 的 8 项之一），
+     但面板在实战屏（`chart.indicator.panel` 与 `renderParams`），chart.js 只管画。
+     两边的约定就接在这里：不新增 UI，只把已有的菜单打开。 */
+  JJS.chart = JJS.chart || {};
+  JJS.chart.paramsPanel = function () { setMenu(true); };
   JJS.screens.live = {
     render: afterRender,
     renderStatus: renderStatus,

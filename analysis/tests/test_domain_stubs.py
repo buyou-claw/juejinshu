@@ -95,7 +95,7 @@ def test_archive_columns_are_the_eleven_v1_columns():
     assert archive.parse_ident("B3") == 3
 
 
-def test_csvio_columns_follow_v1_trade_columns():
+def test_csvio_columns_follow_v1_trade_columns(tmp_path):
     # docs/04 §9：v1 的 14 列 + 末尾「交易理由」= 15 列
     assert len(csvio.TRADE_COLUMNS) == 13
     assert csvio.TRADE_COLUMNS[0] == "交易日期"
@@ -106,7 +106,9 @@ def test_csvio_columns_follow_v1_trade_columns():
     assert csvio.CSV_COLUMNS[-1] == "交易理由"
     assert csvio.ENCODING == "utf-8-sig"
     assert csvio.LINE_TERMINATOR == "\r\n"
-    _raises_not_implemented(csvio.export, "x.csv", [])
+    # 票 10 把桩拆掉了：0 笔成交也写得出一份「只有表头」的文件（逐格格式见 test_csv_format.py）
+    written = csvio.export(tmp_path / "empty.csv", [])
+    assert (tmp_path / "empty.csv").is_file() and written.endswith("empty.csv")
 
 
 def test_settlement_shape_keys():
