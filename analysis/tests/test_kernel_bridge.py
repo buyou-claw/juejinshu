@@ -41,6 +41,13 @@ def test_contract_commands_are_known():
 
 @pytest.mark.parametrize("cmd", COMMANDS)
 def test_known_but_unimplemented(cmd, ctx):
+    """清单内但**还没人接**的命令 → `NOT_IMPLEMENTED`。
+
+    票 01 建骨架时「谁都没接」是事实；一旦某票（04/12/…）把自己的命令挂上
+    `bridge.register()`，这条对那条命令就不再成立 —— 跳过它，别让「已实现」变成红灯。
+    """
+    if cmd in bridge._HANDLERS:
+        pytest.skip(f"{cmd} 已由 {bridge._HANDLERS[cmd].__module__} 实现")
     with pytest.raises(KernelError) as exc:
         bridge.dispatch(ctx, cmd, {})
     assert exc.value.code == "NOT_IMPLEMENTED"
