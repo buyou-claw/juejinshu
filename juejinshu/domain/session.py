@@ -1,4 +1,4 @@
-"""训练会话（票 04 开局/推进/到期；票 05 播放状态与缩放窗口）。
+"""训练会话（票 04 开局/推进/到期；票 05 播放状态与缩放窗口；票 06 四向下单与持仓）。
 
 ## 口径（`docs/04` §3，v1 `engine.py:144-173` 的代码事实）
 
@@ -10,7 +10,19 @@
 * `bar` 的 `prev_close` 取**上一根收盘**（日/周/月口径，`docs/04` §2.5），
   涨停/跌停与涨跌额都靠它；只有窗口首根没有上一根时才回落到数据自带的 `pre_close`。
 
+## 四向交易与持仓（票 06，`docs/04` §2）
+
+* 记账的**算术**全在 `domain/trading.py`（费用、成本、盈亏、T+1、涨跌停、整手），
+  本文件只负责「什么时候调用它」—— 会话持有 `cash` / `long` / `short` / `trades`。
+* 多空是**两本账**（`trading.Leg` 各一份）：平多不动空、平空不动多。
+* `today`（当日开仓数量）只在 `next_bar()` 真的换了一根**且换了日期**时归零；
+  取快照/缩放/切周期一律不动它（`docs/04` §2.4）。
+* 成交记录 `trades[]` 保留**真日期与真代码**（CSV/存档要用，票 10/11），
+  **不进快照**：投影与双盲打码在 `kernel/providers/live.py` 的出口处做（`docs/03` §10）。
+* `force_close()` 给票 09 的「结束并结算」用：`force=True` 绕过 T+1（`docs/04` §2.4）。
+
 ## 播放与缩放（票 05，`docs/02` §7.1、`docs/03` §5）
+
 
 * 播放状态只有两个域：`playing` 与 `speed`（1/2/4）。**定时器在界面**（`docs/03` §4：
   播放由界面定时发 `replay.next`），域层只管状态与到期自动停 —— 走到终点就 `playing=False`，
@@ -38,7 +50,7 @@ from typing import Any, Sequence
 from ..core.config import Settings
 from ..core.errors import KernelError
 from ..data.pack import Bar
-from . import blind, periods
+from . import blind, periods, trading
 
 #: 未开局时状态条显示的名字（`docs/03` §7 的默认值）
 IDLE_LABEL = "股票 A"
@@ -61,6 +73,28 @@ def zoom_bounds(revealed: int) -> tuple[int, int]:
 def _fmt_date(date: int) -> str:
     text = str(int(date))
     return f"{text[:4]}-{text[4:6]}-{text[6:]}"
+
+
+def _as_shares(value: Any) -> int:
+    """数量必须是整数（`100.0` 可以，`100.5` 与 `"abc"` 不行）。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise KernelError("ORDER_REJECTED", "数量必须是整数") from None
+    if number != int(number):
+        raise KernelError("ORDER_REJECTED", "数量必须是整数")
+    return int(number)
+
+
+def _as_price(value: Any) -> float:
+    """价格必须是正数（成交价不会 <= 0；坏值别混进账本）。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise KernelError("ORDER_REJECTED", "价格必须是数字") from None
+    if not (number > 0.0):
+        raise KernelError("ORDER_REJECTED", "价格必须大于0")
+    return number
 
 
 class Session:
@@ -87,6 +121,19 @@ class Session:
         self.speed = 1
         #: 可见根数；`None` = 跟随全部已揭示（用户一放大就变成具体根数）
         self._zoom: int | None = None
+        # -- 交易状态（票 06）：一局的钱、两本账、成交与权益曲线 --------------
+        self.cash: float = float(getattr(self.settings, "initial_cash", 100000.0))
+        self.long: trading.Leg = trading.Leg()
+        self.short: trading.Leg = trading.Leg()
+        self.realized: float = 0.0
+        #: 成交记录（**全字段**，含真日期与真代码；不进快照，票 10/11 用）
+        self.trades: list[dict[str, Any]] = []
+        #: `[(date, 总资产)]`，同一天只保留末点（`docs/04` §6.1）
+        self.equity_curve: list[tuple[int, float]] = []
+        #: 「观望」计数（`order.hold` 只记账不成交，`docs/03` §5）
+        self.watch_count: int = 0
+        #: 真名与市场（涨跌停档位/展示用）；`None` = 还没查过
+        self._meta: tuple[str, str] | None = None
 
     # -- 形状 ---------------------------------------------------------
     def __repr__(self) -> str:
@@ -181,6 +228,9 @@ class Session:
         self.playing = False
         self.speed = 1
         self._zoom = None
+        self._meta = None
+        self._reset_book()
+        self._snapshot_equity()
         self.label = self._label_for(picked)
         return self.snapshot()
 
@@ -195,7 +245,7 @@ class Session:
         """双盲开启 → 假名；关闭 → 真名（`docs/04` §8）。"""
         if bool(getattr(self.settings, "hide_name", True)):
             return picked.label
-        return blind.symbol_name(self._resource(), picked.symbol)
+        return self._symbol_meta()[0] or picked.symbol
 
     def close(self) -> None:
         """放弃这一局（票 09 的「结算」不走这里）。"""
@@ -208,6 +258,112 @@ class Session:
         self.playing = False
         self.speed = 1
         self._zoom = None
+        self._meta = None
+        self._reset_book()
+
+    # -- 交易账本（票 06）----------------------------------------------
+    def _reset_book(self) -> None:
+        """把一局的钱与账本恢复成初始状态（开新局 / 放弃这一局都走这里）。"""
+        self.cash = float(getattr(self.settings, "initial_cash", 100000.0))
+        self.long = trading.Leg()
+        self.short = trading.Leg()
+        self.realized = 0.0
+        self.trades = []
+        self.equity_curve = []
+        self.watch_count = 0
+
+    def _fee_rate(self) -> float:
+        return float(getattr(self.settings, "fee_rate", trading.FEE_RATE_DEFAULT))
+
+    def _lot(self) -> int:
+        return int(getattr(self.settings, "lot", trading.LOT_DEFAULT) or trading.LOT_DEFAULT)
+
+    def _allow_t0(self) -> bool:
+        return bool(getattr(self.settings, "allow_t0", False))
+
+    def _allow_short(self) -> bool:
+        return bool(getattr(self.settings, "allow_short", False))
+
+    def price(self) -> float:
+        """当前成交参考价 = 当前根收盘（`docs/04` §2.1 的 `price` 缺省值）。"""
+        bar = self.bar()
+        return float(bar.close) if bar is not None else 0.0
+
+    def equity(self) -> float:
+        """总资产 = 现金 + 多头市值 − 空头市值（`docs/04` §2.3）。"""
+        price = self.price()
+        return float(self.cash) + self.long.qty * price - self.short.qty * price
+
+    def account(self) -> dict[str, Any]:
+        """`account` 分区（`docs/03` §7）：现金 / 总资产 / 两本账 / 冻结。"""
+        price = self.price()
+        return {
+            "cash": float(self.cash),
+            "equity": self.equity(),
+            "long": {"qty": int(self.long.qty), "cost": float(self.long.cost),
+                     "frozen": trading.frozen(self.long.qty, self.long.today,
+                                              self._allow_t0())},
+            "short": {"qty": int(self.short.qty), "cost": float(self.short.cost)},
+            "stop_price": None,
+        }
+
+    def _symbol_meta(self) -> tuple[str, str]:
+        """`(真名, 市场)`：涨跌停档位要判 ST 与北交所，展示要用真名。取不到就给空串。"""
+        if self._meta is None:
+            name, market = "", ""
+            try:
+                resource = self._resource()
+                name = blind.symbol_name(resource, self.code or "")
+                for row in resource.stocks() or []:
+                    if str(row.get("code") or "") == (self.code or ""):
+                        market = str(row.get("market") or "")
+                        break
+            except KernelError:
+                pass
+            self._meta = (name, market)
+        return self._meta
+
+    def _limit_pct(self) -> float:
+        name, market = self._symbol_meta()
+        return trading.limit_pct_for(self.code or "", name, market)
+
+    def _snapshot_equity(self) -> None:
+        """把当前总资产记进权益曲线：同一天只更新末点，新的一天追加（`docs/04` §6.1）。"""
+        bar = self.bar()
+        if bar is None:
+            return
+        date = int(bar.date)
+        value = self.equity()
+        if self.equity_curve and self.equity_curve[-1][0] == date:
+            self.equity_curve[-1] = (date, value)
+        else:
+            self.equity_curve.append((date, value))
+
+    def _record_trade(self, side: str, qty: int, price: float, order: dict[str, Any],
+                      fill: dict[str, Any], reason: str) -> dict[str, Any]:
+        bar = self.bar()
+        date = int(bar.date) if bar is not None else 0
+        trade = {
+            "seq": len(self.trades) + 1,
+            # 标记/成交表按 `chart.bars` 的绝对下标定位（`docs/03` §7 的 `index`）
+            "index": max(0, self.revealed_count() - 1),
+            "date": date,
+            "time": _fmt_date(date) if date else "",
+            "action": order["action"],
+            "side": side,
+            "code": self.code or "",
+            "price": float(price),
+            "qty": int(qty),
+            "amount": float(fill["amount"]),
+            "fees": dict(fill["fees"]),
+            "fee_total": float(fill["fee_total"]),
+            "cash_after": float(fill["cash_after"]),
+            "pnl": fill["pnl"],
+            "pnl_pct": fill["pnl_pct"],
+            "reason": str(reason or ""),
+        }
+        self.trades.append(trade)
+        return trade
 
     # -- 播放（定时器在界面，`docs/03` §4）-----------------------------
     def play(self) -> dict[str, Any]:
@@ -287,21 +443,120 @@ class Session:
 
     # -- 推进 ---------------------------------------------------------
     def next_bar(self) -> dict[str, Any]:
-        """推进一根（到终点就停住、锁存 `expired` 并**自动暂停**），返回新的会话快照。"""
+        """推进一根（到终点就停住、锁存 `expired` 并**自动暂停**），返回新的会话快照。
+
+        T+1 的 `today` 只在**真的换了一根且换了日期**时归零（`docs/04` §2.4）：
+        日线上每根都换日，分钟线上只有跨日那根才清 —— 原地重绘/切周期不走这里。
+        """
         self._require_open()
         if self._cursor < self._stop:
+            previous = self._bars[self._cursor]
             self._cursor += 1
+            if self._bars[self._cursor].date != previous.date:
+                self.long.today = 0
+                self.short.today = 0
         if self._cursor >= self._stop:
             self._expired = True
             self.playing = False          # 到期即停：播放不许推过终点
+        self._snapshot_equity()
         return self.snapshot()
 
-    # -- 下单（归票 06/07）--------------------------------------------
-    def submit_order(self, side: str, qty: int, price: float) -> dict[str, Any]:
-        """四向下单：撮合、费用、T+1 分别在票 06/07 落地，本票只留签名。"""
-        from . import not_implemented  # noqa: PLC0415 — 只在真被调到时才需要
+    # -- 下单（票 06：撮合与持仓；下单框的渲染归票 07）------------------
+    def submit_order(self, side: str, qty: Any, price: Any = None, *,
+                     force: bool = False, reason: str = "") -> dict[str, Any]:
+        """四向下单：校验 → 记账 → 写成交记录，返回这一笔（`docs/03` §7 的键）。
 
-        raise not_implemented("domain/session.Session.submit_order")
+        `price` 缺省 = 当前根收盘。校验（整手/T+1/涨跌停/资金/做空/到期）全在
+        `trading.validate_order`，记账全在 `trading.apply_fill` —— 本方法只做胶水。
+        `force=True`（票 09 强平）绕过 T+1；到期状态只拦开仓（`buy`/`short`）。
+        """
+        self._require_open()
+        name = str(side or "")
+        if name not in trading.SIDES:
+            raise KernelError("BAD_REQUEST", f"没有这个方向：{name or '（空）'}")
+        shares = _as_shares(qty)
+        unit = self.price() if price is None else _as_price(price)
+        order = trading.validate_order(
+            name, shares, unit,
+            lot=self._lot(), rate=self._fee_rate(), cash=self.cash,
+            long=self.long, short=self.short,
+            allow_short=self._allow_short(), allow_t0=self._allow_t0(),
+            expired=self.expired,
+            price_limit=bool(getattr(self.settings, "price_limit", True)),
+            prev_close=self._prev_close(), limit_pct=self._limit_pct(),
+            force=force,
+        )
+        leg = self.short if name in ("short", "cover") else self.long
+        fill = trading.apply_fill(leg, self.cash, name, shares, unit,
+                                  self._fee_rate(), self.code or "")
+        self.cash = fill["cash_after"]
+        if fill["pnl"] is not None:
+            self.realized += float(fill["pnl"])
+        trade = self._record_trade(name, shares, unit, order, fill, reason)
+        self._snapshot_equity()
+        return trade
+
+    def order_intent(self, side: str) -> dict[str, Any]:
+        """下单框要的初值（`dialogs.order`，`docs/03` §7）：默认数量 = 最大可买/可卖。
+
+        这里也做「这一单根本下不了」的拦截（做空关闭 / 到期 / 没有可平的仓），
+        因为界面置灰只是提示，内核才是判据（`docs/03` §11 的 disabled + `KernelError`）。
+        """
+        self._require_open()
+        name = str(side or "")
+        if name not in trading.SIDES:
+            raise KernelError("BAD_REQUEST", f"没有这个方向：{name or '（空）'}")
+        if name in ("short", "cover") and not self._allow_short():
+            raise KernelError("SHORT_DISABLED", "开局未勾选「允许做空」")
+        if name in trading.OPENING_SIDES and self.expired:
+            raise KernelError("EXPIRED",
+                              "训练跨度已走完，只能平仓；点「结束并结算」出结果")
+        price = self.price()
+        if name in trading.OPENING_SIDES:
+            most = trading.max_open_qty(self.cash, price, self._fee_rate(), self._lot())
+        elif name == "sell":
+            if self.long.qty <= 0:
+                raise KernelError("ORDER_REJECTED", "当前没有多头持仓")
+            most = trading.sellable(self.long.qty, self.long.today, self._allow_t0())
+            if most <= 0:
+                raise KernelError(
+                    "ORDER_REJECTED",
+                    f"T+1限制：今日开仓 {self.long.today} 股不可平，可平 0 股")
+        else:
+            if self.short.qty <= 0:
+                raise KernelError("ORDER_REJECTED", "当前没有空头持仓")
+            most = trading.sellable(self.short.qty, self.short.today, self._allow_t0())
+            if most <= 0:
+                raise KernelError(
+                    "ORDER_REJECTED",
+                    f"T+1限制：今日开仓 {self.short.today} 股不可平，可平 0 股")
+        return {"side": name, "qty": int(most), "price": float(price),
+                "max_qty": int(most), "reason": ""}
+
+    def submit_dialog(self, side: str, qty: Any, price: Any = None) -> dict[str, Any]:
+        """`order.submit` 的域层入口：与 `submit_order` 同义（缺省价 = 当前收盘）。"""
+        return self.submit_order(side, qty, price)
+
+    def hold(self) -> dict[str, Any]:
+        """观望（H）：只记一次决策，不产生成交、不动资金（`docs/03` §5）。"""
+        self._require_open()
+        self.watch_count += 1
+        return {"count": int(self.watch_count), "cash": float(self.cash),
+                "qty": int(self.long.qty + self.short.qty)}
+
+    def force_close(self, price: Any = None) -> list[dict[str, Any]]:
+        """结束训练的强平（票 09 的「结束并结算」）：先平空、再平多，**绕过 T+1**。
+
+        没有持仓时返回空列表（不是错误：空仓结算很正常）。
+        """
+        self._require_open()
+        unit = self.price() if price is None else _as_price(price)
+        out: list[dict[str, Any]] = []
+        for side, leg in (("cover", self.short), ("sell", self.long)):
+            if leg.qty > 0:
+                out.append(self.submit_order(side, leg.qty, unit, force=True,
+                                             reason="结束训练强平"))
+        return out
 
     # -- 快照 ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:

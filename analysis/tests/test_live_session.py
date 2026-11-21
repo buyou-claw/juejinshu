@@ -240,15 +240,13 @@ def test_next_bar_before_open_is_a_phase_error():
     assert exc.value.code == "BAD_PHASE"
 
 
-# ---------------------------------------------------------------- 未接的归属票
+# ---------------------------------------------------------------- 归属票
 
-def test_submit_order_stays_not_implemented(pack):
-    """四向下单归票 06/07：本票只留签名，别偷偷实现一半撮合。"""
-    session = Session()
-    session.open(settings(span_days=5), pack, seed=1)
+def test_submit_order_belongs_to_ticket_06_and_needs_an_open_session():
+    """四向下单已由票 06 接（口径判据在 `test_trading_session.py`）；未开局是阶段错误。"""
     with pytest.raises(KernelError) as exc:
-        session.submit_order("buy", 100, 10.0)
-    assert exc.value.code == "NOT_IMPLEMENTED"
+        Session().submit_order("buy", 100, 10.0)
+    assert exc.value.code == "BAD_PHASE"
 
 
 def test_close_resets_the_session(pack):
