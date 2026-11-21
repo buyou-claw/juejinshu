@@ -103,11 +103,11 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
              "o": float(bar.open), "h": float(bar.high),
              "l": float(bar.low), "c": float(bar.close),
              "v": float(bar.volume)} for bar in revealed]
-    total = len(bars)
     return {
         "period": periods.DEFAULT_PERIOD,
-        # 全显示：可见 = 全部已揭示（缩放在票 05）
-        "zoom": {"visible": total, "total": total, "pct": 100.0},
+        # 可见窗口归票 05：`bars` 永远是**全量已揭示**（渲染层按 `visible` 截取），
+        # 两边都裁会出现「图上一半」；裁剪点只有 `Session.bars` 一处（docs/03 §10）。
+        "zoom": session.zoom_view(),
         "indicators": {"main": indicators.DEFAULT_MAIN,
                        "sub": indicators.DEFAULT_SUB, "params": {}},
         "bars": bars,
@@ -209,28 +209,64 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
     return
 
 
-# ---------------------------------------------------------------- replay.next
+# ---------------------------------------------------------------- replay.* 与 zoom
 
-def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
-    """推进一根（播放/暂停/速度归票 05）。"""
+def _require_training(ctx: Any) -> session_mod.Session:
+    """推进/播放/缩放都只在训练中成立（未开局 → `BAD_PHASE`）。"""
     state = getattr(ctx, "state", None)
-    session = current_session(ctx)
     if state is not None and state.phase != "training":
         raise KernelError("BAD_PHASE", "还没开局：先开始训练")
-    session.next_bar()
+    return current_session(ctx)
+
+
+def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
+    """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。"""
+    _require_training(ctx).next_bar()
+
+
+def _cmd_replay_play(ctx: Any, args: dict[str, Any]) -> None:
+    """开始播放：**界面**按 `session.speed` 定时发 `replay.next`（内核不自己起线程）。"""
+    _require_training(ctx).play()
+
+
+def _cmd_replay_pause(ctx: Any, args: dict[str, Any]) -> None:
+    _require_training(ctx).pause()
+
+
+def _cmd_replay_speed(ctx: Any, args: dict[str, Any]) -> None:
+    """速度 1/2/4；坏值 → `BAD_CHOICE`（界面按 `error.text` 提示，不崩屏）。"""
+    _require_training(ctx).set_speed(args.get("speed"))
+
+
+def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:
+    """`chart.zoom`：`visible:int`（目标可见根数）或 `delta:int`（档位，负=放大）。"""
+    session = _require_training(ctx)
+    if args.get("visible") is not None:
+        session.set_visible(args.get("visible"))
+        return
+    if args.get("delta") is not None:
+        session.zoom(args.get("delta"))
+        return
+    raise KernelError("BAD_REQUEST", "chart.zoom 需要 visible 或 delta 之一")
 
 
 # ---------------------------------------------------------------- 注册
 
-COMMANDS = ("train.start", "nav.back", "train.finish", "replay.next")
+COMMANDS = ("train.start", "nav.back", "train.finish",
+            "replay.next", "replay.play", "replay.pause", "replay.speed",
+            "chart.zoom")
 
 
 def install() -> None:
-    """把本票的四条命令挂上（幂等；别的票接同一命令时后注册的生效）。"""
+    """把本票的命令挂上（幂等；别的票接同一命令时后注册的生效）。"""
     bridge.register("train.start", _cmd_train_start)
     bridge.register("nav.back", _cmd_nav_back)
     bridge.register("train.finish", _cmd_train_finish)
     bridge.register("replay.next", _cmd_replay_next)
+    bridge.register("replay.play", _cmd_replay_play)
+    bridge.register("replay.pause", _cmd_replay_pause)
+    bridge.register("replay.speed", _cmd_replay_speed)
+    bridge.register("chart.zoom", _cmd_chart_zoom)
 
 
 install()

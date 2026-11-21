@@ -566,6 +566,9 @@ body[data-touch="true"] kbd.key{ display: none; }
 .act.sell{ background: var(--down); border-color: var(--down); color: var(--hero-ink); }
 .act.sell kbd.key{ border-color: currentColor; }
 .act.end{ background: var(--fg); border-color: var(--fg); color: var(--bg); min-width: 150px; }
+/* 播放中（票 05）：同一个按钮的两态之一，颜色语义用强调色，布局不变 */
+.act.on{ background: var(--accent); border-color: var(--accent); color: var(--hero-ink); }
+.act.on kbd.key{ border-color: currentColor; }
 .act.off,
 .act[disabled]{ opacity: .42; border-style: dashed; cursor: not-allowed; }
 .act.off:hover,
