@@ -42,6 +42,7 @@
 
   var LS = { theme: "jjs.theme", tokens: "jjs.tokens" };
   var COLOR_KEYS = ["bg", "panel", "fg", "accent", "up", "down", "line", "muted"];
+  var TOKEN_KEYS = COLOR_KEYS.concat(["radius", "fontScale"]);
   var POLL_MS = { idle: 250, playing: 100 }; // 静止 4 Hz / 播放 10 Hz（docs/03 §4）
   var SCREENS = ["home", "live", "settle", "settings"];
   var FONT_SCALES = [
@@ -57,7 +58,9 @@
     pinned: null,
     theme: "day",
     localTheme: null,
-    tokens: {},
+    /* token 两套各自一份（docs/02 §10：日间与夜间各存一套 radius/fontScale）。
+       只有「与默认值不同」的键才写进 inline style，否则切主题会被 inline 值挡住。 */
+    tokens: { day: {}, night: {} },
     pushed: false,
     failures: 0,
     toastTimer: 0,
@@ -134,30 +137,60 @@
     if (btn) btn.textContent = name === "day" ? "夜间" : "日间";
     setText('[data-test="settings.theme"]', name === "day" ? "日间" : "夜间");
     if (!opts || opts.persist !== false) {
+      state.localTheme = name; // 显式切过就记住，下一次轮询不再被内核默认值拽回去
       try { localStorage.setItem(LS.theme, name); } catch (e) { /* 隐私模式忽略 */ }
     }
+    paintTokens(); // 换主题就换上那一套 token（各存一份）
   }
 
-  function applyTokens(tokens, opts) {
-    if (!tokens || typeof tokens !== "object") return;
-    var root = document.body.style; // 覆盖 body 上的主题 token（inline > 样式表）
-    COLOR_KEYS.forEach(function (k) {
-      if (typeof tokens[k] === "string" && tokens[k]) root.setProperty("--" + k, tokens[k]);
+  function tokenVar(key) {
+    if (key === "radius") return "--r-card";
+    if (key === "fontScale") return "--fs";
+    return "--" + key;
+  }
+
+  function tokenValue(key, v) {
+    if (key === "radius") return Number(v) + "px";
+    return String(v);
+  }
+
+  function tokenSet(themeName) {
+    return state.tokens[themeName] || (state.tokens[themeName] = {});
+  }
+
+  function hasTokens() {
+    return TOKEN_KEYS.some(function (k) {
+      return state.tokens.day[k] != null || state.tokens.night[k] != null;
     });
-    if (tokens.radius != null) root.setProperty("--r-card", Number(tokens.radius) + "px");
-    if (tokens.fontScale != null) root.setProperty("--fs", String(tokens.fontScale));
-    for (var k in tokens) if (Object.prototype.hasOwnProperty.call(tokens, k)) state.tokens[k] = tokens[k];
-    if (!opts || opts.persist !== false) {
-      try { localStorage.setItem(LS.tokens, JSON.stringify(state.tokens)); } catch (e) {}
-    }
+  }
+
+  /* 把当前主题这一套 token 刷到 body 上；没值的键撤掉，让 CSS 里的默认值接管。 */
+  function paintTokens() {
+    var root = document.body.style;
+    var set = tokenSet(state.theme);
+    TOKEN_KEYS.forEach(function (k) {
+      var name = tokenVar(k);
+      if (set[k] == null || set[k] === "") root.removeProperty(name);
+      else root.setProperty(name, tokenValue(k, set[k]));
+    });
     syncTweaks();
   }
 
-  function tokensFor(tokens, themeName) {
-    if (!tokens) return null;
-    if (tokens[themeName]) return tokens[themeName];
-    if (tokens.bg) return tokens; // 已经是单套
-    return null;
+  function applyTokenSet(themeName, tokens, opts) {
+    if (!tokens || typeof tokens !== "object") return;
+    var target = tokenSet(themeName);
+    TOKEN_KEYS.forEach(function (k) {
+      if (tokens[k] != null && tokens[k] !== "") target[k] = tokens[k];
+    });
+    if (themeName === state.theme) paintTokens();
+    if (!opts || opts.persist !== false) {
+      try { localStorage.setItem(LS.tokens, JSON.stringify(state.tokens)); } catch (e) {}
+    }
+  }
+
+  /* 调色改动只作用于当前主题（另一套保持自己那份，切换时各用各的） */
+  function applyTokens(tokens, opts) {
+    applyTokenSet(state.theme, tokens, opts);
   }
 
   function toggleTheme() {
@@ -181,14 +214,9 @@
   }
 
   function resetTokens() {
-    state.tokens = {};
-    COLOR_KEYS.forEach(function (k) {
-      document.body.style.removeProperty("--" + k);
-    });
-    document.body.style.removeProperty("--r-card");
-    document.body.style.removeProperty("--fs");
+    state.tokens = { day: {}, night: {} };
+    paintTokens();
     try { localStorage.removeItem(LS.tokens); } catch (e) {}
-    syncTweaks();
     setText('[data-test="settings.font_scale"]', "中");
     toast("已恢复默认颜色");
   }
@@ -363,6 +391,8 @@
       text = "资源库就绪 · " + (data.symbols | 0) + " 只 · " + (data.daily_start || "—") + " → " + (data.daily_end || "—");
     }
     setText('[data-test="data.summary"]', text);
+    var dot = $(".data-bar .dot");
+    if (dot) dot.classList.toggle("off", data.ready === false);
   }
 
   function renderStartGate(snap) {
@@ -447,6 +477,8 @@
     setText('[data-test="chart.period_label"]', chart ? periodLabel(chart.period) : "日");
     setText('[data-test="chart.zoom_label"]', chart && chart.zoom ? Number(chart.zoom.pct || 100).toFixed(0) + "%" : "100%");
     setText('[data-test="chart.bars"]', chart && chart.bars ? String(chart.bars.length) + " 根" : "—");
+    var ph = $("#chart-placeholder");
+    if (ph) ph.hidden = !!(chart && chart.bars && chart.bars.length);
 
     if (chart) {
       $$(".periods button").forEach(function (b) {
@@ -490,17 +522,22 @@
     var headline = byId("settle.return");
     if (headline) {
       headline.textContent = ret == null ? "—" : pct(ret);
-      headline.className = "big num " + (ret == null ? "" : ret >= 0 ? "up" : "down");
+      headline.className =
+        "big num " + (ret == null ? "is-empty" : ret >= 0 ? "up" : "down");
     }
     setText('[data-test="settle.summary"]', summary
-      ? "跨度 " + (snap.session ? snap.session.total + " 天" : "—") + " · 训练历时 " + (summary.duration || "—") + " · " + (summary.trades | 0) + " 笔"
+      ? "跨度 " + (snap.session ? snap.session.total + " 天" : "—") + " · 训练历时 " +
+        (summary.duration_days != null ? summary.duration_days + " 个交易日" : "—") +
+        " · " + (summary.trades | 0) + " 笔"
       : "—");
     var map = {
       "settle-win": summary ? Number(summary.win_rate || 0).toFixed(1) + "%" : "—",
       "settle-pf": summary ? Number(summary.profit_factor || 0).toFixed(2) : "—",
       "settle-dd": summary ? "-" + Math.abs(Number(summary.max_drawdown || 0)).toFixed(2) + "%" : "—",
       "settle-trades": summary ? String(summary.trades | 0) : "—",
-      "settle-dur": summary ? String(summary.duration || "—") : "—",
+      "settle-dur": summary
+        ? summary.duration_days != null ? String(summary.duration_days) + " 天" : "—"
+        : "—",
       "settle-flat": summary ? String(summary.flat_days | 0) : "—"
     };
     Object.keys(map).forEach(function (id) { setText("#" + id, map[id]); });
@@ -509,7 +546,7 @@
     var fullKeys = [
       "cash", "market_value", "equity", "account_pnl", "pnl_ratio", "return_pct",
       "monthly_return", "yearly_return", "max_drawdown", "trades", "win_rate",
-      "profit_factor", "avg_pnl", "duration"
+      "profit_factor", "avg_pnl", "duration_days"
     ];
     fullRows.forEach(function (node, i) {
       var key = fullKeys[i];
@@ -709,8 +746,15 @@
 
   function onSnapshotTheme(snap) {
     var t = snap.theme || {};
-    var set = tokensFor(t.tokens, t.theme || state.theme);
-    if (set && !Object.keys(state.tokens).length) applyTokens(set, { persist: false });
+    if (t.tokens && !hasTokens()) {
+      // 内核给的是两套（docs/02 §10）；两套都收下，切主题时才各用各的
+      if (t.tokens.day || t.tokens.night) {
+        applyTokenSet("day", t.tokens.day, { persist: false });
+        applyTokenSet("night", t.tokens.night, { persist: false });
+      } else if (t.tokens.bg) {
+        applyTokenSet(state.theme, t.tokens, { persist: false });
+      }
+    }
     var name = t.theme;
     if (!name) return;
     if (!state.localTheme) {
@@ -1044,7 +1088,13 @@
     }
     try {
       var saved = JSON.parse(localStorage.getItem(LS.tokens) || "null");
-      if (saved && typeof saved === "object") applyTokens(saved, { persist: false });
+      if (saved && typeof saved === "object") {
+        if (saved.day || saved.night) {
+          state.tokens.day = saved.day || {};
+          state.tokens.night = saved.night || {};
+        }
+        paintTokens();
+      }
     } catch (e) { /* 坏数据忽略 */ }
 
     installEvents();

@@ -56,11 +56,16 @@
           </div>
         </div>
 
+        <div class="data-bar">
+          <span class="dot" aria-hidden="true"></span>
+          <span data-test="data.summary">—</span>
+        </div>
+
         <div class="state-slot" data-slot="home"></div>
 
         <!-- 开始卡 -->
         <div class="start-card">
-          <h2>掘金鼠双盲测试</h2>
+          <h2>开始一局双盲训练</h2>
           <p class="sub">随机 A 股 · 隐藏日期与名称 · 每根 K 线一次决策</p>
 
           <div class="chips">
@@ -130,7 +135,7 @@
         <div class="panel-card archive-card">
           <div class="panel-head">
             <h3>最近存档</h3>
-            <span class="dim" data-test="data.summary">—</span>
+            <span class="dim">点一行看详情</span>
           </div>
           <div class="arch-head">
             <span>时间 · 跨度</span><span>收益</span><span>胜率</span><span></span>
@@ -205,6 +210,9 @@
         <div class="state-slot" data-slot="live"></div>
         <div class="chart-wrap" data-id="chart.canvas">
           <div class="chart-legend"><span data-test="chart.bars">—</span></div>
+          <div class="chart-placeholder" id="chart-placeholder">
+            <div class="ph-inner">K 线区 · 周期 / 指标 / 买卖点由 04 · 05 · 08 号票接入</div>
+          </div>
           <div class="chart-crosshair" data-id="chart.crosshair" hidden></div>
           <div class="ctx-menu" data-id="chart.menu" hidden>
             <button data-id="menu.annotation" disabled title="右键层由 13 号票接入">文字标注 <kbd>Alt+点击</kbd></button>
@@ -336,48 +344,62 @@
               <span>调色</span>
               <button class="btn-quiet small" data-id="theme.tweaks">打开调色面板</button>
             </div>
+            <p class="set-note">调色只改颜色与圆角字号，不改布局；日间与夜间各存一套。图表均线色与红涨绿跌固定，不在可调范围。</p>
+          </section>
+          <section class="set-card">
+            <h4>主题文件</h4>
             <div class="set-row">
-              <span>主题文件</span>
+              <span>恢复默认</span>
+              <button class="btn-quiet small" data-id="theme.reset">重置颜色</button>
+            </div>
+            <div class="set-row">
+              <span>导出 / 导入</span>
               <span class="row-actions">
-                <button class="btn-quiet small" data-id="theme.reset">重置</button>
                 <button class="btn-quiet small" data-id="theme.export" disabled title="主题导出由 12 号票接入">导出</button>
                 <button class="btn-quiet small" data-id="theme.import" disabled title="主题导入由 12 号票接入">导入</button>
               </span>
             </div>
-            <p class="set-note">调色只改颜色与圆角字号，不改布局；日间与夜间各存一套。图表均线色与红涨绿跌固定，不在可调范围。</p>
+            <p class="set-note">主题落在 <code>cache/theme.json</code>（schema 1）；坏文件回退默认并记日志，不弹窗。</p>
           </section>
         </div>
 
         <div class="set-pane" data-pane="training" hidden>
           <section class="set-card">
-            <h4>训练（下一局的默认参数）</h4>
+            <h4>资金与跨度</h4>
             <div class="set-row"><span>初始资金</span><span class="v num" data-id="settings.field.initial_cash">—</span></div>
             <div class="set-row"><span>训练跨度</span><span class="v" data-id="settings.field.span_days">—</span></div>
             <div class="set-row"><span>交易费率</span><span class="v" data-id="settings.field.fee_rate">—</span></div>
+          </section>
+          <section class="set-card">
+            <h4>交易规则</h4>
             <div class="set-row"><span>允许做空</span><span class="v" data-id="settings.field.allow_short">—</span></div>
             <div class="set-row"><span>允许 T+0</span><span class="v" data-id="settings.field.allow_t0">—</span></div>
             <div class="set-row"><span>涨跌停限制</span><span class="v" data-id="settings.field.price_limit">—</span></div>
             <div class="set-row"><span>随机选股池</span><span class="v" data-id="settings.field.random_pool">—</span></div>
             <div class="set-row"><span>保留画线</span><span class="v" data-id="settings.field.keep_drawings">—</span></div>
             <div class="set-row"><span>买入设止损</span><span class="v" data-id="settings.field.auto_stop">—</span></div>
-            <p class="set-note">这里的值只对「下一局」生效，不影响已开局的训练；开局面板里改的那次只对那一局生效。</p>
+            <p class="set-note">这里的值是「下一局」的默认参数，不影响已开局的训练；开局面板里改的那次只对那一局生效。</p>
           </section>
         </div>
 
         <div class="set-pane" data-pane="data" hidden>
           <section class="set-card">
-            <h4>数据</h4>
+            <h4>资源库</h4>
             <div class="set-row"><span>资源库路径</span><span class="v ellipsis" data-id="settings.field.resource_path">—</span></div>
             <div class="set-row"><span>分钟数据包</span><span class="v" data-id="settings.field.minute_pack">—</span></div>
             <div class="set-row"><span>存档目录</span><span class="v ellipsis" data-id="settings.field.records_dir">—</span></div>
+            <p class="set-note">资源库缺失时首页显示「未就绪」提示，不会崩；路径由 JJS_RESOURCE_LIB 或程序目录旁的 resource_lib 决定。</p>
+          </section>
+          <section class="set-card">
+            <h4>数据包</h4>
             <div class="set-row">
-              <span>数据包</span>
+              <span>分钟数据包</span>
               <span class="row-actions">
                 <button class="btn-quiet small" data-id="settings.data.pack_import" disabled title="导入由 12 号票接入">导入数据包</button>
                 <button class="btn-quiet small" data-id="settings.data.pack_export" disabled title="导出由 12 号票接入">导出存档包</button>
               </span>
             </div>
-            <p class="set-note">资源库缺失时首页显示「未就绪」提示，不会崩；路径由 JJS_RESOURCE_LIB 或程序目录旁的 resource_lib 决定。</p>
+            <p class="set-note">导入是一次性复制 + 校验，可断点续传；失败不替换旧包。8 个周期共用 5 分钟与日线两份原始数据。</p>
           </section>
         </div>
 
@@ -386,8 +408,20 @@
             <h4>关于</h4>
             <div class="set-row"><span>版本</span><span class="v num" data-id="settings.field.version">2.0.0</span></div>
             <div class="set-row"><span>数据来源</span><span class="v">原版数据包 + 自建离线行情库</span></div>
-            <div class="set-row"><span>键位</span><span class="v">B 买 · M 卖 · X 开空 · C 平空 · H 持有 · N 下一根 · A 播放 · 1/2/4 速度 · Enter 结算 · Esc 返回</span></div>
+            <div class="set-row"><span>存档格式</span><span class="v">11 列，兼容原版 history.ini</span></div>
             <p class="set-note">掘金鼠双盲测试 · 离线双盲 K 线训练器。不联网、无账号，成交与理由都保存在本机。</p>
+          </section>
+          <section class="set-card">
+            <h4>键位（12 键）</h4>
+            <div class="key-grid">
+              <span><kbd class="key">B</kbd> 买</span><span><kbd class="key">M</kbd> 卖</span>
+              <span><kbd class="key">X</kbd> 开空</span><span><kbd class="key">C</kbd> 平空</span>
+              <span><kbd class="key">H</kbd> 持有</span><span><kbd class="key">N</kbd> 下一根</span>
+              <span><kbd class="key">A</kbd> 播放</span><span><kbd class="key">1</kbd> 1×</span>
+              <span><kbd class="key">2</kbd> 2×</span><span><kbd class="key">4</kbd> 4×</span>
+              <span><kbd class="key">Enter</kbd> 结算</span><span><kbd class="key">Esc</kbd> 返回</span>
+            </div>
+            <p class="set-note">空格 = 下一根，← → = 平移，Ctrl+S = 存档；平板上不显示键位角标。</p>
           </section>
         </div>
 
