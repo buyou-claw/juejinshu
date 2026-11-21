@@ -77,7 +77,20 @@ class CDP:
         self._next_id = 0
 
     # -- 生命周期 ---------------------------------------------------
-    def launch(self) -> "CDP":
+    def launch(
+        self,
+        edge_headless: bool | None = None,
+        window_size: tuple[int, int] | None = None,
+        user_data_dir: str | Path | None = None,
+    ) -> "CDP":
+        """起 Edge 并连上 CDP。三个参数是构造参数的覆盖口（票面签名）。"""
+        if edge_headless is not None:
+            self.headless = edge_headless
+        if window_size is not None:
+            self.window_size = window_size
+        if user_data_dir is not None:
+            self._user_data_dir = Path(user_data_dir)
+            self._owns_profile = False
         if _ws_connect is None:
             raise CDPError("缺 websockets（pip install websockets）")
         if self._user_data_dir is None:

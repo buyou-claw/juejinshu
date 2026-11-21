@@ -88,3 +88,14 @@ def test_missing_element_raises(browser):
         browser.click('[data-id="nope"]')
     with pytest.raises(cdp.CDPError):
         browser.text('[data-id="nope"]')
+
+
+def test_launch_accepts_overrides(page_url):
+    """票面签名：`launch(edge_headless=True, window_size=..., user_data_dir=None)`。"""
+    b = cdp.CDP()
+    b.launch(edge_headless=True, window_size=(800, 600))
+    try:
+        b.navigate(page_url)
+        assert abs(b.eval_js("window.innerWidth") - 800) <= 40  # 视口随窗口，不抠像素
+    finally:
+        b.close()
