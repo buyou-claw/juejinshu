@@ -36,7 +36,10 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
 Handler = Callable[[Any, dict[str, Any]], Any]
 
 _HANDLERS: dict[str, Handler] = {}
-_LOCK = threading.Lock()
+# 可重入：一条命令在处理过程中「发另一条命令」是正常写法（例：结算 `train.finish{settle}`
+# 算完统计后发 `archive.save`）。用 `Lock` 会在同一线程里自锁 —— 2026-11-21 真的死过一次
+# （结算把整套测试挂住 30 分钟）。`RLock` 仍保证跨线程串行，只是允许同线程嵌套。
+_LOCK = threading.RLock()
 
 
 def register(cmd: str, handler: Handler) -> None:

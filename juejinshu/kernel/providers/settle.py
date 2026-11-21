@@ -70,24 +70,36 @@ def settlement_section(ctx: Any) -> dict[str, Any] | None:
 
 
 def save_archive(ctx: Any, session: Any, payload: dict[str, Any]) -> dict[str, Any] | None:
-    """写存档（归票 11）。接口约定见模块头；**写档失败不打断结算**。
+    """写存档（归票 11）：发 `archive.save`，**写档失败不打断结算**。
 
-    捕获面故意放宽到 `Exception`：票 11 是并行写的，桩期抛 `NOT_IMPLEMENTED`，
-    落地初期还可能有签名不符/路径不可写之类的意外 —— 那些都只该让存档列表空着，
-    不该把已经算好的结算结果拖没（票面：「没有接口就先算完统计并把 `settlement` 填好」）。
+    为什么走命令而不是直接调 `archive.save_record`：写档的完整口径（11 列、`history.ini` 镜像、
+    续训绑定、编号分配、双盲状态 `续训中/已完成`）都在票 11 的 `home._cmd_archive_save` 里，
+    这里再拼一遍就等于第二份真相。`except Exception` 是有意的：写档不是结算的一部分，
+    目录不可写、路径被占、票 11 的接口变形，都只该让存档列表空着，不该把已算好的结算拖没。
     """
     try:
-        record = archive.save_record(session=session, settlement=payload,
-                                     root=_root(ctx))
+        bridge.dispatch(ctx, "archive.save", {})
+        record = settled_record(ctx, session)
+        append_log(f"[INFO] 已写存档：{(record or {}).get('id') or '(未返回)'}")
+        return record
     except Exception as exc:                     # noqa: BLE001 — 写档不是结算的一部分
         code = getattr(exc, "code", type(exc).__name__)
         text = getattr(exc, "text", str(exc))
         append_log(f"[WARN] 写存档没成功（{code}：{text}）；结算照出")
         return None
-    got = dict(record) if isinstance(record, dict) else None
-    setattr(ctx, ARCHIVE_ATTR, got)
-    append_log(f"[INFO] 已写存档：{(got or {}).get('id') or '(票 11 未给编号)'}")
-    return got
+
+
+def settled_record(ctx: Any, session: Any) -> dict[str, Any] | None:
+    """刚写下的那条存档（`archive.save` 把编号绑在 `ctx` 上；没绑上就是 `None`）。"""
+    try:
+        from . import home as home_provider
+
+        number = home_provider.bound_archive(ctx, session)
+        if number is None:
+            return None
+        return {"id": f"B{number}", "number": int(number)}
+    except Exception:                            # noqa: BLE001 — 回执不是结算的必要条件
+        return None
 
 
 def settle_session(ctx: Any) -> dict[str, Any]:

@@ -175,40 +175,53 @@ def test_continue_stays_in_training_and_the_expired_latch_does_not_fall_back(ctx
 
 # ---------------------------------------------------------------- 写存档接口（归票 11）
 
-def test_settle_calls_the_archive_interface_with_the_contract_arguments(ctx, monkeypatch):
-    """本票只调票 11 的接口。约定的调用面：
+def test_settle_writes_one_archive_through_the_archive_save_command(ctx, monkeypatch):
+    """结算写**一条**存档，且走的是票 11 的 `archive.save` 命令（唯一写档入口）。
 
-    ```
-    archive.save_record(session=<会话终态>, settlement=<14+6+markers>, root=<JJS_ROOT>)
-    ```
-
-    `session` 是**已经强平过**的那一局（`trades`/`equity_curve`/`settings` 都在里面），
-    11 从它派生 11 列（`docs/04` §7）；`settlement` 就是快照里的那一份，别重算。
+    早期版本这里钉的是「直接调 `archive.save_record(session=…, settlement=…, root=…)`」——
+    那是票 09 单方面假设的接口，票 11 落地后真实签名是 `save_record(records_dir, session, *, …)`，
+    两个并行分支各自「测过了」，合起来却一次都没真写盘（幸好被这条用例逮到）。
+    现在钉的是**行为**：结算后 `records/` 里必须多出一条存档、且只多一条。
     """
-    calls: list[dict] = []
-    monkeypatch.setattr(archive, "save_record",
-                        lambda **kw: calls.append(kw) or {"id": "B7"})
+    calls: list[str] = []
+    real = bridge._HANDLERS.get("archive.save")
+    assert real is not None, "archive.save 必须已经挂上（票 11）"
+
+    def spy(state, args):
+        calls.append("archive.save")
+        return real(state, args)
+
+    monkeypatch.setitem(bridge._HANDLERS, "archive.save", spy)
     start(ctx)
     trade_some(ctx)
 
     bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
 
-    assert len(calls) == 1, "结算要写一次存档"
-    got = calls[0]
-    assert set(got) == {"session", "settlement", "root"}
-    session = got["session"]
+    assert calls == ["archive.save"], "结算要且只写一次存档"
+    records = Path(str(ctx.root)) / "records"
+    history = records / "history.ini"
+    assert history.is_file(), "结算后必须落 history.ini"
+    text = history.read_bytes().decode("gbk")
+    assert "[System]" in text and "RecordNum=1" in text, text
+    session = live.current_session(ctx)
     assert session.opened is True, "存档要用会话终态（游标/起止/成交）"
     assert session.long.qty == 0 and session.short.qty == 0, "存档前必须已经强平"
-    assert got["settlement"]["full"]["trades"] == 2
-    assert Path(got["root"]) == Path(str(ctx.root))
+    assert snap(ctx)["settlement"]["full"]["trades"] == 2
 
 
-def test_settle_still_works_when_the_archive_stub_raises(ctx):
-    """票 11 还没实现时（桩抛 `NOT_IMPLEMENTED`），结算屏照出 —— 写档失败不是结算失败。"""
+def test_settle_still_works_when_writing_the_archive_fails(ctx, monkeypatch):
+    """写档失败不是结算失败：`archive.save` 抛错时结算屏照出（票 09 判据）。
+
+    票 11 落地后 `save_record` 不再是桩，所以这里直接把 `archive.save` 命令打成
+    `ARCHIVE_FAILED`（真实失败形态：目录不可写），断言的意图与桩期完全一样。
+    """
     start(ctx)
     trade_some(ctx)
-    with pytest.raises(KernelError):
-        archive.save_record(session=object())
+
+    def boom(_ctx, _args):
+        raise KernelError("ARCHIVE_FAILED", "写不了存档目录，这一局还在；检查目录权限后重试")
+
+    monkeypatch.setitem(bridge._HANDLERS, "archive.save", boom)   # 只在这一条用例里坏掉
 
     bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
 
