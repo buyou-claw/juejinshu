@@ -65,10 +65,13 @@ def test_resource_library_ready_flag(tmp_path):
     assert resource.ResourceLibrary(tmp_path / "nope").ready is False
 
 
-def test_calendar_stub_is_explicit():
-    from juejinshu.core.errors import KernelError
+def test_calendar_reads_through_the_library(tmp_path):
+    """交易日历只有一个入口：`TradingCalendar.from_lib(lib)`（票 03 落地）。"""
     from juejinshu.data import calendar
 
-    with pytest.raises(KernelError) as exc:
-        calendar.trading_days()
-    assert exc.value.code == "NOT_IMPLEMENTED"
+    lib = _make_lib(tmp_path / "lib")
+    (lib / "calendar.json").write_text("[20250103, 20250106]", encoding="utf-8")
+    got = calendar.TradingCalendar.from_lib(lib)
+    assert got is not None
+    assert len(got) == 2 and got.index_of(20250103) == 0 and got.first == 20250103
+    assert calendar.TradingCalendar.from_lib(tmp_path / "nope") is None
