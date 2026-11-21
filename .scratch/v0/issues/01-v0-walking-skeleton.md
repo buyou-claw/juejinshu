@@ -2,7 +2,7 @@
 
 - **What to build:** 一个能真正跑完一局双盲训练的 v0：四屏壳（首页/实战/结算/设置）、日间默认+夜间可切、8 周期、指标切换、12 键、四向交易、到期拦截、结算与 14 项统计、买卖点理由、存档与续训、CSV 导出、数据包读取。
 - **Blocked by:** 无
-- **Status:** ready-for-agent
+- **Status:** resolved
 
 > 本票同时是 spec。需求基线见 `docs/00`，功能落位见 `docs/01`，界面数值见 `docs/02`，
 > 决策理由见 `docs/adr/0001…0005`。本票只描述**怎么实现与怎么验**，不复述需求。
@@ -122,4 +122,69 @@ v0 不追视觉打磨，只保证「每一屏都在、每一步都能走、口�
 - `python analysis\run_tests.py` → 197 passed
 - 落地：core 层、domain 九模块签名桩、data 抽象、kernel(server/api/bridge)、analysis/{cdp,uiapp,run_tests}.py
 - 骨架之外的部分（四屏/交易/结算/存档/门）由票 02–14 交付；本票在 `accept_v0` 转绿时收尾。
+
+## 交付证据（v0 收尾 · 2026-11-22）
+
+本票是**总票/规格票**，它的收尾条件写在上面：「本票在 `accept_v0` 转绿时收尾」。以下是收尾证据。
+
+### 1 端到端门（结论性证据）
+
+```
+$ python analysis\accept_v0.py
+...
+  ✓ ui.tablet_buttons       3459 ms  12 个按钮：最小高 68 / 最小宽 104（规格 68 / 104；docs/00 §6 的下限 64dp）
+[accept_v0] 全绿｜失败 0 步｜覆盖 39/39｜94514 ms｜seed=1443826210｜报告 analysis/reports/accept_v0.json
+退出码 0
+```
+
+* 39 步 = `docs/03` §14 的 31 行键 + 7 条流程键 + `menu.no_linetool`（`docs/01` §4 的「不做画线工具」）；
+* 全部真输入：CDP 真鼠标/真键盘/真滚轮/真右键/真文件选择，断言读 `data-test` 文本 + 快照状态 + DOM 几何；
+* 真资源库 `E:\ai_project\trader-pratice\resource_lib`（7.1 GB，3803 只票）；找不到库时门**直接红**，不会假装绿。
+
+一次真跑干过的事：随机开局（跨度 334 交易日、假名 `GP10913836`）→ 日线 1385 根蜡烛 → 8 周期 →
+29 个指标逐个切过 → 缩放（滚轮/↑↓/100%）→ 4× 播放与暂停 → 四向交易各一笔 → 写买卖点理由（四态气泡 + 双击进编辑）→
+推到第 311/311 根到期（买被拦、只可平仓）→ 结束并结算 → 14 项 + 6 项统计 → 点买卖点跳转 →
+存档 → 关内核重起 → 续训接上第 373 根 → 导出 .zip → 删 → 导入 → 删除存档（二次确认）→
+CSV 15 列导出（结算页与右键两条路字节一致）→ 日夜切换 → 调色改一项后重起仍在 → 平板尺寸下 12 个按钮达标。
+
+### 2 门有牙齿（`--selfcheck`）
+
+```
+$ python analysis\accept_v0.py --selfcheck
+  ✗ chart.daily  46 ms  status.price：期望 10.12（末根收盘+1，selfcheck 故意改坏），实际 '9.12'（真值 9.12）
+[selfcheck] 退出码 1，失败 1 步：chart.daily
+[selfcheck] ✓ 门有牙齿：一条断言改坏就红
+```
+
+### 3 单元/集成测试
+
+```
+$ python analysis\run_tests.py -q
+990 passed, 1 skipped
+```
+
+（1 条 skip 是「没有资源库时跳过真库用例」；本机有库，其余全跑。跑批在负载下偶发单条 UI 超时，单跑全绿，
+已在评审里记为时序抖动，不是缺陷。）
+
+### 4 代码评审（`code-review`，基线 `d42f3bb`）
+
+评审记录入库：`.scratch/v0/review.md`（两轴：Standards / Spec；十项检查逐条带命令与输出）。
+
+* blocker 2 条，都是「代码跑在文档前面」，已修：
+  * **B1** `trade.delete`（交易记录行尾「删」）在 `docs/01` 无落位 → 补 `docs/01` §3 一行 + `docs/02` §6 一段；
+  * **B2** `history.ini` 多写第 8 键 `Status` 无 ADR → 新增 `docs/adr/0009-存档索引增补-Status.md`，`docs/04` §7 逐字列 8 键。
+* non-blocker 7 条全修：删成交要查资金链（不再重放成负现金 + 两条用例）、门截图失败记账、
+  换库扔掉周期图缓存（+ 回归用例）、测试不再把真缺陷洗成 skip、不再钉私有缓存、
+  空态文案去掉内部票号、删掉两份跑不起来的实测脚本。
+* 修完复跑：门 39/39 全绿、`--selfcheck` 仍咬人、全量测试绿。
+
+### 5 票面
+
+`02–14` 全部 `Status: resolved`（各自带判据勾选与交付证据）；集成分支 `v0-integration` 上
+`accept_v0` 退出码 0，**v0 判据七条（`docs/00` §6）全部有门禁断言对应**。
+
+### 6 未做/待人工
+
+* **未 push**：按仓库规矩推送要人点头（`python tools\gh-push\gh_push.py --dir E:\ai_project\juejinshu --refresh`）。
+* 平板容器（`adr/0006` 的 v1 预留）：本期只把尺寸判据做进门，生产代码未写平板分支。
 
