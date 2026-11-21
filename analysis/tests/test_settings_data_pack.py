@@ -83,7 +83,11 @@ def test_data_section_shows_path_size_and_records_dir(root, lib):
     assert settings["minute_pack_view"]["state"] == snap["data"]["minute_pack"]["state"]
 
 
-def test_data_section_without_resource_lib_shows_dashes_not_crash(root):
+def test_data_section_without_resource_lib_shows_dashes_not_crash(root, monkeypatch):
+    # `YF_RESOURCE_LIB` 是解析顺序第一跳（AGENTS T2 / `data/resource.py`），会盖掉
+    # `make_ctx(root)` 不传库的意图：本机有真库时先摘掉，否则这条「没有资源库」的用例
+    # 会拿到真库而假红。
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
     snap = api.snapshot(make_ctx(root))
     assert snap["data"]["ready"] is False
     assert snap["settings"]["resource_path"] is None

@@ -78,8 +78,11 @@ def _css_var(app: uiapp.App, name: str) -> str:
 # ---------------------------------------------------------------- 设置四段
 
 
-def test_settings_screen_shows_kernel_values(tmp_path):
+def test_settings_screen_shows_kernel_values(tmp_path, monkeypatch):
     """三段里的数字必须与快照一致（不是界面自己编的）。"""
+    # 本机有真库时 `YF_RESOURCE_LIB` 优先级最高，会盖掉 `uiapp` 传的夹具库
+    # （`data/resource.py` 的解析顺序），数据段就显示真库的「全量」而不是夹具的「未导入」。
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
     base = tmp_path
     lib = _fake_resource_lib(base)
     (lib / "minute.bin").write_bytes(b"\0" * 2048)
