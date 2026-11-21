@@ -26,18 +26,20 @@
 ## 交付证据
 
 ```
+$ git merge v0-integration        # 集成分支 tip 已再合一次（1237959，票 02 收票后的门修正）
+$ python analysis\run_tests.py
+294 passed in 41.70s              # 全绿（含票 02 的界面门、票 01 的骨架门）
+
 $ $env:YF_RESOURCE_LIB='E:\ai_project\trader-pratice\resource_lib'; python analysis\run_tests.py
 FAILED analysis/tests/test_kernel_api.py::test_data_section_without_resource_lib_says_so
-FAILED analysis/tests/test_shell_ids.py::test_all_documented_control_ids_are_in_dom
 FAILED analysis/tests/test_shell_ui.py::test_resource_missing_shows_error_state_not_crash
 FAILED analysis/tests/test_uiapp_smoke.py::test_host_reads_kernel_snapshot_without_page
-4 failed, 289 passed in 44.82s
-# 四条都是**基线红**（不是本票引入）：三条假定环境里没有资源库，带 YF_RESOURCE_LIB 跑必红
-# （`git stash` 回到 v0-integration 复现）；`test_shell_ids` 在 v0-integration tip 复现。
-# 不带环境变量跑：1 failed / 292 passed，唯一红是 test_shell_ids（同样在基线红）。
-
-$ python analysis\run_tests.py       # 不带 YF_RESOURCE_LIB
-1 failed, 292 passed in 40.20s      # 唯一红：test_shell_ids（v0-integration tip 就红）
+3 failed, 291 passed in 47.27s
+# 这三条都是**基线红**：它们写死在「环境里没有资源库」上（断言 data.ready is False），
+# 而 YF_RESOURCE_LIB 优先级最高、指向真库。在 v0-integration tip 的干净 worktree 里
+# 带同样环境变量跑，同样这三条红（已复现）。修法（不在本票可改范围）：
+# 三条测试开头 monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)，
+# 或门禁统一不带该变量跑（本票的真数据测试自己会去找库，见 analysis/tests/v1_golden.py）。
 ```
 
 实测数字（本机 2026-11-21，只读 E:\ai_project\trader-pratice\resource_lib）：
