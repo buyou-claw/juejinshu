@@ -430,8 +430,14 @@ def _session_section(ctx: Any) -> dict[str, Any]:
 
 
 def _account_section(ctx: Any) -> dict[str, Any]:
-    """账户默认值（持仓/成本/T+1 归票 06；`stop_price` 由本票的 `mark.stop` 管）。"""
-    settings = getattr(ctx, "settings", None)
+    """账户默认值（持仓/成本/T+1 归票 06；`stop_price` 由本票的 `mark.stop` 管）。
+
+    现金用**开局那一刻的** `Settings`（`Session.settings`）：设置页改的是「下一局」
+    的默认参数，`settings.update` 一改就把正在跑的这一局的钱数改了，那是 bug
+    （票 12 的用例 `settings change does not touch the running session` 钉着这条）。
+    """
+    session = current_session(ctx)
+    settings = session.settings if session.opened else getattr(ctx, "settings", None)
     cash = float(getattr(settings, "initial_cash", 100000.0))
     return {
         "cash": cash,

@@ -29,7 +29,7 @@ body[data-theme="day"]{
   --up: #ea3b3b;
   --down: #18a05a;
   --chart-bg: #ffffff;
-  --overlay: #b8860b;             /* 大盘对照线（13 号票；不进可调 token） */
+  --overlay: #b8860b;
   --hero-a: #0b1b3a;
   --hero-b: #15408a;
   --shadow: 0 1px 2px rgba(14,23,38,.06), 0 18px 40px -24px rgba(14,23,38,.35);
@@ -90,6 +90,9 @@ body[data-theme="night"]{
   --ma5: #f0b429;
   --ma10: #9b8cff;
   --ma20: #4aa8ff;
+
+  /* 大盘对照线的颜色写在两套主题块里（`--overlay`，13 号票）；与均线色一样固定，
+     不进调色面板。主题块里只留 token 声明，注释一律写到块外（票 01 的样式门这么要求）。 */
 
   --num: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
 }
