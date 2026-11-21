@@ -209,6 +209,7 @@
       <div class="live-main">
         <div class="state-slot" data-slot="live"></div>
         <div class="chart-wrap" data-id="chart.canvas">
+          <svg class="chart-svg" data-role="kline" aria-hidden="true"></svg>
           <div class="chart-legend"><span data-test="chart.bars">—</span></div>
           <div class="chart-placeholder" id="chart-placeholder">
             <div class="ph-inner">K 线区 · 周期 / 指标 / 买卖点由 04 · 05 · 08 号票接入</div>
@@ -536,9 +537,15 @@
     <div class="modal-card">
       <h3 id="confirm-title">确认</h3>
       <p class="dim" id="confirm-text">—</p>
-      <div class="modal-actions">
+      <div class="modal-actions" id="confirm-generic">
         <button class="btn-primary" data-id="confirm.yes">继续</button>
         <button class="btn-quiet" data-id="confirm.no">取消</button>
+      </div>
+      <!-- 训练中返回的三选一（docs/03 §5 的 settle / abandon / continue） -->
+      <div class="modal-actions" id="confirm-choices" hidden>
+        <button class="btn-primary" data-id="confirm.settle">结算</button>
+        <button class="btn-quiet" data-id="confirm.abandon">放弃</button>
+        <button class="btn-quiet" data-id="confirm.continue">继续训练</button>
       </div>
     </div>
   </div>

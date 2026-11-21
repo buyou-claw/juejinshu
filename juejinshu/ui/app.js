@@ -799,6 +799,10 @@
     if (changed) state.pinned = null;
     if (!state.pinned) setScreen(screenForPhase(phase), { pin: false });
     layoutState();
+    // 各屏自己的渲染（04 起的票只往这里挂，不改上面那套壳）
+    if (typeof JJS.afterRender === "function") {
+      try { JJS.afterRender(snap); } catch (e) { toast("界面出错：" + (e && e.message ? e.message : e)); }
+    }
   }
   JJS.applySnapshot = applySnapshot;
   JJS.applyThemeName = function (name) { applyThemeName(name); syncTweaks(); };
