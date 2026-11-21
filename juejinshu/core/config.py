@@ -202,8 +202,20 @@ def load(path: Path | str | None = None) -> Settings:
 
 
 def save(settings: Settings, path: Path | str | None = None) -> None:
+    """写 `config.json`；**保留非 Settings 键**（例如界面状态 `ui_state`）。
+
+    票 08 的指标选择与参数存在同一个文件里，早先这里直接 `write_json_atomic(settings.to_dict())`
+    会把它们整段抹掉（票 08 只好在 `providers/live.py` 里做 3 秒一次的自愈补写）。根因在保存这一侧：
+    谁只负责 15 项，就不该顺手删掉别人的段。
+    """
     target = Path(path) if path is not None else paths.config_path()
-    store.write_json_atomic(target, settings.to_dict())
+    payload = settings.to_dict()
+    existing = store.read_json(target, dict)
+    if isinstance(existing, dict):
+        for key, value in existing.items():
+            if key not in payload:
+                payload[key] = value
+    store.write_json_atomic(target, payload)
 
 
 def meta_payload() -> dict[str, Any]:
