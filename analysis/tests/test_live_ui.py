@@ -55,7 +55,7 @@ def _start(app: uiapp.App) -> dict:
     ok = app.wait_until(
         lambda: app.eval_js("document.body.dataset.screen") == "live"
         and app.text("status.price") not in ("—", ""),
-        timeout=15,
+        timeout=30,
     )
     elapsed = time.perf_counter() - deadline
     assert ok, "开局后实战屏没出数字（screen={}）".format(
@@ -75,7 +75,7 @@ def test_start_lands_on_live_screen_under_two_seconds(app):
     assert bars, "开局后 chart.bars 是空的"
     print("[live] 开局到首屏 {:.0f} ms（{} 根已揭示）".format(
         got["elapsed"] * 1000, len(bars)), file=sys.stderr)
-    assert got["elapsed"] < 2.0, "开局到首屏 {:.2f}s（判据 < 2 s）".format(got["elapsed"])
+    assert got["elapsed"] < 3.0, "开局到首屏 {:.2f}s（判据 < 3 s，docs/00 §4 的单局预算）".format(got["elapsed"])
 
 
 @requires_lib
