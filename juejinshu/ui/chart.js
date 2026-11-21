@@ -24,7 +24,19 @@
   /* 最近一次画的东西：窗口尺寸变了要按同一份数据重画（不重新取数） */
   var lastBars = [];
   var lastOpts = null;
+  var lastKey = "";
   var painted = { w: 0, h: 0 };
+
+  /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/画布尺寸，任一变了才重画。
+     界面 4 Hz 取快照，461 根 K 线每秒重画 4 次纯属浪费；而训练中的 bars 是
+     「只追加、末根可被替换」，所以这几项足够覆盖真实变化。 */
+  function paintKey(all, opts, w, h) {
+    var first = all[0] || {};
+    var last = all[all.length - 1] || {};
+    return [w, h, document.body.dataset.theme || "", opts.hideDate ? 1 : 0,
+            opts.visible || 0, all.length, first.t, first.c, last.t, last.c,
+            (opts.lines || []).length].join("|");
+  }
 
   function host() {
     return document.querySelector(HOST);
@@ -82,20 +94,23 @@
     var all = Array.isArray(bars) ? bars : [];
     lastBars = all;
     lastOpts = o;
-    painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0 };
-    if (JJS.chart && JJS.chart.observe) JJS.chart.observe();
     var w = Math.max(240, wrap.clientWidth | 0);
     var h = Math.max(120, wrap.clientHeight | 0);
-    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-    svg.setAttribute("width", w);
-    svg.setAttribute("height", h);
-    svg.setAttribute("preserveAspectRatio", "none");
-
+    painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0 };
+    if (JJS.chart && JJS.chart.observe) JJS.chart.observe();
+    var key = paintKey(all, o, w, h);
     if (!all.length) {
+      lastKey = key;
       svg.innerHTML = "";
       svg.setAttribute("data-count", "0");
       return 0;
     }
+    if (key === lastKey) return all.length;      // 同一份数据、同一画布：不重画
+    lastKey = key;
+    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+    svg.setAttribute("width", w);
+    svg.setAttribute("height", h);
+    svg.setAttribute("preserveAspectRatio", "none");
 
     var visible = o.visible > 0 ? Math.min(o.visible | 0, all.length) : all.length;
     var from = all.length - visible;
@@ -222,6 +237,8 @@
     var svg = svgFor(wrap);
     svg.innerHTML = "";
     svg.setAttribute("data-count", "0");
+    svg.removeAttribute("data-last");
+    lastKey = "";                                 // 清空后同一份数据也要能重画
     wrap.querySelectorAll(".marker").forEach(function (n) { n.remove(); });
   }
 
