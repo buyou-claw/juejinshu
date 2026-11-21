@@ -16,7 +16,9 @@
 
 - 分支 `ticket/09-expiry-settlement`（起点 `v0-integration` @ `da33736`）
 - `python analysis\run_tests.py` → **818 passed, 9 skipped**（+1 条本机既有超预算用例
-  `test_replay_ui::test_one_advance_..._under_100ms`，在 `da33736` 上同样失败，与本票无关）。
+  `test_replay_ui::test_one_advance_and_one_zoom_paint_under_100ms`：实测「推进一帧（含命令
+  往返）153.6 ms」，预算 <100 ms；同一用例在**干净集成分支 `da33736` 上实测 271.5 ms**
+  同样失败 —— 与本票无关，属于本机（headless Edge + 2.4 s 快照重建）的既有超预算）。
   9 skipped = 基线 1 条 + **本票 8 条结算屏 UI 用例**：它们要真成交才验得了买卖点/点行，
   而造单的 `order.submit` 归票 07，本分支上还没接（`orders_ready` 夹具会明确 skip 并说明）。
   与票 07 合过一遍的树上这 13 条 UI 用例全绿（见下「与 07 的交叉验证」）。
