@@ -92,3 +92,20 @@ FAILED analysis/tests/test_uiapp_smoke.py::test_host_reads_kernel_snapshot_witho
 6. `DataPack` 抽象只有一个方法 `bars()`；选票要的**交易日历**与 `minute_day` 覆盖不在抽象里
    （`DirectoryPack.calendar` / `lib.minute_day_bars` 是 PC 侧能力）—— 平板包实现时需要补这两口，
    建议在票 04 里定形状（`docs/03` §7 不改）。
+
+## 交付证据（2026-11-21）
+
+- 分支 `ticket/03-data-source` → 集成分支 `7578d3e`（`--no-ff` 合并，无冲突）
+- `python analysis\run_tests.py` → 294 passed（带/不带 YF_RESOURCE_LIB 均全绿）
+- 实测：四跳探测 223 ms、sh600000 日线 6215 根 7–11 ms、5 分钟单日 48 根 36–50 ms
+- `data` 分区：symbols=3803、daily 2000-01-04 ~ 2026-02-27、minute_pack=full/26 年
+- 与 v1 对齐：周线 20000107 o=24.75 h=27.50 l=24.75 c=26.90 v=367713；15m 20250102 16 桶量合计 789071
+
+收票时补的三处环境敏感基线（合入后实测复现，`YF_RESOURCE_LIB` 优先级最高盖掉「环境里没有库」的前提）：
+
+- `test_kernel_api.py::test_data_section_without_resource_lib_says_so`：测试内 `monkeypatch.delenv`
+  两处变量后再建 `KernelContext`（`ctx` fixture 是构造期解析，摘变量必须早于构造）
+- `test_shell_ui.py::test_resource_missing_shows_error_state_not_crash`：进 `uiapp.App` 前摘变量
+- `test_uiapp_smoke.py::test_host_reads_kernel_snapshot_without_page`：同上（子进程继承 `os.environ`）
+- `analysis/reports/.gitkeep`：让 `analysis/reports/` 在 fresh checkout 里存在（`*.png` 忽略、报告 JSON 入库）
+
