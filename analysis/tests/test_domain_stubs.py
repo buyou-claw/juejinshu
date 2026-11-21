@@ -90,7 +90,9 @@ def test_archive_columns_are_the_eleven_v1_columns():
     assert len(names) == 11
     assert names[0] == "存档编号" and names[-1] == "当前状态"
     assert "本次总收益" in names
-    _raises_not_implemented(archive.list_records)
+    # 票 11 把桩拆掉了：空目录读出来是空列表（不再抛 NOT_IMPLEMENTED）
+    assert archive.list_records("不存在的目录") == []
+    assert archive.parse_ident("B3") == 3
 
 
 def test_csvio_columns_follow_v1_trade_columns():

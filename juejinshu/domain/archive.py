@@ -29,6 +29,7 @@ GBK + CRLF。**注意两处文档与 v1 代码的出入，本实现按 v1 走**�
 """
 from __future__ import annotations
 
+import bisect
 import codecs
 import datetime as _dt
 import io
@@ -36,7 +37,7 @@ import json
 import os
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -363,3 +364,564 @@ def write_index(records_dir: Path | str, records: Sequence[Record],
     text = ini_text(records, record_num)
     _write_bytes(path, text.encode("gbk", errors="replace"))
     return path
+
+
+# ---------------------------------------------------------------- 明细读
+
+def detail_path(records_dir: Path | str, record: Record) -> Path:
+    """明细文件名：`FileName` 换后缀（v1 `ArchiveStore.detail_path` 同口径）。"""
+    base = record.file_name or f"jyRec{record.number}.ini"
+    stem = os.path.splitext(base)[0] or f"jyRec{record.number}"
+    return Path(records_dir) / f"{stem}.json"
+
+
+def load_detail(records_dir: Path | str, record: Record) -> dict[str, Any] | None:
+    """读一条明细；文件不在 / 坏 JSON / 顶层不是对象 → `None`（列表照常显示）。"""
+    path = detail_path(records_dir, record)
+    if not path.is_file():
+        fallback = Path(records_dir) / DETAIL_TEMPLATE.format(number=record.number)
+        if not fallback.is_file():
+            return None
+        path = fallback
+    data = read_json(path, dict)
+    return data if isinstance(data, dict) else None
+
+
+def _curve_days(curve: Iterable[Any], start: int, end: int) -> int:
+    """权益曲线在 `[start, end]`（8 位日期）里的**不同日期**数 = 交易日数。
+
+    按日期去重而不是数根数：同一交易日可能有多根 bar（`params/v1`
+    `records.count_trading_days` 的理由），日线上两者相同。
+    """
+    seen: set[int] = set()
+    for pair in curve or ():
+        try:
+            date = int(pair[0])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if start <= date <= end:
+            seen.add(date)
+    return len(seen)
+
+
+def _detail_days(detail: dict[str, Any], record: Record) -> int:
+    """天数：明细里写了的优先；否则用权益曲线现算（`docs/04` §7：不落 ini）。"""
+    block = detail.get("archive") if isinstance(detail.get("archive"), dict) else {}
+    try:
+        written = int(block.get("days") or 0)
+    except (TypeError, ValueError):
+        written = 0
+    if written > 0:
+        return written
+    return _curve_days(detail.get("equity_curve"), record.start_date, record.end_date)
+
+
+def _win_rate(trades: Sequence[Any]) -> float:
+    """那一局的胜率（百分数）：平仓笔里 `pnl>0` 算胜、`<0` 算负、`==0` 不计。"""
+    wins = losses = 0
+    for trade in trades or ():
+        if not isinstance(trade, dict):
+            continue
+        if trade.get("pnl") is None:
+            continue
+        pnl = _as_float(trade.get("pnl"))
+        if pnl > 0:
+            wins += 1
+        elif pnl < 0:
+            losses += 1
+    total = wins + losses
+    return round(wins / total * 100.0, 2) if total else 0.0
+
+
+def drawdown(curve: Sequence[Any]) -> float:
+    """最大回撤（百分数）：`max((peak-v)/peak)`，`peak>0` 才计（`docs/04` §6.1 #9）。"""
+    peak = 0.0
+    worst = 0.0
+    for pair in curve or ():
+        try:
+            value = float(pair[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if value <= 0:
+            if value > peak:
+                peak = value
+            continue
+        if value > peak:
+            peak = value
+        elif peak > 0:
+            worst = max(worst, (peak - value) / peak)
+    return round(worst * 100.0, 4)
+
+
+def attach_details(records_dir: Path | str, records: Sequence[Record],
+                   calendar: Sequence[int] | None = None) -> list[Record]:
+    """把明细里的天数 / 真代码 / 胜率 / 回撤补到索引行上（只读，不改盘）。
+
+    `calendar`（交易日列表）只给「明细里既没有天数也没有曲线」的老存档兜底用。
+    """
+    days: list[int] | None = None
+    if calendar is not None:
+        days = sorted({int(value) for value in calendar})
+    for record in records:
+        detail = load_detail(records_dir, record)
+        if detail is None:
+            record.has_detail = False
+            if days:
+                record.days = _calendar_days(days, record.start_date, record.end_date)
+            continue
+        record.has_detail = True
+        record.days = _detail_days(detail, record)
+        stock = detail.get("stock") if isinstance(detail.get("stock"), dict) else {}
+        record.code = str(stock.get("code") or "")
+        record.win_rate = _win_rate(detail.get("trades") or ())
+        record.drawdown = drawdown(detail.get("equity_curve") or ())
+        if not record.days and days:
+            # 明细里没曲线（老存档）：退回交易日历数区间
+            record.days = _calendar_days(days, record.start_date, record.end_date)
+    return list(records)
+
+
+def _calendar_days(calendar: Sequence[int] | None, start: int, end: int) -> int:
+    if not start or not end or end < start or not calendar:
+        return 0
+    return max(0, bisect.bisect_right(calendar, end) - bisect.bisect_left(calendar, start))
+
+
+def list_records(records_dir: Path | str, calendar: Sequence[int] | None = None
+                 ) -> list[Record]:
+    """列表用：读索引 + 补明细（降序）。`calendar` 给了就给缺天数的老存档兜底。"""
+    records, _num = load_index(records_dir)
+    return attach_details(records_dir, records, calendar)
+
+
+# ---------------------------------------------------------------- 会话 ↔ 明细
+
+#: v2 在明细里的自己的分区（`docs/04` §7：可以多存 v2 字段，但不许删 v1 的键）
+RESUME_KEYS = ("cursor", "start_index", "days", "stop_price", "status", "saved_at",
+               "period", "label_hidden")
+
+
+def _leg(value: Any) -> trading.Leg:
+    data = value if isinstance(value, dict) else {}
+    return trading.Leg(qty=_as_int(data.get("qty")), cost=_as_float(data.get("cost")),
+                       today=_as_int(data.get("today")),
+                       code=str(data.get("code") or ""),
+                       mark_price=_as_float(data.get("mark_price")))
+
+
+def session_to_dict(session: Any, *, record: Record, name: str = "", market: str = "",
+                    period: str = "1d", stop_price: float | None = None,
+                    status: str = STATUS_DONE, saved_at: str | None = None,
+                    summary: dict[str, Any] | None = None,
+                    journal: Sequence[Any] | None = None) -> dict[str, Any]:
+    """把一局会话写成明细的字典（v1 `engine.to_dict()` 的 18 键逐字 + v2 三块）。
+
+    **假名不进这里**（`docs/04` §7 末尾「双盲假名不落档」）：真代码要落（续训要重新取
+    bars），假名每次开局现生成，落档就等于给了一条关联信道。
+    """
+    settings = getattr(session, "settings", None)
+    bar = session.bar() if hasattr(session, "bar") else None
+    current = int(getattr(bar, "date", 0) or 0)
+    payload: dict[str, Any] = {
+        "version": 2,
+        "stock": {"code": getattr(session, "code", "") or "", "name": name,
+                  "market": market},
+        "period": period,
+        "start_index": int(session.start_index),
+        "cursor": int(session.cursor),
+        "cash": float(session.cash),
+        "long": session.long.to_dict(),
+        "short": session.short.to_dict(),
+        "realized": float(getattr(session, "realized", 0.0)),
+        "current_date": current,
+        "finished": bool(status != STATUS_RESUMING),
+        "span_end_reached": bool(getattr(session, "expired", False)),
+        "settings": settings.to_dict() if hasattr(settings, "to_dict") else {},
+        "trades": [dict(row) for row in getattr(session, "trades", ()) or ()],
+        "equity_curve": [[int(date), float(value)]
+                         for date, value in (getattr(session, "equity_curve", ()) or ())],
+        # v1 的这三个键在 v2 没有对应状态：**键要在**，值老实给 None（不编）
+        "stop_price": float(stop_price) if stop_price is not None else None,
+        "stop_timing": None,
+        "take_profit_pct": None,
+        "archive": {
+            "number": int(record.number),
+            "jy_date": record.jy_date,
+            "start_date": int(record.start_date),
+            "end_date": int(record.end_date),
+            "initial_cash": float(record.initial_cash),
+            "pnl": float(record.pnl),
+            "days": int(record.days),
+            "status": record.status,
+        },
+        "summary": dict(summary) if isinstance(summary, dict) else {},
+        "resume": {
+            "cursor": int(session.cursor),
+            "start_index": int(session.start_index),
+            "days": int(record.days),
+            "stop_price": float(stop_price) if stop_price is not None else None,
+            "status": record.status,
+            "saved_at": saved_at or _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "period": period,
+            "label_hidden": bool(getattr(settings, "hide_name", True)),
+        },
+    }
+    rows = [dict(row) for row in (journal or ()) if isinstance(row, dict)]
+    if rows:
+        payload["journal"] = rows
+    return payload
+
+
+def next_number(records: Sequence[Record], record_num: int) -> int:
+    """下一个编号：`max(计数器, 现存最大+1, 1)`（v1 `next_record_number` 同义）。"""
+    top = max([int(record_num or 0), 1] + [int(r.number) + 1 for r in records])
+    return top
+
+
+def save_record(records_dir: Path | str, session: Any, *, number: int | None = None,
+                name: str = "", market: str = "", period: str = "1d",
+                stop_price: float | None = None, status: str = STATUS_DONE,
+                summary: dict[str, Any] | None = None,
+                journal: Sequence[Any] | None = None) -> Record:
+    """把一局写成存档：明细 JSON + 索引行。返回落盘后的 `Record`。
+
+    写盘失败抛 `OSError`（上层包 `ARCHIVE_FAILED`）；**失败前不动任何会话状态**。
+    """
+    records_dir = Path(records_dir)
+    records, record_num = load_index(records_dir)
+    by_number = {row.number: row for row in records}
+    if number is not None and int(number) in by_number:
+        target = int(number)
+        existing = by_number[target]
+        record = Record(
+            number=target,
+            jy_date=existing.jy_date or _dt.date.today().isoformat(),
+            start_date=int(existing.start_date), start_id=int(existing.start_id),
+            end_date=int(existing.end_date), file_name=existing.file_name,
+            initial_cash=float(getattr(session.settings, "initial_cash", 0.0)),
+            pnl=0.0, status=status)
+    else:
+        target = next_number(records, record_num) if number is None else int(number)
+        record = Record(number=target, jy_date=_dt.date.today().isoformat(),
+                        file_name=f"jyRec{target}.ini", status=status,
+                        initial_cash=float(
+                            getattr(session.settings, "initial_cash", 0.0)))
+
+    bars = list(getattr(session, "all_bars", ()) or ())
+    start = int(session.start_index)
+    cursor = int(session.cursor)
+    stop = int(getattr(session, "stop_index", cursor))
+    record.number = target
+    record.file_name = record.file_name or f"jyRec{target}.ini"
+    record.start_date = int(getattr(bars[start], "date", 0)) if bars else record.start_date
+    record.start_id = start
+    record.end_date = int(getattr(bars[cursor], "date", 0)) if bars else record.end_date
+    record.pnl = round(float(session.equity()) - float(record.initial_cash), 2)
+    record.status = status
+    record.days = int(blind.window_days(bars, start, cursor)) if bars else 0
+
+    detail = session_to_dict(session, record=record, name=name, market=market,
+                             period=period, stop_price=stop_price, status=status,
+                             summary=summary, journal=journal)
+    detail["stop_index"] = stop
+    payload = json.dumps(detail, ensure_ascii=False, indent=1)
+    _write_bytes(detail_path(records_dir, record), payload.encode("utf-8"))
+
+    others = [row for row in records if row.number != target]
+    others.append(record)
+    write_index(records_dir, others, max(record_num, target))
+    return record
+
+
+def delete_record(records_dir: Path | str, number: int) -> bool:
+    """删一条（索引 + 明细）。删不到返回 `False`；写盘失败抛 `OSError`。"""
+    records_dir = Path(records_dir)
+    records, record_num = load_index(records_dir)
+    keep = [row for row in records if int(row.number) != int(number)]
+    if len(keep) == len(records):
+        return False
+    doomed = [row for row in records if int(row.number) == int(number)][0]
+    write_index(records_dir, keep, max(record_num, max((r.number for r in keep),
+                                                      default=0)))
+    path = detail_path(records_dir, doomed)
+    try:
+        if path.is_file():
+            path.unlink()
+    except OSError as exc:
+        append_log(f"[WARN] 删不掉明细 {path}：{exc}")
+    return True
+
+
+# ---------------------------------------------------------------- 续训
+
+def find_record(records_dir: Path | str, ident: Any) -> Record | None:
+    """按 `B3` / `3` / `3.0` 找一条存档（界面两种写法都送过）。"""
+    target = parse_ident(ident)
+    if target is None:
+        return None
+    records, _num = load_index(records_dir)
+    for record in records:
+        if int(record.number) == target:
+            return record
+    return None
+
+
+def parse_ident(ident: Any) -> int | None:
+    """`"B3"` / `"b3"` / `3` / `"3"` → `3`；认不出 → `None`。"""
+    if ident is None or isinstance(ident, bool):
+        return None
+    text = str(ident).strip()
+    if not text:
+        return None
+    if text[:1] in ("B", "b"):
+        text = text[1:]
+    digits = "".join(ch for ch in text if ch.isdigit())
+    return int(digits) if digits and digits == text.strip() else None
+
+
+def resume_payload(records_dir: Path | str, ident: Any) -> dict[str, Any]:
+    """续训要的东西：`{"record": Record, "detail": dict, "code": str, "period": str}`。
+
+    明细缺失（老存档只有 `jyRecN.ini` 的 Delphi 转储）→ 抛 `ARCHIVE_FAILED`：
+    「没有明细，只能看不能续」比「续进去了但是空的」诚实。
+    """
+    record = find_record(records_dir, ident)
+    if record is None:
+        raise KernelError("ARCHIVE_FAILED", f"找不到这条存档：{ident}")
+    detail = load_detail(records_dir, record)
+    if detail is None:
+        raise KernelError(
+            "ARCHIVE_FAILED",
+            f"{record.label} 只有索引没有明细（jyRec{record.number}.json），"
+            "续训要的游标与持仓没存过；只能看列表与 11 列")
+    stock = detail.get("stock") if isinstance(detail.get("stock"), dict) else {}
+    code = str(stock.get("code") or "") or record.code
+    if not code:
+        raise KernelError("ARCHIVE_FAILED", f"{record.label} 的明细里没有股票代码，续不了")
+    resume = detail.get("resume") if isinstance(detail.get("resume"), dict) else {}
+    period = str(resume.get("period") or detail.get("period") or "1d")
+    return {"record": record, "detail": detail, "code": code, "period": period}
+
+
+def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *,
+                    settings: Any, alias: str | None = None,
+                    name: str = "") -> Any:
+    """把明细搬回一个**已经构造好**的 `Session`（`domain/session.py` 是别的票的地盘）。
+
+    为什么要摸私有属性：`Session` 对外只有 `open()`（随机选段），没有「定位到某根」的
+    入口。存档续训恰恰要「精确回到某一根 + 两本账 + 成交」，所以这里按 v1
+    `TrainingSession.from_dict()` 的顺序逐项搬：窗口 → 游标 → 现金 → 两条腿 → 成交
+    → 权益曲线。**幂等**：同一份明细搬两次结果一样。
+    """
+    from . import session as session_mod  # noqa: PLC0415 — 只取默认周期常量
+
+    pack = getattr(session, "pack", None)
+    code = str(((detail.get("stock") or {}) if isinstance(detail.get("stock"), dict)
+                else {}).get("code") or "")
+    span = int(getattr(settings, "span_days", 0) or 0)
+    others = list(bars or ())
+    if not others:
+        raise KernelError("ARCHIVE_FAILED", "取不到这只票的行情，续不了这一局")
+
+    start = max(0, min(int(detail.get("start_index") or 0), len(others) - 1))
+    stop = blind.window_stop_index(others, start, span)
+    raw_cursor = int(detail.get("cursor") or start)
+    # 越界存档（旧版本写的 cursor 超出本窗口终点）钳回；落在后面的那一截不丢（v1 同口径）
+    if stop < raw_cursor <= len(others) - 1:
+        stop = raw_cursor
+    cursor = max(start, min(raw_cursor, stop))
+
+    session.settings = settings
+    session.pack = pack
+    session.code = code or None
+    session._bars = others
+    session._start = start
+    session._stop = stop
+    session._cursor = cursor
+    session._opened = True
+    session._expired = bool(detail.get("span_end_reached")) or cursor >= stop
+    session.playing = False
+    session.speed = 1
+    session._zoom = None
+    session._meta = None
+    session.cash = _as_float(detail.get("cash"), float(
+        getattr(settings, "initial_cash", 0.0)))
+    session.long = _leg(detail.get("long"))
+    session.short = _leg(detail.get("short"))
+    session.realized = _as_float(detail.get("realized"))
+    session.trades = [dict(row) for row in (detail.get("trades") or ())
+                      if isinstance(row, dict)]
+    session.equity_curve = [(int(pair[0]), float(pair[1]))
+                            for pair in (detail.get("equity_curve") or ())
+                            if isinstance(pair, (list, tuple)) and len(pair) >= 2]
+    session.watch_count = int(detail.get("watch_count") or 0)
+    # 双盲假名**重新生成**（落档的只有真代码）：每次续训都是一个新假名
+    if bool(getattr(settings, "hide_name", True)):
+        session.label = alias or blind.new_alias()
+    else:
+        session.label = name or code or session_mod.IDLE_LABEL
+    return session
+
+
+# ---------------------------------------------------------------- 存档包（.zip）
+
+def default_export_path(records_dir: Path | str, number: int) -> Path:
+    """不给 `path` 时导到哪：`<records_dir>\\B{number}.zip`（一眼能认出来）。"""
+    return Path(records_dir) / f"B{int(number)}.zip"
+
+
+def _reasons_of(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """「理由」= 成交里写了理由的那几笔（`adr/0005`：与 CSV 的交易理由同源）。"""
+    out: list[dict[str, Any]] = []
+    for trade in detail.get("trades") or ():
+        if not isinstance(trade, dict):
+            continue
+        reason = str(trade.get("reason") or "").strip()
+        if not reason:
+            continue
+        out.append({"seq": trade.get("seq"), "time": trade.get("time") or DASH,
+                    "action": trade.get("action") or DASH,
+                    "price": trade.get("price"), "reason": reason})
+    return out
+
+
+def export_pack(records_dir: Path | str, ident: Any,
+                target: Path | str | None = None) -> Path:
+    """把一条存档打成 `.zip`：11 列 + 明细 + 理由 + 版本号（`docs/03` §9）。
+
+    包内三个文件：`manifest.json`（版本 + 索引行 + 11 列）、`detail.json`（明细）、
+    `reasons.json`（成交理由）。`OSError` 抛给上层包 `ARCHIVE_FAILED`。
+    """
+    records_dir = Path(records_dir)
+    record = find_record(records_dir, ident)
+    if record is None:
+        raise KernelError("ARCHIVE_FAILED", f"找不到这条存档：{ident}")
+    detail = load_detail(records_dir, record) or {}
+    rows = attach_details(records_dir, [record])[0]
+    manifest = {
+        "version": PACK_VERSION,
+        "kind": PACK_KIND,
+        "created": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "record": {key: value for key, value in rows.section().items()},
+        "number": int(rows.number),
+        "columns": rows.row(),
+        "has_detail": rows.has_detail,
+    }
+    path = Path(target) if target is not None else default_export_path(records_dir,
+                                                                      rows.number)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr(MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=1))
+        if detail:
+            bundle.writestr(DETAIL_NAME,
+                            json.dumps(detail, ensure_ascii=False, indent=1))
+        bundle.writestr(REASONS_NAME,
+                        json.dumps(_reasons_of(detail), ensure_ascii=False, indent=1))
+    _write_bytes(path, buffer.getvalue())
+    return path
+
+
+def read_pack(path: Path | str | None = None, payload: bytes | None = None
+              ) -> dict[str, Any]:
+    """读一个存档包 → `(manifest, detail)`。版本不对 / 少文件 → `ARCHIVE_FAILED`。"""
+    raw = payload
+    if raw is None:
+        if path is None:
+            raise KernelError("ARCHIVE_FAILED", "没有给存档包")
+        try:
+            raw = Path(path).read_bytes()
+        except FileNotFoundError:
+            raise KernelError("ARCHIVE_FAILED", f"找不到存档包：{path}") from None
+        except OSError as exc:
+            raise KernelError("ARCHIVE_FAILED", f"读不了存档包：{exc}") from None
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as bundle:
+            names = set(bundle.namelist())
+            if MANIFEST_NAME not in names:
+                raise KernelError("ARCHIVE_FAILED", "这不是存档包（缺 manifest.json）")
+            manifest = json.loads(bundle.read(MANIFEST_NAME).decode("utf-8"))
+            detail = (json.loads(bundle.read(DETAIL_NAME).decode("utf-8"))
+                      if DETAIL_NAME in names else {})
+    except zipfile.BadZipFile:
+        raise KernelError("ARCHIVE_FAILED", "这不是存档包（不是 zip）") from None
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise KernelError("ARCHIVE_FAILED", f"存档包内容坏了：{exc}") from None
+    if not isinstance(manifest, dict) or manifest.get("kind") != PACK_KIND:
+        raise KernelError("ARCHIVE_FAILED", "这不是本产品的存档包")
+    _check_version(manifest.get("version"))
+    record = manifest.get("record")
+    if not isinstance(record, dict):
+        raise KernelError("ARCHIVE_FAILED", "存档包里没有索引行（record）")
+    return {"manifest": manifest, "detail": detail if isinstance(detail, dict) else {}}
+
+
+def _check_version(raw: Any) -> str:
+    """版本号校验：主版本一致就收（`2.x` 不破坏存档字段）。"""
+    text = str(raw or "")
+    head = text.split(".")[0]
+    try:
+        major = int(head)
+    except ValueError:
+        raise KernelError("ARCHIVE_FAILED",
+                          f"存档包版本号看不懂：{text!r}（要 {PACK_VERSION}）") from None
+    if major != PACK_MAJOR:
+        raise KernelError(
+            "ARCHIVE_FAILED",
+            f"存档包版本不对：要 {PACK_VERSION}，这个包是 {text or '（空）'}")
+    return text
+
+
+def import_pack(records_dir: Path | str, *, path: Path | str | None = None,
+                payload: bytes | None = None) -> Record:
+    """把存档包落到 `<records_dir>`：编号照包里的，被占了就往后排。
+
+    导入**不删**任何东西；写盘顺序 = 明细先、索引后（中途失败不会留下半条索引）。
+    `OSError` 抛给上层包 `ARCHIVE_FAILED`。
+    """
+    records_dir = Path(records_dir)
+    bundle = read_pack(path=path, payload=payload)
+    manifest, detail = bundle["manifest"], bundle["detail"]
+    records, record_num = load_index(records_dir)
+    taken = {row.number for row in records}
+    try:
+        wanted = int(manifest.get("number") or 0)
+    except (TypeError, ValueError):
+        wanted = 0
+    number = wanted if wanted and wanted not in taken else next_number(records, record_num)
+    record = record_from_section(manifest.get("record") or {}, number)
+    record.number = number
+    record.file_name = f"jyRec{number}.ini"
+    rows = attach_details(records_dir, [record])   # 只为拿到 has_detail 语义（不写盘）
+    record.has_detail = bool(detail)
+
+    if detail:
+        detail = dict(detail)
+        reserve = detail.get("archive") if isinstance(detail.get("archive"), dict) else {}
+        reserve.update({"number": number, "status": record.status})
+        detail["archive"] = reserve
+        _write_bytes(detail_path(records_dir, record),
+                     json.dumps(detail, ensure_ascii=False, indent=1).encode("utf-8"))
+    else:
+        # 没有明细的包：至少把 11 列落盘（列表能看到，续训会明确说「没有明细」）
+        append_log(f"[INFO] 导入 {record.label}：包内没有明细，只落索引行")
+    keep = [row for row in records if row.number != number]
+    keep.append(record)
+    write_index(records_dir, keep, max(record_num, number))
+    return record
+
+
+def summary_of(records: Sequence[Record]) -> dict[str, Any]:
+    """首页 4 项统计（`docs/03` §7）：累计局数 / 胜率 / 累计收益率 / 最大回撤。
+
+    口径全部来自存档本身，不编：局数 = 存档条数；胜率 = 盈的局 / 总局（百分数）；
+    累计收益率 = 各局「本次总收益」之和；最大回撤 = 各局回撤里的最大者。
+    """
+    total = len(records)
+    wins = sum(1 for record in records if record.pnl > 0)
+    return {
+        "sessions": total,
+        "win_rate": round(wins / total * 100.0, 2) if total else 0.0,
+        "cum_return": round(sum(record.total_return * 100.0 for record in records), 2),
+        "max_drawdown": round(max((record.drawdown for record in records), default=0.0), 4),
+    }
