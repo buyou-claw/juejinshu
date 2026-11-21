@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import time
@@ -265,15 +266,26 @@ def test_resource_missing_shows_error_state_not_crash(tmp_path):
         # 统计位显示快照里的真值（内核此刻给的是 0 局，不是编出来的数）
         assert broken.text("home.stat.sessions") == "%d 局" % broken.snapshot()["home"]["stats"]["sessions"]
         shot = broken.shot("t02-resource-missing")
+        REPORTS.mkdir(parents=True, exist_ok=True)  # reports/*.png 被 gitignore，干净 clone 里没有这个目录
         shutil.copy(shot, REPORTS / "t02-resource-missing.png")
 
 
 def test_stats_show_placeholder_when_snapshot_has_no_home(home):
-    """快照里根本没有 `home` 分区时，4 个统计位显示 `—`（不是 0，也不是空白）。"""
-    home.eval_js("JJS.applySnapshot(Object.assign({}, JJS.state.snap, {home:null}))")
-    for key in ("sessions", "winrate", "return", "drawdown"):
-        assert home.text("home.stat." + key) == "—", key
-    home.eval_js("JJS.applySnapshot(JJS.state.snap)")
+    """快照里根本没有 `home` 分区时，4 个统计位显示 `—`（不是 0，也不是空白）。
+
+    四个读数必须在同一句 JS 里取完：界面每 1s 轮询 `/api/snapshot` 并重绘，
+    分四次往返读数会被轮询覆盖（第 4 个读数已经是内核真值，红得毫无道理）。
+    """
+    slots = ["sessions", "winrate", "return", "drawdown"]
+    expr = (
+        "(JJS.applySnapshot(Object.assign({}, JJS.state.snap, {home:null})),"
+        " %s.map(function (k) {"
+        " return document.querySelector('[data-test=\"home.stat.' + k + '\"]').textContent; }))"
+        % json.dumps(slots)
+    )
+    assert home.eval_js(expr) == ["—"] * len(slots)
+    # 轮询下一拍本来也会回到内核真值；这里显式同步一次，别让后面的用例读到残影。
+    home.eval_js("JJS.applySnapshot(%s)" % json.dumps(home.snapshot(), ensure_ascii=False))
 
 
 def test_screens_route_by_nav(home):

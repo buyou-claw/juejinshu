@@ -52,3 +52,35 @@ screens.settle.js,screens.settings.js,menu.js}`；容器：`juejinshu/launcher.p
    现在调主题能立刻变、也能重载后保持（localStorage 兜底），但 `cache/theme.json` 不会被写；
    点切换时会出现一条 `命令 theme.toggle 尚未实现` 的提示，12 号票接上后自然消失。
 2. `settings.field.*` 的可编辑交互与 `settings.update` 同样归 12 号票，本票只落 DOM 与置灰原因。
+
+## 交付证据（2026-11-21）
+
+- 分支 `ticket/02-container-home` → 集成分支 `0e0c28c`
+- `python analysis\run_tests.py` → 231 passed（其中票 02 自己的 34 项：契约扫表 7 + 界面门 17 + 容器门 10）
+- 界面 `juejinshu/ui/{index.html,styles.css,app.js,chart.js,screens.*.js,menu.js}`；PC 容器 `juejinshu/launcher.py`
+- 136 个 `data-id`、39 个 `data-test`；首页可见 90 ms（判据 3000 ms；实现者自测 96 ms）
+- 票面第 3 条（调色面板改强调色重启仍生效）：**界面层已生效（localStorage）+ 内核落盘归票 12**
+
+### 合并复核（集成分支侧补的三处，都是门的脆点，不是产品行为）
+
+1. `analysis/tests/test_shell_ids.py`：扫表原先扫 §6 整段正文，`db4b520` 在表后补了
+   `settings.field` 15 个定稿名与 12 组快捷键说明，扫表把**字段名**当成控件编号 →
+   改成只认 §6 的**表格行**（编号清单是表，表后散段是解释）。
+2. `analysis/tests/test_shell_ui.py::test_stats_show_placeholder_when_snapshot_has_no_home`：
+   四个统计位分四次读，界面每 1 s 轮询 `/api/snapshot` 会重绘，第 4 个读数已经读到内核真值 →
+   改成同一句 JS 里取完四个（原子），末尾再从内核快照同步一次。
+3. `analysis/tests/test_shell_launcher.py::test_no_browser_flag_serves_the_ui`：
+   只 `terminate()` launcher；内核是它的子进程，于是每轮全量测试漏一个
+   `python -m juejinshu serve --port 0` 孤儿（实测攒了 8 个）→ 改成 `taskkill /T /F` 收进程树。
+
+容器冒烟（合并后真跑一次）：
+
+```
+$ python juejinshu\launcher.py --no-browser
+内核就绪：http://127.0.0.1:8532/（进程 176344）
+
+$ GET /             → 29271 字节，data-id="train.start" 命中，<title>掘金鼠双盲测试
+$ GET /api/snapshot → home.stats={"sessions":0,"win_rate":0.0,"cum_return":0.0,"max_drawdown":0.0}
+收摊：端口 8532 已关，无残留内核进程
+```
+
