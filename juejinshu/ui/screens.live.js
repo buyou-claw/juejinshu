@@ -30,10 +30,16 @@
   var CHOICE_IDS = { settle: "confirm.settle", abandon: "confirm.abandon",
                      continue: "confirm.continue" };
   var EMPTY_TEXT = "暂无数据，返回重新开局";     // docs/03 §11 的实战空态
+  /* 到期原因文案（`docs/02` §9 / `docs/03` §11 逐字）：**一局只弹一次** */
+  var EXPIRED_TEXT = "训练跨度已走完，只能平仓；点「结束并结算」出结果";
   /* 1× 每根 500 ms；2×/4× 减半再减半（docs/02 §7.4 的 `1 2 4 速度`） */
   var PLAY_BASE_MS = 500;
   /* 滚轮连发时合并成一条命令：12 档/秒以内只发两次（不刷内核） */
   var WHEEL_FLUSH_MS = 120;
+
+  /* 到期拦截的一次性提示（票 09）：`count` 就是「弹了几次」——
+     `docs/02` §4「再点买/开空弹一次原因（不弹第二次）」；开新局时归零。 */
+  var expiryNotice = { count: 0, text: "", lastPhase: "", lastGame: null };
 
   var loop = { running: false, timer: 0, nextAt: 0, inflight: null,
                want: false, wantAt: 0 };
@@ -455,6 +461,87 @@
     }
   }
 
+  /* ── 到期拦截（票 09，`docs/04` §3 / `docs/02` §4）────────────────────
+     到期**只拦新开仓**：点「买 R」/「开空 X」时界面拦下来、说一次原因，平仓照常走。
+     内核仍是判据（`trading.validate_order` 会抛 `EXPIRED`），所以这里还会**静默**发一条
+     `order.open`（`quiet`）：一是让「这一下真的被内核拒过」留在 `state.sent` 里，
+     二是票 07 的下单框接上后，原因会照它自己的方式写在框里（不重复弹提示）。 */
+
+  function sessionNow() {
+    return (JJS.state && JJS.state.snap && JJS.state.snap.session) || {};
+  }
+
+  function expiredNow() {
+    return !!sessionNow().expired;
+  }
+
+  function openingSideOf(id) {
+    if (id === "order.buy") return "buy";
+    if (id === "order.short") return "short";
+    return "";
+  }
+
+  function resetExpiryNotice() {
+    expiryNotice.count = 0;
+    expiryNotice.text = "";
+  }
+
+  /* 一局只说一次；返真表示「这一次是新弹的」 */
+  function noteExpiredOnce() {
+    if (expiryNotice.count) return false;
+    expiryNotice.count = 1;
+    expiryNotice.text = EXPIRED_TEXT;
+    if (JJS.toast) JJS.toast(EXPIRED_TEXT);
+    return true;
+  }
+
+  /* 拦一次开仓：返真 = 已经处理（调用方要 stopPropagation，别让 app.js 再发一条） */
+  function guardOpeningWhileExpired(id) {
+    var side = openingSideOf(id);
+    if (!side || !expiredNow()) return false;
+    noteExpiredOnce();
+    send("order.open", { side: side }, { quiet: true });
+    return true;
+  }
+
+  /* 新开一局 → 提示计数归零。判据用内核给的 `session.game_id`（每 `open()` +1）：
+     不能只看 `phase`（`abandon` 与下一次开局之间可能短到界面没看到 idle），
+     也不能看 `index`（开局的 8 条命令可能在一次轮询之内跑完，界面直接看到 index=3）。
+     「继续训练」不换 `game_id` → 不重置（一局里只弹一次）。 */
+  function syncExpiryNotice(snapshot) {
+    var phase = (snapshot && snapshot.phase) || "idle";
+    var session = (snapshot && snapshot.session) || {};
+    var game = session.game_id == null ? null : String(session.game_id);
+    var restarted = phase === "training" && (
+      expiryNotice.lastPhase !== "training"
+      || (game !== null && game !== expiryNotice.lastGame));
+    if (restarted) resetExpiryNotice();
+    expiryNotice.lastPhase = phase;
+    if (game !== null) expiryNotice.lastGame = game;
+  }
+
+  function installExpiryGuard() {
+    /* 捕获阶段先看一眼：app.js 的点击分发在冒泡阶段，这里 stopPropagation 就不会重复发 */
+    document.addEventListener("click", function (ev) {
+      var el = ev.target && ev.target.closest ? ev.target.closest("[data-id]") : null;
+      if (!el || el.disabled) return;
+      if (!guardOpeningWhileExpired(el.getAttribute("data-id"))) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }, true);
+    /* 键位（B / X）走的是 app.js 的 keydown 分发，不是点击：同样在捕获阶段拦 */
+    document.addEventListener("keydown", function (ev) {
+      var key = String(ev.key || "").toLowerCase();
+      var id = key === "b" ? "order.buy" : key === "x" ? "order.short" : "";
+      if (!id) return;
+      var el = byId(id);
+      if (el && el.disabled) return;
+      if (!guardOpeningWhileExpired(id)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }, true);
+  }
+
   /* ── 返回主界面的三选一（`nav.back` → `train.finish`，docs/03 §5）──── */
 
   function hideConfirm() {
@@ -492,6 +579,7 @@
 
   function afterRender(snapshot) {
     if (!snapshot) return;
+    syncExpiryNotice(snapshot);
     renderStatus(snapshot);
     renderChart(snapshot);
     buildMenu(snapshot);
@@ -597,6 +685,7 @@
 
     installParamEditor();
     installMenuDismiss();
+    installExpiryGuard();
   }
 
   JJS.screens = JJS.screens || {};
@@ -607,6 +696,13 @@
     renderToolbar: renderToolbar,
     setMenu: setMenu,
     mount: function (snapshot) { afterRender(snapshot); },
+    /* 门/别的票要读的两样（快照里没有的界面状态）：
+       - `expiryNotice()`：到期原因弹了几次（`docs/02` §4 的「只弹一次」）；
+       - `EXPIRED_TEXT`：那条文案的唯一一份（别在别处再抄一个串）。 */
+    expiryNotice: function () {
+      return { count: expiryNotice.count, text: expiryNotice.text };
+    },
+    expiredText: EXPIRED_TEXT,
     keys: function () { /* 键位表在 app.js（12 键），本屏不额外加；Esc 只用来收菜单 */ }
   };
 

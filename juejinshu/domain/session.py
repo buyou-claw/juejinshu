@@ -135,6 +135,9 @@ class Session:
         self._zoom: int | None = None
         #: 结算过了没有（`docs/04` §8：结算后真名/真日期放开）
         self._finished = False
+        #: 第几局（每 `open()` 一次 +1；界面靠它认「这是新的一局」，
+        #: 比如到期原因「一局只弹一次」要在新局重新算 —— 票 09）
+        self.game_id = 0
         # -- 交易状态（票 06）：一局的钱、两本账、成交与权益曲线 --------------
         self.cash: float = float(getattr(self.settings, "initial_cash", 100000.0))
         self.long: trading.Leg = trading.Leg()
@@ -248,6 +251,7 @@ class Session:
         self._opened = True
         self._expired = self._cursor >= self._stop
         self._finished = False
+        self.game_id += 1
         self.playing = False
         self.speed = 1
         self._zoom = None
@@ -667,6 +671,8 @@ class Session:
             "allow_short": bool(getattr(settings, "allow_short", False)),
             # 票 09 只增：结算后界面就知道「现在是复盘态」（真名/真日期已放开）
             "finished": finished,
+            # 票 09 只增：第几局（界面用它区分「新的一局」——到期原因一局只弹一次）
+            "game_id": int(self.game_id),
         }
         if not self._opened:
             return base

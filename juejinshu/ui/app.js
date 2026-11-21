@@ -1091,7 +1091,10 @@
 
     /* 命令转发：界面这一半就位，内核那一半归 04/05/06/07/09（docs/03 §5）。
        `replay.play` 是**两态开关**（播放中再按 = 暂停），寄存器在 screens.live.js；
-       `chart.zoom.*` 同理（缩放口径归票 05）。 */
+       `chart.zoom.*` 同理（缩放口径归票 05）。
+       `session.finish`（「结束并结算」/ Enter）发的是**不带 choice** 的那一发：
+       内核回一组三选一（结算/放弃/继续）进 `dialogs.confirm`，界面照快照弹框
+       （票 09；`screens.live.js` 渲染，`confirm.*` 三条回内核时才带 choice）。 */
     [["order.buy", "order.open", { side: "buy" }],
      ["order.sell", "order.open", { side: "sell" }],
      ["order.short", "order.open", { side: "short" }],
@@ -1101,7 +1104,7 @@
      ["replay.speed.1", "replay.speed", { speed: 1 }],
      ["replay.speed.2", "replay.speed", { speed: 2 }],
      ["replay.speed.4", "replay.speed", { speed: 4 }],
-     ["session.finish", "train.finish", { choice: "settle" }]
+     ["session.finish", "train.finish", {}]
     ].forEach(function (row) {
       on(row[0], function () { send(row[1], row[2]); });
     });

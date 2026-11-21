@@ -739,6 +739,11 @@ body[data-touch="true"] kbd.key{ display: none; }
 .full-stats[hidden]{ display: none; }
 .fs-row{ display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: calc(12.5px * var(--fs)); }
 .fs-row span{ color: var(--muted); }
+/* 14 项展开后可能比左卡高：让它自己滚，别把底部三按钮挤出屏（docs/02 §5） */
+#settle-full{ max-height: 46vh; overflow: auto; }
+/* 数字右对齐、等宽：一列金额/百分比竖着看要能对上（票 09 的结算屏） */
+#settle-full .fs-row b{ font-variant-numeric: tabular-nums; text-align: right; }
+.fs-note{ color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 
 .result-main{ display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
 .trades{ display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; min-height: 0; }
