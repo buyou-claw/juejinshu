@@ -24,7 +24,8 @@ import datetime
 from typing import Any, Sequence
 
 from ..core.errors import KernelError
-from ..data.pack import RAW_DAILY_PERIOD, RAW_MINUTE_PERIOD, Bar, DataPack
+from ..data.pack import (RAW_DAILY_PERIOD, RAW_MINUTE_PERIOD, Bar, DataPack,
+                         DirectoryPack)
 from . import not_implemented
 
 PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
@@ -174,7 +175,6 @@ def wire(pack: Any) -> Any:
     平板数据包将来也走这条：`wire(TabletPack(...))` —— 调用方只认
     `DataPack.bars(symbol, period, start, end)`，换实现不用改调用点。
     """
-    from ..data.pack import DirectoryPack  # noqa: PLC0415 — 避免 domain/data 循环 import
 
     if isinstance(pack, DirectoryPack):
         return pack.with_aggregate(aggregate_bars)
@@ -207,7 +207,6 @@ def directory_pack(lib: Any) -> Any:
     所以 `DirectoryPack` 自己是「哑管道」，聚合由本模块注入 —— 口径只有一份，
     调用方拿到的仍是一个 `DataPack`。**上层只需用这个工厂，别自己拼。**
     """
-    from ..data.pack import DirectoryPack  # noqa: PLC0415 — 避免 domain/data 循环 import
 
     return wire(DirectoryPack(lib))
 
