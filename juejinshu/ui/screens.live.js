@@ -323,14 +323,9 @@
       var empty = !bars.length;
       placeholder.hidden = !empty;
       var inner = placeholder.querySelector(".ph-inner");
-      if (inner) {
-        if (inner.getAttribute("data-original") === null) {
-          inner.setAttribute("data-original", inner.textContent);
-        }
-        inner.textContent = empty && snapshot.phase === "training"
-          ? EMPTY_TEXT
-          : inner.getAttribute("data-original");
-      }
+      /* 占位文案只有一句（docs/03 §11「实战空态」）：HTML 初值同句，
+         不再备份/还原「原文案」——那句里原本印着内部票号（评审 N4） */
+      if (inner) inner.textContent = EMPTY_TEXT;
     }
     if (!JJS.chart || !JJS.chart.render) return;
     if (!bars.length) {
