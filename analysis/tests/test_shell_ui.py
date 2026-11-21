@@ -242,8 +242,11 @@ def test_short_badge_follows_capabilities(home):
 # --------------------------------------------------------------- 四态与路由
 
 
-def test_resource_missing_shows_error_state_not_crash(tmp_path):
+def test_resource_missing_shows_error_state_not_crash(tmp_path, monkeypatch):
     """资源库缺失 → error 四态（文案照 docs/03 §11），首页照出、不崩。"""
+    # `YF_RESOURCE_LIB` 优先级最高，会盖掉下面传进去的空目录；本机有真库时先摘掉。
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
     empty_dir = tmp_path / "no-library-here"
     empty_dir.mkdir()
     with uiapp.App(root=tmp_path / "run", resource_lib=empty_dir) as broken:
