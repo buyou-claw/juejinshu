@@ -279,10 +279,6 @@
           </div>
         </div>
         <!-- 13 号票：买入时按「买入设止损」提示一行（07 的下单框接上后搬进框里） -->
-        <div class="stop-hint" id="stop-hint" data-id="order.stop_hint" hidden>
-          <span data-test="stop.hint">—</span>
-          <button class="btn-quiet small" data-id="order.stop_hint.close">知道了</button>
-        </div>
         <template id="tpl-marker">
           <button class="marker" data-id="chart.marker" data-side="" data-seq="" title="">
             <span class="marker-dot"></span>
@@ -644,15 +640,22 @@
     </div>
   </aside>
 
-  <!-- 弹层骨架：本票只放 DOM，行为归 07 / 10 / 13 号票 -->
+  <!-- 下单框（07）：数量/价格的默认值由内核算（`dialogs.order`），提交/取消走 order.* -->
   <div class="modal" id="order-dialog" data-id="order.dialog" hidden>
     <div class="modal-card">
-      <h3>下单</h3>
-      <label class="modal-row">数量 <input type="number" data-id="order.qty" disabled title="下单框由 07 号票接入"></label>
-      <label class="modal-row">价格 <input type="number" data-id="order.price" disabled title="下单框由 07 号票接入"></label>
+      <h3 data-test="order.title">下单</h3>
+      <p class="modal-hint" data-test="order.max_qty"></p>
+      <label class="modal-row">数量 <input type="number" inputmode="numeric" step="100" min="0" data-id="order.qty" aria-label="数量"></label>
+      <label class="modal-row">价格 <input type="number" inputmode="decimal" step="0.01" min="0" data-id="order.price" aria-label="价格"></label>
+      <p class="modal-error" data-test="order.error" role="alert"></p>
+      <!-- 13 号票：买入时按「买入设止损」提示一行（07 的下单框接上后搬进框里） -->
+      <div class="stop-hint" id="stop-hint" data-id="order.stop_hint" hidden>
+        <span data-test="stop.hint">—</span>
+        <button class="btn-quiet small" data-id="order.stop_hint.close">知道了</button>
+      </div>
       <div class="modal-actions">
-        <button class="btn-primary" data-id="order.submit" disabled title="下单框由 07 号票接入">提交</button>
-        <button class="btn-quiet" data-id="order.cancel" disabled title="下单框由 07 号票接入">取消</button>
+        <button class="btn-primary" data-id="order.submit">提交</button>
+        <button class="btn-quiet" data-id="order.cancel">取消</button>
       </div>
     </div>
   </div>

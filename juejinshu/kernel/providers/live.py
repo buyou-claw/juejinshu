@@ -552,18 +552,21 @@ def order_dialog(ctx: Any) -> dict[str, Any] | None:
 
 def _order_payload(ctx: Any, side: str, *, qty: Any, price: Any, max_qty: Any,
                    error: dict[str, Any] | None = None,
-                   seq: int | None = None) -> dict[str, Any]:
+                   seq: int | None = None, blocked: bool = False) -> dict[str, Any]:
     """一单的载荷（`docs/03` §7 的 `dialogs.order`）。
 
     `seq` 每开一次框 +1：界面靠它判断「要不要把默认值填回输入框」——4 Hz 轮询里
     每次都回填会把用户刚敲的数量擦掉。提交失败时 `seq` 不变、只换 `error`。
+    `blocked=True` = 这一单**根本下不了**（做空关闭 / 到期 / 没有可平的仓）：
+    界面据此把输入框与提交键置灰，原因用 `error.text` 当 `title`（`docs/03` §11）。
     """
     if seq is None:
         seq = int(getattr(ctx, ORDER_SEQ_ATTR, 0)) + 1
         setattr(ctx, ORDER_SEQ_ATTR, seq)
     return {"seq": int(seq), "side": side, "label": ORDER_LABELS.get(side, ""),
             "qty": int(qty or 0), "price": float(price or 0.0),
-            "max_qty": int(max_qty or 0), "error": dict(error) if error else None}
+            "max_qty": int(max_qty or 0), "error": dict(error) if error else None,
+            "blocked": bool(blocked)}
 
 
 def _set_order_dialog(ctx: Any, payload: dict[str, Any] | None) -> None:
@@ -593,7 +596,7 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
     except KernelError as exc:
         _set_order_dialog(ctx, _order_payload(
             ctx, side, qty=0, price=_current_price(session), max_qty=0,
-            error={"code": exc.code, "text": exc.text}))
+            error={"code": exc.code, "text": exc.text}, blocked=True))
         raise
     _set_order_dialog(ctx, _order_payload(ctx, side, qty=intent["qty"],
                                           price=intent["price"],

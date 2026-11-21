@@ -631,6 +631,11 @@ body[data-touch="true"] kbd.key{ display: none; }
   font-size: 12px; color: var(--fg);
 }
 .stop-hint[hidden]{ display: none; }
+/* 07：这条提示搬进下单框以后就是框里的一行（不再浮在图表底部） */
+.modal-card .stop-hint{
+  position: static; transform: none; bottom: auto; max-width: none;
+  margin-top: 8px; box-shadow: none;
+}
 
 .marker{
   position: absolute; width: 24px; height: 24px; padding: 0;
@@ -1038,6 +1043,17 @@ label.set-row{ cursor: default; }
   background: var(--panel2); color: var(--fg);
 }
 .modal-actions{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+/* 07：下单框的「最多可买卖多少」与框内错误（错误就在框里说，不另弹提示） */
+.modal-hint{
+  margin: 0 0 10px; color: var(--muted);
+  font-size: calc(12px * var(--fs)); font-family: var(--num);
+}
+.modal-hint:empty{ display: none; }
+.modal-error{
+  margin: 8px 0 0; color: var(--accent);
+  font-size: calc(12.5px * var(--fs)); line-height: 1.45;
+}
+.modal-error:empty{ display: none; }
 
 .note-bubble{
   position: fixed; z-index: 85; width: 196px;
