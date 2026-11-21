@@ -64,7 +64,10 @@ def test_host_cleans_up_process(tmp_path):
     assert app.pid == 0 or not app.alive(), "退出后内核进程还活着"
 
 
-def test_host_reads_kernel_snapshot_without_page(tmp_path):
+def test_host_reads_kernel_snapshot_without_page(tmp_path, monkeypatch):
     # 没有 page 时导航到内核根；此时 UI 还没建，404 是可接受的，但内核必须活着
+    # 「没有 page」也意味着没有资源库可用；`YF_RESOURCE_LIB` 优先级最高，先摘掉才谈得上缺库。
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
     with uiapp.App(root=tmp_path / "run") as app:
         assert app.snapshot()["data"]["ready"] is False

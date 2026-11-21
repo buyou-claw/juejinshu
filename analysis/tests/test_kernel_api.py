@@ -37,7 +37,12 @@ def test_capabilities(ctx):
     assert caps["dpi"] == 1.0
 
 
-def test_data_section_without_resource_lib_says_so(ctx):
+def test_data_section_without_resource_lib_says_so(tmp_path, monkeypatch):
+    # 本机设了 `YF_RESOURCE_LIB`（解析顺序里优先级最高，AGENTS T2）时，「环境里没有资源库」
+    # 这个前提不成立；先摘掉它，再建只认 tmp_path 的上下文。
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
+    ctx = api.KernelContext(root=tmp_path)
     data = api.snapshot(ctx)["data"]
     _assert_keys(data, {"ready", "error", "resource_path", "symbols", "daily_start",
                         "daily_end", "minute_pack"}, "data")
