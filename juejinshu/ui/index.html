@@ -602,12 +602,21 @@
         <div class="dd-row"><span>收益</span><b id="dd-return">—</b></div>
         <div class="dd-row"><span>胜率</span><b id="dd-win">—</b></div>
         <div class="dd-row"><span>股票</span><b id="dd-symbol">—</b></div>
-        <div class="dd-actions">
-          <button class="btn-quiet small" data-id="archive.resume" disabled title="续训由 11 号票接入">继续训练</button>
-          <button class="btn-quiet small" data-id="archive.delete" disabled title="删除由 11 号票接入">删除</button>
-          <button class="btn-quiet small" data-id="archive.export" disabled title="导出由 11 号票接入">导出</button>
-          <button class="btn-quiet small" data-id="archive.import" disabled title="导入由 11 号票接入">导入</button>
+        <!-- 11 列（docs/04 §7）：由内核 `home.archives[].columns` 直接给，界面不自己拼 -->
+        <div class="dd-table-wrap">
+          <table class="dd-table" data-test="archive.columns">
+            <thead id="dd-columns-head"></thead>
+            <tbody id="dd-columns-body"></tbody>
+          </table>
         </div>
+        <div class="dd-actions">
+          <button class="btn-quiet small" data-id="archive.resume">继续训练</button>
+          <button class="btn-quiet small" data-id="archive.delete">删除</button>
+          <button class="btn-quiet small" data-id="archive.export">导出</button>
+          <button class="btn-quiet small" data-id="archive.import">导入</button>
+          <input type="file" id="archive-import-file" accept=".zip" hidden>
+        </div>
+        <p class="dd-hint dim" id="dd-hint"></p>
       </div>
     </div>
   </aside>

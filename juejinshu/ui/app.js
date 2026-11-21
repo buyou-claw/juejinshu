@@ -66,6 +66,10 @@
     pushed: false,
     failures: 0,
     toastTimer: 0,
+    /* 存档抽屉当前看的是哪一条（`nav.archive` 再点开时回到它） */
+    archiveId: null,
+    /* 内核提示条看过的序号：同一条只弹一次（`docs/03` §7 的 `ui.toast`） */
+    toastSeq: 0,
     start: {
       cash: 100000,
       spanMode: "313",
@@ -473,6 +477,154 @@
     return (a.time || "—") + " · " + span;
   }
 
+  /* ── 存档详情抽屉（票 11：11 列 + 继续训练 / 删除 / 导出 / 导入）────── */
+
+  function archiveList() {
+    return (state.snap && state.snap.home && state.snap.home.archives) || [];
+  }
+
+  function pickedArchive(id) {
+    var archives = archiveList();
+    if (!archives.length) return null;
+    var pick = archives.filter(function (a) { return a.id === id; })[0];
+    return pick || archives[0];
+  }
+
+  function renderArchiveColumns(pick) {
+    var head = $("#dd-columns-head");
+    var body = $("#dd-columns-body");
+    if (!head || !body) return;
+    var columns = (pick && pick.columns) || [];
+    if (!columns.length) {
+      head.innerHTML = "";
+      body.innerHTML = '<tr><td class="dim">—</td></tr>';
+      return;
+    }
+    /* 列名是契约里定死的 11 个（docs/04 §7），值由内核逐格给好，界面只摆 */
+    var names = ["存档编号", "训练日期", "起止K线", "天数", "初始资金", "结束资金",
+                 "盈亏", "月收益率", "年收益率", "本次总收益", "当前状态"];
+    head.innerHTML = "<tr>" + names.map(function (name) {
+      return "<th>" + esc(name) + "</th>";
+    }).join("") + "</tr>";
+    body.innerHTML = "<tr>" + columns.map(function (value) {
+      return "<td>" + esc(value == null ? "—" : value) + "</td>";
+    }).join("") + "</tr>";
+  }
+
+  function setArchiveButtons(pick) {
+    var resume = byId("archive.resume");
+    var del = byId("archive.delete");
+    var exp = byId("archive.export");
+    var imp = byId("archive.import");
+    var has = !!pick;
+    if (del) {
+      del.disabled = !has;
+      if (has) del.removeAttribute("title");
+    }
+    if (exp) {
+      exp.disabled = !has;
+      if (has) exp.removeAttribute("title");
+    }
+    if (imp) imp.disabled = false;
+    if (resume) {
+      resume.disabled = !(has && pick.has_detail);
+      if (has && !pick.has_detail) {
+        resume.title = "这条存档没有明细（jyRec" + pick.number + ".json），只能看不能续";
+      } else {
+        resume.removeAttribute("title");
+      }
+    }
+  }
+
+  function renderArchiveHint(pick) {
+    var hint = $("#dd-hint");
+    if (!hint) return;
+    if (!pick) {
+      hint.textContent = "";
+      return;
+    }
+    if (pick.masked) {
+      hint.textContent = "训练中：日期已隐藏（回到主界面后显示真值）";
+    } else if (!pick.has_detail) {
+      hint.textContent = "只有索引没有明细：能看 11 列，不能继续训练";
+    } else {
+      hint.textContent = "";
+    }
+  }
+
+  function openArchive(id) {
+    var drawer = $("#archive-drawer");
+    if (!drawer) return;
+    renderArchives(state.snap);
+    var pick = pickedArchive(id);
+    var set = function (sel, v) { setText(sel, v == null ? "—" : String(v)); };
+    if (pick) {
+      state.archiveId = pick.id;
+      set("#dd-time", pick.time);
+      set("#dd-span", pick.span ? pick.span + " 个交易日" : "不限");
+      set("#dd-return", pct(pick.return_pct));
+      set("#dd-win", Number(pick.win_rate || 0).toFixed(1) + "%");
+      set("#dd-symbol", pick.symbol || "双盲（未揭示）");
+    } else {
+      state.archiveId = null;
+      set("#dd-time", "—");
+      set("#dd-span", "—");
+      set("#dd-return", "—");
+      set("#dd-win", "—");
+      set("#dd-symbol", "—");
+    }
+    renderArchiveColumns(pick);
+    setArchiveButtons(pick);
+    renderArchiveHint(pick);
+    drawer.hidden = false;
+  }
+
+  /* 删除确认：内核把「问什么」放在 `dialogs.confirm`（kind=archive_delete）。
+     `screens.live.js` 只认三选一，所以这里**在它之后**再把二元框摆正。 */
+  function renderArchiveConfirm(snap) {
+    var confirm = snap && snap.dialogs && snap.dialogs.confirm;
+    var dialog = byId("confirm.dialog");
+    if (!dialog || !confirm || confirm.kind !== "archive_delete") return;
+    var title = document.getElementById("confirm-title");
+    var text = document.getElementById("confirm-text");
+    var generic = document.getElementById("confirm-generic");
+    var three = document.getElementById("confirm-choices");
+    if (title) title.textContent = confirm.title || "删除存档";
+    if (text) text.textContent = confirm.text || "";
+    if (generic) generic.hidden = false;
+    if (three) three.hidden = true;
+    dialog.hidden = false;
+  }
+
+  function archivePending() {
+    var confirm = state.snap && state.snap.dialogs && state.snap.dialogs.confirm;
+    return confirm && confirm.kind === "archive_delete" ? confirm : null;
+  }
+
+  function importArchiveFile(input) {
+    var file = input && input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var raw = String(reader.result || "");
+      send("archive.import", { b64: raw.split(",").pop(), name: file.name });
+      input.value = "";
+    };
+    reader.onerror = function () { toast("读不了这个文件：" + file.name); };
+    reader.readAsDataURL(file);
+  }
+
+  /* 内核推的提示（`ui.toast`：存档写完 / 导出到哪里 / 导入成功）——
+     同一条按 `seq` 只弹一次，4 Hz 轮询不会刷屏。 */
+  function renderKernelToast(snap) {
+    var payload = snap && snap.ui && snap.ui.toast;
+    if (!payload || !payload.text) return;
+    var seq = Number(payload.seq || 0);
+    if (seq && seq === state.toastSeq) return;
+    state.toastSeq = seq;
+    toast(payload.text);
+  }
+
   /* ── 渲染：实战（本票只填空值，行为归 04/05/08）────────────────────── */
 
   function renderLive(snap) {
@@ -735,23 +887,6 @@
 
   /* ── 存档抽屉 / 工具窗 ─────────────────────────────────────────────── */
 
-  function openArchive(id) {
-    var drawer = $("#archive-drawer");
-    if (!drawer) return;
-    renderArchives(state.snap);
-    var archives = (state.snap && state.snap.home && state.snap.home.archives) || [];
-    var pick = archives.filter(function (a) { return a.id === id; })[0] || archives[0];
-    var set = function (sel, v) { setText(sel, v == null ? "—" : String(v)); };
-    if (pick) {
-      set("#dd-time", pick.time);
-      set("#dd-span", pick.span ? pick.span + " 个交易日" : "不限");
-      set("#dd-return", pct(pick.return_pct));
-      set("#dd-win", Number(pick.win_rate || 0).toFixed(1) + "%");
-      set("#dd-symbol", pick.symbol || "双盲（未揭示）");
-    }
-    drawer.hidden = false;
-  }
-
   /* ── HTTP：快照轮询 + 命令 ──────────────────────────────────────────── */
 
   function applyCapabilities(caps) {
@@ -806,6 +941,9 @@
     if (typeof JJS.afterRender === "function") {
       try { JJS.afterRender(snap); } catch (e) { toast("界面出错：" + (e && e.message ? e.message : e)); }
     }
+    // 票 11：`screens.live.js` 只认三选一，二元确认框要在它之后摆正
+    renderArchiveConfirm(snap);
+    renderKernelToast(snap);
   }
   JJS.applySnapshot = applySnapshot;
   JJS.applyThemeName = function (name) { applyThemeName(name); syncTweaks(); };
@@ -958,6 +1096,7 @@
     document.addEventListener("change", function (ev) {
       var el = ev.target;
       if (!el || !el.getAttribute) return;
+      if (el.id === "archive-import-file") { importArchiveFile(el); return; }
       var id = el.getAttribute("data-id") || "";
       if (!id) return;
       if (id.indexOf("theme.") === 0) pushTheme();
@@ -975,7 +1114,12 @@
       }
       if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === "s") {
         ev.preventDefault();
-        toast("存档由 11 号票接入");
+        /* Ctrl+S 存档（`docs/02` §7.4）：训练中存是「续训中」，结算后存是「已完成」 */
+        if (state.phase === "training" || state.phase === "reviewing") {
+          send("archive.save", {});
+        } else {
+          toast("还没开局，没有可存档的内容");
+        }
         return;
       }
       if (ev.key === "Enter") {
@@ -1025,13 +1169,40 @@
     on("nav.home", function () { setScreen("home"); });
     on("nav.back", goBack);
     on("nav.settings", function () { setScreen("settings"); });
-    on("nav.archive", function () { openArchive(null); });
+    on("nav.archive", function () { openArchive(state.archiveId || null); });
     on("nav.tools", function () {
       var win = $("#tools-window");
       if (win) win.hidden = !win.hidden;
     });
     on("tools.close", function () { $("#tools-window").hidden = true; });
     on("archive.close", function () { $("#archive-drawer").hidden = true; });
+
+    /* 存档详情四件事（票 11）：继续训练 / 删除（二次确认）/ 导出 / 导入 */
+    on("archive.resume", function () {
+      if (!state.archiveId) return;
+      send("archive.resume", { id: state.archiveId }).then(function (data) {
+        if (data && data.ok) $("#archive-drawer").hidden = true;
+      });
+    });
+    on("archive.delete", function () {
+      if (state.archiveId) send("archive.delete", { id: state.archiveId });
+    });
+    on("archive.export", function () {
+      if (state.archiveId) send("archive.export", { id: state.archiveId });
+    });
+    on("archive.import", function () {
+      var input = document.getElementById("archive-import-file");
+      if (input) input.click();
+    });
+    /* 二元确认框：只有「删除存档」走这条，别的一律不插手 */
+    on("confirm.yes", function () {
+      var pending = archivePending();
+      if (pending) send("archive.delete", { id: pending.id, confirm: true });
+    });
+    on("confirm.no", function () {
+      var pending = archivePending();
+      if (pending) send("archive.delete", { id: pending.id, confirm: false });
+    });
     on("app.toast", function () {
       byId("app.toast").hidden = true;
       send("ui.dismiss", {}, { quiet: true }); // 关提示失败就安静：不能再弹一条提示

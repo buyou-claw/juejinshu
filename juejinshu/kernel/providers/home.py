@@ -1,15 +1,40 @@
-"""`data` / `home` / `start` 三个分区。
+"""`data` / `home` / `start` 三个分区 + 存档的六条命令（票 11）。
 
 票 03 接「数据就绪部分」：`data` 分区的 `ready/state/error/resource_path/symbols/
 daily_start/daily_end/minute_pack` 全部填真值，探测在**后台线程**里跑（`ResourceProbe`），
 请求线程只读状态 —— 票面判据「读取 < 2 s 且不阻塞界面线程」。
-票 11 接首页存档列表与统计。默认值即 `docs/03` §7。
+
+票 11 接首页存档列表、4 项统计与 `archive.*` 六条命令（`docs/03` §5）：
+`list / save / resume / delete / export / import`。默认值即 `docs/03` §7。
+
+## 存档的读写分工
+
+* **算术与格式**全在 `domain/archive.py`（11 列、`history.ini`、明细、`.zip`、续训）；
+* 本文件只做三件事：**目录**（`<JJS_ROOT>\\records`）、**缓存**（4 Hz 轮询不许每帧
+  重新解析 N 个 JSON）、**命令胶水**（把 `KernelError`/`OSError` 落成 `ARCHIVE_FAILED`）。
+
+## 双盲对存档列表的影响（`docs/03` §10、`docs/04` §7 末尾）
+
+训练中把真实起止日期摆在存档列表里，等于直接告诉受训者今天是哪天。所以
+「有训练正在进行 + 开关打开」时，列表里的两列日期打码、天数给 `—`、真代码不给；
+一回到 idle / 结算态，同一条记录自动变回真值（v1 `_hide_archive_dates()` 同口径）。
+**打码只发生在快照出口**，盘上的存档永远是史实。
 """
 from __future__ import annotations
 
+import base64
+import os
+from pathlib import Path
 from typing import Any
 
+from ...core import config
+from ...core.errors import KernelError
+from ...core.store import append_log
 from ...data import resource
+from ...domain import archive, blind
+from ...domain import session as session_mod
+from .. import bridge
+from . import live as live_provider
 
 RESOURCE_ERROR = {
     "code": "RESOURCE_MISSING",
@@ -23,6 +48,19 @@ FULL_PACK_YEARS = 10
 _PROBE_ATTR = "_jjs_data_probe"
 DEFAULT_MINUTE_PACK = {"state": "none", "path": None, "years": FULL_PACK_YEARS}
 
+#: 存档索引的缓存：`(指纹, [Record])`。指纹 = `records/` 下那几个文件的 mtime+size
+_ARCHIVE_CACHE_ATTR = "_jjs_archive_cache"
+#: 本局写进/读自哪一条存档：`(编号, 股票代码, 起点下标, 跨度)`。
+#: 指纹对得上才复用那一条（续训回来再存不该新开一条；新开一局必须新编号）。
+_ARCHIVE_ID_ATTR = "_jjs_archive_id"
+#: 提示条序号（`docs/03` §7 的 `ui.toast`）
+_TOAST_SEQ_ATTR = "_jjs_toast_seq"
+#: 删除确认：等界面的 `confirm.yes/no`（挂在 live 的同一个 `dialogs.confirm` 上）
+DELETE_KIND = "archive_delete"
+DEFAULT_IMPORT_NAME = "存档包.zip"
+
+
+# ---------------------------------------------------------------- data 分区（票 03）
 
 def _probe(ctx: Any) -> resource.ResourceProbe:
     """取（或建）本上下文的探测，并确保它已经开跑。
@@ -86,11 +124,87 @@ def _data_section(ctx: Any) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- 存档：目录与缓存
+
+def records_dir(ctx: Any) -> Path:
+    """`<JJS_ROOT>\\records`（`docs/03` §9）。`ctx.root` 是内核认的根（测试可换）。"""
+    root = getattr(ctx, "root", None)
+    return Path(root) / "records"
+
+
+def _calendar(ctx: Any) -> list[int] | None:
+    """交易日历（只给「明细里既没有天数也没有曲线」的老存档兜底）；读不到就是 `None`。"""
+    lib = getattr(ctx, "resource", None)
+    if lib is None:
+        return None
+    try:
+        values = list(lib.calendar_values() or ())
+    except Exception:                                   # noqa: BLE001 — 日历读不到不算错
+        return None
+    return [int(value) for value in values] or None
+
+
+def _fingerprint(directory: Path) -> tuple[tuple[str, int, int], ...]:
+    """存档目录的指纹：`history.ini` 与所有 `.json` 的 (名字, mtime_ns, size)。"""
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return ()
+    parts: list[tuple[str, int, int]] = []
+    for name in names:
+        if name != archive.HISTORY_INI and not name.endswith(".json"):
+            continue
+        try:
+            info = (directory / name).stat()
+        except OSError:
+            continue
+        parts.append((name, int(info.st_mtime_ns), int(info.st_size)))
+    return tuple(parts)
+
+
+def cached_records(ctx: Any) -> list[archive.Record]:
+    """存档列表（带缓存）：4 Hz 轮询不许每帧重新解析 N 个明细 JSON。"""
+    directory = records_dir(ctx)
+    stamp = _fingerprint(directory)
+    cached = getattr(ctx, _ARCHIVE_CACHE_ATTR, None)
+    if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == stamp:
+        return cached[1]
+    got = archive.list_records(directory, _calendar(ctx))
+    setattr(ctx, _ARCHIVE_CACHE_ATTR, (stamp, got))
+    return got
+
+
+def drop_cache(ctx: Any) -> None:
+    setattr(ctx, _ARCHIVE_CACHE_ATTR, None)
+
+
+# ---------------------------------------------------------------- 存档：双盲打码
+
+def _live_settings(ctx: Any) -> tuple[bool, bool]:
+    """`(hide_date, hide_name)`：**正在训练**才打码，idle/复盘一律给真值。"""
+    phase = str(getattr(getattr(ctx, "state", None), "phase", "idle"))
+    if phase != "training":
+        return (False, False)
+    session = live_provider.current_session(ctx)
+    settings = (getattr(session, "settings", None) if getattr(session, "opened", False)
+                else None) or getattr(ctx, "settings", None)
+    return (bool(getattr(settings, "hide_date", True)),
+            bool(getattr(settings, "hide_name", True)))
+
+
+def _archives(ctx: Any) -> list[dict[str, Any]]:
+    hide_date, hide_name = _live_settings(ctx)
+    return [record.payload(hide_date=hide_date, hide_name=hide_name)
+            for record in cached_records(ctx)]
+
+
 def _home_section(ctx: Any) -> dict[str, Any]:
+    records = cached_records(ctx)
     return {
-        "stats": {"sessions": 0, "win_rate": 0.0, "cum_return": 0.0,
-                  "max_drawdown": 0.0},
-        "archives": [],        # 票 11 读 records/
+        "stats": archive.summary_of(records),
+        "archives": _archives(ctx),
+        # 只增：设置页「存档目录」那一行要用（`docs/02` §6 数据段）
+        "records_dir": str(records_dir(ctx)),
     }
 
 
@@ -110,3 +224,345 @@ def _start_section(ctx: Any) -> dict[str, Any]:
 def build(ctx: Any) -> dict[str, Any]:
     return {"data": _data_section(ctx), "home": _home_section(ctx),
             "start": _start_section(ctx)}
+
+
+# ---------------------------------------------------------------- 命令胶水
+
+def toast(ctx: Any, text: str) -> None:
+    """把一条提示送到快照 `ui.toast`（`docs/03` §7 的既定字段）。"""
+    seq = int(getattr(ctx, _TOAST_SEQ_ATTR, 0) or 0) + 1
+    setattr(ctx, _TOAST_SEQ_ATTR, seq)
+    ui = getattr(ctx, "ui", None)
+    if isinstance(ui, dict):
+        ui["toast"] = {"text": str(text), "seq": seq}
+
+
+def _failed(text: str, exc: Exception | None = None) -> KernelError:
+    """存档写盘失败的统一出口：中文说明 + `ARCHIVE_FAILED`（`docs/03` §11 错误码）。"""
+    detail = f"：{exc}" if exc else ""
+    return KernelError("ARCHIVE_FAILED", f"{text}{detail}")
+
+
+def _pending_delete(ctx: Any) -> dict[str, Any] | None:
+    got = getattr(ctx, live_provider.CONFIRM_ATTR, None)
+    if isinstance(got, dict) and got.get("kind") == DELETE_KIND:
+        return dict(got)
+    return None
+
+
+def _set_pending_delete(ctx: Any, payload: dict[str, Any] | None) -> None:
+    setattr(ctx, live_provider.CONFIRM_ATTR, payload)
+
+
+def _session_state(ctx: Any) -> str:
+    return str(getattr(getattr(ctx, "state", None), "phase", "idle"))
+
+
+def _settlement_summary(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """明细里的 `summary`：**只消费**票 09 的 `settlement` 字典（`docs/03` §8），不产出。"""
+    given = args.get("summary")
+    if isinstance(given, dict):
+        return dict(given)
+    view = getattr(ctx, "settlement", None)
+    if not isinstance(view, dict):
+        return {}
+    out: dict[str, Any] = {}
+    if isinstance(view.get("summary"), dict):
+        out.update(view["summary"])
+    if isinstance(view.get("full"), dict):
+        out["full"] = dict(view["full"])
+    return out
+
+
+def _journal_of(session: Any) -> list[dict[str, Any]]:
+    """明细里的可选 `journal`：有理由的成交（`adr/0005`，与 CSV 同源）。"""
+    out: list[dict[str, Any]] = []
+    for row in getattr(session, "trades", ()) or ():
+        if isinstance(row, dict) and str(row.get("reason") or "").strip():
+            out.append(dict(row))
+    return out
+
+
+def _name_market(ctx: Any, code: str) -> tuple[str, str]:
+    lib = getattr(ctx, "resource", None)
+    if lib is None or not code:
+        return ("", "")
+    try:
+        name = blind.symbol_name(lib, code)
+        market = ""
+        for row in lib.stocks() or ():
+            if str(row.get("code") or "") == code:
+                market = str(row.get("market") or "")
+                break
+    except Exception:                                   # noqa: BLE001 — 查名失败不该挡存档
+        return ("", "")
+    return (name, market)
+
+
+def _pack_of(ctx: Any) -> Any:
+    """`live` 的取数口（`periods.directory_pack` + 一个内核一份缓存）—— 不另建缓存。"""
+    return live_provider._pack(ctx)                     # noqa: SLF001 — 同包内的唯一取数口
+
+
+def _clear_confirm(ctx: Any) -> None:
+    """把 `dialogs.confirm` 清掉（与 `live` 共用同一个挂载点）。"""
+    setattr(ctx, live_provider.CONFIRM_ATTR, None)
+
+
+# ---------------------------------------------------------------- 本局 ↔ 存档编号
+
+def _origin_stamp(session: Any) -> tuple[str, int, int]:
+    """认一局用的指纹：`(真代码, 窗口起点, 跨度)`。换了局它就变。"""
+    settings = getattr(session, "settings", None)
+    return (str(getattr(session, "code", "") or ""),
+            int(getattr(session, "start_index", 0) or 0),
+            int(getattr(settings, "span_days", 0) or 0))
+
+
+def bind_archive(ctx: Any, number: int, session: Any) -> None:
+    """记住「这一局已经写进 B{number}」；下一次存盘更新同一条，不新开。"""
+    setattr(ctx, _ARCHIVE_ID_ATTR, (int(number), _origin_stamp(session)))
+
+
+def bound_archive(ctx: Any, session: Any) -> int | None:
+    """本局绑着的那条存档号（指纹对不上就 `None` = 这是新的一局）。"""
+    got = getattr(ctx, _ARCHIVE_ID_ATTR, None)
+    if not (isinstance(got, tuple) and len(got) == 2):
+        return None
+    number, stamp = got
+    if stamp != _origin_stamp(session):
+        return None
+    return int(number)
+
+
+# ---------------------------------------------------------------- archive.save
+
+def _cmd_archive_save(ctx: Any, args: dict[str, Any]) -> None:
+    """把当前这局写成存档（Ctrl+S 走这条；票 09 结算后也调这条）。
+
+    * 训练中存 → `Status=续训中`；结算后存 → `Status=已完成`；
+    * `id` 给了就更新那一条（续训回来再存不该新开一条）；
+    * 写盘失败 → `ARCHIVE_FAILED`，**这一局一点不动**（会话在内存里、`phase` 不变）。
+    """
+    session = live_provider.current_session(ctx)
+    if not getattr(session, "opened", False):
+        raise KernelError("BAD_PHASE", "还没开局，没有可存档的内容")
+    phase = _session_state(ctx)
+    status = archive.STATUS_RESUMING if phase == "training" else archive.STATUS_DONE
+
+    ident = args.get("id")
+    if ident is not None:
+        number = archive.parse_ident(ident)
+    else:
+        number = bound_archive(ctx, session)
+    directory = records_dir(ctx)
+    code = str(getattr(session, "code", "") or "")
+    name, market = _name_market(ctx, code)
+
+    try:
+        record = archive.save_record(
+            directory, session, number=number, name=name, market=market,
+            period=session_mod.TRAIN_PERIOD,
+            stop_price=live_provider.stop_price(ctx), status=status,
+            summary=_settlement_summary(ctx, args), journal=_journal_of(session))
+    except OSError as exc:
+        append_log(f"[ERROR] archive.save 失败：{exc}")
+        raise _failed("写不了存档目录，这一局还在；检查目录权限后重试", exc) from None
+
+    bind_archive(ctx, record.number, session)
+    drop_cache(ctx)
+    append_log(f"[INFO] archive.save → {directory / archive.HISTORY_INI}（{record.label}）")
+    toast(ctx, f"已存档 {record.label}")
+
+
+# ---------------------------------------------------------------- archive.list
+
+def _cmd_archive_list(ctx: Any, args: dict[str, Any]) -> None:
+    """重新扫一遍存档目录（导入/删除/拷盘之后界面发这条）。"""
+    drop_cache(ctx)
+    ident = args.get("id")
+    if ident is not None and archive.find_record(records_dir(ctx), ident) is None:
+        raise _failed(f"找不到这条存档：{ident}")
+
+
+# ---------------------------------------------------------------- archive.resume
+
+def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
+    """续训：读档 → 用 `stock.code`+`period` **重新向数据源要 bars** → 恢复游标与账本。
+
+    v1 不落 bars（有意：存档只存「练到哪」，行情永远现取）。双盲假名**重新生成**，
+    真代码只从盘上读、不进快照（`docs/04` §7 末尾）。
+    """
+    phase = _session_state(ctx)
+    if phase == "training":
+        raise KernelError("BAD_PHASE", "正在训练中；先结束或放弃这一局，再继续别的存档")
+    directory = records_dir(ctx)
+    try:
+        payload = archive.resume_payload(directory, args.get("id"))
+    except KernelError:
+        raise
+    except OSError as exc:
+        raise _failed("读不了存档目录", exc) from None
+
+    detail = payload["detail"]
+    settings = config.Settings.from_dict(detail.get("settings") or {})
+    pack = _pack_of(ctx)
+    if pack is None:
+        raise KernelError("RESOURCE_MISSING",
+                          "找不到行情资源库：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁")
+    code, period = payload["code"], payload["period"]
+    try:
+        bars = list(pack.bars(code, period))
+    except KernelError:
+        raise
+    except Exception as exc:                            # noqa: BLE001 — 取数失败统一收口
+        raise _failed(f"取不到 {code} 的行情，续不了这一局", exc) from None
+    if not bars:
+        raise _failed(f"取不到 {code} 的行情（资源库里没有这只票），续不了这一局")
+
+    name, _market = _name_market(ctx, code)
+    session = live_provider.current_session(ctx)
+    archive.restore_session(session, detail, bars, settings=settings, name=name)
+    session.pack = pack
+
+    stop = (detail.get("resume") or {}).get("stop_price") \
+        if isinstance(detail.get("resume"), dict) else None
+    if stop is None:
+        stop = detail.get("stop_price")
+    setattr(ctx, live_provider.STOP_ATTR, None if stop is None else float(stop))
+
+    state = getattr(ctx, "state", None)
+    if state is not None:
+        if state.phase != "idle":
+            state.reset()
+        state.start()
+    _clear_confirm(ctx)
+    bind_archive(ctx, payload["record"].number, session)
+    drop_cache(ctx)
+    append_log(f"[INFO] archive.resume ← {payload['record'].label}"
+               f"（cursor={session.cursor}）")
+
+
+# ---------------------------------------------------------------- archive.delete
+
+def _cmd_archive_delete(ctx: Any, args: dict[str, Any]) -> None:
+    """删一条：先弹 `confirm.dialog`（`confirm.yes/no`），确认过才真删。
+
+    * `archive.delete {id}` → 只挂确认框，**一个字节都不删**；
+    * `{id, confirm: true}` → 删（`id` 必须与挂着的那条一致）；
+    * `{id, confirm: false}` → 取消。
+    """
+    directory = records_dir(ctx)
+    ident = args.get("id")
+    number = archive.parse_ident(ident)
+    record = archive.find_record(directory, ident) if number is not None else None
+    if record is None:
+        raise _failed(f"找不到这条存档：{ident if ident is not None else '（空）'}")
+
+    confirm = args.get("confirm")
+    if confirm is None:
+        payload = {
+            "kind": DELETE_KIND,
+            "id": record.label,
+            "number": record.number,
+            "title": "删除存档",
+            "text": f"删除存档 {record.label}？删了不能恢复。",
+            "choices": [],
+            "phase": _session_state(ctx),
+        }
+        _set_pending_delete(ctx, payload)
+        return
+
+    pending = _pending_delete(ctx)
+    if not confirm:
+        _set_pending_delete(ctx, None)
+        return
+    if pending is not None and int(pending.get("number") or -1) != record.number:
+        raise _failed(f"确认框问的是 {pending.get('id')}，收到的是 {record.label}；重来一次")
+
+    try:
+        removed = archive.delete_record(directory, record.number)
+    except OSError as exc:
+        append_log(f"[ERROR] archive.delete 失败：{exc}")
+        raise _failed("删不掉存档（写不了存档目录）；文件还在，检查目录权限", exc) from None
+    _set_pending_delete(ctx, None)
+    drop_cache(ctx)
+    bound = getattr(ctx, _ARCHIVE_ID_ATTR, None)
+    if isinstance(bound, tuple) and int(bound[0]) == record.number:
+        setattr(ctx, _ARCHIVE_ID_ATTR, None)
+    append_log(f"[INFO] archive.delete {record.label}（{removed}）")
+    toast(ctx, f"已删除 {record.label}")
+
+
+# ---------------------------------------------------------------- archive.export / import
+
+def _cmd_archive_export(ctx: Any, args: dict[str, Any]) -> None:
+    """导出一个 `.zip` 存档包（11 列 + 明细 + 理由 + 版本号 `2.0.0`）。"""
+    raw = args.get("path")
+    target = Path(raw) if isinstance(raw, str) and raw.strip() else None
+    try:
+        path = archive.export_pack(records_dir(ctx), args.get("id"), target)
+    except OSError as exc:
+        raise _failed("导出失败：写不了目标文件", exc) from None
+    append_log(f"[INFO] archive.export → {path}")
+    toast(ctx, f"已导出 {path.name} → {path.parent}")
+
+
+def _cmd_archive_import(ctx: Any, args: dict[str, Any]) -> None:
+    """导入一个存档包：先校验版本号，再落到 `<JJS_ROOT>\\records\\`。
+
+    三种给法（PC 优先）：`path`（盘上文件）、`b64`（浏览器文件选择器送上来）、
+    都不给就看 `records\\*.zip` 里最新的那个（「把包丢进存档目录」这条路）。
+    """
+    payload = None
+    path_arg = args.get("path")
+    b64 = args.get("b64")
+    if isinstance(b64, str) and b64.strip():
+        try:
+            payload = base64.b64decode(b64.split(",")[-1])
+        except (ValueError, TypeError):
+            raise _failed("导入失败：文件内容不是合法的 base64") from None
+    elif not (isinstance(path_arg, str) and path_arg.strip()):
+        newest = _newest_package(records_dir(ctx))
+        if newest is None:
+            raise _failed("没有存档包：把 .zip 放进 "
+                          f"{records_dir(ctx)} 再点导入，或用「选择文件」")
+        path_arg = str(newest)
+    target = Path(path_arg) if isinstance(path_arg, str) and path_arg.strip() else None
+    try:
+        record = archive.import_pack(records_dir(ctx), path=target, payload=payload)
+    except OSError as exc:
+        raise _failed("导入失败：写不了存档目录", exc) from None
+    drop_cache(ctx)
+    append_log(f"[INFO] archive.import → {record.label}（{target or '界面选择的文件'}）")
+    toast(ctx, f"已导入 {record.label}")
+
+
+def _newest_package(directory: Path) -> Path | None:
+    try:
+        candidates = [entry for entry in directory.iterdir()
+                      if entry.is_file() and entry.suffix.lower() == ".zip"]
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item.stat().st_mtime)
+
+
+# ---------------------------------------------------------------- 注册
+
+COMMANDS = ("archive.list", "archive.save", "archive.resume", "archive.delete",
+            "archive.export", "archive.import")
+
+
+def install() -> None:
+    """挂上存档的六条命令（幂等；`bridge.register` 后注册的生效）。"""
+    bridge.register("archive.list", _cmd_archive_list)
+    bridge.register("archive.save", _cmd_archive_save)
+    bridge.register("archive.resume", _cmd_archive_resume)
+    bridge.register("archive.delete", _cmd_archive_delete)
+    bridge.register("archive.export", _cmd_archive_export)
+    bridge.register("archive.import", _cmd_archive_import)
+
+
+install()
