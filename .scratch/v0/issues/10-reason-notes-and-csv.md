@@ -27,6 +27,9 @@
 
 ### 命令与结果
 
+> 2026-11-22 评审 N3：`t10-real-check.py` / `t10-note-trace.py` 两份一次性脚本已删
+> （路径写死在不存在的 worktree，跑不起来），下面的命令与结果留着当证据。
+
 ```bash
 python analysis\run_tests.py -q      # 973 passed, 1 skipped（新增 47 条：见下）
 python .scratch\t10-real-check.py    # 真资源库实测（YF_RESOURCE_LIB，result 见下）
