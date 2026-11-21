@@ -24,7 +24,7 @@ import datetime
 from typing import Any, Sequence
 
 from ..core.errors import KernelError
-from ..data.pack import Bar
+from ..data.pack import RAW_DAILY_PERIOD, RAW_MINUTE_PERIOD, Bar, DataPack
 from . import not_implemented
 
 PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
@@ -168,16 +168,48 @@ def aggregate_bars(bars: Sequence[Bar], period: str) -> list[Bar]:
     raise KernelError("BAD_REQUEST", f"未知周期：{period}")
 
 
+def wire(pack: Any) -> Any:
+    """把「只会读原始 5m/1d 的 pack」接上 8 周期聚合（同一处口径）。
+
+    平板数据包将来也走这条：`wire(TabletPack(...))` —— 调用方只认
+    `DataPack.bars(symbol, period, start, end)`，换实现不用改调用点。
+    """
+    from ..data.pack import DirectoryPack  # noqa: PLC0415 — 避免 domain/data 循环 import
+
+    if isinstance(pack, DirectoryPack):
+        return pack.with_aggregate(aggregate_bars)
+    return _WiredPack(pack)
+
+
+class _WiredPack(DataPack):
+    """给非目录实现（未来的平板包）套上聚合：委托 `bars()`，其余属性直通。"""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def bars(self, symbol: str, period: str, start: str | None = None,
+             end: str | None = None) -> list[Bar]:
+        if period not in PERIODS:
+            raise KernelError("BAD_REQUEST", f"未知周期：{period}")
+        raw_period = (RAW_MINUTE_PERIOD if period.endswith("m") else RAW_DAILY_PERIOD)
+        if period == raw_period:
+            return list(self.inner.bars(symbol, period, start, end))
+        return aggregate_bars(self.inner.bars(symbol, raw_period, start, end), period)
+
+
 def directory_pack(lib: Any) -> Any:
     """把资源库目录包成 8 周期可用的 `DataPack`（聚合器在这里接上）。
 
     `data` 层不许 import `domain`（`docs/03` §2 的依赖方向，`test_skeleton` 卡着），
-    所以 `DirectoryPack` 自己是「哑管道」，聚合由本函数注入 —— 口径只有一份，
+    所以 `DirectoryPack` 自己是「哑管道」，聚合由本模块注入 —— 口径只有一份，
     调用方拿到的仍是一个 `DataPack`。**上层只需用这个工厂，别自己拼。**
     """
     from ..data.pack import DirectoryPack  # noqa: PLC0415 — 避免 domain/data 循环 import
 
-    return DirectoryPack(lib, aggregate=aggregate_bars)
+    return wire(DirectoryPack(lib))
 
 
 def aggregate(bars: Sequence[Any], period: str) -> list[Any]:

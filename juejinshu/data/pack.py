@@ -84,6 +84,12 @@ class DirectoryPack(DataPack):
         self.lib = lib
         self._aggregate = aggregate
 
+    def with_aggregate(self, aggregate: Callable[[Sequence[Bar], str],
+                                                 Sequence[Bar]]) -> "DirectoryPack":
+        """接上聚合器（`domain.periods.wire()` 的唯一注入点）；返回自身便于链式。"""
+        self._aggregate = aggregate
+        return self
+
     def __repr__(self) -> str:
         return f"DirectoryPack({str(getattr(self.lib, 'path', self.lib))!r})"
 

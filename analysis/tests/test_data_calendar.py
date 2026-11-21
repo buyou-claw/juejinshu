@@ -1,4 +1,4 @@
-﻿"""`data/calendar.py`：交易日历（`calendar.json` 升序 int 列表）的索引/区间/前一交易日。
+"""`data/calendar.py`：交易日历（`calendar.json` 升序 int 列表）的索引/区间/前一交易日。
 
 票面判据：「交易日历（`calendar.json` 升序 int 列表）+ `index_of(date)`、`range(first,last)`；
 `prev_trading_day`」。日期一律是 8 位 int（`YYYYMMDD`），与 `Bar.date` 同口径。

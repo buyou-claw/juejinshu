@@ -234,3 +234,32 @@ def test_directory_pack_rejects_unknown_period(datapack):
     with pytest.raises(KernelError) as exc:
         datapack.bars("sh600000", "7m")
     assert exc.value.code == "BAD_REQUEST"
+
+
+# ---------------------------------------------------------------- 唯一入口（换实现不改调用点）
+
+def test_wire_gives_any_raw_pack_the_eight_periods():
+    """平板包将来只要实现 `bars(原始 5m/1d)`，`periods.wire()` 就给它 8 个周期。
+
+    这条钉的是票面判据「数据访问接口只有一处入口，后续平板实现无需改调用方」：
+    调用方只认 `DataPack.bars(symbol, period, start, end)`。
+    """
+    class RawPack:
+        """只会读原始 5 分钟 / 日线的「平板包」替身。"""
+
+        def bars(self, symbol, period, start=None, end=None):
+            if period == "5m":
+                return [pack.Bar(20250102, 935, 10.0, 10.1, 9.9, 10.0, 100.0),
+                        pack.Bar(20250102, 940, 10.0, 10.2, 9.9, 10.1, 50.0)]
+            if period == "1d":
+                return [pack.Bar(20250102, 0, 10.0, 10.2, 9.9, 10.1, 150.0),
+                        pack.Bar(20250103, 0, 10.1, 10.3, 10.0, 10.2, 150.0)]
+            raise AssertionError(f"原始包不该被直接要 {period}")
+
+    wired = periods.wire(RawPack())
+    assert isinstance(wired, pack.DataPack)
+    assert len(wired.bars("sh000000", "15m")) == 1                 # 09:35/09:40 同一个桶
+    assert len(wired.bars("sh000000", "1w")) == 1                  # 两天同一 ISO 周
+    assert len(wired.bars("sh000000", "5m")) == 2                  # 原始级别原样
+    with pytest.raises(KernelError):
+        wired.bars("sh000000", "7m")

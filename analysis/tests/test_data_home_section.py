@@ -1,4 +1,4 @@
-﻿"""`kernel/providers/home.py` 的 `data` 分区 + 后台探测（票 03 判据 3/4）。
+"""`kernel/providers/home.py` 的 `data` 分区 + 后台探测（票 03 判据 3/4）。
 
 判据：「读取耗时 < 2 秒，且不在界面线程里阻塞」。所以：
 
@@ -178,10 +178,12 @@ def test_home_data_bar_shows_real_numbers(tmp_path):
         assert text == "资源库就绪 · 3803 只证券 · 日线 2000-01-04 ~ 2026-02-27", text
 
 
-def test_home_data_bar_says_missing_when_no_library(tmp_path):
+def test_home_data_bar_says_missing_when_no_library(tmp_path, monkeypatch):
     """四跳都空时数据条直说「找不到行情资源库」+ 两种解法（`docs/03` §11 文案）。"""
     from analysis import uiapp
 
+    # `YF_RESOURCE_LIB` 优先级最高，会盖掉 uiapp 传的 JJS_RESOURCE_LIB —— 本机有真库时先摘掉
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
     empty = tmp_path / "empty-lib"
     empty.mkdir()
     with uiapp.App(root=tmp_path / "run", resource_lib=empty,
