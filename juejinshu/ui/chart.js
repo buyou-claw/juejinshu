@@ -107,9 +107,10 @@
     return text.length >= 10 ? text.slice(5) : text;
   }
 
-  /* 主题给的线条色（`adr/0003`：颜色只从 token 来）；指标自己钉死的色（MA5/10/20）优先 */
+  /* 主题给的线条色（`adr/0003`：颜色只从 token 来）；指标自己钉死的色（MA5/10/20）优先。
+     不含 `--fg`：主图第 4~6 条线压在 K 线上，正黑不描边就看不清（v1 那边是绿/灰/红）。 */
   function palette(colors) {
-    return [colors.fg, colors.accent, colors.up, colors.down, colors.muted];
+    return [colors.accent, colors.up, colors.down, colors.muted];
   }
 
   function lineColor(line, colors, index) {

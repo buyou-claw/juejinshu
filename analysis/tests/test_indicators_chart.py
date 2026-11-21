@@ -213,3 +213,25 @@ def test_config_json_is_created_even_without_a_session(root, ctx):
     raw = json.loads((root / "config.json").read_text(encoding="utf-8"))
     assert raw["ui_state"]["chart"]["main"] == "BBI"
     assert snap(ctx)["chart"]["indicators"]["main"] == "BBI"
+
+
+def test_settings_save_cannot_lose_the_indicator_choice(root, ctx):
+    """契约洞兜底：`config.save()` 只写 15 项（`core/config.py`），票 12 的「保存设置」走它，
+    会把 `ui_state.chart` 一起抹掉。本票自己补回来（否则「改完设置重开就丢指标」）。"""
+    open_session(ctx)
+    pick(ctx, "main", "EXPMA", {"N1": 7})
+    config.save(config.DEFAULT, path=root / "config.json")      # 模拟 12 整份重写
+    assert "ui_state" not in json.loads((root / "config.json").read_text(encoding="utf-8"))
+
+    live.HEAL_INTERVAL = 0.0                                    # 下一帧就比盘
+    try:
+        snap(ctx)
+    finally:
+        live.HEAL_INTERVAL = 3.0
+    raw = json.loads((root / "config.json").read_text(encoding="utf-8"))
+    assert raw["ui_state"]["chart"]["main"] == "EXPMA"
+    # 15 项 Settings 一个都没被我们改脏
+    assert config.Settings.from_dict(raw).to_dict() == config.DEFAULT.to_dict()
+
+    restarted = api.KernelContext(root=root, resource_lib=FakeLib(), seed=20260101)
+    assert snap(restarted)["chart"]["indicators"]["main"] == "EXPMA"

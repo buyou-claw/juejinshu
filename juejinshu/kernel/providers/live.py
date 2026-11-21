@@ -28,6 +28,7 @@
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,10 @@ PACK_ATTR = "_jjs_live_pack"
 CONFIRM_ATTR = "_jjs_confirm"
 CHART_STATE_ATTR = "_jjs_chart_state"
 CHART_CACHE_ATTR = "_jjs_chart_cache"
+HEAL_STAMP_ATTR = "_jjs_chart_state_stamp"
+
+#: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
+HEAL_INTERVAL = 3.0
 
 #: 分钟周期一次给多少根（`docs/02` §4：切到 5 分钟要能往左翻 ≥ 240 根）
 MINUTE_CONTEXT_BARS = 480
@@ -142,7 +147,32 @@ def chart_state(ctx: Any) -> dict[str, Any]:
     if got is None:
         got = _load_chart_state(ctx)
         setattr(ctx, CHART_STATE_ATTR, got)
+        setattr(ctx, HEAL_STAMP_ATTR, time.monotonic())
+        return got
+    _heal_chart_state(ctx, got)
     return got
+
+
+def _chart_payload(state: dict[str, Any]) -> dict[str, Any]:
+    return {"period": state["period"], "main": state["main"], "sub": state["sub"],
+            "params": {key: dict(value) for key, value in state["params"].items()}}
+
+
+def _heal_chart_state(ctx: Any, state: dict[str, Any]) -> None:
+    """把被别的票整份重写掉的 `ui_state` 补回去。
+
+    `core.config.save()` 只写 15 项（`config.py:204-206`），票 12 的「保存设置」走它 ——
+    于是 `ui_state.chart` 会被抹掉，用户改完设置重开就丢指标。本函数每
+    `HEAL_INTERVAL` 秒比一次盘：段没了（且我们手里还有选择）就补写回去。
+    只补「缺失」不覆盖「已有」：万一将来有第二个写者，以盘为准，不自作聪明。
+    """
+    now = time.monotonic()
+    if now - float(getattr(ctx, HEAL_STAMP_ATTR, 0.0)) < HEAL_INTERVAL:
+        return
+    setattr(ctx, HEAL_STAMP_ATTR, now)
+    if _stored_chart(_read_config(ctx)):
+        return
+    _persist_chart_state(ctx, state)
 
 
 def _persist_chart_state(ctx: Any, state: dict[str, Any]) -> None:
@@ -150,8 +180,7 @@ def _persist_chart_state(ctx: Any, state: dict[str, Any]) -> None:
     raw = _read_config(ctx)
     ui = raw.get("ui_state")
     ui = dict(ui) if isinstance(ui, dict) else {}
-    ui["chart"] = {"period": state["period"], "main": state["main"], "sub": state["sub"],
-                   "params": {key: dict(value) for key, value in state["params"].items()}}
+    ui["chart"] = _chart_payload(state)
     raw["ui_state"] = ui
     try:
         write_json_atomic(_config_path(ctx), raw)
