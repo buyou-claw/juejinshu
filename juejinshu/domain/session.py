@@ -20,6 +20,18 @@
 * 成交记录 `trades[]` 保留**真日期与真代码**（CSV/存档要用，票 10/11），
   **不进快照**：投影与双盲打码在 `kernel/providers/live.py` 的出口处做（`docs/03` §10）。
 * `force_close()` 给票 09 的「结束并结算」用：`force=True` 绕过 T+1（`docs/04` §2.4）。
+* `mark_finished()`（票 09）：结算之后双盲解除 —— 真代码与真日期放开（`docs/04` §8：
+  `hidden_name = hide_name and not finished`），回看 K 线才有日期。
+
+## 结算要的两本日记（票 09，`docs/04` §6.3）
+
+* `day_hold`：每个**到过的交易日**在当日末有没有持仓（每记一次权益就刷新一次，
+  所以同一天先买后卖，留下的是「当日末」的那一份）；
+* `trade_days`：哪些交易日发生过成交。
+  「有持仓的交易日」= `day_hold` 为真 **或** 当日有成交；`空仓天数 = 训练历时 − 这个数`。
+  v1 的 `equity_curve` 只有 `(date, 总值)`，这两件事都派生不出来 —— 所以只能会话自己记。
+* `seek()`：复盘定位（点结算屏的一行 → 那根 K 线）。**只动游标**，不动账本、不写权益曲线、
+  不清 `today`（它不是「换了一根」，是一次跳转）。
 
 ## 播放与缩放（票 05，`docs/02` §7.1、`docs/03` §5）
 
@@ -121,6 +133,11 @@ class Session:
         self.speed = 1
         #: 可见根数；`None` = 跟随全部已揭示（用户一放大就变成具体根数）
         self._zoom: int | None = None
+        #: 结算过了没有（`docs/04` §8：结算后真名/真日期放开）
+        self._finished = False
+        #: 第几局（每 `open()` 一次 +1；界面靠它认「这是新的一局」，
+        #: 比如到期原因「一局只弹一次」要在新局重新算 —— 票 09）
+        self.game_id = 0
         # -- 交易状态（票 06）：一局的钱、两本账、成交与权益曲线 --------------
         self.cash: float = float(getattr(self.settings, "initial_cash", 100000.0))
         self.long: trading.Leg = trading.Leg()
@@ -130,6 +147,9 @@ class Session:
         self.trades: list[dict[str, Any]] = []
         #: `[(date, 总资产)]`，同一天只保留末点（`docs/04` §6.1）
         self.equity_curve: list[tuple[int, float]] = []
+        #: 每日末是否有持仓 / 哪些交易日有成交（`flat_days` 的来源，`docs/04` §6.3）
+        self.day_hold: dict[int, bool] = {}
+        self.trade_days: set[int] = set()
         #: 「观望」计数（`order.hold` 只记账不成交，`docs/03` §5）
         self.watch_count: int = 0
         #: 真名与市场（涨跌停档位/展示用）；`None` = 还没查过
@@ -150,6 +170,11 @@ class Session:
     def expired(self) -> bool:
         """锁存位：走到跨度末端置真，之后不回落（`docs/04` §3）。"""
         return self._expired
+
+    @property
+    def finished(self) -> bool:
+        """这一局结算过了（结算后就是复盘态：真名与真日期放开，`docs/04` §8）。"""
+        return self._finished
 
     @property
     def start_index(self) -> int:
@@ -225,6 +250,8 @@ class Session:
         self._cursor = self._start
         self._opened = True
         self._expired = self._cursor >= self._stop
+        self._finished = False
+        self.game_id += 1
         self.playing = False
         self.speed = 1
         self._zoom = None
@@ -255,11 +282,24 @@ class Session:
         self._start = self._stop = self._cursor = 0
         self._opened = False
         self._expired = False
+        self._finished = False
         self.playing = False
         self.speed = 1
         self._zoom = None
         self._meta = None
         self._reset_book()
+
+    def mark_finished(self) -> None:
+        """标记「这一局结算完了」：真名与真日期从此放开（`docs/04` §8、`docs/03` §10）。
+
+        只放宽**展示**：账本、成交、游标一个都不动 —— 结算屏与「回看 K 线」都还要用
+        它们（点行跳转靠 `seek()`）。
+        """
+        self._finished = True
+        self.playing = False
+        name = self._symbol_meta()[0]
+        if name:
+            self.label = name
 
     # -- 交易账本（票 06）----------------------------------------------
     def _reset_book(self) -> None:
@@ -270,6 +310,8 @@ class Session:
         self.realized = 0.0
         self.trades = []
         self.equity_curve = []
+        self.day_hold = {}
+        self.trade_days = set()
         self.watch_count = 0
 
     def _fee_rate(self) -> float:
@@ -328,7 +370,11 @@ class Session:
         return trading.limit_pct_for(self.code or "", name, market)
 
     def _snapshot_equity(self) -> None:
-        """把当前总资产记进权益曲线：同一天只更新末点，新的一天追加（`docs/04` §6.1）。"""
+        """把当前总资产记进权益曲线：同一天只更新末点，新的一天追加（`docs/04` §6.1）。
+
+        顺手记下「当日末有没有持仓」（`day_hold`，最后观察到的状态覆盖之前的）：
+        `flat_days` 的唯一来源（`docs/04` §6.3）。
+        """
         bar = self.bar()
         if bar is None:
             return
@@ -338,6 +384,13 @@ class Session:
             self.equity_curve[-1] = (date, value)
         else:
             self.equity_curve.append((date, value))
+        self.day_hold[date] = (self.long.qty + self.short.qty) > 0
+
+    def active_day_count(self) -> int:
+        """有持仓的交易日数：当日末有仓 **或** 当日有成交（`docs/04` §6.3）。"""
+        active = {date for date, held in self.day_hold.items() if held}
+        active |= self.trade_days
+        return len(active)
 
     def _record_trade(self, side: str, qty: int, price: float, order: dict[str, Any],
                       fill: dict[str, Any], reason: str) -> dict[str, Any]:
@@ -363,6 +416,7 @@ class Session:
             "reason": str(reason or ""),
         }
         self.trades.append(trade)
+        self.trade_days.add(date)
         return trade
 
     # -- 播放（定时器在界面，`docs/03` §4）-----------------------------
@@ -573,13 +627,34 @@ class Session:
                                              reason="结束训练强平"))
         return out
 
+    def seek(self, index: Any) -> dict[str, Any]:
+        """复盘定位到第 `index` 根（相对窗口起点，即快照里的 `session.index`）。
+
+        只给「结算屏点一行 → 回看那根 K 线」用（票 09）。它**不是** `next_bar()`：
+        不动账本、不写权益曲线、不清 `today`、不碰 `expired` 锁存位，只夹在
+        `[起点, 终点]` 之间把游标放到那根上。往回翻也允许 —— 结算后本来就是复盘态。
+        """
+        self._require_open()
+        try:
+            wanted = int(index)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", "要定位到哪一根？给一个下标") from None
+        self._cursor = max(self._start, min(self._stop, self._start + wanted))
+        return self.snapshot()
+
     # -- 快照 ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
-        """当前会话的只读快照（`docs/03` §7 的 `session` 分区）。"""
+        """当前会话的只读快照（`docs/03` §7 的 `session` 分区）。
+
+        **结算后**（`finished`）双盲自动解除：`symbol` 给真代码、`hide_date` 转假
+        （于是 `bar.time` 与 `chart.bars[].t` 跟着有值）—— 回看 K 线要有日期
+        （`docs/04` §8：`hidden_name = hide_name and not finished`）。
+        """
         settings = self.settings
         span = int(getattr(settings, "span_days", 0) or 0)
-        hide_date = bool(getattr(settings, "hide_date", True))
-        hide_name = bool(getattr(settings, "hide_name", True))
+        finished = bool(self._finished)
+        hide_date = bool(getattr(settings, "hide_date", True)) and not finished
+        hide_name = bool(getattr(settings, "hide_name", True)) and not finished
         base: dict[str, Any] = {
             "symbol": None,
             "symbol_label": IDLE_LABEL,
@@ -594,6 +669,10 @@ class Session:
             "hide_date": hide_date,
             "hide_name": hide_name,
             "allow_short": bool(getattr(settings, "allow_short", False)),
+            # 票 09 只增：结算后界面就知道「现在是复盘态」（真名/真日期已放开）
+            "finished": finished,
+            # 票 09 只增：第几局（界面用它区分「新的一局」——到期原因一局只弹一次）
+            "game_id": int(self.game_id),
         }
         if not self._opened:
             return base

@@ -17,6 +17,8 @@ COMMANDS = [
     "note.close", "note.save", "mark.annotation", "mark.stop", "archive.list",
     # 票 13 增补：两点量度 → 快照 `chart.ruler`（`docs/03` §5 只增不改；待文档补行）
     "mark.ruler",
+    # 票 09 增补：结算屏点一行 → 游标定位到那根 K 线（同上，只增不改）
+    "settle.jump",
     "archive.save", "archive.resume", "archive.delete", "archive.export",
     "archive.import", "csv.export", "theme.toggle", "theme.set", "theme.reset",
     "theme.export", "theme.import", "settings.update", "data.import_pack",

@@ -320,7 +320,11 @@ def test_nav_back_on_the_home_screen_just_goes_idle(ctx):
 
 
 def test_three_choices_all_reach_the_kernel(ctx):
-    """三个选项都回得到内核：`continue` 留在训练，`abandon` 回空闲，`settle` 归票 09。"""
+    """三个选项都回得到内核：`continue` 留在训练，`abandon` 回空闲，`settle` 进复盘。
+
+    `settle` 的具体副作用（强平/统计/存档）归票 09（`test_settle_command.py`）；
+    这里只钉「这条命令接得住、阶段走到了对的格子上」。
+    """
     open_session(ctx)
     bridge.dispatch(ctx, "nav.back", {})
     bridge.dispatch(ctx, "train.finish", {"choice": "continue"})
@@ -329,10 +333,9 @@ def test_three_choices_all_reach_the_kernel(ctx):
 
     bridge.dispatch(ctx, "nav.back", {})
     bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
-    assert snap(ctx)["phase"] == "training", "结算流程归票 09：本票不动 phase"
+    assert snap(ctx)["phase"] == "reviewing", "结算进复盘态（票 09）"
     assert snap(ctx)["dialogs"]["confirm"] is None
 
-    bridge.dispatch(ctx, "nav.back", {})
     bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
     got = snap(ctx)
     assert got["phase"] == "idle"

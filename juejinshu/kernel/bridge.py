@@ -22,6 +22,8 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "mark.annotation", "mark.stop",
     # 票 13 增补（`docs/03` §5「只增不改」）：两点量度 → 快照 `chart.ruler`
     "mark.ruler",
+    # 票 09 增补（`docs/03` §5「只增不改」）：结算屏点一行 → 游标定位到那根 K 线
+    "settle.jump",
     "archive.list", "archive.save", "archive.resume", "archive.delete",
     "archive.export", "archive.import",
     "csv.export",

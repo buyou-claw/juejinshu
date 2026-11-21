@@ -95,6 +95,8 @@ TRAIN_START_MAP = {
 }
 
 CONFIRM_TITLE = "返回主界面"
+#: 「结束并结算」按下的那一下问的三选一（票 09；`docs/02` §5「结束三选一」）
+FINISH_TITLE = "结束这一局？"
 
 
 # ---------------------------------------------------------------- 会话与数据包
@@ -909,11 +911,36 @@ def _cmd_nav_back(ctx: Any, args: dict[str, Any]) -> None:
 
 
 def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
-    """确认框的三选一：`continue` 留下、`abandon` 放弃、`settle` 结算（票 09 接手）。"""
-    choice = str(args.get("choice") or "")
+    """`train.finish`：**不带 `choice` = 「结束并结算」按下那一下**（只问不动），
+    带 `choice` = 确认框里的三选一（`settle` / `abandon` / `continue`，票 09）。
+
+    - `settle`：强平 → 统计 → 写存档 → 复盘态（`providers/settle.py`）；
+    - `abandon`：回 `idle`，**不写存档**；
+    - `continue`：留在训练里，`expired` 锁存位不回落（到期了也照样能继续看）。
+
+    为什么「不带 `choice`」也要走这条命令：界面上的「结束并结算」和「返回」都要问
+    同一组三选一，`train.finish {}` 就是「我要结束，先问我」—— 内核回一个
+    `dialogs.confirm`，界面照快照弹框（`docs/03` §5 的 `confirm.*`）。
+    """
+    choice = str(args.get("choice") or "").strip()
+    state = getattr(ctx, "state", None)
+    if not choice:
+        session = current_session(ctx)
+        if state is not None and state.phase != "training":
+            raise KernelError("BAD_PHASE", "当前没有在训练")
+        if not session.opened:
+            raise KernelError("BAD_PHASE", "还没开局：先开始训练")
+        asked = (state.back_home() if state is not None
+                 else {"text": CONFIRM_TEXT, "choices": list(CONFIRM_CHOICES)})
+        _set_confirm(ctx, {
+            "title": FINISH_TITLE,
+            "text": asked.get("text") or CONFIRM_TEXT,
+            "choices": list(asked.get("choices") or CONFIRM_CHOICES),
+            "phase": state.phase if state is not None else "training",
+        })
+        return
     if choice not in CONFIRM_CHOICES:
         raise KernelError("BAD_CHOICE", f"无效的选择：{choice}")
-    state = getattr(ctx, "state", None)
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 收摊/换屏：下单框一起收掉
     if choice == "abandon":
@@ -923,8 +950,9 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
         return
     if choice == "continue":
         return
-    # settle：结算屏、统计、存档全归票 09；本票只保证这个选择能回到内核
-    return
+    # settle：强平 + 统计 + 写存档 + 进复盘态（归 `providers/settle.py`）
+    from . import settle as settle_provider      # noqa: PLC0415 — 避免 import 环
+    settle_provider.settle_session(ctx)
 
 
 # ---------------------------------------------------------------- replay.* 与 zoom
