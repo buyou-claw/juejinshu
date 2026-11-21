@@ -55,7 +55,7 @@ from ...core import config, paths, store
 from ...core.errors import KernelError
 from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT
 from ...core.store import append_log, read_json, write_json_atomic
-from ...domain import blind, indicators, periods, session as session_mod, trading
+from ...domain import blind, csvio, indicators, periods, session as session_mod, trading
 from .. import bridge
 
 # 会话与数据包挂在 `ctx` 上：一个内核一局、一份 pack（`api.py` 不动，`docs/03` §2）
@@ -73,6 +73,9 @@ NOTES_ATTR = "_jjs_notes_cache"
 #: 票 07：下单框的当前一单（`dialogs.order`）与它的序号
 ORDER_ATTR = "_jjs_order_dialog"
 ORDER_SEQ_ATTR = "_jjs_order_seq"
+#: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
+NOTE_ATTR = "_jjs_note_dialog"
+CSV_PATH_ATTR = "_jjs_csv_path"
 
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
@@ -639,6 +642,207 @@ def _cmd_order_hold(ctx: Any, args: dict[str, Any]) -> None:
     _require_training(ctx).hold()
 
 
+# ---------------------------------------------------------------- 票 10：理由气泡
+def note_dialog(ctx: Any) -> dict[str, Any] | None:
+    """当前开着的理由气泡（`dialogs.note` = `{seq, text, editing}`；没开就是 `None`）。"""
+    got = getattr(ctx, NOTE_ATTR, None)
+    return dict(got) if isinstance(got, dict) else None
+
+
+def _set_note(ctx: Any, payload: dict[str, Any] | None) -> None:
+    setattr(ctx, NOTE_ATTR, dict(payload) if payload else None)
+
+
+def csv_path(ctx: Any) -> str | None:
+    """最近一次 `csv.export` 的落盘路径（结算分区的 `csv_path` 读它，票 13 的 `menu.csv` 也读它）。"""
+    got = getattr(ctx, CSV_PATH_ATTR, None)
+    return str(got) if got else None
+
+
+def _opened_session(ctx: Any) -> session_mod.Session:
+    """理由/删除/导出三类命令的入口：只要**开着局**就行（训练中与复盘态都要能用）。"""
+    session = current_session(ctx)
+    if not session.opened:
+        raise KernelError("BAD_PHASE", "还没开局：先开始训练")
+    return session
+
+
+def _refresh_settlement(ctx: Any) -> None:
+    """改理由/删成交之后，把已算好的结算 payload 重算一遍（票 09 的 `settlement.build`）。
+
+    没结算过就什么都不做；重算失败只记日志 —— 界面下一次轮询读到的还是旧的那份，
+    不该因为一次重算把训练/复盘状态搞坏。
+    """
+    from . import settle as settle_provider            # noqa: PLC0415 — 避免 import 环
+
+    try:
+        settle_provider.rebuild(ctx)
+    except Exception as exc:                          # noqa: BLE001 — 重算不是主路径
+        append_log(f"[WARN] 重算结算视图失败（{type(exc).__name__}：{exc}）")
+
+
+def _toast(ctx: Any, text: str) -> None:
+    """把一句话送到快照 `ui.toast`（走票 11 的那个提示条，不另起一套）。"""
+    from . import home as home_provider                # noqa: PLC0415 — 避免 import 环
+
+    home_provider.toast(ctx, text)
+
+
+def _cmd_note_open(ctx: Any, args: dict[str, Any]) -> None:
+    """点标记 → 展开气泡（`docs/02` §7.2）。
+
+    `seq` 是那一笔成交的序号；`editing=true` 是 PC 的**双击**（气泡里变输入框）。
+    契约 `docs/03` §5 只写了 `note.open {seq}`，`editing` 是「只增不改」补的一个可选参数
+    —— 不另开一条命令，四态仍由 `dialogs.note.editing` 一个字段表达。
+    """
+    session = _opened_session(ctx)
+    trade = session.find_trade(args.get("seq"))
+    _set_note(ctx, {
+        "seq": int(trade.get("seq") or 0),
+        "text": str(trade.get("reason") or ""),
+        "editing": bool(args.get("editing", False)),
+    })
+
+
+def _cmd_note_close(ctx: Any, args: dict[str, Any]) -> None:
+    """收起气泡（再点标记 / 点空白都走这条；幂等）。"""
+    _set_note(ctx, None)
+
+
+def _cmd_note_save(ctx: Any, args: dict[str, Any]) -> None:
+    """保存理由：写进**那笔成交的 `reason`**（`adr/0005` 单源），然后收起来。
+
+    `seq` 缺省取当前气泡里那一条；文本去掉两端空白（空串 = 清掉理由）。
+    """
+    session = _opened_session(ctx)
+    dialog = note_dialog(ctx) or {}
+    seq = args.get("seq", dialog.get("seq"))
+    if seq is None:
+        raise KernelError("BAD_ARGS", "要保存哪一笔成交的理由？先点开一个气泡")
+    session.set_reason(seq, args.get("text"))
+    _set_note(ctx, None)
+    _refresh_settlement(ctx)
+
+
+def _cmd_trade_delete(ctx: Any, args: dict[str, Any]) -> None:
+    """删掉一笔成交（只增不改的新命令）：理由跟着一起消失，账本按剩下的成交重放。"""
+    session = _opened_session(ctx)
+    result = session.delete_trade(args.get("seq"))
+    dialog = note_dialog(ctx)
+    if dialog and int(dialog.get("seq") or -1) == int(result.get("seq") or -2):
+        _set_note(ctx, None)                          # 指着被删那笔的气泡一起收掉
+    _refresh_settlement(ctx)
+    _toast(ctx, f"已删除成交 #{result.get('seq')}（理由一起删掉）")
+
+
+# ---------------------------------------------------------------- 票 10：CSV
+def _csv_mask(session: Any) -> dict[str, Any] | None:
+    """双盲三列的遮罩（`docs/04` §8/§9）：结算后自动不再遮（`finished`）。
+
+    * 代码/名称：`hide_name and not finished` → `隐藏` + 会话假名（`GP########`）；
+    * 日期：`hide_date and not finished` → `日期已隐藏`。
+    两项各自独立（v1 的 `blind_name` / `blind_date` 就是两个位）。
+    """
+    settings = session.settings
+    finished = bool(getattr(session, "finished", False))
+    mask: dict[str, Any] = {}
+    if bool(getattr(settings, "hide_name", True)) and not finished:
+        mask["code"] = csvio.MASK_CODE
+        mask["name"] = session.label
+    if bool(getattr(settings, "hide_date", True)) and not finished:
+        mask["date"] = csvio.MASK_DATE
+    return mask or None
+
+
+def _symbol_name(ctx: Any, code: str) -> str:
+    """真名（CSV 的「股票名称」列；拿不到就给空串，不编）。"""
+    resource = getattr(ctx, "resource", None)
+    if resource is None or not code:
+        return ""
+    try:
+        return str(blind.symbol_name(resource, code) or "")
+    except Exception:                                  # noqa: BLE001 — 名字拿不到就给空串
+        return ""
+
+
+def _cmd_csv_export(ctx: Any, args: dict[str, Any]) -> None:
+    """导出成交明细 15 列（`docs/04` §9）。
+
+    不传 `path` 就写到 `<JJS_ROOT>\\exports\\交易记录-<时间戳>.csv`；落盘路径记在
+    `settlement.csv_path`（票 13 的 `menu.csv` 读它），同时把一句「已导出：<路径>」
+    送到提示条（训练中也看得到路径 —— 那时还没有结算分区）。
+    """
+    session = _opened_session(ctx)
+    raw = args.get("path")
+    target = (Path(str(raw)) if isinstance(raw, str) and raw.strip()
+              else csvio.default_path(_root(ctx)))
+    try:
+        written = csvio.export(target, session.trades,
+                               name=_symbol_name(ctx, session.code or ""),
+                               mask=_csv_mask(session))
+    except OSError as exc:
+        append_log(f"[WARN] csv.export 写不了 {target}：{exc}")
+        raise KernelError("CSV_FAILED", f"导出失败：写不了 {target}（{exc}）") from None
+    setattr(ctx, CSV_PATH_ATTR, written)
+    append_log(f"[INFO] csv.export → {written}（{len(session.trades)} 笔）")
+    _toast(ctx, f"已导出：{written}")
+
+
+# ---------------------------------------------------------------- 票 10：图上的买卖点
+def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int | None:
+    """这一笔成交在**当前周期**的 `chart.bars` 数组里是第几根（画标记用）。
+
+    * 日线：`chart.bars` 就是已揭示的日线（从绝对 0 起、含左侧 warmup），所以数组下标
+      = `trades[].index`（与标注 `chart.annotations[].index`、尺子同一套）；
+    * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`；
+    * 分钟：一条日线级决策没有「哪一分钟」可言，**返回 None**（图上不摆，气泡照旧可开）。
+    """
+    if periods.is_minute(period):
+        return None
+    if period == "1d":
+        position = int(trade.get("index") or 0)
+        return position if 0 <= position < len(bars) else None
+    target = int(trade.get("date") or 0)
+    for position, bar in enumerate(bars):
+        if int(getattr(bar, "date", 0)) >= target:
+            return position
+    return None
+
+
+def _markers(ctx: Any, session: Any, bars: list[Any], period: str) -> list[dict[str, Any]]:
+    """`chart.markers[]`（`docs/03` §7 + 票 10 的 `chart_index`）。
+
+    两套下标都给（lead 2026-11-21 定的口径）：
+
+    * `index` = `trades[].index − session.start_index`（窗口相对，和 `session.index`、
+      `settlement.markers[].index`、`settle.jump` 同一套；`note.open`/门都用它）；
+    * `chart_index` = 这一根在 `chart.bars` 数组里的位置（`chart.js` 只按
+      `chart_index − windowInfo().from` 落笔）；算不出来给 `null`（图不画、气泡仍可开）。
+    """
+    if not getattr(session, "opened", False):
+        return []
+    note = note_dialog(ctx)
+    open_seq = int(note.get("seq") or -1) if note else None
+    offset = int(getattr(session, "start_index", 0) or 0)
+    rows: list[dict[str, Any]] = []
+    for trade in getattr(session, "trades", None) or []:
+        if not isinstance(trade, dict):
+            continue
+        seq = int(trade.get("seq") or 0)
+        reason = str(trade.get("reason") or "")
+        rows.append({
+            "seq": seq,
+            "index": max(0, int(trade.get("index") or 0) - offset),
+            "chart_index": _chart_index_of(trade, bars, period),
+            "side": str(trade.get("side") or ""),
+            "price": float(trade.get("price") or 0.0),
+            "reason": reason,
+            "has_reason": bool(reason.strip()),
+            "collapsed": open_seq != seq,
+        })
+    return rows
+
+
 # ---------------------------------------------------------------- 分区
 
 def _session_section(ctx: Any) -> dict[str, Any]:
@@ -683,7 +887,9 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "zoom": session.zoom_view(total),
         "indicators": _indicator_section(bars, state),
         "bars": rows,
-        "overlay": _overlay_payload(ctx),        "markers": [],
+        "overlay": _overlay_payload(ctx),
+        # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
+        "markers": _markers(ctx, session, bars, period),
         "annotations": _annotations_for(ctx),
         "ruler": _ruler_payload(ctx),
     }
@@ -824,7 +1030,7 @@ def build(ctx: Any) -> dict[str, Any]:
         "account": _account_section(ctx),
         "chart": _chart_section(ctx),
         "trades": trades_section(ctx),
-        "dialogs": {"order": order_dialog(ctx), "note": None,
+        "dialogs": {"order": order_dialog(ctx), "note": note_dialog(ctx),
                     "confirm": _pending_confirm(ctx)},
     }
 
@@ -888,6 +1094,8 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
                  symbol=str(symbol) if symbol else None)      # 失败 → DATA_NOT_READY，phase 不变
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
+    _set_note(ctx, None)                             # 上一局的理由气泡也收掉
+    setattr(ctx, CSV_PATH_ATTR, None)                # 上一局导出的 CSV 路径不跟过来
     if state is not None:
         state.start()
 
@@ -1045,7 +1253,8 @@ COMMANDS = ("train.start", "nav.back", "train.finish",
             "replay.next", "replay.play", "replay.pause", "replay.speed",
             "chart.zoom", "chart.period", "chart.indicator",
             "mark.annotation", "mark.ruler", "mark.stop", "chart.overlay",
-            "order.open", "order.submit", "order.cancel", "order.hold")
+            "order.open", "order.submit", "order.cancel", "order.hold",
+            "note.open", "note.close", "note.save", "csv.export", "trade.delete")
 
 
 def install() -> None:
@@ -1070,5 +1279,11 @@ def install() -> None:
     bridge.register("order.submit", _cmd_order_submit)
     bridge.register("order.cancel", _cmd_order_cancel)
     bridge.register("order.hold", _cmd_order_hold)
+    # 票 10（买卖点理由与 CSV；`trade.delete` 是「只增不改」的新命令）
+    bridge.register("note.open", _cmd_note_open)
+    bridge.register("note.close", _cmd_note_close)
+    bridge.register("note.save", _cmd_note_save)
+    bridge.register("csv.export", _cmd_csv_export)
+    bridge.register("trade.delete", _cmd_trade_delete)
 
 install()
