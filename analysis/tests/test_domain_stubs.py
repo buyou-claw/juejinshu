@@ -88,11 +88,13 @@ def test_csvio_columns_follow_v1_trade_columns():
 
 
 def test_settlement_shape_keys():
-    # 摘要 6 项 + 收益率 + 空仓天数；full 是 14 项 + v2 的 flat_days（docs/03 §8）
+    # 摘要 6 项 + 收益率 + 空仓天数 = 7；full 恒 14 键，flat_days 只在 summary（docs/03 §8 定稿）
     assert len(settlement.SUMMARY_KEYS) == 7
     assert "duration_days" in settlement.SUMMARY_KEYS
-    assert len(settlement.FULL_KEYS) == 15
+    assert "flat_days" in settlement.SUMMARY_KEYS
+    assert len(settlement.FULL_KEYS) == 14
     assert "avg_pnl" in settlement.FULL_KEYS
+    assert "flat_days" not in settlement.FULL_KEYS
     payload = settlement.empty_payload()
     assert set(payload) == {"summary", "full", "markers", "csv_path"}
     assert set(payload["summary"]) == set(settlement.SUMMARY_KEYS)
