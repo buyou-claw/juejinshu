@@ -154,3 +154,46 @@ Merge branch 'v0-integration'        （票 04 开局与实战屏；冲突只在
 ```
 
 **没 push**（`docs/03` §12：推送要人点头）。
+
+## 收票（2026-11-21，合入 `v0-integration`）
+
+- 分支 `ticket/12-settings-theme`（`0f6c997`）→ 集成分支 **`7402d5e`**
+  （`merge: 12 设置、调色与数据包入口（theme 五命令 / settings.update / 包导入校验）`，**零冲突**）
+- `python analysis\run_tests.py` → **444 passed, 1 skipped**（skip 理由：本机无资源库 → `RESOURCE_MISSING`；`accept_v0` 上真跑）
+- theme.toggle/set/reset/export/import + settings.update + data.import_pack 六条命令行为见票面表
+- 真窗口：改 initial_cash=50000 / 夜间 / 强调色 #22cc88 → 重起内核后仍保持
+- 15 个 settings.field 名逐字对齐 `docs/03` §6；12 组键表补齐
+
+### 带真库（`YF_RESOURCE_LIB`）的实测 —— 合入时**不是**全绿
+
+| 轮次 | 尾行 | 结论 |
+|---|---|---|
+| ① 无资源库（合入后原样） | `444 passed, 1 skipped in 82.12s` | 绿 |
+| ② 带真库（合入后原样） | `3 failed, 441 passed, 1 skipped in 120.94s` | 2 条假红 + 1 条真缺陷 |
+| ③ 带真库（隔离补丁后） | `1 failed, 443 passed, 1 skipped in 108.66s` | 只剩下面第 3 条 |
+| ④ 无资源库（隔离补丁后） | `444 passed, 1 skipped in 89.46s` | 基线没被补丁改动 |
+
+三条的定性（逐条）：
+
+1. **假红**：`test_settings_data_pack.py::test_data_section_without_resource_lib_shows_dashes_not_crash`
+   —— 用例要验「没有资源库」，但 `YF_RESOURCE_LIB` 是解析顺序**第一跳**（`data/resource.py`、AGENTS T2），
+   本机有真库就拿到真库，`data.ready` 变真 → 断言翻红。已按仓库既有写法
+   （`test_data_layer.py` / `test_kernel_api.py` / `test_shell_ui.py` 同款）补
+   `monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)`。
+2. **假红**：`test_settings_ui.py::test_settings_screen_shows_kernel_values`
+   —— `uiapp` 传的夹具库被 `YF_RESOURCE_LIB` 盖掉，数据段显示真库的 `全量` 而不是夹具的 `未导入`。
+   同款补 `monkeypatch.delenv`。
+3. **真缺陷，不在本票**：`test_settings_update.py::test_settings_change_does_not_touch_the_running_session`
+   —— `assert 50000.0 == 100000.0`「改设置动了当前局的钱」。根因在
+   `kernel/providers/live.py::_account_section`（票 04，`73f2895`）：它读 `ctx.settings`，
+   而 `settings.update` 会整份换掉 `ctx.settings`；开局时 `session.open(_merged_settings(ctx, args), …)`
+   已经把 `cash` 冻在会话里（`session.snapshot()` 读 `self.settings`，所以 `session` 分区不串味，
+   只有 `account.cash` / `account.equity` 跟着设置走）。判据：训练中取会话冻结值，idle 取 `ctx.settings`
+   （否则设置页的「下一局」预览会陈旧）。§7 写明账户归票 06，**本票没动这行**，留 04 补丁或并进 06。
+
+### 运行期备忘（给 `accept_v0`）
+
+- `analysis/uiapp.py` 收尾不保证杀掉它起的 `python -m juejinshu serve`：本轮四次跑合计见到 **5 个残留内核**
+  （1 + 3 + 1），已逐个按 PID 清掉、收尾复查 0。门禁脚本开跑前与收尾后各扫一次：
+  `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? { $_.CommandLine -match 'juejinshu.*serve' }`
+  —— 上一轮就是 18 个孤儿把整套测试拖成假红。
