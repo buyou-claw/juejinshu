@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import inspect
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -110,12 +111,19 @@ def test_size_formatting(num, text):
 
 
 def test_size_is_cached_per_directory_mtime(root, lib, monkeypatch):
-    """快照 4 Hz 轮询：7 GB / 7708 个文件的目录不许每拍重算一遍。"""
-    monkeypatch.setattr(provider, "_SIZE_CACHE", {})
+    """快照 4 Hz 轮询：7 GB / 7708 个文件的目录不许每拍重算一遍。
+
+    断言的是**行为**，不是内部结构（评审 N2）：把「逐个文件取大小」那一步打成抛错，
+    第二次调用仍然返回同一个数 —— 说明它没再去走目录，而不是恰好又算出同一个数。
+    """
     first = provider.dir_bytes(lib)
-    second = provider.dir_bytes(lib)
-    assert first == second
-    assert len(provider._SIZE_CACHE) == 1
+    assert first and first > 0
+
+    def boom(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise AssertionError("第二次 dir_bytes 还在逐个文件统计（缓存没生效）")
+
+    monkeypatch.setattr(os.path, "getsize", boom)
+    assert provider.dir_bytes(lib) == first
 
 
 # ---------------------------------------------------------------- 包导入
