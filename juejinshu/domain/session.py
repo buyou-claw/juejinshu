@@ -21,6 +21,16 @@
   **不进快照**：投影与双盲打码在 `kernel/providers/live.py` 的出口处做（`docs/03` §10）。
 * `force_close()` 给票 09 的「结束并结算」用：`force=True` 绕过 T+1（`docs/04` §2.4）。
 
+## 结算要的两本日记（票 09，`docs/04` §6.3）
+
+* `day_hold`：每个**到过的交易日**在当日末有没有持仓（每记一次权益就刷新一次，
+  所以同一天先买后卖，留下的是「当日末」的那一份）；
+* `trade_days`：哪些交易日发生过成交。
+  「有持仓的交易日」= `day_hold` 为真 **或** 当日有成交；`空仓天数 = 训练历时 − 这个数`。
+  v1 的 `equity_curve` 只有 `(date, 总值)`，这两件事都派生不出来 —— 所以只能会话自己记。
+* `seek()`：复盘定位（点结算屏的一行 → 那根 K 线）。**只动游标**，不动账本、不写权益曲线、
+  不清 `today`（它不是「换了一根」，是一次跳转）。
+
 ## 播放与缩放（票 05，`docs/02` §7.1、`docs/03` §5）
 
 
@@ -130,6 +140,9 @@ class Session:
         self.trades: list[dict[str, Any]] = []
         #: `[(date, 总资产)]`，同一天只保留末点（`docs/04` §6.1）
         self.equity_curve: list[tuple[int, float]] = []
+        #: 每日末是否有持仓 / 哪些交易日有成交（`flat_days` 的来源，`docs/04` §6.3）
+        self.day_hold: dict[int, bool] = {}
+        self.trade_days: set[int] = set()
         #: 「观望」计数（`order.hold` 只记账不成交，`docs/03` §5）
         self.watch_count: int = 0
         #: 真名与市场（涨跌停档位/展示用）；`None` = 还没查过
@@ -270,6 +283,8 @@ class Session:
         self.realized = 0.0
         self.trades = []
         self.equity_curve = []
+        self.day_hold = {}
+        self.trade_days = set()
         self.watch_count = 0
 
     def _fee_rate(self) -> float:
@@ -328,7 +343,11 @@ class Session:
         return trading.limit_pct_for(self.code or "", name, market)
 
     def _snapshot_equity(self) -> None:
-        """把当前总资产记进权益曲线：同一天只更新末点，新的一天追加（`docs/04` §6.1）。"""
+        """把当前总资产记进权益曲线：同一天只更新末点，新的一天追加（`docs/04` §6.1）。
+
+        顺手记下「当日末有没有持仓」（`day_hold`，最后观察到的状态覆盖之前的）：
+        `flat_days` 的唯一来源（`docs/04` §6.3）。
+        """
         bar = self.bar()
         if bar is None:
             return
@@ -338,6 +357,13 @@ class Session:
             self.equity_curve[-1] = (date, value)
         else:
             self.equity_curve.append((date, value))
+        self.day_hold[date] = (self.long.qty + self.short.qty) > 0
+
+    def active_day_count(self) -> int:
+        """有持仓的交易日数：当日末有仓 **或** 当日有成交（`docs/04` §6.3）。"""
+        active = {date for date, held in self.day_hold.items() if held}
+        active |= self.trade_days
+        return len(active)
 
     def _record_trade(self, side: str, qty: int, price: float, order: dict[str, Any],
                       fill: dict[str, Any], reason: str) -> dict[str, Any]:
@@ -363,6 +389,7 @@ class Session:
             "reason": str(reason or ""),
         }
         self.trades.append(trade)
+        self.trade_days.add(date)
         return trade
 
     # -- 播放（定时器在界面，`docs/03` §4）-----------------------------
@@ -572,6 +599,21 @@ class Session:
                 out.append(self.submit_order(side, leg.qty, unit, force=True,
                                              reason="结束训练强平"))
         return out
+
+    def seek(self, index: Any) -> dict[str, Any]:
+        """复盘定位到第 `index` 根（相对窗口起点，即快照里的 `session.index`）。
+
+        只给「结算屏点一行 → 回看那根 K 线」用（票 09）。它**不是** `next_bar()`：
+        不动账本、不写权益曲线、不清 `today`、不碰 `expired` 锁存位，只夹在
+        `[起点, 终点]` 之间把游标放到那根上。往回翻也允许 —— 结算后本来就是复盘态。
+        """
+        self._require_open()
+        try:
+            wanted = int(index)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", "要定位到哪一根？给一个下标") from None
+        self._cursor = max(self._start, min(self._stop, self._start + wanted))
+        return self.snapshot()
 
     # -- 快照 ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
