@@ -28,12 +28,28 @@
 ### 命令与结果
 
 ```bash
-python analysis\run_tests.py -q      # 971 passed, 1 skipped（新增 47 条：见下）
+python analysis\run_tests.py -q      # 973 passed, 1 skipped（新增 47 条：见下）
 python .scratch\t10-real-check.py    # 真资源库实测（YF_RESOURCE_LIB，result 见下）
+python .scratch\t10-note-trace.py    # 四态实测（真窗口，逐态打印 dialogs.note）
 ```
 
 新增测试 47 条：`test_csv_format.py` 9 / `test_csv_command.py` 9 / `test_note_reason.py` 15 /
 `test_note_ui.py` 11 / `test_csv_ui.py` 3。
+
+### 四态实测（真窗口，100 股 @当前收盘）
+
+```
+① 默认折叠      dialogs.note = null
+                 chart.marker = {"collapsed": "1", "has_reason": "0", "dot": false, "size": 24}
+② 单击展开      dialogs.note = {"seq": 1, "text": "", "editing": false}
+                 bubble       = {"hidden": false, "editing": "0", "text": "添加理由", "input": false, "width": 188}
+                 chart.marker = {"collapsed": "0", "has_reason": "0", "dot": false, "size": 24}
+③ 点空白收起    dialogs.note = null            bubble.hidden = true
+④ 双击进编辑    dialogs.note = {"seq": 1, "text": "", "editing": true}
+                 bubble       = {"hidden": false, "editing": "1", "text": "添加理由", "input": true, "width": 188}
+⑤ 保存后        dialogs.note = null            trades[0].reason = "缩量回踩 20 日线"
+                 chart.marker = {"collapsed": "1", "has_reason": "1", "dot": true, "size": 24}
+```
 
 ### 真数据（`YF_RESOURCE_LIB=E:\ai_project\trader-pratice\resource_lib`，seed=20261121）
 
