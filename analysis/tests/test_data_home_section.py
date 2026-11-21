@@ -1,4 +1,4 @@
-"""`kernel/providers/home.py` 的 `data` 分区 + 后台探测（票 03 判据 3/4）。
+﻿"""`kernel/providers/home.py` 的 `data` 分区 + 后台探测（票 03 判据 3/4）。
 
 判据：「读取耗时 < 2 秒，且不在界面线程里阻塞」。所以：
 
@@ -160,3 +160,36 @@ def test_probe_starts_once_per_context(tmp_path):
     api.snapshot(ctx)
     assert getattr(ctx, "_jjs_data_probe") is probe
     assert probe.thread is thread              # 不重复起线程
+
+
+# ---------------------------------------------------------------- 首页数据条（真窗口）
+
+@requires_lib
+def test_home_data_bar_shows_real_numbers(tmp_path):
+    """首页 `data-test="data.summary"` 直出真值：3803 只证券 + 日线起止（真窗口读数）。"""
+    from analysis import uiapp
+
+    with uiapp.App(root=tmp_path / "run", resource_lib=LIB_PATH,
+                   window_size=(1440, 900)) as app:
+        app.wait_for("train.start", timeout=20)
+        app.wait_until(
+            lambda: "3803" in app.text("data.summary"), timeout=20)
+        text = app.text("data.summary")
+        assert text == "资源库就绪 · 3803 只证券 · 日线 2000-01-04 ~ 2026-02-27", text
+
+
+def test_home_data_bar_says_missing_when_no_library(tmp_path):
+    """四跳都空时数据条直说「找不到行情资源库」+ 两种解法（`docs/03` §11 文案）。"""
+    from analysis import uiapp
+
+    empty = tmp_path / "empty-lib"
+    empty.mkdir()
+    with uiapp.App(root=tmp_path / "run", resource_lib=empty,
+                   window_size=(1440, 900)) as app:
+        app.wait_for("train.start", timeout=20)
+        app.wait_until(
+            lambda: "待机" not in app.text("data.summary")
+            and app.text("data.summary") != "—", timeout=20)
+        text = app.text("data.summary")
+        assert text.startswith("资源库未就绪 · 找不到行情资源库"), text
+        assert "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁" in text

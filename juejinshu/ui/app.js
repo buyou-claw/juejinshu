@@ -386,15 +386,21 @@
   }
 
   function renderDataSummary(snap) {
+    // 首页数据条（03 号票）：真值来自快照 `data` 分区，探测中就是探测中，不编数。
+    // 前缀「资源库就绪 / 资源库未就绪」是票 02 界面门钉着的（别改），后面接 03 的真值。
     var data = (snap && snap.data) || {};
     var text;
-    if (data.ready === false) text = "资源库未就绪";
-    else if (!data.ready) text = "资源库状态未知";
-    else if (!data.symbols || !data.daily_start || !data.daily_end) {
-      // 资源库在、清单还没读（03 号票）：说清楚，别显示 0 只 / — → —
-      text = "资源库就绪 · 行情清单待接入";
+    if (data.ready === false) {
+      text = "资源库未就绪 · 找不到行情资源库"
+        + " · 设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁";
+    } else if (!data.ready) {
+      text = "资源库状态未知 · 正在重试";
+    } else if (!data.symbols || !data.daily_start || !data.daily_end) {
+      // 库在位、清单还没读完（后台探测线程 200~500 ms）→ 说「探测中」，别显示 0 只
+      text = "资源库就绪 · 正在读取行情清单…";
     } else {
-      text = "资源库就绪 · " + (data.symbols | 0) + " 只 · " + data.daily_start + " → " + data.daily_end;
+      text = "资源库就绪 · " + (data.symbols | 0) + " 只证券 · 日线 "
+        + data.daily_start + " ~ " + data.daily_end;
     }
     setText('[data-test="data.summary"]', text);
     var dot = $(".data-bar .dot");
