@@ -156,6 +156,7 @@ def _settings_section(ctx: Any) -> dict[str, Any]:
     font_scale = float(theme_mod.tokens_for(settings).get("fontScale", 1.0))
     resource_path = data.get("resource_path")
     size = dir_bytes(resource_path) if resource_path else None
+    pack = _minute_pack_view(data, ctx)
     payload: dict[str, Any] = ctx.settings.to_dict()
     payload.update({
         # 外观 2
@@ -167,13 +168,13 @@ def _settings_section(ctx: Any) -> dict[str, Any]:
         "resource_path": resource_path,
         "resource_bytes": size,
         "resource_size": _fmt_size(size) if size is not None else None,
-        "minute_pack": _minute_pack_view(data, ctx)["text"],
+        "minute_pack": pack["text"],
         "records_dir": str(ctx.root / "records"),
         # 关于 1
         "version": __version__,
         # 元数据 / 能力位
         "meta": config.meta_payload(),
-        "minute_pack_view": _minute_pack_view(data, ctx),
+        "minute_pack_view": pack,
         "pack_export": _pack_export_capability(),
         "pack_import": {"formats": [f"JJSDPACK v{PACK_VERSION}"],
                         "header_bytes": PACK_HEADER_BYTES},
