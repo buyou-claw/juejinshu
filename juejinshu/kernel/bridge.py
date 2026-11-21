@@ -20,6 +20,8 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "order.open", "order.hold", "order.submit", "order.cancel",
     "note.open", "note.close", "note.save",
     "mark.annotation", "mark.stop",
+    # 票 13 增补（`docs/03` §5「只增不改」）：两点量度 → 快照 `chart.ruler`
+    "mark.ruler",
     "archive.list", "archive.save", "archive.resume", "archive.delete",
     "archive.export", "archive.import",
     "csv.export",
