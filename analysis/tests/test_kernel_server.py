@@ -73,8 +73,20 @@ def test_unknown_command_error_envelope(live_server):
 
 
 def test_known_unimplemented_command(live_server):
-    status, body = _post(live_server.port, "/api/command",
-                         {"cmd": "train.start", "args": {"cash": 100000}})
+    """清单内有、但此刻没人接的命令 → `NOT_IMPLEMENTED`（不是 500，也不是静默成功）。
+
+    命令按票逐条落地，所以这里临时摘掉处理器来稳定地造出「没人接」的状态；
+    已接上的命令由各自的票测行为（`docs/03` §5 的归属表）。
+    """
+    from juejinshu.kernel import bridge
+
+    saved = dict(bridge._HANDLERS)
+    bridge._HANDLERS.clear()
+    try:
+        status, body = _post(live_server.port, "/api/command",
+                             {"cmd": "train.start", "args": {"cash": 100000}})
+    finally:
+        bridge._HANDLERS.update(saved)
     assert status == 200 and body["ok"] is False
     assert body["error"]["code"] == "NOT_IMPLEMENTED"
 

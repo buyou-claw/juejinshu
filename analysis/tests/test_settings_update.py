@@ -247,8 +247,9 @@ def test_broken_config_does_not_block_update(root):
 def test_settings_change_does_not_touch_the_running_session(root):
     """开局 → 改 `initial_cash` → 当前局 `account.cash` 不变、`start.cash` 变。
 
-    本分支（`v0-integration`）里 `train.start` 还没人接（票 04），所以这条会 **skip**；
-    合并票 04 之后自动开始跑，断言一个字都不用改 —— 别删它。
+    开局要真行情（票 04 的 `train.start` 走 `periods.directory_pack`），所以这条在本机
+    没有资源库时 **skip** 并写明原因；在装了资源库的机器（`YF_RESOURCE_LIB`）与 `accept_v0`
+    的机器上会真跑起来 —— 断言一个字都别删。合并票 04 之前它还会因为 `NOT_IMPLEMENTED` 跳过。
     """
     ctx = make_ctx(root)
     try:
@@ -258,10 +259,9 @@ def test_settings_change_does_not_touch_the_running_session(root):
         })
     except KernelError as exc:
         if exc.code == "NOT_IMPLEMENTED":
-            pytest.skip("train.start 仍是 NOT_IMPLEMENTED（票 04 未落地）："
-                        "合并 v0-integration 后这条自动转绿")
-        pytest.skip(f"train.start 起不来（{exc.code}: {exc.text}）：需要真资源库，"
-                    "留给票 04 / 14 的门跑")
+            pytest.skip("train.start 仍是 NOT_IMPLEMENTED（票 04 未落地）")
+        pytest.skip(f"开局起不来（{exc.code}: {exc.text}）：这台机器没有行情资源库，"
+                    "留给 accept_v0 / 有真库的机器跑；断言保持原样")
 
     before = api.snapshot(ctx)
     assert before["phase"] == "training"
