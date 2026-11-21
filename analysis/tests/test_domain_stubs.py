@@ -130,7 +130,12 @@ def test_period_keys_and_v1_mapping():
     assert periods.MINUTE_BUCKETS["120m"] == (1130, 1500)
 
 
-def test_trading_and_statistics_stubs():
-    # blind 已由票 04 接（选票选段的判据在 `test_blind_pick.py`），
-    # trading 已由票 06 接（口径判据在 `test_trading_rules.py`），这里只剩仍是桩的 statistics
-    _raises_not_implemented(statistics.summary, [], 100000.0)
+def test_statistics_is_implemented_by_ticket_09():
+    """票 09 把 statistics 接上了：14 项/6 项的口径在 `test_stats_full.py`、
+    与 v1 的对照在 `test_stats_v1.py`；这里只钉「桩已经拆掉」。
+
+    （写法照票 08 的先例：桩被接上之后，这条断言从「显式抛错」改成「真的算得出来」。）
+    """
+    got = statistics.summary(statistics.Books())
+    assert set(got) == set(settlement.SUMMARY_KEYS)
+    assert statistics.full(statistics.Books())["duration_days"] == 1
