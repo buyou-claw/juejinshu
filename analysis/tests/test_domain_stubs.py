@@ -68,17 +68,19 @@ def test_periods_aggregate_is_implemented_by_ticket_08():
     assert exc.value.code == "BAD_REQUEST"
 
 
-def test_indicators_registry_starts_empty_with_defaults():
+def test_indicators_registry_is_filled_by_ticket_08():
+    """票 08 把 29 个指标接上了：注册表非空、默认主/副图未变（逐条口径在 `test_indicators_*`）。"""
     assert indicators.DEFAULT_MAIN == "MA"
     assert indicators.DEFAULT_SUB == "MACD"
     assert isinstance(indicators.REG, dict)
-    assert indicators.names() == []
+    assert indicators.names() == list(indicators.ALL_KEYS) != []
     # docs/04 §5：主图 6 + 副图 23 = 29
     assert len(indicators.MAIN_KEYS) == 6
     assert len(indicators.SUB_KEYS) == 23
     assert len(indicators.ALL_KEYS) == 29
     assert indicators.DEFAULT_PARAMS["MACD"] == (12, 26, 9)
-    _raises_not_implemented(indicators.compute, "MA", [])
+    # 不再是桩：空输入算得出来（不是抛 NOT_IMPLEMENTED）
+    assert indicators.compute("MA", [])["series"]["MA"] == []
 
 
 def test_archive_columns_are_the_eleven_v1_columns():
