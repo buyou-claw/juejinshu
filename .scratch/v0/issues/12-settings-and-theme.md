@@ -14,8 +14,9 @@
 
 ## 交付证据（2026-11-21）
 
-分支 `ticket/12-settings-theme`（起点 `8de5816` + 合并 `v0-integration` 的票 03）。
-`python analysis\run_tests.py` → **376 passed, 8 skipped**（合并后全量）。
+分支 `ticket/12-settings-theme`（起点 `8de5816`，收工前合并 `v0-integration`
+两批：票 03 数据层 `f74865b`、票 04 开局与实战屏 `6990f87`）。
+`python analysis\run_tests.py` → **444 passed, 1 skipped**（合并后全量，97.78s）。
 
 ### 命令行为表（一条一行）
 
@@ -34,10 +35,15 @@
 ### 「改设置不影响当前局」这条测试的状态
 
 `analysis/tests/test_settings_update.py::test_settings_change_does_not_touch_the_running_session`
-**现在是 skip**：`train.start` 在本分支还是 `NOT_IMPLEMENTED`（票 04 未落地，`bridge._HANDLERS` 里没有它）。
-测试里分两步退让：`NOT_IMPLEMENTED` → skip 并写「合并 v0-integration（票 04）后自动转绿」；
-其它错误码（例如 `DATA_NOT_READY`，本机没有真资源库）→ skip 并写明错误码，留给 04/14 的门跑。
-**断言一个字都没删**：开局 → 改 `initial_cash` → `account.cash`/`equity`/`session` 全不变、`start.cash` 变。
+**现在是 skip（原因变了，是环境不是实现）**：
+
+- 合并 **票 04 之前**：`train.start` 是 `NOT_IMPLEMENTED` → 走第一条退让；
+- 合并 **票 04 之后**（本分支当前状态）：`train.start` 已经有实现，但本机没有行情资源库，
+  开局报 `RESOURCE_MISSING` →
+  `SKIPPED … 开局起不来（RESOURCE_MISSING: 找不到行情资源库…）：这台机器没有行情资源库，留给 accept_v0 / 有真库的机器跑；断言保持原样`
+
+也就是说：**这条断言没删、没弱化**，在装资源库的机器（`YF_RESOURCE_LIB`）与 `accept_v0` 上会真跑。
+它验的是：开局 → 改 `initial_cash` → `account.cash`/`equity`/整个 `session` 都不变、`start.cash` 变。
 
 ### 15 个 `settings.field` 名核对
 
@@ -90,14 +96,14 @@ keep_lines set_stop_on_buy theme font_scale resource_path minute_pack records_di
 
 ```
 $ python analysis\run_tests.py
-376 passed, 8 skipped in 89.58s
+444 passed, 1 skipped in 97.78s          # 合并票 03 + 票 04 之后的全量
 
 $ python analysis\run_tests.py analysis/tests/test_settings_fields.py analysis/tests/test_settings_update.py \
     analysis/tests/test_theme_commands.py analysis/tests/test_settings_data_pack.py -q
-119 passed, 1 skipped in 2.02s          # 域层快测（不起浏览器）
+82 passed, 1 skipped in 1.19s           # 域层快测（不起浏览器）
 
 $ python analysis\run_tests.py analysis/tests/test_settings_ui.py -q
-7 passed in 17.80s                      # 真窗口
+7 passed in 18.57s                      # 真窗口
 ```
 
 ### 偏离契约 / 契约洞（逐条）
@@ -142,4 +148,9 @@ $ python analysis\run_tests.py analysis/tests/test_settings_ui.py -q
 12: 设置屏四段与数据包入口（界面侧） （index.html / screens.settings.js / app.js / styles.css）
 12: 票 12 的测试（设置 / 主题 / 数据包，域层快测 + 真窗口）
 12: 票面勾选与交付证据               （本文件）
+Merge branch 'v0-integration'        （票 04 开局与实战屏；冲突只在 test_kernel_bridge，
+                                     取集成分支那版「有人接就 return」——与本票的 skip 同义且更干净）
+12: 交付证据按合并后的实测数字更新    （444 passed / 1 skipped）
 ```
+
+**没 push**（`docs/03` §12：推送要人点头）。
