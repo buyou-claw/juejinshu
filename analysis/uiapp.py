@@ -13,9 +13,14 @@ with App(root=r"D:\\tmp\\run", resource_lib=r"D:\\lib\\resource_lib") as app:
 - 内核用子进程 `python -m juejinshu serve`，`JJS_PORT=0` + `JJS_READY_FILE` 拿端口；
 - 浏览器用 `analysis.cdp`（headless Edge）；
 - 业务断言走真实内核与真实 DOM（`adr/0007` §5：测试替身只有这一层）。
+
+票 14 在这里**只加能力、不改既有语义**：`press` / `wheel` / `right_click` / `click_xy` /
+`commit_value` / `set_files` / `restart_kernel` / `boxes` 等，都是端到端门需要、
+而 `click()` 表达不了的真实输入。
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -45,6 +50,7 @@ class App:
         window_size: tuple[int, int] = (1440, 900),
         timeout: float = 30.0,
         keep: bool = False,
+        env: dict[str, str] | None = None,
     ) -> None:
         self._given_root = root is not None
         self._root = Path(root) if root is not None else Path(tempfile.mkdtemp(prefix="jjs-app-"))
@@ -55,6 +61,8 @@ class App:
         self.window_size = window_size
         self.timeout = timeout
         self.keep = keep
+        # 额外的内核环境变量（门用它演平板：`JJS_CAPABILITIES=touch=1,dpi=2`）
+        self.env = dict(env or {})
         self.port = 0
         self.pid = 0
         self.cdp: cdp.CDP | None = None
@@ -94,6 +102,7 @@ class App:
             env["JJS_RESOURCE_LIB"] = str(self.resource_lib)
         if self.seed is not None:
             env["JJS_SEED"] = str(self.seed)
+        env.update({str(key): str(value) for key, value in self.env.items()})
         out = open(logs / "kernel.out.log", "wb")
         err = open(logs / "kernel.err.log", "wb")
         self._log_handles = [out, err]
@@ -193,6 +202,23 @@ class App:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
+    def restart_kernel(self) -> None:
+        """关内核 → 用**同一个** `JJS_ROOT` 重起 → 页面重新加载。
+
+        门用它验「重启后还在」的东西（主题持久化、存档续训）。浏览器不重起：
+        要重起的是产品那一半，正好把「进程内状态全丢」这件事测出来。
+        """
+        self._kill_kernel()
+        for handle in self._log_handles:
+            try:
+                handle.close()
+            except Exception:
+                pass
+        self._log_handles = []
+        self._start_kernel()
+        if self.cdp is not None:
+            self.cdp.navigate(self._page_url())
+
     # -- 地址 -------------------------------------------------------
     @property
     def url(self) -> str:
@@ -255,6 +281,145 @@ class App:
     def eval_js(self, expression: str) -> Any:
         return self._need_cdp().eval_js(expression)
 
+    # -- 更多真实输入（票 14 加；`cdp.CDP` 的口只在这里转一层）-------------
+    def exists(self, data_id: str) -> bool:
+        """元素在不在 DOM 里（不看可见性）。"""
+        return bool(self._need_cdp().eval_js(
+            "document.querySelector(%s) !== null" % json.dumps(_sel(data_id))))
+
+    def visible(self, data_id: str) -> bool:
+        """元素**可见**（有盒子、没被 `hidden`/`display:none` 藏起来）。"""
+        return bool(self._need_cdp().eval_js(
+            "(() => { const el = document.querySelector(%s);"
+            " if (!el) return false;"
+            " if (el.hidden) return false;"
+            " const r = el.getBoundingClientRect();"
+            " return r.width > 0 && r.height > 0; })()" % json.dumps(_sel(data_id))))
+
+    def value(self, data_id: str) -> str:
+        """输入控件的 `value`（`text()` 读的是 textContent，对 input 没用）。"""
+        raw = self._need_cdp().eval_js(
+            "(document.querySelector(%s) || {}).value" % json.dumps(_sel(data_id)))
+        return "" if raw is None else str(raw)
+
+    def attr(self, data_id: str, name: str) -> Any:
+        return self._need_cdp().eval_js(
+            "(document.querySelector(%s) || {}).getAttribute(%s)"
+            % (json.dumps(_sel(data_id)), json.dumps(name)))
+
+    def body_text(self) -> str:
+        return str(self._need_cdp().eval_js("document.body.innerText") or "")
+
+    def press(self, key: str, times: int = 1) -> None:
+        """真键盘事件（`Input.dispatchKeyEvent`）：方向键、Enter、Esc 都走这条。"""
+        spec = _KEY_SPECS.get(key)
+        if spec is None:
+            raise AppError(f"门里没登记这个键：{key}")
+        conn = self._need_cdp()
+        for _ in range(max(1, int(times))):
+            conn._send("Input.dispatchKeyEvent", dict(spec, type="keyDown"))
+            conn._send("Input.dispatchKeyEvent", dict(spec, type="keyUp"))
+
+    def wheel(self, data_id: str, delta: int = -120) -> None:
+        """真滚轮：派到元素中心（`Input.dispatchMouseEvent` type=mouseWheel）。"""
+        rect = self._need_cdp()._rect(_sel(data_id))
+        x = round(rect["x"] + rect["width"] / 2, 2)
+        y = round(rect["y"] + rect["height"] / 2, 2)
+        self._need_cdp()._send("Input.dispatchMouseEvent", {
+            "type": "mouseWheel", "x": x, "y": y,
+            "deltaX": 0, "deltaY": int(delta), "button": "none", "buttons": 0,
+        })
+
+    def right_click(self, data_id: str) -> None:
+        """真右键：按下/抬起都在元素中心，浏览器自己合成 `contextmenu`。"""
+        rect = self._need_cdp()._rect(_sel(data_id))
+        x = round(rect["x"] + rect["width"] / 2, 2)
+        y = round(rect["y"] + rect["height"] / 2, 2)
+        send = self._need_cdp()._send
+        send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
+                                          "button": "none"})
+        send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
+                                          "button": "right", "buttons": 2,
+                                          "clickCount": 1})
+        send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
+                                          "button": "right", "buttons": 0,
+                                          "clickCount": 1})
+
+    def click_xy(self, x: float, y: float) -> None:
+        """按视口坐标点一下（图表取点用：标注/尺子/止损要点在画布的具体位置）。"""
+        send = self._need_cdp()._send
+        send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
+                                          "button": "none"})
+        send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
+                                          "button": "left", "buttons": 1,
+                                          "clickCount": 1})
+        send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
+                                          "button": "left", "buttons": 0,
+                                          "clickCount": 1})
+
+    def commit_value(self, data_id: str, value: str) -> None:
+        """给 `input[type=range|color]` 这类**不可打字**的控件设值并提交。
+
+        真实用户在系统取色盘/滑杆上给出的结果就是「一次 input + 一次 change」；
+        界面自己也是靠 `input`/`change` 两个监听收值的（`app.js`）。
+        """
+        self._need_cdp().eval_js(
+            "(() => { const el = document.querySelector(%s);"
+            " if (!el) return false;"
+            " el.focus();"
+            " el.value = %s;"
+            " el.dispatchEvent(new Event('input', {bubbles: true}));"
+            " el.dispatchEvent(new Event('change', {bubbles: true}));"
+            " return true; })()" % (json.dumps(_sel(data_id)), json.dumps(str(value))))
+
+    def set_files(self, target: str, path: str | Path) -> None:
+        """把盘上的一个文件「选」进 `input[type=file]`，并让界面自己收到 `change`。
+
+        做法：把文件字节读进来、在页面里拼一个真的 `File`（名字/类型/内容都对），
+        塞进 `input.files` 再派一发 `change` —— 这**就是**用户在系统对话框里选完文件后
+        输入框与页面之间发生的事。`DOM.setFileInputFiles` 在本机 headless Edge 上
+        返回成功但 `input.files` 一直是空的（实测，见 14 号票证据），所以不用它。
+
+        `target` 默认按 `data-id` 认；以 `#` / `[` / `.` 开头时当 CSS 选择器用
+        （`#archive-import-file` 这类没有 `data-id` 的控件走这条）。
+        """
+        source = Path(path)
+        selector = target if target[:1] in "#[." else _sel(target)
+        payload = base64.b64encode(source.read_bytes()).decode("ascii")
+        mime = ("application/zip" if source.suffix.lower() == ".zip"
+                else "application/octet-stream")
+        receipt = self._need_cdp().eval_js(
+            "(() => { const el = document.querySelector(%s);"
+            " if (!el) return 'no-element';"
+            " const raw = atob(%s);"
+            " const bytes = new Uint8Array(raw.length);"
+            " for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);"
+            " const file = new File([bytes], %s, {type: %s});"
+            " const dt = new DataTransfer();"
+            " dt.items.add(file);"
+            " el.files = dt.files;"
+            " el.dispatchEvent(new Event('change', {bubbles: true}));"
+            " return String(el.files.length); })()"
+            % (json.dumps(selector), json.dumps(payload), json.dumps(source.name),
+               json.dumps(mime)))
+        if receipt != "1":
+            raise AppError(f"文件没进输入框：{selector}（回执 {receipt!r}）")
+
+    def count(self, selector: str) -> int:
+        return int(self._need_cdp().eval_js(
+            "document.querySelectorAll(%s).length" % json.dumps(selector)) or 0)
+
+    def boxes(self, selector: str) -> list[dict[str, Any]]:
+        """一批元素的盒子 + `data-id`（平板尺寸检查用，一次 eval 拿全）。"""
+        raw = self._need_cdp().eval_js(
+            "Array.from(document.querySelectorAll(%s)).map(function (el) {"
+            " const r = el.getBoundingClientRect();"
+            " return {id: el.getAttribute('data-id'),"
+            "   w: r.width, h: r.height, x: r.left, y: r.top,"
+            "   hidden: !!el.hidden,"
+            "   disabled: !!el.disabled}; })" % json.dumps(selector))
+        return [dict(item) for item in (raw or [])]
+
     def _need_cdp(self) -> cdp.CDP:
         if self.cdp is None:
             raise AppError("浏览器没起来（先 with App(...)）")
@@ -262,3 +427,23 @@ class App:
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _sel(data_id: str) -> str:
+    """`data-id` → 选择器。控件编号不含引号（`docs/03` §6 的字符集），直接拼。"""
+    return f'[data-id="{data_id}"]'
+
+
+# 门的键位表：`docs/02` §7.4 用到的几个（方向键是缩放的另一半）
+_KEY_SPECS: dict[str, dict[str, Any]] = {
+    "ArrowUp": {"key": "ArrowUp", "code": "ArrowUp", "windowsVirtualKeyCode": 38,
+                "nativeVirtualKeyCode": 38},
+    "ArrowDown": {"key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40,
+                  "nativeVirtualKeyCode": 40},
+    "Enter": {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+              "nativeVirtualKeyCode": 13, "text": "\r", "unmodifiedText": "\r"},
+    "Escape": {"key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27,
+               "nativeVirtualKeyCode": 27},
+    "Tab": {"key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9,
+            "nativeVirtualKeyCode": 9},
+}
