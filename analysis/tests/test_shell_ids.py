@@ -56,10 +56,16 @@ def _backticked(chunk: str) -> list[str]:
 
 
 def documented_ids() -> list[str]:
-    """`docs/03` §6 表格里的全部编号（含 `<name>`/`<key>` 占位写法）。"""
+    """`docs/03` §6 **表格行**里的全部编号（含 `<name>`/`<key>` 占位写法）。
+
+    只扫表格行：表格后面还有举例性的散段（`settings.field` 的 15 个定稿名、
+    12 组快捷键说明），那些反引号里是**字段名 / 键名**，不是控件编号；
+    把它们也当编号扫，会让"文档补一句说明"变成"界面缺一个控件"的假红。
+    """
     head, _, _ = _section(DOC.read_text(encoding="utf-8"), 6).partition("**可读值钩子**")
+    rows = "\n".join(line for line in head.splitlines() if line.lstrip().startswith("|"))
     out = []
-    for tok in _backticked(head):
+    for tok in _backticked(rows):
         tok = tok.strip()
         if tok in NOT_IDS or tok.startswith("data-"):
             continue

@@ -165,8 +165,19 @@ def test_no_browser_flag_serves_the_ui():
             html = resp.read().decode("utf-8")
         assert 'data-id="train.start"' in html, "内核没有把产品界面发出来"
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _kill_launcher_tree(proc)
+
+
+def _kill_launcher_tree(proc: subprocess.Popen) -> None:
+    """收 launcher 时连子进程一起收：内核是它的子进程，只 terminate 父进程会留孤儿监听端口
+    （实测：一轮全量测试漏一个 `python -m juejinshu serve --port 0`）。"""
+    if proc.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, text=True)
+        else:
+            proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
