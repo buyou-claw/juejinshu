@@ -200,6 +200,8 @@
     renderFull(settlement);
     renderMarkers(settlement);
     enableButtons();
+    /* 票 10：导出的落盘路径（`settlement.csv_path`）—— 门按 `data-test` 读它 */
+    setText('[data-test="settle.csv_path"]', String(settlement.csv_path || ""));
   }
 
   /* ── 命令 ─────────────────────────────────────────────────────────── */

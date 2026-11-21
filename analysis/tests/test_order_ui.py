@@ -332,7 +332,12 @@ def test_submit_books_the_trade_and_the_history_row_agrees(app):
 
     open_tools(app)
     assert wait(app, lambda: history_rows(app) != [], 8), "交易记录里没有这一笔"
-    assert history_headers(app) == ["时间", "动作", "价格", "数量", "金额", "费用", "理由"]
+    # 票 10 增补（`docs/03` §6.1 登记 `data-id="trade.delete"`）：每行末尾多一列「操作」，
+    # 里面是删这一笔的按钮；前 7 列的名字与顺序不变。
+    assert history_headers(app) == ["时间", "动作", "价格", "数量", "金额", "费用", "理由", "操作"]
+    assert app.eval_js(
+        "document.querySelectorAll('[data-role=\"trade_history\"] "
+        "[data-id=\"trade.delete\"][data-seq]').length") >= 1, "行上要有「删」"
     row = history_rows(app)[0]
     assert row[1] == "买开仓"
     assert float(row[2]) == pytest.approx(price)

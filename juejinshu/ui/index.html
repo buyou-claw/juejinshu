@@ -283,8 +283,7 @@
           <button class="marker" data-id="chart.marker" data-side="" data-seq="" title="">
             <span class="marker-dot"></span>
           </button>
-        </template>
-      </div>
+        </template>      </div>
 
       <footer class="action-bar">
         <div class="act-group">
@@ -367,6 +366,8 @@
             <button class="btn-primary" data-id="settle.replay" disabled title="回看由 05 号票接入">回看 K 线</button>
             <button class="btn-quiet" data-id="settle.again" disabled title="再来一局由 04 号票接入">再来一局</button>
             <button class="btn-quiet" data-id="settle.csv" disabled title="导出由 10 号票接入">导出 CSV</button>
+            <!-- 票 10：最近一次导出的落盘路径（`settlement.csv_path`；没导过就是空串） -->
+            <span class="dim settle-csv-path" data-test="settle.csv_path"></span>
           </div>
         </div>
       </div>
@@ -636,6 +637,11 @@
       <section class="tools-pane" data-pane="trade_history" hidden>
         <p class="tools-empty" data-test="tools.trade_history">暂无成交记录</p>
         <div class="tools-table" data-role="trade_history"></div>
+        <!-- 票 10：每一行末尾的「删」（`trade.delete {seq}`，理由跟着一起消失） -->
+        <template id="tpl-trade-delete">
+          <button class="btn-quiet small" data-id="trade.delete" data-seq=""
+                  title="删掉这一笔（理由一起删掉）">删</button>
+        </template>
       </section>
       <section class="tools-pane" data-pane="journal" hidden>
         <p class="tools-empty" data-test="tools.journal">暂无交易日志</p>

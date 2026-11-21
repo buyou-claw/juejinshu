@@ -488,7 +488,8 @@
   /** 成交明细：**按时间倒序**（新的一笔在最上面；同一天按 `seq` 倒序）。
    *
    *  数据来自快照 `tools.trade_history`（= `trades`，票 07 落地后就有真行）。
-   *  列 = 时间/动作/价格/数量/金额/费用/理由 —— 理由列的数据归票 10，这里只留位置。
+   *  列 = 时间/动作/价格/数量/金额/费用/理由 + 操作（票 10：每行一个「删」按钮，
+   *  `data-id="trade.delete"` + `data-seq`；理由跟着那一笔一起消失，`adr/0005`）。
    */
   function tradeRows(rows) {
     return (rows || []).slice().sort(function (a, b) {
@@ -496,18 +497,61 @@
     });
   }
 
+  /** 一行的「删」按钮（克隆模板；模板里那份是 DOM 里唯一的一个 `trade.delete`）。 */
+  function deleteButton(seq) {
+    var tpl = document.getElementById("tpl-trade-delete");
+    var node = (tpl && tpl.content && tpl.content.firstElementChild)
+      ? tpl.content.firstElementChild.cloneNode(true) : null;
+    if (!node) {
+      node = document.createElement("button");
+      node.className = "btn-quiet small";
+      node.setAttribute("data-id", "trade.delete");
+      node.setAttribute("title", "删掉这一笔（理由一起删掉）");
+      node.textContent = "删";
+    }
+    node.setAttribute("data-seq", String(seq == null ? "" : seq));
+    return node;
+  }
+
   function renderTradeHistory(rows) {
     var list = tradeRows(rows);
     var empty = $('[data-test="tools.trade_history"]');
     if (empty) empty.hidden = list.length > 0;
-    table($('[data-role="trade_history"]'), TRADE_COLUMNS,
-      list.map(function (row) {
-        var fees = row.fees || {};
-        var fee = row.fee_total == null ? fees.total : row.fee_total;
-        return [row.time || "—", row.action || "—", fixed(row.price),
-                row.qty == null ? "—" : String(row.qty),
-                fixed(row.amount), fixed(fee), row.reason || ""];
-      }));
+    var host = $('[data-role="trade_history"]');
+    if (!host) return;
+    host.innerHTML = "";
+    if (!list.length) return;
+    var table = document.createElement("table");
+    table.className = "tools-grid";
+    var head = document.createElement("thead");
+    var headRow = document.createElement("tr");
+    TRADE_COLUMNS.concat(["操作"]).forEach(function (name) {
+      var th = document.createElement("th");
+      th.textContent = name;
+      headRow.appendChild(th);
+    });
+    head.appendChild(headRow);
+    table.appendChild(head);
+    var body = document.createElement("tbody");
+    list.forEach(function (row) {
+      var fees = row.fees || {};
+      var fee = row.fee_total == null ? fees.total : row.fee_total;
+      var cells = [row.time || "—", row.action || "—", fixed(row.price),
+                   row.qty == null ? "—" : String(row.qty),
+                   fixed(row.amount), fixed(fee), row.reason || ""];
+      var tr = document.createElement("tr");
+      cells.forEach(function (text) {
+        var td = document.createElement("td");
+        td.textContent = String(text);
+        tr.appendChild(td);
+      });
+      var action = document.createElement("td");
+      action.appendChild(deleteButton(row.seq));
+      tr.appendChild(action);
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    host.appendChild(table);
   }
 
   function renderJournal(rows) {
@@ -885,6 +929,12 @@
     });
     on("note.save", saveNote);
     on("note.cancel", cancelNote);
+    /* 票 10：交易记录里每行的「删」→ `trade.delete {seq}`（理由跟着消失） */
+    on("trade.delete", function (el) {
+      var seq = el && el.getAttribute ? el.getAttribute("data-seq") : "";
+      if (seq === "" || seq == null) return;
+      send("trade.delete", { seq: Number(seq) });
+    });
 
     /* 07 下单框：提交 / 取消 / 点遮罩=取消（关闭对话框不产生成交） */
     on("order.submit", orderSubmit);

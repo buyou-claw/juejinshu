@@ -263,6 +263,59 @@ def test_deleting_the_trade_removes_its_marker_and_folds_the_bubble(app):
     assert app.snapshot()["trades"] == []
 
 
+@requires_lib
+def test_a_real_double_click_ends_in_editing_not_in_folded(app):
+    """PC 上真的双击一次：`click → click → dblclick` 三连发，最终必须停在编辑态。
+
+    （只发一条 `dblclick` 不够真：浏览器的双击是两个 click 加一个 dblclick，
+    第二次 click 会命中「再点标记 = 收起」那条路 —— 这里把那一串按真实顺序走一遍。）
+    """
+    _start(app)
+    _buy(app)
+    app.eval_js(
+        "(function () { var el = document.querySelector('[data-id=\"chart.marker\"]');"
+        " el.dispatchEvent(new MouseEvent('click', {bubbles: true, view: window})); })()")
+    assert app.wait_until(lambda: (_note(app) or {}).get("editing") is False, timeout=8), \
+        "第一下单击只开气泡"
+    app.eval_js(
+        "(function () { var el = document.querySelector('[data-id=\"chart.marker\"]');"
+        " el.dispatchEvent(new MouseEvent('click', {bubbles: true, view: window}));"
+        " el.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, view: window})); })()")
+    assert app.wait_until(
+        lambda: (_note(app) or {}).get("editing") is True, timeout=8), \
+        "双击要停在编辑态（不能被第二下 click 的「收起」吃掉）"
+    assert _bubble(app)["inputDisabled"] is False
+
+
+@requires_lib
+def test_delete_button_in_the_trade_history_removes_the_trade(app):
+    """交易记录里每行的「删」（`data-id="trade.delete"` + `data-seq`）→ `trade.delete {seq}`。"""
+    _start(app)
+    _buy(app)
+    app.command("replay.next", {})
+    price = app.snapshot()["session"]["bar"]["close"]
+    assert app.command("order.submit", {"side": "sell", "qty": 100,
+                                        "price": price}).get("ok") is True
+    app.command("note.save", {"seq": 2, "text": "这一句要跟着删掉"})
+    app.click("nav.tools")
+    assert app.wait_until(
+        lambda: app.eval_js(
+            "document.querySelectorAll('[data-id=\"trade.delete\"]').length") == 2,
+        timeout=8), "交易记录里每笔成交都要有一个「删」"
+    app.eval_js(
+        "(function () { var b = document.querySelector("
+        "'[data-id=\"trade.delete\"][data-seq=\"2\"]'); b.click(); })()")
+    assert app.wait_until(
+        lambda: [row["seq"] for row in app.snapshot()["trades"]] == [1], timeout=8), \
+        "点「删」之后那一笔要从成交里消失"
+    assert app.wait_until(
+        lambda: app.eval_js(
+            "document.querySelectorAll('[data-id=\"trade.delete\"]').length") == 1,
+        timeout=8), "表里也只剩一行"
+    assert all("这一句要跟着删掉" not in str(row.get("reason"))
+               for row in app.snapshot()["tools"]["journal"]), "理由跟着消失"
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(pytest.main([__file__, "-q", "-s"]))
