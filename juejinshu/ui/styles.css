@@ -983,6 +983,22 @@ label.set-row{ cursor: default; }
 .dd-row{ display: flex; justify-content: space-between; gap: 12px; font-size: calc(13px * var(--fs)); }
 .dd-row span{ color: var(--muted); }
 .dd-actions{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.dd-actions button[disabled]{ opacity: .5; cursor: not-allowed; }
+.dd-hint{ font-size: calc(12px * var(--fs)); color: var(--muted); margin: 0; min-height: 1em; }
+
+/* 11：存档详情里的 11 列（docs/04 §7）。只读表格，列宽挤一挤也能横向滚 */
+.dd-table-wrap{
+  margin-top: 4px; overflow: auto; border: 1px solid var(--line);
+  border-radius: var(--r-ctl); background: var(--panel2);
+}
+.dd-table{ border-collapse: collapse; font-size: calc(12px * var(--fs)); white-space: nowrap; }
+.dd-table th,
+.dd-table td{
+  padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--line);
+}
+.dd-table th{ color: var(--muted); font-weight: 600; }
+.dd-table tbody tr:last-child td{ border-bottom: 0; }
+.dd-table td{ font-variant-numeric: tabular-nums; }
 
 .tools-tabs{ display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .tools-tabs button{
