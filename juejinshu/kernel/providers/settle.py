@@ -63,10 +63,38 @@ def payload_of(ctx: Any) -> dict[str, Any] | None:
 
 
 def settlement_section(ctx: Any) -> dict[str, Any] | None:
-    """`settlement` 分区：只在复盘态给值（其余时候是 `docs/03` §7 的默认 `null`）。"""
+    """`settlement` 分区：只在复盘态给值（其余时候是 `docs/03` §7 的默认 `null`）。
+
+    `csv_path` 由 `live.csv_path(ctx)` 现取（票 10）：导出的落盘路径不在结算算出来的
+    那份 payload 里 —— 它可能发生在结算之前，也可能在复盘态又导了一次。
+    """
     if _phase(ctx) != REVIEWING:
         return None
-    return payload_of(ctx)
+    payload = payload_of(ctx)
+    if payload is None:
+        return None
+    out = dict(payload)
+    out["csv_path"] = live.csv_path(ctx)
+    return out
+
+
+def rebuild(ctx: Any) -> dict[str, Any] | None:
+    """把算好的结算 payload 按**当前账本**重算一遍（票 10：改理由 / 删成交之后）。
+
+    只重算 `summary / full / markers`（`domain.settlement.build` 那一条路），不写存档、
+    不动阶段、不动游标；没结算过就什么都不做（返回 `None`）。结算之后改一句话不该
+    让右卡停在上一次的结果上。
+    """
+    payload = payload_of(ctx)
+    if payload is None:
+        return None
+    session = live.current_session(ctx)
+    if not getattr(session, "opened", False):
+        return None
+    fresh = settlement.build(session)
+    fresh["csv_path"] = payload.get("csv_path")
+    setattr(ctx, SETTLE_ATTR, fresh)
+    return fresh
 
 
 def save_archive(ctx: Any, session: Any, payload: dict[str, Any]) -> dict[str, Any] | None:
