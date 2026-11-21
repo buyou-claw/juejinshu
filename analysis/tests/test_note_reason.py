@@ -285,6 +285,51 @@ def test_delete_the_last_trade_restores_the_opening_state(tmp_path):
     assert got["account"]["long"]["cost"] == pytest.approx(10.03)
 
 
+def test_delete_a_close_that_funded_a_later_buy_is_refused(tmp_path):
+    """买 1000 → 卖平 → 拿这笔钱满仓买 9900：删中间那笔平仓，后面的买入就没钱了。
+
+    期望值手算（横盘 10.00、1000 股、费率 0.003）：
+    `100000 − 10000 − 30 = 89970`；`89970 + 10000 − 30 = 99940`；`99940 − 99000 − 297 = 643`。
+    删掉那笔平仓后重放只剩 `89970 − 99297 = −9327` —— 过去 `_check_replay`
+    只查持仓，负现金放过去了（评审 §5.1 的实测）。
+    """
+    ctx = make_ctx(tmp_path)
+    start(ctx)
+    buy(ctx)                                             # 1 买开 1000 → cash 89,970
+    sell(ctx)                                            # 2 卖平 1000 → cash 99,940
+    bridge.dispatch(ctx, "replay.next", {})
+    bridge.dispatch(ctx, "order.submit",
+                    {"side": "buy", "qty": 9900, "price": PRICE})   # 3 满仓买 → cash 643
+    before = api.snapshot(ctx)
+    assert before["account"]["cash"] == pytest.approx(643.0)
+
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(ctx, "trade.delete", {"seq": 2})
+    assert exc.value.code == "ORDER_REJECTED"
+    assert "资金" in exc.value.text and "买入" in exc.value.text, exc.value.text
+
+    after = api.snapshot(ctx)
+    assert after["trades"] == before["trades"], "拒绝时账本一动不动"
+    assert after["account"] == before["account"]
+    assert after["account"]["cash"] > 0, "不许重放出负现金"
+
+
+def test_delete_the_last_trade_keeps_the_cash_chain_sound(tmp_path):
+    """删**最后一笔**不影响资金链（前面每笔买入的钱都在）：允许删。"""
+    ctx = make_ctx(tmp_path)
+    start(ctx)
+    buy(ctx)                                             # 1
+    sell(ctx)                                            # 2
+    bridge.dispatch(ctx, "replay.next", {})
+    bridge.dispatch(ctx, "order.submit",
+                    {"side": "buy", "qty": 9900, "price": PRICE})   # 3 最后一笔
+    bridge.dispatch(ctx, "trade.delete", {"seq": 3})
+    got = api.snapshot(ctx)
+    assert [row["seq"] for row in got["trades"]] == [1, 2]
+    assert got["account"]["cash"] == pytest.approx(99940.0), "回到卖平之后那一态"
+    assert got["account"]["long"]["qty"] == 0
+
+
 def test_delete_the_only_open_trade_returns_the_account_to_idle(tmp_path):
     """只有一笔开仓、还持着仓：删掉它就是「这一笔没发生过」。"""
     ctx = make_ctx(tmp_path)

@@ -694,14 +694,34 @@ class Session:
                       key=lambda row: (int(row.get("index") or 0), int(row.get("seq") or 0)))
 
     def _check_replay(self, trades: Sequence[dict[str, Any]]) -> None:
-        """空跑一遍持仓增减：平仓数量超过当时的持仓就拒绝删除（账本不许出现假平仓）。"""
+        """空跑一遍账本：平仓不许变成假平仓，买入不许靠被删的那一笔垫钱。
+
+        持仓那一半数「当时的持仓」；资金那一半从初始资金起、用 `trading.apply_fill` 的算术
+        （与 `_replay_book` 同一套）逐笔累加 —— 删掉一笔**平仓**后，后面的满仓买入就没有
+        那笔钱了（评审 §5.1 实测：重放出来 `cash = -300`）。买入的资金判据与
+        `trading.validate_order` 的资金分支同一条：`amount + fee > cash + 1e-6` 即拒。
+        """
         held = {"long": 0, "short": 0}
+        cash = float(getattr(self.settings, "initial_cash", 100000.0))
+        long_leg = trading.Leg()
+        short_leg = trading.Leg()
         for row in sorted(trades,
                           key=lambda item: (int(item.get("index") or 0),
                                             int(item.get("seq") or 0))):
             side = self._side_of(row)
             qty = int(row.get("qty") or 0)
+            price = float(row.get("price") or 0.0)
+            fees = row.get("fees") if isinstance(row.get("fees"), dict) else {}
+            rate = float(fees.get("rate") or self._fee_rate())
             if side == "buy":
+                amount = qty * price
+                need = amount + float(trading.calc_fees(amount, side, rate)["total"])
+                if need > cash + 1e-6:
+                    raise KernelError(
+                        "ORDER_REJECTED",
+                        f"删这笔会让后面的买入没有资金：第 {row.get('seq')} 笔买开仓要 "
+                        f"{need:.2f}，重放到这里只剩 {cash:.2f}；"
+                        "先删掉后面那笔买入，再删这一笔")
                 held["long"] += qty
             elif side == "short":
                 held["short"] += qty
@@ -719,6 +739,11 @@ class Session:
                         f"第 {row.get('seq')} 笔平仓要靠被删的那一笔才有仓；"
                         "先删掉它，再删这一笔")
                 held["short"] -= qty
+            else:
+                continue                      # 方向认不出的老数据：重放时也会跳过它
+            leg = short_leg if side in ("short", "cover") else long_leg
+            cash = float(trading.apply_fill(leg, cash, side, qty, price, rate,
+                                            self.code or "")["cash_after"])
 
     def _replay_book(self) -> None:
         """按剩下的成交把这一局重放一遍（删成交之后用）。

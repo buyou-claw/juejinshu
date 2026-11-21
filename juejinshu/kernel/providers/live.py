@@ -122,6 +122,10 @@ def _pack(ctx: Any) -> Any:
     if cached is None or getattr(cached, "lib", None) is not lib:
         cached = periods.directory_pack(lib)
         setattr(ctx, PACK_ATTR, cached)
+        # 换库就把周期缓存一起扔掉：缓存 key 里带 `id(pack)`，而缓存证明不了这个 id
+        # 还属于同一个 pack（旧 pack 被回收后新 pack 可能占到同一地址），
+        # 命中就会把**另一个资源库**的 bars 画出来（评审 N7）。
+        setattr(ctx, CHART_CACHE_ATTR, {})
     return cached
 
 

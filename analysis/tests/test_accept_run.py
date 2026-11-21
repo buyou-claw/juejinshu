@@ -35,6 +35,33 @@ SLOW = pytest.mark.skipif(SKIP_SLOW, reason="ACCEPT_V0_SKIP_SLOW=1：慢层跳�
 FIELDS = ("key", "status", "detail", "ms")
 
 
+class _ShotBoomApp:
+    """只用来打 `Gate.shot()` 的假 app：截图必崩（真窗口留给慢层）。"""
+
+    _root = "."
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def shot(self, name: str) -> str:            # noqa: ARG002
+        self.calls += 1
+        raise RuntimeError("截图崩了（假 app）")
+
+
+def test_shot_failure_is_counted_and_printed_not_silent(capsys):
+    """评审 N6：截图是副证据，失败**不判红**，但不许静默 —— 计数进报告、控制台打一行。"""
+    app = _ShotBoomApp()
+    gate = accept_v0.Gate(app, 20260101, "C:/fake/lib")
+    assert gate.shot("t04-live-day") is None
+    assert app.calls == 1
+    assert gate.artifacts_failed == 1, "失败次数没记账"
+    assert gate.artifacts == [], "失败的不许混进 artifacts（那里只放真的落了盘的）"
+    out = capsys.readouterr().out
+    assert "[accept_v0] 截图失败" in out, out
+    assert "截图崩了" in out and "RuntimeError" in out, out
+    assert "t04-live-day" in out, "要指名是哪一张"
+
+
 @SLOW
 @requires_lib
 def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
@@ -44,10 +71,12 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
                                       json_path=str(target), quiet=True)
     saved = json.loads(target.read_text(encoding="utf-8"))
 
-    # 形状（判据 4）
+    # 形状（判据 4）；`artifacts_failed` 是评审 N6 加的计数，形状里也要在
     for field in ("ok", "version", "started_at", "duration_ms", "seed",
-                  "resource_lib", "git", "steps", "coverage", "artifacts"):
+                  "resource_lib", "git", "steps", "coverage", "artifacts",
+                  "artifacts_failed"):
         assert field in saved, "报告缺字段 %s" % field
+    assert int(saved["artifacts_failed"]) >= 0
     assert saved["version"] == "2.0.0"
     assert saved["seed"] == 20260101
     assert int(saved["duration_ms"]) > 0

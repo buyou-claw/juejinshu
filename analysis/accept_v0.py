@@ -151,6 +151,7 @@ class Gate:
         self.failed: dict[str, str] = {}
         self.ctx: dict[str, Any] = {"seed": seed}
         self.artifacts: list[dict[str, Any]] = []
+        self.artifacts_failed = 0          # 截图失败次数（评审 N6：不判红，但要记）
         self.root = Path(app._root)  # noqa: SLF001 — 门自己起的临时根，读数用
 
     # -- 记录 ---------------------------------------------------
@@ -178,9 +179,14 @@ class Gate:
             self.failed[key] = detail
 
     def shot(self, name: str) -> str | None:
+        """抓一张图当副证据。失败**不判红**，但要记一笔 —— 静默丢证据本身就是问题
+        （评审 N6）。计数进报告的 `artifacts_failed`，控制台也打一行。"""
         try:
             path = self.app.shot(name)
-        except Exception:  # noqa: BLE001 — 截图失败不该拖垮门
+        except Exception as exc:  # noqa: BLE001 — 截图失败不该拖垮门
+            self.artifacts_failed += 1
+            print("[accept_v0] 截图失败（%s）：%s: %s" % (name, type(exc).__name__, exc),
+                  flush=True)
             return None
         self.artifacts.append({"kind": "screenshot", "path": str(path)})
         return str(path)
@@ -1650,7 +1656,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
         "ok": False, "version": "2.0.0", "started_at": started_at.isoformat(timespec="seconds"),
         "duration_ms": 0, "seed": resolved_seed, "resource_lib": str(lib),
         "git": git_info(), "steps": [], "coverage": {"covered": [], "missing": list(ALL_KEYS)},
-        "artifacts": [], "total_keys": len(ALL_KEYS),
+        "artifacts": [], "artifacts_failed": 0, "total_keys": len(ALL_KEYS),
     }
     print("[%s] seed=%d 资源库=%s 临时根=%s" % (title, resolved_seed, lib, root))
     try:
@@ -1670,6 +1676,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
             report["steps"] = gate.steps
             report["coverage"] = gate.coverage()
             report["artifacts"] = gate.artifacts
+            report["artifacts_failed"] = int(getattr(gate, "artifacts_failed", 0))
             if keep:
                 print("[%s] 保留临时根：%s" % (title, root))
                 report["artifacts"].append({"kind": "root", "path": str(root)})
