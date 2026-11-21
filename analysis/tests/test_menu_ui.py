@@ -72,17 +72,38 @@ def click_at(app: uiapp.App, x: float, y: float) -> None:
     mouse(app, "mouseReleased", x, y, "left", 0)
 
 
+def sync_paint(app: uiapp.App) -> None:
+    """等界面把**当前快照**的 bars 画出来。
+
+    命中坐标（`JJS.chart.barX/yOf`）来自上一次实际绘制；拿「HTTP 刚取到的快照」配
+    「界面上还没换掉的旧几何」会算出图外的坐标 —— 门必须先把两边对齐再点。
+    """
+    bars = app.snapshot()["chart"]["bars"]
+    assert wait(app, lambda: app.eval_js(
+        "document.querySelector('svg.chart-svg').getAttribute('data-count')") == str(len(bars)), 10), \
+        "界面还没画出快照里的 {} 根".format(len(bars))
+
+
 def right_click_chart(app: uiapp.App) -> None:
-    """在图表中间右键一下（真实鼠标事件，`contextmenu` 由浏览器自己派发）。"""
+    """在图表中间右键一下（真实鼠标事件，`contextmenu` 由浏览器自己派发）。
+
+    `Input.dispatchMouseEvent` 只保证事件派给了渲染进程、不保证 JS 已经跑完，
+    所以这里等菜单真出现（等不到就是真没打开）。
+    """
+    sync_paint(app)
     x = app.eval_js("JJS.chart.barX(%d)" % (len(app.snapshot()["chart"]["bars"]) // 2))
     y = app.eval_js("JJS.chart.yOf(%f)" % float(app.snapshot()["chart"]["bars"][-1]["c"]))
     assert x is not None and y is not None
     mouse(app, "mouseMoved", x, y, "none", 0)
     mouse(app, "mousePressed", x, y, "right", 2)
     mouse(app, "mouseReleased", x, y, "right", 0)
+    assert wait(app, lambda: menu_visible(app), 4), \
+        "右键没打开菜单（屏幕 {} / 坐标 {:.0f},{:.0f}）".format(
+            app.eval_js("document.body.dataset.screen"), x, y)
 
 
 def click_chart(app: uiapp.App, index: int, price: float) -> None:
+    sync_paint(app)
     x = app.eval_js("JJS.chart.barX(%d)" % index)
     y = app.eval_js("JJS.chart.yOf(%f)" % float(price))
     assert x is not None and y is not None, "算不出这一根的坐标"
@@ -108,16 +129,28 @@ def app(tmp_path_factory):
     with uiapp.App(root=base / "run", resource_lib=LIB_PATH, seed=SEED,
                    window_size=(1440, 900)) as instance:
         instance.wait_for("train.start", timeout=20)
+        booted(instance)
         yield instance
+
+
+def booted(app: uiapp.App) -> None:
+    """等界面真的起来（`app.js` 是 defer：DOM 里有按钮 ≠ 事件已经装上）。"""
+    assert wait(app, lambda: bool(app.eval_js(
+        "!!(window.JJS && JJS.state && JJS.state.snap)")), 20), "界面没起来（没有快照）"
 
 
 def start(app: uiapp.App) -> dict:
     """从首页点开始训练（每次从 idle 重开，用例之间不共享一局）。"""
+    booted(app)
     if app.snapshot()["phase"] != "idle":
         app.command("train.finish", {"choice": "abandon"})
         app.wait_until(lambda: app.snapshot()["phase"] == "idle", timeout=6)
     app.eval_js("JJS.state.pinned = null")
     assert wait(app, lambda: app.eval_js("document.body.dataset.screen") == "home", 6)
+    # 资源库是后台探测的：数据没就绪时「开始训练」是灰的，点它等于没点
+    assert wait(app, lambda: app.eval_js(
+        "!document.querySelector('[data-id=\"train.start\"]').disabled"), 20), \
+        "「开始训练」一直是灰的（资源库没就绪）"
     app.click("train.start")
     assert wait(app, lambda: app.eval_js("document.body.dataset.screen") == "live"
                 and text_of(app, "status.price") not in ("—", ""), 15), "开局没进实战屏"
@@ -352,6 +385,32 @@ def test_buy_warns_about_the_stop_only_when_the_setting_is_on(tmp_path):
         app.click("order.buy")
         time.sleep(0.6)
         assert not visible(app, "order.stop_hint"), "没有止损位时不该提示"
+
+
+@requires_lib
+def test_chart_settings_change_the_line_width_without_touching_settings(app):
+    """右键「图表设置」：面板比是只读行，线宽只影响这张图（不写进设置）。"""
+    start(app)
+    reset_ui(app)
+    right_click_chart(app)
+    app.click("menu.chart.settings")
+    assert wait(app, lambda: visible(app, "chart.settings.panel"), 4)
+    assert "60%" in text_of(app, "chart.settings.ratio")
+    assert app.eval_js("JJS.menu.chartLineWidth()") == 1
+
+    app.click("chart.settings.width.2")
+    assert wait(app, lambda: app.eval_js("JJS.menu.chartLineWidth()") == 2, 4)
+    assert wait(app, lambda: app.eval_js(
+        "document.querySelectorAll('svg.chart-svg line[stroke-width=\"2\"]').length") > 20, 6), \
+        "改了线宽但图上没按新线宽重画"
+    # 设置项没被动过（按钮与快照都还是 1）
+    assert app.snapshot()["settings"]["fee_rate"] == pytest.approx(0.003)
+    assert app.eval_js("JJS.menu.chartLineWidth()") == 2
+
+    app.click("chart.settings.width.1")
+    assert wait(app, lambda: app.eval_js("JJS.menu.chartLineWidth()") == 1, 4)
+    app.click("chart.settings.close")
+    assert wait(app, lambda: not visible(app, "chart.settings.panel"), 4)
 
 
 # ---------------------------------------------------------------- 5. 大盘对照

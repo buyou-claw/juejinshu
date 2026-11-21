@@ -204,7 +204,7 @@
       var yHigh = yP(d.h), yLow = yP(d.l);
       var yTop = yP(Math.max(d.o, d.c)), yBot = yP(Math.min(d.o, d.c));
       out.push('<line x1="' + x + '" y1="' + yHigh + '" x2="' + x + '" y2="' + yLow +
-        '" stroke="' + col + '" stroke-width="1"/>');
+        '" stroke="' + col + '" stroke-width="' + lw + '"/>');
       out.push('<rect x="' + (x - bodyW / 2) + '" y="' + yTop + '" width="' + bodyW +
         '" height="' + Math.max(1, yBot - yTop) + '" fill="' + col + '" rx="0.8"/>');
     });
@@ -221,7 +221,7 @@
       });
       if (path) {
         out.push('<path d="' + path.trim() + '" fill="none" stroke="' + (line.color || colors.muted) +
-          '" stroke-width="' + (line.width || 1.2) + '" stroke-linejoin="round" opacity=".9"/>');
+          '" stroke-width="' + ((line.width || 1.2) * lw) + '" stroke-linejoin="round" opacity=".9"/>');
       }
     });
 

@@ -69,6 +69,8 @@ def text_of(app: uiapp.App, test_key: str) -> str:
 
 def open_tools(app: uiapp.App) -> None:
     """工具入口：顶部「工具」把窗打开（窗口本身的开合是壳的事，票 02）。"""
+    assert app.wait_until(lambda: bool(app.eval_js(
+        "!!(window.JJS && JJS.state && JJS.state.snap)")), timeout=20), "界面没起来（没有快照）"
     if not visible(app, "tools.window"):
         app.click("nav.tools")
     assert app.wait_until(lambda: visible(app, "tools.window"), timeout=6), "工具窗没打开"
