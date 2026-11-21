@@ -17,7 +17,6 @@ from juejinshu.domain import (
     session,
     settlement,
     statistics,
-    trading,
 )
 
 
@@ -36,12 +35,15 @@ def test_session_has_four_fixed_methods():
 
 
 def test_session_opens_idle_and_keeps_unowned_methods_explicit():
-    """票 04 已接 `open/next_bar/snapshot`；四向下单仍归票 06/07，必须显式报没实现。"""
+    """票 04 已接 `open/next_bar/snapshot`，票 06 已接 `submit_order`；其余仍走显式错误。"""
     s = session.Session()
     snap = s.snapshot()
     assert snap["symbol"] is None and snap["symbol_label"] == "股票 A"
     assert snap["index"] == 0 and snap["expired"] is False
-    _raises_not_implemented(s.submit_order, "buy", 100, 10.0)
+    # 未开局就下单 = 阶段错误（不是"悄悄地开一局"）
+    with pytest.raises(KernelError) as exc:
+        s.submit_order("buy", 100, 10.0)
+    assert exc.value.code == "BAD_PHASE"
     with pytest.raises(KernelError) as exc:
         s.next_bar()
     assert exc.value.code == "BAD_PHASE"
@@ -129,6 +131,6 @@ def test_period_keys_and_v1_mapping():
 
 
 def test_trading_and_statistics_stubs():
-    # blind 已由票 04 接（选票选段的判据在 `test_blind_pick.py`），这里只剩仍是桩的两个
-    _raises_not_implemented(trading.calc_fees, 1000.0, "buy")
+    # blind 已由票 04 接（选票选段的判据在 `test_blind_pick.py`），
+    # trading 已由票 06 接（口径判据在 `test_trading_rules.py`），这里只剩仍是桩的 statistics
     _raises_not_implemented(statistics.summary, [], 100000.0)
