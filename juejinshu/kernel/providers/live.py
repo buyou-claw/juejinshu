@@ -55,7 +55,7 @@ from ...core import config, paths, store
 from ...core.errors import KernelError
 from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT
 from ...core.store import append_log, read_json, write_json_atomic
-from ...domain import blind, indicators, periods, session as session_mod
+from ...domain import blind, indicators, periods, session as session_mod, trading
 from .. import bridge
 
 # 会话与数据包挂在 `ctx` 上：一个内核一局、一份 pack（`api.py` 不动，`docs/03` §2）
@@ -70,6 +70,9 @@ STOP_ATTR = "_jjs_stop_price"
 RULER_ATTR = "_jjs_ruler"
 OVERLAY_ATTR = "_jjs_overlay"
 NOTES_ATTR = "_jjs_notes_cache"
+#: 票 07：下单框的当前一单（`dialogs.order`）与它的序号
+ORDER_ATTR = "_jjs_order_dialog"
+ORDER_SEQ_ATTR = "_jjs_order_seq"
 
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
@@ -532,6 +535,108 @@ def _cmd_chart_overlay(ctx: Any, args: dict[str, Any]) -> None:
         raise KernelError("INDEX_MISSING", f"资源库里没有这只指数的日线：{code}")
     setattr(ctx, OVERLAY_ATTR, {"index": code, "label": OVERLAY_LABELS.get(code, code)})
 
+# ---------------------------------------------------------------- 票 07：下单框
+
+#: 四条 side 的中文短标签（界面标题用；`action` 的四字名归 `trading.ACTIONS`，别混）
+ORDER_LABELS = {"buy": "买入", "sell": "卖出", "short": "开空", "cover": "平空"}
+#: `trades[]` 行的键（`docs/03` §7；真日期/真代码不进快照 —— `docs/03` §10）
+TRADE_KEYS = ("seq", "index", "time", "action", "price", "qty", "amount",
+              "fees", "fee_total", "cash_after", "pnl", "reason")
+
+
+def order_dialog(ctx: Any) -> dict[str, Any] | None:
+    """当前开着的那一单（`dialogs.order`；没有就是 `None`）。"""
+    got = getattr(ctx, ORDER_ATTR, None)
+    return dict(got) if got else None
+
+
+def _order_payload(ctx: Any, side: str, *, qty: Any, price: Any, max_qty: Any,
+                   error: dict[str, Any] | None = None,
+                   seq: int | None = None, blocked: bool = False) -> dict[str, Any]:
+    """一单的载荷（`docs/03` §7 的 `dialogs.order`）。
+
+    `seq` 每开一次框 +1：界面靠它判断「要不要把默认值填回输入框」——4 Hz 轮询里
+    每次都回填会把用户刚敲的数量擦掉。提交失败时 `seq` 不变、只换 `error`。
+    `blocked=True` = 这一单**根本下不了**（做空关闭 / 到期 / 没有可平的仓）：
+    界面据此把输入框与提交键置灰，原因用 `error.text` 当 `title`（`docs/03` §11）。
+    """
+    if seq is None:
+        seq = int(getattr(ctx, ORDER_SEQ_ATTR, 0)) + 1
+        setattr(ctx, ORDER_SEQ_ATTR, seq)
+    return {"seq": int(seq), "side": side, "label": ORDER_LABELS.get(side, ""),
+            "qty": int(qty or 0), "price": float(price or 0.0),
+            "max_qty": int(max_qty or 0), "error": dict(error) if error else None,
+            "blocked": bool(blocked)}
+
+
+def _set_order_dialog(ctx: Any, payload: dict[str, Any] | None) -> None:
+    setattr(ctx, ORDER_ATTR, payload)
+
+
+def _current_price(session: Any) -> float:
+    try:
+        return float(session.price())
+    except (KernelError, TypeError, ValueError):
+        return 0.0
+
+
+def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
+    """开下单框：默认量 = 内核算的最大可买/可卖，默认价 = 当前 close。
+
+    这一单**根本下不了**（做空关闭 / 到期 / 没有可平的仓）时，框照样弹出来，原因写在
+    框里（`dialogs.order.error` = 错误码 + 中文文案，`docs/03` §11），命令本身仍失败 ——
+    界面按 `error.text` 说话，账与成交一动不动。
+    """
+    session = _require_training(ctx)
+    side = str(args.get("side") or "").strip()
+    if side not in trading.SIDES:
+        raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
+    try:
+        intent = session.order_intent(side)
+    except KernelError as exc:
+        _set_order_dialog(ctx, _order_payload(
+            ctx, side, qty=0, price=_current_price(session), max_qty=0,
+            error={"code": exc.code, "text": exc.text}, blocked=True))
+        raise
+    _set_order_dialog(ctx, _order_payload(ctx, side, qty=intent["qty"],
+                                          price=intent["price"],
+                                          max_qty=intent["max_qty"]))
+
+
+def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
+    """提交一单（框里的数量/价格）：成交后框关掉，被拒时框**留着**并把原因写进去。
+
+    参数缺省取框里的值（`order.submit {}` 等于「照框里填的提交」）；`price` 缺省 =
+    当前 close（`docs/04` §2.1）。
+    """
+    session = _require_training(ctx)
+    dialog = getattr(ctx, ORDER_ATTR, None) or {}
+    side = str(args.get("side") or dialog.get("side") or "").strip()
+    qty = args.get("qty", dialog.get("qty"))
+    price = args.get("price", dialog.get("price"))
+    if price in (None, ""):
+        price = dialog.get("price")
+    try:
+        session.submit_dialog(side, qty, price)
+    except KernelError as exc:
+        if dialog:
+            payload = dict(dialog)
+            payload["error"] = {"code": exc.code, "text": exc.text}
+            _set_order_dialog(ctx, payload)
+        raise
+    _set_order_dialog(ctx, None)
+
+
+def _cmd_order_cancel(ctx: Any, args: dict[str, Any]) -> None:
+    """取消/关闭下单框：只把框收掉，**不动账、不产生成交**（幂等）。"""
+    _set_order_dialog(ctx, None)
+
+
+def _cmd_order_hold(ctx: Any, args: dict[str, Any]) -> None:
+    """观望（H）：记一次决策，不成交、不动资金（`docs/03` §5）。"""
+    _require_training(ctx).hold()
+
+
 # ---------------------------------------------------------------- 分区
 
 def _session_section(ctx: Any) -> dict[str, Any]:
@@ -539,14 +644,17 @@ def _session_section(ctx: Any) -> dict[str, Any]:
 
 
 def _account_section(ctx: Any) -> dict[str, Any]:
-    """账户默认值（持仓/成本/T+1 归票 06；`stop_price` 由本票的 `mark.stop` 管）。
+    """账户：开局后**照会话的账本**给（票 06 的 `Session.account()`，`docs/04` §2.3）。
 
-    现金用**开局那一刻的** `Settings`（`Session.settings`）：设置页改的是「下一局」
-    的默认参数，`settings.update` 一改就把正在跑的这一局的钱数改了，那是 bug
-    （票 12 的用例 `settings change does not touch the running session` 钉着这条）。
+    没开局时给默认值：现金取**当前** `Settings`（设置页改的是「下一局」的默认参数，
+    给它的正是这份预览）；`stop_price` 由票 13 的 `mark.stop` 管，两处都带上。
     """
     session = current_session(ctx)
-    settings = session.settings if session.opened else getattr(ctx, "settings", None)
+    if session.opened:
+        payload = dict(session.account())
+        payload["stop_price"] = stop_price(ctx)
+        return payload
+    settings = getattr(ctx, "settings", None)
     cash = float(getattr(settings, "initial_cash", 100000.0))
     return {
         "cash": cash,
@@ -713,19 +821,32 @@ def build(ctx: Any) -> dict[str, Any]:
         "account": _account_section(ctx),
         "chart": _chart_section(ctx),
         "trades": trades_section(ctx),
-        "dialogs": {"order": None, "note": None, "confirm": _pending_confirm(ctx)},
+        "dialogs": {"order": order_dialog(ctx), "note": None,
+                    "confirm": _pending_confirm(ctx)},
     }
 
 
 def trades_section(ctx: Any) -> list[dict[str, Any]]:
-    """成交明细（`docs/03` §7 的 `trades`）：**实际成交归票 06/07**。
+    """成交明细（`docs/03` §7 的 `trades`）：**投影**，不是会话里的原始行。
 
-    在那之前恒空 —— `tools.trade_history`（票 13）也读这里，只此一份，别另建。
-    06/07 落地时把成交挂到 `Session.trades`（list[dict]）即可自动流到两个窗口。
+    `Session.trades` 留着真日期与真代码（CSV/存档要用，票 10/11）；快照这一侧只给
+    §7 的 12 个键（`code` / `date` / `side` / `pnl_pct` 不外露）。
+
+    **`time` 不打码**：§10 的遮罩名单只点名 `chart.bars[].t` 与 `session.bar.time`
+    （当前根 = 未来的入口）；成交行是**已揭示**的那一根，且交易记录页要能读出时间
+    （票面判据 4）、票 13 的 `tools.journal` 也直接用它。双盲下成交记录要不要遮日期
+    另有口径（v1 只在 CSV 里写「日期已隐藏」），留给票 10/ADR 定，这里不擅自加。
     """
     session = current_session(ctx)
     rows = getattr(session, "trades", None) or []
-    return [dict(row) for row in rows if isinstance(row, dict)]
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        item = {key: row.get(key) for key in TRADE_KEYS}
+        item["fees"] = dict(row.get("fees") or {})
+        out.append(item)
+    return out
 
 
 # ---------------------------------------------------------------- train.start
@@ -763,6 +884,7 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     session.open(settings, pack, seed=getattr(ctx, "seed", None),
                  symbol=str(symbol) if symbol else None)      # 失败 → DATA_NOT_READY，phase 不变
     _set_confirm(ctx, None)
+    _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
     if state is not None:
         state.start()
 
@@ -793,6 +915,7 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
         raise KernelError("BAD_CHOICE", f"无效的选择：{choice}")
     state = getattr(ctx, "state", None)
     _set_confirm(ctx, None)
+    _set_order_dialog(ctx, None)                     # 收摊/换屏：下单框一起收掉
     if choice == "abandon":
         current_session(ctx).close()
         if state is not None:
@@ -892,7 +1015,8 @@ def _cmd_chart_indicator(ctx: Any, args: dict[str, Any]) -> None:
 COMMANDS = ("train.start", "nav.back", "train.finish",
             "replay.next", "replay.play", "replay.pause", "replay.speed",
             "chart.zoom", "chart.period", "chart.indicator",
-            "mark.annotation", "mark.ruler", "mark.stop", "chart.overlay")
+            "mark.annotation", "mark.ruler", "mark.stop", "chart.overlay",
+            "order.open", "order.submit", "order.cancel", "order.hold")
 
 
 def install() -> None:
@@ -912,5 +1036,10 @@ def install() -> None:
     bridge.register("mark.ruler", _cmd_mark_ruler)
     bridge.register("mark.stop", _cmd_mark_stop)
     bridge.register("chart.overlay", _cmd_chart_overlay)
+    # 票 07（下单框与成交）
+    bridge.register("order.open", _cmd_order_open)
+    bridge.register("order.submit", _cmd_order_submit)
+    bridge.register("order.cancel", _cmd_order_cancel)
+    bridge.register("order.hold", _cmd_order_hold)
 
 install()

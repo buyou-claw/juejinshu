@@ -27,6 +27,7 @@
   var HINT = '[data-id="mark.hint"]';
   var SETTINGS = '[data-id="chart.settings.panel"]';
   var STOP_HINT = '[data-id="order.stop_hint"]';
+  var ORDER = '[data-id="order.dialog"]';
 
   var MENU_ITEMS = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure",
                     "menu.stop", "menu.indicator.params", "menu.overlay",
@@ -44,6 +45,13 @@
     stop: "点图上的价位设为止损线"
   };
 
+  /* 07 的下单框：标题与「最多可…」的短标签（`action` 的四字名在内核，不在这里） */
+  var ORDER_SIDE = { buy: "买入", sell: "卖出", short: "开空", cover: "平空" };
+  var ORDER_MAX = { buy: "最多可买", sell: "最多可卖", short: "最多可开空", cover: "最多可平空" };
+  var ORDER_LOST = "内核连接中断，这次操作没有生效";
+  /* 交易记录表的列（理由列的数据归票 10，这里只留位置） */
+  var TRADE_COLUMNS = ["时间", "动作", "价格", "数量", "金额", "费用", "理由"];
+
   /* 交互态（都不落盘：重启后由快照重新给） */
   var mode = null;        // null | {kind:"annotation"} | {kind:"ruler",metric} | {kind:"stop"}
   var pending = null;     // 尺子的第一个点 {index, price}
@@ -51,6 +59,7 @@
   var lineWidth = 1;      // 图表设置里的线宽（只影响这张图）
   var stopPrompt = null;  // 买入时的止损提示 {price}
   var pane = null;        // 工具窗当前那一页（本地交互；快照只给数据）
+  var orderSeq = null;    // 上一次填进输入框的那一单的 seq（轮询不回填用户输入）
 
   function $(sel) { return document.querySelector(sel); }
   function byId(id) { return document.querySelector('[data-id="' + id + '"]'); }
@@ -350,18 +359,28 @@
     return true;
   }
 
+  /** 成交明细：**按时间倒序**（新的一笔在最上面；同一天按 `seq` 倒序）。
+   *
+   *  数据来自快照 `tools.trade_history`（= `trades`，票 07 落地后就有真行）。
+   *  列 = 时间/动作/价格/数量/金额/费用/理由 —— 理由列的数据归票 10，这里只留位置。
+   */
+  function tradeRows(rows) {
+    return (rows || []).slice().sort(function (a, b) {
+      return (Number(b && b.seq) || 0) - (Number(a && a.seq) || 0);
+    });
+  }
+
   function renderTradeHistory(rows) {
-    var list = rows || [];
-    var has = list.length > 0;
+    var list = tradeRows(rows);
     var empty = $('[data-test="tools.trade_history"]');
-    if (empty) empty.hidden = has;
-    table($('[data-role="trade_history"]'),
-      ["时间", "动作", "价格", "数量", "费用", "理由"],
+    if (empty) empty.hidden = list.length > 0;
+    table($('[data-role="trade_history"]'), TRADE_COLUMNS,
       list.map(function (row) {
+        var fees = row.fees || {};
+        var fee = row.fee_total == null ? fees.total : row.fee_total;
         return [row.time || "—", row.action || "—", fixed(row.price),
                 row.qty == null ? "—" : String(row.qty),
-                fixed(row.fee_total == null ? row.fees && row.fees.total : row.fee_total),
-                row.reason || ""];
+                fixed(row.amount), fixed(fee), row.reason || ""];
       }));
   }
 
@@ -424,6 +443,122 @@
     send("tools.close", {});
   }
 
+  /* ── 下单框（07）：点 B/M/X/C 或操作条 → `order.open` → 快照 `dialogs.order` ── */
+
+  function orderEl() { return $(ORDER); }
+
+  function orderVisible() {
+    var el = orderEl();
+    return !!(el && !el.hidden);
+  }
+
+  /** 当前那一单（快照里的 `dialogs.order`；界面不自己记一份真相）。 */
+  function orderPayload() {
+    var dialogs = (snapshot() || {}).dialogs || {};
+    return dialogs.order || null;
+  }
+
+  function setOrderError(text) {
+    setText('[data-test="order.error"]', text || "");
+  }
+
+  function maxHint(side, maxQty) {
+    var n = Number(maxQty);
+    if (!isFinite(n) || n <= 0) return "";
+    return (ORDER_MAX[side] || "最多可") + " " + String(Math.round(n)) + " 股";
+  }
+
+  /** 按快照画这一单：开/关、默认数量与价格、框内错误、能不能提交。
+   *  默认值只在**新开的一单**（`seq` 变了）时回填 —— 4 Hz 轮询不能擦掉用户输入。 */
+  function renderOrder(snap) {
+    var el = orderEl();
+    if (!el) return;
+    var payload = (snap && snap.dialogs && snap.dialogs.order) || null;
+    if (!payload) {
+      el.hidden = true;
+      orderSeq = null;
+      setOrderError("");
+      return;
+    }
+    el.hidden = false;
+    var side = String(payload.side || "");
+    var blocked = !!payload.blocked;
+    setText('[data-test="order.title"]',
+      "下单 · " + (payload.label || ORDER_SIDE[side] || ""));
+    setText('[data-test="order.max_qty"]', maxHint(side, payload.max_qty));
+    if (payload.seq !== orderSeq) {
+      orderSeq = payload.seq;
+      var qty = byId("order.qty");
+      var price = byId("order.price");
+      if (qty) qty.value = payload.qty == null ? "" : String(payload.qty);
+      if (price) {
+        price.value = payload.price == null ? "" : fixed(payload.price);
+      }
+      if (qty && !blocked) { qty.focus(); qty.select(); }
+    }
+    /* 框里的原因：`order.open` 被拒（根本下不了）与 `order.submit` 被拒（填错了）同一处说 */
+    setOrderError(payload.error ? String(payload.error.text || "") : "");
+    var reason = payload.error ? String(payload.error.text || "") : "";
+    var submit = byId("order.submit");
+    if (submit) {
+      submit.disabled = blocked;
+      if (blocked && reason) submit.title = reason;
+      else submit.removeAttribute("title");
+    }
+    ["order.qty", "order.price"].forEach(function (id) {
+      var input = byId(id);
+      if (!input) return;
+      input.disabled = blocked;
+      if (blocked && reason) input.title = reason;
+      else input.removeAttribute("title");
+    });
+  }
+
+  /** 提交：数量/价格按框里填的走（成交价就是这个价，`docs/04` §2.1）。 */
+  function orderSubmit() {
+    var payload = orderPayload();
+    if (!payload || !orderVisible()) return Promise.resolve(null);
+    var qty = byId("order.qty");
+    var price = byId("order.price");
+    var args = { side: payload.side };
+    if (qty) args.qty = qty.value;
+    if (price) {
+      var typed = String(price.value == null ? "" : price.value).trim();
+      /* 价格没动过 → 交回 `bar.close` 的原值（框里只显示 2 位小数，口径照 v1：
+         缺省价 = 当前收盘，不因为我们显示成了 37.16 就少付那 0.0000001） */
+      args.price = (typed === fixed(payload.price)) ? payload.price : typed;
+    }
+    return send("order.submit", args, { quiet: true }).then(function (res) {
+      if (res && res.ok) return res;
+      /* 命令没到内核（连不上）时快照不会变，这里补一句，框仍然开着 */
+      var err = (res && res.error) || null;
+      setOrderError((err && err.text) || ORDER_LOST);
+      return res;
+    });
+  }
+
+  /** 取消/关闭：只把框收掉，**不产生成交、不动账**（内核 `order.cancel`）。 */
+  function orderCancel() {
+    if (!orderPayload()) return Promise.resolve(null);
+    setOrderError("");
+    orderSeq = null;
+    return send("order.cancel", {}, { quiet: true });
+  }
+
+  /** 开一单（`B/M/X/C` 与操作条按钮最后都到这里：app.js 对两者都发 `order.open`）。 */
+  function openOrder(side) {
+    var name = String(side || "");
+    if (!ORDER_SIDE[name]) return Promise.resolve(null);
+    return send("order.open", { side: name }, { quiet: true }).then(function (res) {
+      if (res && res.ok) return res;
+      /* 框没开成（做空关闭 / 到期 / 没有可平的仓）：原因由快照里的 `dialogs.order.error`
+         或者这一条错误说；这里再兜一次，保证提示不丢。 */
+      var err = (res && res.error) || null;
+      if (err && err.text && !orderPayload()) toast(err.text);
+      return res;
+    });
+  }
+
   /* ── 买入时的止损提示（设置项 `set_stop_on_buy` 决定提示不提示）────── */
 
   function renderStopHint() {
@@ -481,6 +616,7 @@
     if (!snap) return;
     renderTools(snap);
     renderLegend(snap);
+    renderOrder(snap);
     syncStopPrompt();
     renderStopHint();
     syncMenuLabels();
@@ -515,6 +651,13 @@
     /* Esc：先收界面上的浮层（捕获阶段，抢在 app.js 的「回主界面」前面） */
     document.addEventListener("keydown", function (ev) {
       if (ev.key !== "Escape") return;
+      /* 下单框在最上层：Esc 只关框（内核 order.cancel，不产生成交） */
+      if (orderVisible()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        orderCancel();
+        return;
+      }
       var win = $(TOOLS);
       var toolsOpen = !!(win && !win.hidden);
       var hot = menuOpen() || modeOpen() || editIndex != null
@@ -528,6 +671,19 @@
       if (panel && !panel.hidden) { panel.hidden = true; return; }
       disarm();
       if (toolsOpen) closeTools();
+    }, true);
+
+    /* 下单框开着时：Enter 提交、Esc（上面那条）取消，其余键不再传给 app.js ——
+       否则框还开着就按 B 会在下面又开一单（一次点击变两次操作）。 */
+    document.addEventListener("keydown", function (ev) {
+      if (!orderVisible()) return;
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        orderSubmit();
+        return;
+      }
+      if (ev.key !== "Escape") ev.stopPropagation();
     }, true);
   }
 
@@ -570,6 +726,16 @@
     on("order.stop_hint.close", function () { stopPrompt = null; renderStopHint(); });
     on("order.buy", promptStopOnBuy);
 
+    /* 07 下单框：提交 / 取消 / 点遮罩=取消（关闭对话框不产生成交） */
+    on("order.submit", orderSubmit);
+    on("order.cancel", orderCancel);
+    var shell = orderEl();
+    if (shell) {
+      shell.addEventListener("click", function (ev) {
+        if (ev.target === shell) orderCancel();      // 点框外（遮罩）= 关闭
+      });
+    }
+
     var input = byId("mark.editor");
     if (input) {
       input.addEventListener("keydown", function (ev) {
@@ -600,8 +766,13 @@
       if (panel) panel.hidden = true;
     },
     closeChart: closeMenu,
-    /* 07 的下单框 / 10 的理由气泡留位（本票不实现） */
-    openOrder: function (/* side */) { /* 07 */ },
+    /* 07 的下单框（键位与操作条按钮最后都走 `openOrder` → `order.open`） */
+    openOrder: openOrder,
+    orderSubmit: orderSubmit,
+    orderCancel: orderCancel,
+    orderPayload: orderPayload,
+    renderOrder: renderOrder,
+    /* 10 的理由气泡留位 */
     openNote: function (/* seq */) { /* 10 */ },
     confirm: function (/* opts */) { /* 04/09：screens.live.js 会接上 */ },
     /* 票 13 的公开面（门与别的票按名字用） */
