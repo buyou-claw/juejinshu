@@ -309,7 +309,12 @@ def load_index(records_dir: Path | str) -> tuple[list[Record], int]:
         append_log(f"[WARN] 读不了 {path}：{exc}；当作没有存档")
         return [], 0
     sections = parse_sections(text)
-    system = {key.lower(): value for key, value in (sections.get("System") or {}).items()}
+    # 节名大小写不敏感（`docs/04` §7）：`[System]` / `[system]` 都算
+    system: dict[str, str] = {}
+    for name, section in sections.items():
+        if name.strip().lower() == "system":
+            system = {key.lower(): value for key, value in section.items()}
+            break
     record_num = _as_int(system.get("recordnum"))
     records: list[Record] = []
     for name, section in sections.items():
