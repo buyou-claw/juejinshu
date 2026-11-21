@@ -11,7 +11,6 @@ import pytest
 from juejinshu.core.errors import KernelError
 from juejinshu.domain import (
     archive,
-    blind,
     csvio,
     indicators,
     periods,
@@ -31,16 +30,21 @@ def _raises_not_implemented(fn, *args, **kwargs):
 def test_session_has_four_fixed_methods():
     for name in ("open", "next_bar", "submit_order", "snapshot"):
         assert callable(getattr(session.Session, name)), name
+    # 票 04 定稿签名：`open(settings, pack, seed=None)`（取数口是 DataPack，见 docs/03 §2）
     sig = inspect.signature(session.Session.open)
-    assert list(sig.parameters) == ["self", "config"]
+    assert list(sig.parameters) == ["self", "settings", "pack", "seed"]
 
 
-def test_session_stubs_are_explicit():
+def test_session_opens_idle_and_keeps_unowned_methods_explicit():
+    """票 04 已接 `open/next_bar/snapshot`；四向下单仍归票 06/07，必须显式报没实现。"""
     s = session.Session()
-    _raises_not_implemented(s.open, {})
-    _raises_not_implemented(s.next_bar)
+    snap = s.snapshot()
+    assert snap["symbol"] is None and snap["symbol_label"] == "股票 A"
+    assert snap["index"] == 0 and snap["expired"] is False
     _raises_not_implemented(s.submit_order, "buy", 100, 10.0)
-    _raises_not_implemented(s.snapshot)
+    with pytest.raises(KernelError) as exc:
+        s.next_bar()
+    assert exc.value.code == "BAD_PHASE"
 
 
 def test_periods_are_the_eight_contract_keys():
@@ -110,7 +114,7 @@ def test_period_keys_and_v1_mapping():
     assert periods.MINUTE_BUCKETS["120m"] == (1130, 1500)
 
 
-def test_trading_and_statistics_and_blind_stubs():
+def test_trading_and_statistics_stubs():
+    # blind 已由票 04 接（选票选段的判据在 `test_blind_pick.py`），这里只剩仍是桩的两个
     _raises_not_implemented(trading.calc_fees, 1000.0, "buy")
     _raises_not_implemented(statistics.summary, [], 100000.0)
-    _raises_not_implemented(blind.pick_symbol, [], 313, 1)
