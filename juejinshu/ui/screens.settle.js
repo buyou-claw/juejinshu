@@ -221,13 +221,17 @@
 
   function exportCsv() {
     send("csv.export", {}, { quiet: true }).then(function (res) {
+      /* 票 10 接上了：与右键的「导出 CSV」共用同一句话（`JJS.menu.csvMessage`） */
+      if (JJS.menu && typeof JJS.menu.csvMessage === "function") {
+        toast(JJS.menu.csvMessage(res));
+        return;
+      }
       if (res && res.ok) {
         var path = (res.snapshot && res.snapshot.settlement
           && res.snapshot.settlement.csv_path) || "";
         toast(path ? "已导出到 " + path : "已导出成交明细");
         return;
       }
-      /* 票 10 还没接（`UNKNOWN_CMD`）或明确没实现：说一句人话，别显示错误码 */
       toast(CSV_NOT_READY);
     });
   }

@@ -669,11 +669,15 @@
     </div>
   </div>
 
-  <div class="note-bubble" id="note-bubble" data-id="note.bubble" hidden>
-    <textarea data-id="note.editor" placeholder="写一句为什么" disabled title="理由气泡由 10 号票接入"></textarea>
-    <div class="modal-actions">
-      <button class="btn-primary" data-id="note.save" disabled title="理由气泡由 10 号票接入">保存</button>
-      <button class="btn-quiet" data-id="note.cancel" disabled title="理由气泡由 10 号票接入">取消</button>
+  <!-- 10 号票：买卖点理由气泡（三态：展开看 / 双击进编辑 / 保存或取消；docs/02 §7.2） -->
+  <div class="note-bubble" id="note-bubble" data-id="note.bubble" data-editing="0"
+       role="dialog" aria-label="交易理由" hidden>
+    <p class="note-text dim" data-test="note.reason"></p>
+    <textarea data-id="note.editor" placeholder="写一句为什么" maxlength="120"
+              aria-label="写一句为什么" hidden></textarea>
+    <div class="modal-actions" hidden>
+      <button class="btn-primary" data-id="note.save">保存</button>
+      <button class="btn-quiet" data-id="note.cancel">取消</button>
     </div>
   </div>
 

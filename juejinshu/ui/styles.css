@@ -640,10 +640,24 @@ body[data-touch="true"] kbd.key{ display: none; }
 .marker{
   position: absolute; width: 24px; height: 24px; padding: 0;
   appearance: none; border: 0; background: transparent; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; z-index: 3;
 }
-.marker[data-side="buy"]{ color: var(--up); }
-.marker[data-side="sell"]{ color: var(--down); }
-.marker-dot{ display: block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; margin: 0 auto; }
+/* 票 10：三角 12px（买向上、卖向下）；有理由时右上角 5px 圆点（docs/02 §4） */
+.marker::before{
+  content: ""; display: block; width: 0; height: 0;
+  border-left: 6px solid transparent; border-right: 6px solid transparent;
+  border-bottom: 12px solid currentColor;
+}
+.marker[data-side="buy"], .marker[data-side="short"]{ color: var(--up); }
+.marker[data-side="sell"], .marker[data-side="cover"]{ color: var(--down); }
+.marker[data-side="short"]::before, .marker[data-side="cover"]::before{ transform: rotate(180deg); }
+.marker-dot{ display: none; }
+.marker.has-reason .marker-dot{
+  display: block; position: absolute; right: 0; top: 0;
+  width: 5px; height: 5px; border-radius: 50%; background: currentColor;
+}
+.marker.expanded{ outline: 1px dashed var(--muted); outline-offset: 1px; border-radius: 6px; }
+.marker:hover{ filter: brightness(1.15); }
 
 .action-bar{
   flex: 0 0 var(--h-action);
@@ -1077,14 +1091,21 @@ label.set-row{ cursor: default; }
 .modal-error:empty{ display: none; }
 
 .note-bubble{
-  position: fixed; z-index: 85; width: 196px;
-  padding: 8px;
+  position: fixed; z-index: 85; width: 188px;
+  padding: 8px 10px 6px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-mark);
   box-shadow: var(--shadow);
 }
 .note-bubble[hidden]{ display: none; }
+.note-bubble .note-text{
+  margin: 0 0 6px; font-size: calc(12.5px * var(--fs)); line-height: 1.45;
+  white-space: pre-wrap; word-break: break-word; max-height: 132px; overflow: auto;
+}
+.note-bubble .note-text[hidden], .note-bubble .modal-actions[hidden],
+.note-bubble textarea[hidden]{ display: none; }
+.note-bubble .modal-actions{ margin-top: 4px; }
 .note-bubble textarea{
   width: 100%; min-height: 54px; resize: vertical; font: inherit; font-size: 12.5px;
   padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;

@@ -474,8 +474,12 @@ def test_overlay_draws_a_normalized_line_and_can_be_turned_off(app):
 # ---------------------------------------------------------------- 6. 导出 CSV
 
 @requires_lib
-def test_export_csv_says_not_ready_instead_of_crashing(app):
-    """判据 7：导出实现归票 10；还没实现时给「导出功能未就绪」，不崩。"""
+def test_export_csv_writes_the_file_and_reports_the_path(app):
+    """判据 7：导出的实现归票 10 —— 现在它真的落盘，并把路径报在提示条里，不崩。
+
+    （票 10 接上之前这里断言的是「导出功能未就绪」；桩拆掉之后改成验真结果，
+    写法照 `test_domain_stubs.py` 里「桩被接上就换断言」的先例。）
+    """
     start(app)
     reset_ui(app)
     app.eval_js("(window.__toast='', document.querySelector('[data-test=\"toast.text\"]')"
@@ -483,7 +487,11 @@ def test_export_csv_says_not_ready_instead_of_crashing(app):
     right_click_chart(app)
     app.click("menu.csv")
     assert wait(app, lambda: text_of(app, "toast.text") != "", 6), "点导出没有任何提示"
-    assert text_of(app, "toast.text") == "导出功能未就绪", text_of(app, "toast.text")
+    text = text_of(app, "toast.text")
+    assert text.startswith("已导出："), text
+    path = Path(text[len("已导出："):])
+    assert path.is_file() and path.suffix == ".csv", path
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf"), "utf-8-sig"
     # 页面没崩：快照还拿得到、菜单还能再开
     assert app.snapshot()["version"] == "2.0.0"
     right_click_chart(app)

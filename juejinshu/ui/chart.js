@@ -78,7 +78,17 @@
             ruler.label || "",
             opts.stop == null ? "" : opts.stop,
             overlay.covered ? "on" : "off", overlay.last == null ? "" : overlay.last,
-            opts.lineWidth || 1].join("|");  }
+            opts.lineWidth || 1,
+            /* 票 10：买卖点标记也进重画判据（理由改了、展开态变了、下标变了都要重摆） */
+            markerKey(opts.markers)].join("|");  }
+
+  /* 标记的重画签名：序号/落点/方向/理由/折叠态（气泡展开就是最后一项变了） */
+  function markerKey(list) {
+    return (list || []).map(function (m) {
+      return [m && m.seq, m && m.chart_index, m && m.side,
+              m && m.reason, m && m.collapsed ? 1 : 0].join(":");
+    }).join(",");
+  }
 
   function host() {
     return document.querySelector(HOST);
@@ -215,6 +225,7 @@
       lastKey = key;
       svg.innerHTML = "";
       svg.setAttribute("data-count", "0");
+      paintMarkers([]);
       return 0;
     }
     if (key === lastKey) return all.length;      // 同一份数据、同一画布：不重画
@@ -496,7 +507,64 @@
     svg.setAttribute("data-period", String(o.period || "1d"));
     svg.setAttribute("data-main", String(o.mainKey || ""));
     svg.setAttribute("data-sub", String(o.subKey || ""));
+    /* 票 10：买卖点标记（DOM 按钮叠在 SVG 上 —— 命中区 ≥24px 靠 CSS，不靠 SVG 描边） */
+    paintMarkers(o.markers);
     return data.length;
+  }
+
+  /* ── 票 10：图上的买卖点（三角 12px + 有理由时 5px 圆点）────────────────
+     `opts.markers` = 快照的 `chart.markers[]`：
+       seq         成交序号（界面 `data-seq`，气泡按它对上）
+       chart_index 这一根在 `chart.bars` 里的下标（**唯一**用来落笔的坐标）
+       side        buy/sell/short/cover（配色：买红卖绿走 token）
+       price       成交价（纵向位置）
+       reason/has_reason/collapsed  圆点与展开态
+     落笔：`x = padL + step*(chart_index - windowInfo().from) + step/2`；
+     `chart_index` 为 null（还没揭示/滚出窗口/分钟周期算不出来）就不画 —— 气泡仍可开。 */
+  function paintMarkers(list, visiblePrices) {
+    var wrap = host();
+    if (!wrap) return 0;
+    Array.prototype.slice.call(wrap.querySelectorAll(".marker"))
+      .forEach(function (node) { node.remove(); });
+    var g = geom;
+    var rows = Array.isArray(list) ? list : [];
+    var tpl = document.getElementById("tpl-marker");
+    var drawn = 0;
+    if (!g || !g.n || !rows.length) {
+      wrap.setAttribute("data-markers", "0");
+      return 0;
+    }
+    rows.forEach(function (m) {
+      if (!m || m.chart_index == null) return;
+      var i = Number(m.chart_index) - g.from;
+      var price = Number(m.price);
+      if (!isFinite(i) || i < 0 || i >= g.n || !isFinite(price)) return;
+      var node;
+      if (tpl && tpl.content && tpl.content.firstElementChild) {
+        node = tpl.content.firstElementChild.cloneNode(true);
+      } else {
+        node = document.createElement("button");
+        node.className = "marker";
+        node.setAttribute("data-id", "chart.marker");
+        node.innerHTML = '<span class="marker-dot"></span>';
+      }
+      var x = g.padL + g.step * i + g.step / 2;
+      var y = g.padT + g.innerH * (1 - (price - g.minP) / (g.maxP - g.minP));
+      node.setAttribute("data-side", String(m.side || ""));
+      node.setAttribute("data-seq", String(m.seq == null ? "" : m.seq));
+      node.setAttribute("data-index", String(m.index == null ? "" : m.index));
+      node.setAttribute("data-has-reason", m.has_reason ? "1" : "0");
+      node.setAttribute("data-collapsed", m.collapsed ? "1" : "0");
+      node.classList.toggle("has-reason", !!m.has_reason);
+      node.classList.toggle("expanded", !m.collapsed);
+      node.title = m.has_reason ? String(m.reason || "") : "添加理由";
+      node.style.left = (x - 12) + "px";
+      node.style.top = (y - 12) + "px";
+      wrap.appendChild(node);
+      drawn += 1;
+    });
+    wrap.setAttribute("data-markers", String(drawn));
+    return drawn;
   }
 
   /* 图例上的「参数串」：`MACD 12 26 9`（docs/04 §5 的默认值顺序，界面不自己排） */
@@ -577,7 +645,7 @@
       return { from: lastWindow.from, visible: lastWindow.visible, total: lastWindow.total };
     },
     RATIO: RATIO,                          // docs/02 §4 的 60/13/27（测试与 05 都读它）
-    markers: function (/* snapshot */) { /* 10/13：买卖点与备注 */ },
+    markers: paintMarkers,                 // 票 10：买卖点标记（`chart.markers[]`）
     crosshair: function (/* on */) { /* 05：十字光标 */ },
     ruler: function (/* on, mode */) { /* 13：尺子 */ },
     indexAt: indexAt,
@@ -607,7 +675,8 @@
         ruler: chart.ruler || null,
         stop: account.stop_price,
         overlay: chart.overlay || null,
-        lineWidth: lineWidth
+        lineWidth: lineWidth,
+        markers: chart.markers || []       // 票 10：买卖点（画在 SVG 上的 DOM 按钮）
       });
     }
   };
