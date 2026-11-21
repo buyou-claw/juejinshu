@@ -358,27 +358,50 @@ def test_buy_warns_about_the_stop_only_when_the_setting_is_on(tmp_path):
 
 @requires_lib
 def test_overlay_draws_a_normalized_line_and_can_be_turned_off(app):
-    """判据 5：叠加指数（归一化到同一窗口起点），可关闭。"""
-    start(app)
+    """判据 5：叠加指数（归一化到同一窗口起点），可关闭；没覆盖就老实说。"""
+    start(app)                      # seed 20260101 → 窗口 2011..2013（指数这段是缺的）
     reset_ui(app)
     if app.snapshot()["chart"]["overlay"] is not None:
         app.command("chart.overlay", {"index": None})
+        assert wait(app, lambda: app.snapshot()["chart"]["overlay"] is None, 6)
+
     right_click_chart(app)
     app.click("menu.overlay")
     assert wait(app, lambda: app.snapshot()["chart"]["overlay"] is not None, 6)
     overlay = app.snapshot()["chart"]["overlay"]
     assert overlay["index"] == "sh000001"
     if not overlay["covered"]:
-        assert "无覆盖" in text_of(app, "chart.overlay")
-    else:
-        assert overlay["ratios"][0] == pytest.approx(1.0)
-        assert len(overlay["ratios"]) == len(app.snapshot()["chart"]["bars"])
-        assert wait(app, lambda: app.eval_js(
-            "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 1, 6), \
-            "图上没画大盘对照线"
-        legend = text_of(app, "chart.overlay")
-        assert "上证指数" in legend and "→" in legend, legend
-        assert ("%.4f" % overlay["last"]) in legend, legend
+        assert wait(app, lambda: "无覆盖" in text_of(app, "chart.overlay"), 6)
+        assert app.eval_js(
+            "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 0
+
+    reset_ui(app)
+    right_click_chart(app)
+    app.click("menu.overlay")
+    assert wait(app, lambda: app.snapshot()["chart"]["overlay"] is None, 6), "第二次没关掉"
+
+    # 换一段指数覆盖得住的窗口（`sh601066` @ 同一种子）：这回图上要真画出对照线
+    app.command("train.finish", {"choice": "abandon"})
+    assert wait(app, lambda: app.snapshot()["phase"] == "idle", 6)
+    app.command("train.start", {"cash": 100000, "span_days": 313, "allow_short": False,
+                                "hide_date": True, "hide_name": True,
+                                "random_pick": False, "symbol": "sh601066"})
+    assert wait(app, lambda: app.snapshot()["phase"] == "training", 6)
+    assert wait(app, lambda: len(app.snapshot()["chart"]["bars"]) > 100, 8)
+    reset_ui(app)
+    right_click_chart(app)
+    app.click("menu.overlay")
+    assert wait(app, lambda: app.snapshot()["chart"]["overlay"] is not None, 6)
+    overlay = app.snapshot()["chart"]["overlay"]
+    assert overlay["covered"] is True, overlay.get("note")
+    assert overlay["ratios"][0] == pytest.approx(1.0)
+    assert len(overlay["ratios"]) == len(app.snapshot()["chart"]["bars"])
+    assert wait(app, lambda: app.eval_js(
+        "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 1, 6), \
+        "图上没画大盘对照线"
+    legend = text_of(app, "chart.overlay")
+    assert "上证指数" in legend and "→" in legend, legend
+    assert ("%.4f" % overlay["last"]) in legend, legend
 
     reset_ui(app)
     right_click_chart(app)

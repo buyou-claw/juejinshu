@@ -34,10 +34,11 @@ stop` 与 `mark.*`。
 from __future__ import annotations
 
 import bisect
+import datetime
 import uuid
-from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from ...core import config, paths, store
 from ...core.errors import KernelError
@@ -211,7 +212,7 @@ def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
             "index": index,
             "text": text,
             "source": ANNOT_SOURCE,
-            "created": datetime.now().isoformat(timespec="seconds"),
+            "created": datetime.datetime.now().isoformat(timespec="seconds"),
         })
     _save_notes(ctx, {"version": payload["version"], "notes": kept})
 
@@ -310,6 +311,17 @@ def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
 OVERLAY_LABELS = {"sh000001": "上证指数", "sz399001": "深证成指",
                   "sz399006": "创业板指", "sz399300": "沪深300"}
 OVERLAY_HINT = "这一段的指数行情不完整，暂时画不了对照线"
+#: 覆盖容差（自然日）：某根 K 线之前这么久之内必须有一根指数收盘，否则这段算「缺」。
+#: 资源库里的 `sh000001` 只有 2003 与 2018-2019 两段（705 根）；若不设容差，2003 年的
+#: 一根收盘会被平推到 2017 年，图上就是一条「15 年横盘」的假线（AGENTS 硬规矩 4）。
+OVERLAY_MAX_GAP_DAYS = 10
+
+
+@lru_cache(maxsize=8192)
+def _ordinal(date: int) -> int:
+    """`YYYYMMDD` → 序数日（跨年跨月的间隔只能这么算）。"""
+    text = str(int(date))
+    return datetime.date(int(text[:4]), int(text[4:6]), int(text[6:])).toordinal()
 
 
 def _index_closes(ctx: Any, code: str) -> list[tuple[int, float]]:
@@ -332,19 +344,44 @@ def _index_closes(ctx: Any, code: str) -> list[tuple[int, float]]:
     return sorted(pairs.items())
 
 
-def _close_at_or_before(dates: list[int], closes: list[float], date: int) -> float | None:
-    """`date`（含）之前最后一根收盘（前值填充，v1 `indexoverlay._ffill`）。"""
-    k = bisect.bisect_right(dates, int(date))
-    return closes[k - 1] if k > 0 else None
+def overlay_ratios(bar_dates: Sequence[Any], index_pairs: Sequence[tuple[int, float]],
+                   max_gap_days: int = OVERLAY_MAX_GAP_DAYS) -> dict[str, Any]:
+    """把指数归一化到**同一窗口起点**（纯函数；图表、门共用这一份口径）。
+
+    `bar_dates` 是要画的每一根（升序，与 `chart.bars` 对齐）；`index_pairs` 是
+    `[(date, close)]` 升序。口径：
+
+    * 起点（第一根）之前必须有一根指数收盘，比值才恒等于 1.0；
+    * 每一根都必须能在 `max_gap_days` 个自然日内找到「它之前最后一根指数」——
+      找不到就是这段指数真的缺，**不画平线**（平线等于编数据、还顺带泄露时点）；
+    * 只给比值与百分比：**不给指数点位、不给日期**（某日点位是时点指纹）。
+    """
+    empty = {"covered": False, "ratios": [], "pct": [], "note": OVERLAY_HINT,
+             "first": None, "last": None}
+    dates = [int(date) for date, _close in index_pairs or ()]
+    closes = [float(close) for _date, close in index_pairs or ()]
+    days = [int(date) for date in bar_dates or ()]
+    if not dates or not days:
+        return dict(empty)
+    picks: list[float] = []
+    for raw in days:
+        k = bisect.bisect_right(dates, raw)
+        if k <= 0:
+            return dict(empty)
+        if _ordinal(raw) - _ordinal(dates[k - 1]) > max_gap_days:
+            return dict(empty)
+        picks.append(closes[k - 1])
+    base = picks[0]
+    if not base:
+        return dict(empty)
+    ratios = [value / base for value in picks]
+    return {"covered": True, "ratios": ratios,
+            "pct": [(ratio - 1.0) * 100.0 for ratio in ratios],
+            "note": "", "first": ratios[0], "last": ratios[-1]}
 
 
 def _overlay_payload(ctx: Any) -> dict[str, Any] | None:
-    """`chart.overlay`：把指数归一化到**同一窗口起点**（起点恒 1.0）。
-
-    只给比值与涨幅，**不给指数点位、不给日期**：某日的指数点位是时点指纹
-    （`adr` 的双盲口径），给了就等于把日期送出去。整段没覆盖就 `covered=false`
-    且不画 —— 画一条断在中间的线同样会暴露「指数到此为止」这个时点信息。
-    """
+    """`chart.overlay`：`overlay_ratios()` 的结果 + 指数名（没有代码之外的私货）。"""
     spec = getattr(ctx, OVERLAY_ATTR, None)
     if not spec:
         return None
@@ -362,30 +399,8 @@ def _overlay_payload(ctx: Any) -> dict[str, Any] | None:
     if not pairs:
         payload["note"] = "资源库里没有这只指数的日线"
         return payload
-    dates = [date for date, _c in pairs]
-    closes = [close for _d, close in pairs]
-    first_date, last_date = revealed[0].date, revealed[-1].date
-    if first_date < dates[0] or last_date > dates[-1]:
-        payload["note"] = OVERLAY_HINT
-        return payload
-    base = _close_at_or_before(dates, closes, first_date)
-    if not base:
-        payload["note"] = OVERLAY_HINT
-        return payload
-    ratios: list[float] = []
-    for bar in revealed:
-        close = _close_at_or_before(dates, closes, int(bar.date))
-        if close is None:
-            payload["note"] = OVERLAY_HINT
-            return payload
-        ratios.append(close / base)
-    payload.update({
-        "covered": True,
-        "ratios": ratios,
-        "pct": [(ratio - 1.0) * 100.0 for ratio in ratios],
-        "first": ratios[0],
-        "last": ratios[-1],
-    })
+    got = overlay_ratios([bar.date for bar in revealed], pairs)
+    payload.update(got)
     return payload
 
 

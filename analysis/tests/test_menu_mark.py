@@ -187,17 +187,40 @@ def test_set_stop_on_buy_is_readable_from_the_snapshot(tmp_path):
 
 # ---------------------------------------------------------------- 大盘对照
 
+def test_overlay_ratios_normalize_to_the_window_start_and_refuse_gaps():
+    """纯口径（独立字面量）：起点恒 1.0；缺口不画平线；不给点位不给日期。"""
+    index_pairs = [(20240102, 3000.0), (20240103, 3030.0), (20240104, 2970.0)]
+    got = live.overlay_ratios([20240102, 20240103, 20240104], index_pairs)
+    assert got["covered"] is True
+    assert got["ratios"] == pytest.approx([1.0, 1.01, 0.99])
+    assert got["pct"] == pytest.approx([0.0, 1.0, -1.0])
+    assert got["first"] == pytest.approx(1.0) and got["last"] == pytest.approx(0.99)
+
+    # 缺日 → 前值填充（同一段里指数没那天，用之前最后一根）
+    got = live.overlay_ratios([20240102, 20240103, 20240105], index_pairs)
+    assert got["covered"] is True and got["ratios"][-1] == pytest.approx(0.99)
+
+    # 起点之前没有指数 → 不覆盖
+    assert live.overlay_ratios([20231229, 20240102], index_pairs)["covered"] is False
+    # 缺口太大（指数缺了很久）→ 不覆盖，也不给一条平线
+    gap = live.overlay_ratios([20240102, 20250102], index_pairs)
+    assert gap["covered"] is False and gap["ratios"] == [] and gap["note"]
+    # 一格都不给日期/点位
+    assert "date" not in json.dumps(gap) and "closes" not in json.dumps(gap)
+
+
 @requires_lib
 def test_overlay_normalizes_the_index_to_the_same_window_start(tmp_path):
-    """起点恒 1.0；每一格的比值 = 指数收盘/起点收盘（独立真值：v1 解码器）。"""
+    """真数据：挑一段指数覆盖得住的窗口（`sh601066` @ seed 20260101），
+    比值与 v1 解码器现算的一致。"""
     ctx = make_ctx(tmp_path)
-    start(ctx)
+    start(ctx, symbol="sh601066")
     bridge.dispatch(ctx, "chart.overlay", {"index": "sh000001"})
     chart = snap(ctx)["chart"]
     overlay = chart["overlay"]
     bars = chart["bars"]
     assert overlay["index"] == "sh000001"
-    assert overlay["covered"] is True
+    assert overlay["covered"] is True, overlay.get("note")
     assert len(overlay["ratios"]) == len(bars)
     assert overlay["ratios"][0] == pytest.approx(1.0)
     assert overlay["pct"][0] == pytest.approx(0.0)
@@ -206,10 +229,10 @@ def test_overlay_normalizes_the_index_to_the_same_window_start(tmp_path):
     session = live.current_session(ctx)
     dates = [bar.date for bar in session.bars]
     golden = sorted((int(bar.date), float(bar.close)) for bar in v1_daily("sh000001"))
+    keys = [d for d, _c in golden]
 
     def close_at_or_before(day: int) -> float:
         """缺日按前值填充（指数序列不是每个交易日都有）。"""
-        keys = [d for d, _c in golden]
         k = bisect.bisect_right(keys, day)
         assert k > 0, day
         return golden[k - 1][1]
@@ -221,6 +244,12 @@ def test_overlay_normalizes_the_index_to_the_same_window_start(tmp_path):
     assert overlay["last"] == pytest.approx(close_at_or_before(dates[-1]) / base, rel=1e-9)
     # 双盲：叠加里没有任何日期字样
     assert "date" not in json.dumps(overlay) and "dates" not in json.dumps(overlay)
+    print("[overlay] {} {} → {} | 指数 {:d}({:.2f}) → {:d}({:.2f}) | 归一化 1.0000 → "
+          "{:.4f}（{:+.2f}%）".format(
+              overlay["label"], dates[0], dates[-1],
+              dates[0], close_at_or_before(dates[0]),
+              dates[-1], close_at_or_before(dates[-1]),
+              overlay["last"], (overlay["last"] - 1) * 100), file=sys.stderr)
 
 
 @requires_lib
@@ -238,18 +267,18 @@ def test_overlay_can_be_turned_off_and_rejects_an_unknown_index(tmp_path):
 
 @requires_lib
 def test_overlay_without_coverage_is_honest_instead_of_a_flat_line(tmp_path):
-    """指数在这一段没有行情 → `covered=false`，不给一条假的平线。"""
+    """指数在这一段没有行情 → `covered=false` + 一句中文，不给一条假的平线。
+
+    资源库里的 `sh000001` 只有 2003 与 2018-2019 两段：默认种子那一局（2011-2013
+    的窗口）跨着这个缺口，所以必须**画不出来**而不是平推。
+    """
     ctx = make_ctx(tmp_path)
-    start(ctx)                      # seed 20260101 的窗口在 2013-2014，指数有覆盖
+    start(ctx)                                   # seed 20260101 → 窗口 2011..2013
     bridge.dispatch(ctx, "chart.overlay", {"index": "sh000001"})
-    assert snap(ctx)["chart"]["overlay"]["covered"] is True
-    # 换一段指数覆盖不到的窗口（同一只票、跨度拉到最长：窗口落在 2019 之后）
-    ctx2 = make_ctx(tmp_path / "late", seed=2024)
-    start(ctx2)
-    bridge.dispatch(ctx2, "chart.overlay", {"index": "sh000001"})
-    overlay = snap(ctx2)["chart"]["overlay"]
-    assert overlay["covered"] is False
+    overlay = snap(ctx)["chart"]["overlay"]
+    assert overlay is not None and overlay["covered"] is False
     assert overlay["ratios"] == []
+    assert overlay["note"] == live.OVERLAY_HINT
 
 
 if __name__ == "__main__":  # pragma: no cover
