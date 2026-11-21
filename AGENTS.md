@@ -1,0 +1,72 @@
+﻿# AGENTS.md
+
+> 跨仓库起点：`E:\ai_project\home\AGENTS.md`（其它仓库路径、门禁清单、skill 落位规则都在那）。本文件只写本仓库的规矩。
+>
+> 产品名已定：**掘金鼠双盲测试**；仓库目录 `E:\ai_project\juejinshu`（原名 `trader-practice-v2`）。
+> 更名时旧目录被一个图片查看器占着，可能残留 `E:\ai_project\trader-practice-v2` 空壳，内容以 `juejinshu` 为准。
+> 文档一律用相对路径。
+
+## 开工先读（按序）
+
+1. `README.md` — 现状：需求与界面已对齐，代码未开始。
+2. `docs/00-需求基线.md` — 做什么、不做什么、每条定义的出处、什么算「做完」。
+3. `docs/01-功能对照表.md` — v1 的每个功能在 v2 的落位。**这是唯一清单**。
+4. `docs/02-界面规格.md` — 四屏字段、尺寸、状态、日间/夜间 token、交互。
+5. `GLOSSARY.md` — 术语。写文档或代码时用表里的词。
+
+## 硬规矩
+
+| # | 规矩 | 违反时长什么样 |
+|---|---|---|
+| 1 | **文档先于代码**：要写一个功能，先在 `docs/01` 找到它的落位；找不到就先改文档 | 代码里出现 01 表没有的入口 |
+| 2 | `docs/01` 是功能唯一清单：新增功能先加行，删除功能先删行并写理由 | 表与实现各说一套 |
+| 3 | **口径照 v1**：交易、费用、T+1、跨度、存档字段、CSV 列一律不改；要改先写 ADR | 存档或 CSV 字段变了却没有 ADR |
+| 4 | **不发明数据**：统计项、指标、文案里的数字都要有来源（v1 口径或实测） | 界面出现「连胜」这类没有来源的指标 |
+| 5 | **双主题只换 token**：布局、字号、间距只有一份，日间/夜间只差颜色 | 出现两套布局代码或两套字号 |
+| 6 | **买卖点理由 = 交易理由**：图上气泡、CSV、存档共用同一字段 | 出现第二份备注数据 |
+| 7 | 跑过的才算数：`accept_v0` 没建之前，任何「做完了」都不成立 | 汇报有结论、仓库里没有门 |
+| 8 | **PC 先行**：本期只写 PC；平板阶段的容器、触摸、APK、`accept_tablet` 一律不写（`adr/0006`） | 仓库里出现平板专用实现或两套布局 |
+| 9 | **两端契约先定稿再改**：状态快照、事件、`DataPack`、存档包、token、控件编号只增不改；改要写 ADR | 平板阶段需要改契约才能接上 |
+| 10 | 不自动提交、不自动 push | `git log` 出现未经确认的提交 |
+
+## 门（待建）
+
+`accept_v0`：随机开局（跨度 ≥300 交易日）→ 走完一局 → 用掉 `docs/01` 的全部落位 → 全绿。
+口径见 `docs/00` §6。门没建之前，阶段性验证用 `design/ui-lab` 的界面和 `docs/01` 的人工走查，
+并在汇报里写「未验证」。
+
+## 陷阱
+
+### T1 控制台是 GBK
+
+本机 `python` 的 stdio 默认 cp936，脚本打印中文或 `✓/✗` 会崩在打印阶段，看起来像业务失败。
+门一律在模块顶部 `sys.stdout.reconfigure(encoding="utf-8")`。
+
+### T2 资源库在仓库外
+
+`resource_lib/` 7.0 GB 只在 v1 主 clone 里。解析顺序 `$env:YF_RESOURCE_LIB` → `<data_root>\resource_lib` →
+`<本仓库>\resource_lib`；只有环境变量这一跳对门禁和被测窗口同时生效。
+
+### T3 不要从 v1 的未合并 worktree 抄代码
+
+v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交的 `f4fe513`。
+
+### T4 `cache/` 是运行期状态
+
+主题、调参、存档都在 `cache/`，不入库；主题 schema 见 `docs/02` §7。
+
+## Agent skills
+
+### Issue tracker
+
+票据是本仓库自己的 markdown 文件，放在 `.scratch/<feature>/issues/`；不使用 GitHub Issues。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+五个角色沿用默认标签串（`needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`）。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+单上下文：根 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
+
+

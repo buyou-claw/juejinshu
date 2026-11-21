@@ -1,0 +1,1003 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>双盲训练器 · UI 实验台（三版画风 / 三种布局）</title>
+<style>
+/* ============================================================
+   0. 实验台外壳（不属于产品，刻意中性）
+   ============================================================ */
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:#0d0f13;color:#c9ced8;
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.lab{--app-w:1400px;padding:0 0 80px}
+.lab-bar{
+  position:sticky;top:0;z-index:40;display:flex;flex-wrap:wrap;gap:14px;align-items:center;
+  padding:12px 22px;background:rgba(13,15,19,.92);backdrop-filter:blur(12px);
+  border-bottom:1px solid #22262e;
+}
+.lab-title{font-size:14px;font-weight:600;letter-spacing:.02em;color:#e7ebf2}
+.lab-title .lab-note{font-weight:400;color:#6b7383;margin-left:10px;font-size:12px}
+.lab-controls{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto;align-items:center}
+.seg{display:flex;background:#161a21;border:1px solid #232831;border-radius:10px;padding:3px}
+.seg button{
+  appearance:none;border:0;background:transparent;color:#8b93a3;font:inherit;font-size:12.5px;
+  padding:7px 12px;border-radius:7px;cursor:pointer;transition:background .15s,color .15s;white-space:nowrap
+}
+.seg button:hover{color:#d5dbe6}
+.seg button.on{background:#2a3140;color:#fff}
+.lab-btn{
+  appearance:none;border:1px solid #2a3140;background:#161a21;color:#c9ced8;font:inherit;font-size:12.5px;
+  padding:8px 14px;border-radius:9px;cursor:pointer
+}
+.lab-btn:hover{border-color:#3a4354;color:#fff}
+.lab-btn.on{background:#2a3140;color:#fff}
+
+.canvas{
+  width:min(var(--app-w),calc(100vw - 48px));margin:26px auto 0;
+  display:flex;flex-direction:column;gap:44px;
+}
+.frame-label{
+  font-size:12px;letter-spacing:.16em;color:#68707f;text-transform:uppercase;
+  margin:0 0 10px 4px;font-weight:500;
+}
+.compare-row{display:flex;flex-direction:column;gap:30px;align-items:flex-start}
+.compare-cell{width:min(1220px,100%)}
+.compare-cell .cap{font-size:12px;color:#7c8494;margin:0 0 8px 2px}
+#compare .live-main{min-height:420px}
+
+/* ============================================================
+   1. 三版画风的 token（都从爆竹的语汇出发）
+   A 爆竹·轻  —— 白底 / 深蓝主卡 / 洋红强调 / 8px 圆角
+   B 爆竹·夜  —— 同一结构深色化
+   C 爆竹·简  —— 白底去色 / 墨黑主卡 / 一个信号色 / 大字号留白
+   ============================================================ */
+body[data-theme="day"]{
+  --bg:#f3f5f9; --panel:#ffffff; --panel2:#f7f9fc; --fg:#0e1726; --muted:#69747f;
+  --line:#e3e8f0; --accent:#e8467c; --accent-ink:#ffffff;
+  --up:#ea3b3b; --down:#18a05a;
+  --hero-a:#0b1b3a; --hero-b:#15408a;
+  --chart-bg:#ffffff;
+  --shadow:0 1px 2px rgba(14,23,38,.06),0 18px 40px -24px rgba(14,23,38,.35);
+  --r:12px;
+}
+body[data-theme="night"]{
+  --bg:#0b1220; --panel:#111a2b; --panel2:#0f1828; --fg:#e9eef7; --muted:#8b97ad;
+  --line:#1e2a40; --accent:#ff5c8a; --accent-ink:#0b1220;
+  --up:#ff5a5a; --down:#2fbf74;
+  --hero-a:#0a1a38; --hero-b:#123a7a;
+  --chart-bg:#0a1120;
+  --shadow:0 1px 2px rgba(0,0,0,.5),0 24px 60px -30px rgba(0,0,0,.9);
+  --r:12px;
+}
+body{--fs:1}
+
+/* ============================================================
+   2. 产品外壳
+   ============================================================ */
+.app{
+  background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:18px;
+  overflow:hidden;box-shadow:var(--shadow);
+  font-size:calc(14px * var(--fs));line-height:1.5;
+}
+.app .num{font-family:"Bahnschrift","DIN Alternate","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.dim{color:var(--muted)}
+.up{color:var(--up)} .down{color:var(--down)}
+
+/* ---------- 主界面 ---------- */
+.app-top{display:flex;align-items:center;justify-content:space-between;padding:18px 26px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.01em}
+.brand-name{font-weight:600}
+.brand-sub{font-size:12px;color:var(--muted);font-weight:400;margin-left:2px}
+.brand-mark{
+  width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-size:12px;font-weight:700;
+  background:linear-gradient(135deg,var(--hero-b),var(--accent));color:#fff
+}
+.top-actions{display:flex;gap:8px}
+.ghost{
+  appearance:none;font:inherit;font-size:13px;color:var(--muted);background:transparent;
+  border:1px solid var(--line);border-radius:9px;padding:7px 12px;cursor:pointer
+}
+.ghost:hover{color:var(--fg);border-color:var(--muted)}
+
+.home-body{padding:24px 26px 26px;display:flex;flex-direction:column;gap:18px}
+.stat-row{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.stat{background:var(--panel);padding:14px 16px}
+.stat .k{font-size:12px;color:var(--muted);margin-bottom:6px}
+.stat .v{font-size:22px;font-weight:600;font-family:"Bahnschrift","DIN Alternate","Segoe UI",sans-serif}
+.stat .d{font-size:12px;margin-top:2px}
+
+.start-card{
+  position:relative;border-radius:16px;padding:26px 28px;color:#fff;overflow:hidden;
+  background:linear-gradient(125deg,var(--hero-a),var(--hero-b));
+  display:flex;flex-direction:column;gap:14px;
+}
+body[data-theme="night"] .start-card{background:linear-gradient(125deg,var(--hero-a),var(--hero-b))}
+.start-card h2{margin:0;font-size:24px;letter-spacing:.01em;font-weight:600}
+.start-card .sub{margin:0;font-size:13.5px;opacity:.78}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.chip{
+  font-size:12.5px;padding:6px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.28);
+  color:#fff;background:rgba(255,255,255,.08);white-space:nowrap
+}
+.cta{
+  align-self:flex-start;margin-top:6px;appearance:none;border:0;cursor:pointer;font:inherit;
+  display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:11px;
+  background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:15px;
+  box-shadow:0 10px 24px -12px rgba(0,0,0,.55);transition:transform .12s ease,filter .12s ease
+}
+.cta:hover{filter:brightness(1.06)}
+.cta:active{transform:translateY(1px)}
+kbd{
+  font-family:inherit;font-size:11px;padding:2px 6px;border-radius:5px;
+  background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);color:#fff
+}
+
+.panel-card{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.panel-head h3{margin:0;font-size:14px;font-weight:600}
+.arch-row{display:grid;grid-template-columns:1fr 120px 90px 92px;gap:12px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line);font-size:13.5px}
+.arch-row:last-child{border-bottom:0}
+.arch-head{font-size:11.5px;color:var(--muted);letter-spacing:.04em;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.arch-row .t{color:var(--muted);font-size:12.5px}
+.link{color:var(--accent);font-size:13px;text-decoration:none;cursor:pointer;background:none;border:0;font-family:inherit;padding:0;text-align:left}
+
+/* ---------- 实战 ---------- */
+.app.live{display:flex;flex-direction:column;background:var(--panel)}
+.live-top{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.icon-btn{appearance:none;border:1px solid var(--line);background:transparent;color:var(--muted);width:34px;height:34px;border-radius:9px;cursor:pointer;font:inherit;font-size:15px}
+.icon-btn:hover{color:var(--fg)}
+.quote-row{display:flex;gap:20px;align-items:center;overflow:hidden}
+.quote-row .sym{font-weight:600;font-size:14px;color:var(--fg);white-space:nowrap}
+.q{display:flex;flex-direction:column;gap:1px;white-space:nowrap}
+.q i{font-style:normal;font-size:11px;color:var(--muted)}
+.q b{font-size:14px;font-weight:600}
+.progress{display:flex;flex-direction:column;gap:6px;align-items:flex-end;min-width:150px}
+.progress span{font-size:11.5px;color:var(--muted)}
+.bar{width:150px;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
+
+.chart-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+.periods,.ind-chips{display:flex;gap:4px;align-items:center}
+.periods button,.ind-chips button{
+  appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;
+  padding:5px 9px;border-radius:7px;cursor:pointer;white-space:nowrap
+}
+.periods button:hover,.ind-chips button:hover{color:var(--fg)}
+.periods button.on{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font-weight:600}
+.ind-chips button{border:1px solid var(--line)}
+.ind-chips button.more{color:var(--muted)}
+body[data-device="tablet"] .periods button,body[data-device="tablet"] .ind-chips button{font-size:13.5px;padding:8px 12px}
+
+.live-main{display:grid;grid-template-columns:1fr;min-height:520px;background:var(--chart-bg)}.chart-wrap{position:relative;min-width:0;min-height:0;touch-action:none}
+.chart-svg{display:block;width:100%;height:100%}
+.zoombar{display:flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:8px;padding:1px 2px;margin-left:auto}
+.zoombar button{appearance:none;border:0;background:transparent;color:var(--muted);font-size:14px;width:24px;height:22px;cursor:pointer;border-radius:5px}
+.zoombar button:hover{background:var(--panel2);color:var(--fg)}
+.zoombar span{font-size:11px;color:var(--muted);min-width:38px;text-align:center;font-family:Bahnschrift,sans-serif}
+.ctx-menu{position:absolute;right:14px;top:14px;width:176px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 18px 40px -18px rgba(0,0,0,.5);padding:6px;display:none;z-index:5}
+body.show-menu .ctx-menu{display:block}
+.ctx-menu button{display:flex;justify-content:space-between;gap:10px;width:100%;appearance:none;border:0;background:transparent;color:var(--fg);font:inherit;font-size:12.5px;padding:7px 9px;border-radius:7px;cursor:pointer;text-align:left}
+.ctx-menu button:hover{background:var(--panel2)}
+.ctx-menu .sep{height:1px;background:var(--line);margin:5px 4px}
+.ctx-menu kbd{border-color:var(--line);color:var(--muted);background:transparent}
+.rail{display:none;border-left:1px solid var(--line);background:var(--panel);padding:14px;gap:14px;flex-direction:column;overflow:auto}
+.rail-block{border:1px solid var(--line);border-radius:11px;padding:12px;background:var(--panel2)}
+.rail-block h4{margin:0 0 10px;font-size:12px;color:var(--muted);font-weight:500;letter-spacing:.06em}
+.rail-block dl{display:grid;grid-template-columns:1fr auto;gap:6px 10px;margin:0;font-size:12.5px}
+.rail-block dt{color:var(--muted)}
+.rail-block dd{margin:0;text-align:right;font-family:"Bahnschrift","DIN Alternate",sans-serif}
+.mini-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.mini-grid div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;text-align:center}
+.mini-grid b{display:block;font-size:15px;font-family:"Bahnschrift",sans-serif}
+.mini-grid i{font-style:normal;font-size:10.5px;color:var(--muted)}
+.legacy-menu,.legacy-side{display:none}
+.legacy-menu{padding:7px 14px;gap:18px;font-size:12.5px;color:var(--muted);background:var(--panel2);border-bottom:1px solid var(--line)}
+.legacy-side{border-right:1px solid var(--line);background:var(--panel2);padding:10px;font-size:12.5px}
+.legacy-side .side-title{color:var(--muted);font-size:11px;letter-spacing:.1em;margin:2px 4px 10px}
+.side-row{padding:7px 9px;border-radius:7px;display:flex;justify-content:space-between}
+.side-row.on{background:var(--panel);border:1px solid var(--line);font-weight:600}
+
+.app.live[data-layout="two"] .live-main{grid-template-columns:1fr 320px}
+.app.live[data-layout="two"] .rail{display:flex}
+.app.live[data-layout="legacy"] .legacy-menu{display:flex}
+.app.live[data-layout="legacy"] .live-main{grid-template-columns:186px 1fr 296px}
+.app.live[data-layout="legacy"] .legacy-side{display:block}
+.app.live[data-layout="legacy"] .rail{display:flex;padding:10px}
+.app.live[data-layout="legacy"] .live-main{min-height:430px}
+
+.action-bar{display:flex;gap:10px;align-items:stretch;padding:12px 14px;border-top:1px solid var(--line);background:var(--panel)}
+.act-group{display:flex;gap:8px}
+.act-group.grow{flex:1}
+.act{
+  appearance:none;font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);
+  background:var(--panel2);color:var(--fg);display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:2px;min-width:86px;min-height:56px;padding:8px 12px;transition:transform .12s,border-color .12s,background .12s
+}
+.act:hover{border-color:var(--muted)}
+.act:active{transform:translateY(1px)}
+.act.off{opacity:.42;border-style:dashed;cursor:not-allowed}
+.act.off:hover{border-color:var(--line)}
+.act span{font-size:14px;font-weight:600}
+.act kbd{background:transparent;border:1px solid var(--line);color:var(--muted);font-size:10.5px}
+.act.buy{background:var(--up);border-color:var(--up);color:#fff}
+.act.buy kbd{border-color:rgba(255,255,255,.5);color:#fff}
+.act.sell{background:var(--down);border-color:var(--down);color:#fff}
+.act.sell kbd{border-color:rgba(255,255,255,.5);color:#fff}
+.act.end{background:var(--fg);border-color:var(--fg);color:var(--bg);min-width:150px}
+.act.end kbd{border-color:currentColor;color:inherit;opacity:.7}
+.speed{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-left:auto}
+.speed button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;padding:0 12px;cursor:pointer}
+.speed button.on{background:var(--panel2);color:var(--fg);font-weight:600}
+body[data-device="tablet"] .act{min-height:68px;min-width:104px}
+body[data-device="tablet"] .act span{font-size:16px}
+body[data-device="tablet"] .app{font-size:calc(15px * var(--fs))}
+
+/* ---------- 结算 ---------- */
+.result-body{display:grid;grid-template-columns:340px 1fr;gap:18px;padding:22px 26px 26px}
+.score-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+.score-card .k{font-size:12px;color:var(--muted)}
+.score-card .big{font-size:40px;font-weight:600;font-family:"Bahnschrift",sans-serif;letter-spacing:-.01em;margin:6px 0 2px}
+.score-metrics{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.score-metrics .k{font-size:11.5px;color:var(--muted)}
+.score-metrics .v{font-size:18px;font-weight:600;font-family:"Bahnschrift",sans-serif}
+.trades{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.trade-row{display:grid;grid-template-columns:64px 64px 90px 1fr 88px;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:13px;align-items:center}
+.trade-row:last-child{border-bottom:0}
+.tag{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:6px;font-weight:600}
+.tag.b{background:color-mix(in srgb,var(--up) 14%,transparent);color:var(--up)}
+.tag.s{background:color-mix(in srgb,var(--down) 14%,transparent);color:var(--down)}
+.actions-row{display:flex;gap:10px;padding:0 16px 16px}
+.btn-primary{appearance:none;border:0;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:600;font-size:14px;padding:11px 18px;border-radius:10px;cursor:pointer}
+.btn-quiet{appearance:none;border:1px solid var(--line);background:transparent;color:var(--fg);font:inherit;font-size:14px;padding:11px 18px;border-radius:10px;cursor:pointer}
+
+/* ---------- 设置 ---------- */
+.settings-body{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:22px 26px 26px}
+.set-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.set-card h4{margin:0 0 10px;font-size:12.5px;color:var(--muted);letter-spacing:.08em;font-weight:500}
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.set-row:last-of-type{border-bottom:0;padding-bottom:0}
+.set-row .v{color:var(--muted);font-size:12.5px}
+.set-note{margin:12px 0 0;font-size:12px;color:var(--muted);line-height:1.55}
+.seg-mini{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg-mini button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}
+.seg-mini button.on{background:var(--panel2);color:var(--fg);font-weight:600}
+
+/* ============================================================
+   3. 调色面板
+   ============================================================ */
+.tweaks{
+  position:fixed;right:18px;bottom:18px;z-index:60;width:276px;
+  background:#14171d;border:1px solid #262c36;border-radius:14px;color:#c9ced8;
+  font-size:12.5px;box-shadow:0 20px 50px -20px rgba(0,0,0,.8);overflow:hidden
+}
+.tweaks[hidden]{display:none}
+.tweaks header{display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border-bottom:1px solid #232831;font-weight:600;color:#e7ebf2}
+.tweaks header button{appearance:none;border:0;background:transparent;color:#8b93a3;font-size:15px;cursor:pointer;padding:0 2px}
+.tw-body{padding:10px 13px 13px;display:flex;flex-direction:column;gap:9px;max-height:60vh;overflow:auto}
+.tw-row{display:grid;grid-template-columns:64px 1fr auto;gap:8px;align-items:center}
+.tw-row label{color:#8b93a3}
+.tw-row input[type=color]{width:100%;height:24px;padding:0;border:1px solid #3a4354;border-radius:6px;background:#0d0f13;cursor:pointer}
+.tw-row input[type=range]{width:100%;accent-color:#5b7cfa}
+.tw-row .val{font-family:"Bahnschrift",monospace;color:#98a1b2;min-width:38px;text-align:right}
+.tw-presets{display:flex;gap:6px;margin-top:4px}
+.tw-presets button{flex:1;appearance:none;border:1px solid #2a3140;background:#181c23;color:#c9ced8;border-radius:7px;padding:6px 0;cursor:pointer;font:inherit}
+.tw-presets button:hover{border-color:#3a4354}
+#tw-export{appearance:none;border:1px solid #2a3140;background:#1d2330;color:#dfe5ef;border-radius:8px;padding:8px;cursor:pointer;font:inherit}
+#tw-out{margin:0;background:#0d0f13;border:1px solid #232831;border-radius:8px;padding:8px;font-size:10.5px;line-height:1.45;color:#8b93a3;max-height:132px;overflow:auto;white-space:pre-wrap;display:none}
+.tweaks-toggle{
+  position:fixed;right:18px;bottom:18px;z-index:59;appearance:none;border:1px solid #2a3140;background:#161a21;
+  color:#c9ced8;font:inherit;font-size:12.5px;padding:10px 14px;border-radius:10px;cursor:pointer
+}
+.tweaks-toggle[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body data-theme="day" data-layout="three" data-device="pc">
+
+<div class="lab">
+  <div class="lab-bar">
+    <div class="lab-title">掘金鼠双盲测试 · UI 实验台
+      <span class="lab-note">所有数字为示例 · 布局与配色可实时改</span></div>
+    <div class="lab-controls">
+      <div class="seg" data-role="theme">
+        <button data-t="day" class="on">日间 A</button>
+        <button data-t="night">夜间 B</button>
+      </div>
+      <div class="seg" data-role="layout">
+        <button data-l="three" class="on">三段式</button>
+        <button data-l="two">两栏</button>
+        <button data-l="legacy">原版骨架</button>
+      </div>
+      <div class="seg" data-role="device">
+        <button data-d="pc" class="on">PC</button>
+        <button data-d="tablet">平板</button>
+      </div>
+      <button class="lab-btn" id="btn-compare">布局对比</button>
+    </div>
+  </div>
+
+  <div class="canvas" id="canvas">
+
+    <!-- ① 主界面 -->
+    <section class="frame">
+      <h3 class="frame-label">① 主界面 · 开局</h3>
+      <div class="app home">
+        <div class="app-top">
+          <div class="brand"><span class="brand-mark">掘</span><span class="brand-name">掘金鼠</span><span class="brand-sub">双盲测试</span></div>
+          <div class="top-actions">
+            <button class="ghost theme-toggle" data-theme-toggle>夜间</button>
+            <button class="ghost">存档</button>
+            <button class="ghost">设置</button>
+          </div>
+        </div>
+        <div class="home-body">
+          <div class="stat-row">
+            <div class="stat"><div class="k">累计局数</div><div class="v">37 <span class="dim" style="font-size:12px">局</span></div><div class="d dim">近 7 天 +6</div></div>
+            <div class="stat"><div class="k">胜率</div><div class="v">54%</div><div class="d up">+3pt</div></div>
+            <div class="stat"><div class="k">累计收益率</div><div class="v up">+12.4%</div><div class="d dim">全部存档合计</div></div>
+            <div class="stat"><div class="k">最大回撤</div><div class="v down">-8.6%</div><div class="d dim">单局最深</div></div>
+          </div>
+
+          <div class="start-card">
+            <h2>开始一局双盲训练</h2>
+            <p class="sub">随机 A 股 · 隐藏日期与名称 · 每根 K 线一次决策</p>
+            <div class="chips">
+              <span class="chip">初始资金 ¥100,000</span>
+              <span class="chip">跨度 313 个交易日</span>
+              <span class="chip">做空 关闭</span>
+              <span class="chip">隐藏 日期 · 名称</span>
+              <span class="chip">随机选股</span>
+            </div>
+            <button class="cta">开始训练 <kbd>Enter</kbd></button>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head"><h3>最近存档</h3><span class="dim" style="font-size:12.5px">共 37 局</span></div>
+            <div class="arch-head arch-row">时间 · 跨度<span>收益</span><span>胜率</span><span></span></div>
+            <div class="arch-row"><span>11-21 14:02 · 313 天</span><span class="up num">+2.31%</span><span class="num">60%</span><button class="link">打开回看</button></div>
+            <div class="arch-row"><span>11-20 22:41 · 500 天</span><span class="down num">-0.86%</span><span class="num">40%</span><button class="link">打开回看</button></div>
+            <div class="arch-row"><span>11-20 21:13 · 313 天</span><span class="up num">+5.02%</span><span class="num">63%</span><button class="link">打开回看</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ② 实战 -->
+    <section class="frame" id="f-live">
+      <h3 class="frame-label">② 实战 · 一局进行中（布局切换只影响这一屏）</h3>
+      <div id="live-host"></div>
+    </section>
+
+    <!-- ③ 结算 -->
+    <section class="frame">
+      <h3 class="frame-label">③ 结算 · 练完之后</h3>
+      <div class="app result">
+        <div class="app-top">
+          <div class="brand"><span class="brand-mark">掘</span><span class="brand-name">本局结算</span></div>
+          <div class="top-actions"><button class="ghost theme-toggle" data-theme-toggle>夜间</button><button class="ghost">回主界面</button></div>
+        </div>
+        <div class="result-body">
+          <div class="score-card">
+            <div class="k">本局收益</div>
+            <div class="big up num">+2.31%</div>
+            <div class="dim" style="font-size:12.5px">313 天 · 持仓 8 天 · 3 笔</div>
+            <div class="score-metrics">
+              <div><div class="k">胜率</div><div class="v num">60%</div></div>
+              <div><div class="k">盈亏比</div><div class="v num">1.8</div></div>
+              <div><div class="k">最大回撤</div><div class="v num down">-1.2%</div></div>
+              <div><div class="k">交易次数</div><div class="v num">3</div></div>
+              <div><div class="k">训练历时</div><div class="v num">42<span style="font-size:12px"> 分</span></div></div>
+              <div><div class="k">空仓天数</div><div class="v num">21</div></div>
+            </div>
+            <button class="link" style="margin-top:16px;font-size:12.5px">完整统计（14 项） ▾</button>
+          </div>
+          <div>
+            <div class="trades">
+              <div class="panel-head"><h3>买卖点与理由</h3><span class="dim" style="font-size:12.5px">点一行跳到那根 K 线</span></div>
+              <div class="trade-row"><span class="dim">T-41</span><span class="tag b">买入</span><span class="num">23.51</span><span class="dim">突破前高，量能放大</span><span class="up num">+1.4%</span></div>
+              <div class="trade-row"><span class="dim">T-22</span><span class="tag s">卖出</span><span class="num">24.07</span><span class="dim">触及止盈，缩量滞涨</span><span class="up num">+2.4%</span></div>
+              <div class="trade-row"><span class="dim">T-09</span><span class="tag b">买入</span><span class="num">23.86</span><span class="dim">回踩 20 日线不破</span><span class="down num">-0.6%</span></div>
+            </div>
+            <div class="actions-row" style="padding-top:14px">
+              <button class="btn-primary">回看 K 线</button>
+              <button class="btn-quiet">再来一局</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ④ 设置 -->
+    <section class="frame" id="f-settings">
+      <h3 class="frame-label">④ 设置 · 外观 / 训练 / 数据 / 关于</h3>
+      <div class="app settings">
+        <div class="app-top">
+          <div class="brand"><span class="brand-mark">掘</span><span class="brand-name">设置</span></div>
+          <div class="top-actions"><button class="ghost theme-toggle" data-theme-toggle>夜间</button><button class="ghost">关闭</button></div>
+        </div>
+        <div class="settings-body">
+          <section class="set-card">
+            <h4>外观</h4>
+            <div class="set-row"><span>主题</span><div class="seg-mini"><button class="on">日间</button><button>夜间</button></div></div>
+            <div class="set-row"><span>字号</span><div class="seg-mini"><button>小</button><button class="on">中</button><button>大</button></div></div>
+            <div class="set-row"><span>调色</span><button class="btn-quiet" style="font-size:12.5px;padding:6px 12px">打开调色面板</button></div>
+            <p class="set-note">调色只改颜色，不改布局；日间与夜间各存一套，可重置或导出主题文件。图表均线颜色固定，避免改坏可读性。</p>
+          </section>
+          <section class="set-card">
+            <h4>训练</h4>
+            <div class="set-row"><span>初始资金</span><span class="v num">¥100,000</span></div>
+            <div class="set-row"><span>训练跨度</span><span class="v">313 个交易日</span></div>
+            <div class="set-row"><span>交易费率</span><span class="v">3‰</span></div>
+            <div class="set-row"><span>允许做空</span><span class="v">关闭（开局可选）</span></div>
+            <div class="set-row"><span>允许 T+0</span><span class="v">关闭</span></div>
+            <p class="set-note">这里的值是「下一局的默认参数」，不影响已开局的训练；开局面板里改的那次只对那一局生效。</p>
+          </section>
+          <section class="set-card">
+            <h4>数据</h4>
+            <div class="set-row"><span>资源库</span><span class="v">…\resource_lib（7.1 GB）</span></div>
+            <div class="set-row"><span>分钟数据包</span><span class="v">完整历史 · 6.1 GB</span></div>
+            <div class="set-row"><span>存档目录</span><span class="v">…\cache\records</span></div>
+            <div class="set-row"><span>导入数据包</span><button class="btn-quiet" style="font-size:12.5px;padding:6px 12px">选择文件</button></div>
+            <p class="set-note">导入是一次性复制 + 校验，可断点续传；失败不替换旧包。8 个周期共用 5 分钟与日线两份原始数据。</p>
+          </section>
+          <section class="set-card">
+            <h4>关于</h4>
+            <div class="set-row"><span>版本</span><span class="v num">2.0.0</span></div>
+            <div class="set-row"><span>数据来源</span><span class="v">原版数据包 + 自建离线库</span></div>
+            <div class="set-row"><span>快捷键</span><button class="link" style="font-size:13px">查看 12 键表</button></div>
+            <p class="set-note">掘金鼠双盲测试 · 离线双盲 K 线训练器。不联网、无账号，成交与理由全部保存在本机。</p>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- 布局对比 -->
+    <section class="frame" id="compare" hidden>
+      <h3 class="frame-label">布局对比 · 同一版画风下的三种排法</h3>
+      <div class="compare-row" id="compare-row"></div>
+    </section>
+
+  </div>
+</div>
+
+<template id="tpl-live">
+  <div class="app live">
+    <div class="legacy-menu"><span>文件</span><span>交易</span><span>图表</span><span>分析</span><span>工具</span><span>帮助</span></div>
+    <header class="live-top">
+      <button class="icon-btn">←</button>
+      <div class="quote-row">
+        <span class="sym">xxxx-xx</span>
+        <span class="q"><i>现价</i><b class="num">23.21</b></span>
+        <span class="q"><i>涨跌</i><b class="num down">-0.20</b></span>
+        <span class="q"><i>涨幅</i><b class="num down">-0.83%</b></span>
+        <span class="q"><i>开盘</i><b class="num">23.51</b></span>
+        <span class="q"><i>最高</i><b class="num">23.51</b></span>
+        <span class="q"><i>最低</i><b class="num">22.98</b></span>
+      </div>
+      <div class="progress"><span>第 13 / 45 根 · 隐藏日期</span><div class="bar"><i style="width:29%"></i></div></div>
+    </header>
+    <div class="chart-toolbar">
+      <div class="periods">
+        <button>5分</button><button>15分</button><button>30分</button><button>60分</button><button>120分</button>
+        <button class="on">日</button><button>周</button><button>月</button>
+      </div>
+      <div class="zoombar"><button data-zoom="-1">−</button><span class="zoom-val">100%</span><button data-zoom="1">+</button></div>
+      <div class="ind-chips">
+        <button>MA</button><button>VOL</button><button>MACD</button><button class="more">指标 ▾</button>
+      </div>
+    </div>
+    <div class="live-main">
+      <div class="legacy-side">
+        <div class="side-title">自选股</div>
+        <div class="side-row on"><span>xxxx-xx</span><span class="up num">+1.2%</span></div>
+        <div class="side-row"><span>xxxx-xx</span><span class="down num">-0.4%</span></div>
+        <div class="side-row"><span>xxxx-xx</span><span class="up num">+2.7%</span></div>
+        <div class="side-row"><span>xxxx-xx</span><span class="down num">-1.1%</span></div>
+      </div>
+      <div class="chart-wrap"><svg class="chart-svg"></svg>
+        <div class="ctx-menu">
+          <button>画线工具 <kbd>L</kbd></button>
+          <button>文字标注 <kbd>Alt+点击</kbd></button>
+          <button>波段尺 <kbd>R</kbd></button>
+          <button>量度尺 <kbd>M</kbd></button>
+          <button>止损线</button>
+          <div class="sep"></div>
+          <button>大盘对照 <kbd>F3</kbd></button>
+          <button>图表设置</button>
+          <button>导出 CSV</button>
+        </div>
+      </div>
+      <aside class="rail">
+        <div class="rail-block">
+          <h4>训练信息</h4>
+          <dl><dt>资金</dt><dd>100,000</dd><dt>持仓</dt><dd>0 / 1</dd><dt>成本</dt><dd>--</dd><dt>T+1 冻结</dt><dd>0</dd></dl>
+        </div>
+        <div class="rail-block">
+          <h4>训练数据</h4>
+          <div class="mini-grid">
+            <div><b>0</b><i>开仓</i></div><div><b>0</b><i>盈利</i></div><div><b>13</b><i>观望</i></div>
+            <div><b>0</b><i>持仓</i></div><div><b>0</b><i>重仓</i></div><div><b>2s</b><i>用时</i></div>
+          </div>
+        </div>
+        <div class="rail-block"><h4>操作流水</h4><p class="dim" style="margin:0;font-size:12.5px">暂无操作</p></div>
+      </aside>
+    </div>
+    <footer class="action-bar">
+      <div class="act-group">
+        <button class="act buy"><span>买入</span><kbd>B</kbd></button>
+        <button class="act sell"><span>卖出</span><kbd>M</kbd></button>
+        <button class="act short off" title="开局未勾选「允许做空」"><span>开空</span><kbd>X</kbd></button>
+        <button class="act cover off" title="开局未勾选「允许做空」"><span>平空</span><kbd>C</kbd></button>
+        <button class="act hold"><span>持有</span><kbd>H</kbd></button>
+      </div>
+      <div class="act-group grow">
+        <button class="act next"><span>下一根</span><kbd>N</kbd></button>
+        <button class="act play"><span>播放</span><kbd>A</kbd></button>
+        <div class="speed"><button class="on">1×</button><button>2×</button><button>4×</button></div>
+      </div>
+      <button class="act end"><span>结束并结算</span><kbd>Enter</kbd></button>
+    </footer>
+  </div>
+</template>
+
+<aside class="tweaks" id="tweaks" hidden>
+  <header>调色 <button id="tw-close" aria-label="关闭">×</button></header>
+  <div class="tw-body">
+    <div class="tw-row"><label>底色</label><input type="color" data-var="--bg"><span class="val"></span></div>
+    <div class="tw-row"><label>面板</label><input type="color" data-var="--panel"><span class="val"></span></div>
+    <div class="tw-row"><label>文字</label><input type="color" data-var="--fg"><span class="val"></span></div>
+    <div class="tw-row"><label>强调</label><input type="color" data-var="--accent"><span class="val"></span></div>
+    <div class="tw-row"><label>涨</label><input type="color" data-var="--up"><span class="val"></span></div>
+    <div class="tw-row"><label>跌</label><input type="color" data-var="--down"><span class="val"></span></div>
+    <div class="tw-row"><label>圆角</label><input type="range" min="2" max="20" step="1" data-var="--r" data-unit="px"><span class="val"></span></div>
+    <div class="tw-row"><label>字号</label><input type="range" min="0.85" max="1.25" step="0.05" data-var="--fs"><span class="val"></span></div>
+    <div class="tw-presets">
+      <button data-t="day">日间 A</button><button data-t="night">夜间 B</button>
+    </div>
+    <button id="tw-export">导出 tokens</button>
+    <pre id="tw-out"></pre>
+  </div>
+</aside>
+<button class="tweaks-toggle" id="tweaks-toggle" hidden>调色</button>
+
+<script>
+(function(){
+  "use strict";
+  const body = document.body;
+  const root = document.documentElement;
+
+  /* ---------- 数据（示例走势，固定种子） ---------- */
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+  function makeSeries(n){
+    const rnd=mulberry32(20261121); let p=18.4; const out=[]; let drift=0;
+    for(let i=0;i<n;i++){
+      if(i%14===0) drift=(rnd()-0.42)*0.012;
+      const o=p, c=Math.max(1,o*(1+drift+(rnd()-0.5)*0.028));
+      const h=Math.max(o,c)*(1+rnd()*0.011), l=Math.min(o,c)*(1-rnd()*0.011);
+      const v=0.45+rnd()*1.5+rnd()*0.6;
+      out.push({o,h,l,c,v}); p=c;
+    }
+    return out;
+  }
+  const DATA = makeSeries(313);
+  const REVEAL = 190; // 跨度 313 个交易日，进行到第 190 天
+
+  const ma=(arr,n)=>arr.map((_,i)=>i<n-1?null:arr.slice(i-n+1,i+1).reduce((s,x)=>s+x,0)/n);
+  const closes = DATA.map(d=>d.c);
+  const MA5=ma(closes,5), MA10=ma(closes,10), MA20=ma(closes,20);
+
+  function ema(arr,n){const k=2/(n+1);let prev=arr[0],out=[];arr.forEach((v,i)=>{prev=i?prev+(v-prev)*k:v;out.push(prev)});return out}
+  const DIF = ema(closes,12).map((v,i)=>v-ema(closes,26)[i]);
+  const DEA = ema(DIF,9);
+  const HIST = DIF.map((v,i)=>2*(v-DEA[i]));
+
+  /* ---------- 取色 ---------- */
+  function cssv(name){
+    return getComputedStyle(body).getPropertyValue(name).trim() || "#888";
+  }
+
+  /* ---------- 画图 ---------- */
+  function renderChart(svg){
+    const wrap = svg.closest(".chart-wrap");
+    if(!wrap) return;
+    const w = Math.max(360, wrap.clientWidth|0);
+    const h = Math.max(260, wrap.clientHeight|0);
+    svg.setAttribute("viewBox", "0 0 "+w+" "+h);
+    svg.setAttribute("width", w); svg.setAttribute("height", h);
+    svg.setAttribute("preserveAspectRatio","none");
+
+    const up=cssv("--up"), down=cssv("--down"), line=cssv("--line"),
+          muted=cssv("--muted"), chart=cssv("--chart-bg"), accent=cssv("--accent"), fg=cssv("--fg");
+    const padL=10, padR=62, padT=12, padB=22;
+    const innerW=w-padL-padR, innerH=h-padT-padB;
+    const priceH=innerH*0.60, gap1=10, volH=innerH*0.13, gap2=18, macdH=innerH-priceH-volH-gap1-gap2;
+    const volY=padT+priceH+gap1, macdY=volY+volH+gap2;
+
+    const vis=visibleCount();
+    const start=REVEAL-vis;
+    const data=DATA.slice(start,REVEAL);
+    const iw=innerW/data.length;
+    const bodyW=Math.max(2,iw*0.58);
+
+    const hi=Math.max(...data.map(d=>d.h), ...MA20.filter(Boolean));
+    const lo=Math.min(...data.map(d=>d.l), ...MA20.filter(Boolean));
+    const pad=(hi-lo)*0.08; const maxP=hi+pad, minP=lo-pad;
+    const yP=v=>padT+priceH*(1-(v-minP)/(maxP-minP));
+    const xC=i=>padL+iw*i+iw/2;
+    const last=data[data.length-1];
+    const lastY=yP(last.c);
+    const nearLast=v=>Math.abs(yP(v)-lastY) < 22;
+
+    let s='';
+    // 背景
+    s+='<rect x="0" y="0" width="'+w+'" height="'+h+'" fill="'+chart+'"/>';
+    // 价格网格
+    for(let g=0;g<=3;g++){
+      const v=minP+(maxP-minP)*g/3, y=yP(v);
+      s+='<line x1="'+padL+'" y1="'+y+'" x2="'+(w-padR)+'" y2="'+y+'" stroke="'+line+'" stroke-width="1" stroke-dasharray="3 5" opacity=".8"/>';
+      if(!nearLast(v)){
+        s+='<text x="'+(w-padR+8)+'" y="'+(y+3.5)+'" fill="'+muted+'" font-size="10.5" font-family="Bahnschrift,sans-serif">'+v.toFixed(2)+'</text>';
+      }
+    }
+    // 蜡烛
+    data.forEach((d,i)=>{
+      const x=xC(i), upc=d.c>=d.o, col=upc?up:down;
+      s+='<line x1="'+x+'" y1="'+yP(d.h)+'" x2="'+x+'" y2="'+yP(d.l)+'" stroke="'+col+'" stroke-width="1"/>';
+      const y1=yP(Math.max(d.o,d.c)), y2=yP(Math.min(d.o,d.c));
+      s+='<rect x="'+(x-bodyW/2)+'" y="'+y1+'" width="'+bodyW+'" height="'+Math.max(1,y2-y1)+'" fill="'+col+'" rx="0.8"/>';
+    });
+    // 均线
+    const path=(arr,color,width)=>{
+      let p="", started=false;
+      arr.forEach((v,i)=>{ if(v==null)return; p+=(started?"L":"M")+xC(i).toFixed(1)+" "+yP(v).toFixed(1)+" "; started=true; });
+      return '<path d="'+p.trim()+'" fill="none" stroke="'+color+'" stroke-width="'+width+'" stroke-linejoin="round" opacity=".9"/>';
+    };
+    s+=path(MA5,"#f0b429",1.2)+path(MA10,"#9b8cff",1.2)+path(MA20,"#4aa8ff",1.4);
+
+    // 买卖点标记 + 备注（折叠成一个小圆点；点开是气泡）
+    const MARKERS=[
+      {i:120, side:"b", note:"突破前高，量能放大"},
+      {i:150, side:"s", note:"触及止盈，缩量滞涨"},
+      {i:178, side:"b", note:""}
+    ];
+    MARKERS.forEach((m,idx)=>{
+      if(m.i<start || m.i>=REVEAL) return;
+      const di=m.i-start, d=data[di]; if(!d) return;
+      const x=xC(di), upSide=m.side==="b";
+      const y = upSide ? yP(d.l)+12 : yP(d.h)-12;
+      const col = upSide?up:down;
+      const tri = upSide
+        ? `<path d="M ${x} ${y-7} L ${x-5.5} ${y+3} L ${x+5.5} ${y+3} Z" fill="${col}"/>`
+        : `<path d="M ${x} ${y+7} L ${x-5.5} ${y-3} L ${x+5.5} ${y-3} Z" fill="${col}"/>`;
+      s+=tri;
+      if(m.note){
+        s+=`<circle cx="${x}" cy="${y+(upSide?-12:12)}" r="2.6" fill="${col}"/>`;
+      }
+      if(idx===0 && m.note){
+        const bw=188, bh=42, bx=Math.min(Math.max(padL+2, x-bw/2), w-padR-bw-2), by=Math.max(padT+2, y-bh-18);
+        s+=`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="${chart}" stroke="${line}"/>`;
+        s+=`<text x="${bx+10}" y="${by+17}" fill="${muted}" font-size="10" font-family="Bahnschrift,sans-serif">买入 · 理由</text>`;
+        s+=`<text x="${bx+10}" y="${by+33}" fill="${fg}" font-size="${11.5}" font-family="Microsoft YaHei,sans-serif">${m.note}</text>`;
+        s+=`<path d="M ${x-4} ${by+bh} L ${x+4} ${by+bh} L ${x} ${by+bh+6} Z" fill="${chart}" stroke="${line}"/>`;
+      }
+    });
+    // 最后一根价格线
+    s+='<line x1="'+padL+'" y1="'+yP(last.c)+'" x2="'+(w-padR)+'" y2="'+yP(last.c)+'" stroke="'+accent+'" stroke-width="1" stroke-dasharray="4 4" opacity=".85"/>';
+    s+='<rect x="'+(w-padR+2)+'" y="'+(yP(last.c)-9)+'" width="54" height="18" rx="4" fill="'+accent+'"/>';
+    s+='<text x="'+(w-padR+29)+'" y="'+(yP(last.c)+3.5)+'" fill="#fff" font-size="10.5" text-anchor="middle" font-family="Bahnschrift,sans-serif">'+last.c.toFixed(2)+'</text>';
+    // 图例
+    s+='<text x="'+padL+'" y="'+(padT-1)+'" fill="'+muted+'" font-size="10.5" font-family="Bahnschrift,sans-serif">MA5  MA10  MA20</text>';
+    // 成交量
+    const maxV=Math.max(...data.map(d=>d.v));
+    data.forEach((d,i)=>{
+      const bh=volH*(d.v/maxV)*0.92, x=xC(i);
+      const col=d.c>=d.o?up:down;
+      s+='<rect x="'+(x-bodyW/2)+'" y="'+(volY+volH-bh)+'" width="'+bodyW+'" height="'+bh+'" fill="'+col+'" opacity=".55"/>';
+    });
+    s+='<text x="'+padL+'" y="'+(volY-3)+'" fill="'+muted+'" font-size="10" font-family="Bahnschrift,sans-serif">VOL</text>';
+    // MACD
+    const maxH=Math.max(0.001,...HIST.slice(0,data.length).map(Math.abs));
+    const zero=macdY+macdH/2;
+    s+='<line x1="'+padL+'" y1="'+zero+'" x2="'+(w-padR)+'" y2="'+zero+'" stroke="'+line+'" stroke-width="1"/>';
+    HIST.slice(0,data.length).forEach((v,i)=>{
+      const bh=Math.abs(v)/maxH*(macdH/2)*0.86, x=xC(i);
+      s+='<rect x="'+(x-bodyW/2)+'" y="'+(v>=0?zero-bh:zero)+'" width="'+bodyW+'" height="'+bh+'" fill="'+(v>=0?up:down)+'" opacity=".6"/>';
+    });
+    const lineAt=(arr,color)=>arr.slice(0,data.length).map((v,i)=>(i?"L":"M")+xC(i).toFixed(1)+" "+(zero-(v/maxH)*(macdH/2)*0.86).toFixed(1)).join(" ");
+    s+='<path d="'+lineAt(DIF,"#f0b429")+'" fill="none" stroke="#f0b429" stroke-width="1.1"/>';
+    s+='<path d="'+lineAt(DEA,"#4aa8ff")+'" fill="none" stroke="#4aa8ff" stroke-width="1.1"/>';
+    s+='<text x="'+padL+'" y="'+(macdY+10)+'" fill="'+muted+'" font-size="10" font-family="Bahnschrift,sans-serif">MACD 12 26 9</text>';
+    // X 轴（T-N）
+    for(let i=0;i<data.length;i+=30){
+      s+='<text x="'+xC(i)+'" y="'+(h-6)+'" fill="'+muted+'" font-size="10" text-anchor="middle" font-family="Bahnschrift,sans-serif">T-'+(data.length-i)+'</text>';
+    }
+    svg.innerHTML=s;
+  }
+
+  /* ---------- 实例化实战屏 ---------- */
+  const tpl = document.getElementById("tpl-live");
+  const liveHost = document.getElementById("live-host");
+  const observers = [];
+
+  function instantiate(host, layout, label){
+    const wrap = document.createElement("div");
+    wrap.className = "live-instance";
+    if(label){
+      const cap=document.createElement("div"); cap.className="cap"; cap.textContent=label; wrap.appendChild(cap);
+    }
+    const node = tpl.content.cloneNode(true);
+    const app = node.querySelector(".app.live");
+    app.dataset.layout = layout;
+    wrap.appendChild(node);
+    host.appendChild(wrap);
+    fillQuote(wrap.querySelector(".app.live"));
+    const svg = wrap.querySelector(".chart-svg");
+    const ro = new ResizeObserver(()=>renderChart(svg));
+    ro.observe(wrap.querySelector(".chart-wrap"));
+    observers.push(ro);
+    requestAnimationFrame(()=>renderChart(svg));
+    return wrap;
+  }
+
+  // 顶栏行情与进度取自同一份数据，避免"图上 18.65、顶栏 23.21"
+  function fillQuote(app){
+    const d = DATA.slice(0, REVEAL);
+    const last = d[d.length-1], prev = d[d.length-2];
+    const chg = last.c - prev.c, pct = chg / prev.c * 100;
+    const cells = [last.c.toFixed(2), (chg>0?"+":"")+chg.toFixed(2), (chg>0?"+":"")+pct.toFixed(2)+"%" , last.o.toFixed(2), last.h.toFixed(2), last.l.toFixed(2)];
+    app.querySelectorAll(".quote-row .q b").forEach((el,i)=>{
+      el.textContent = cells[i];
+      if(i>0 && i<3){ el.classList.remove("up","down"); el.classList.add(chg>=0?"up":"down"); }
+    });
+    const prog = app.querySelector(".progress span");
+    if(prog) prog.textContent = "第 "+REVEAL+" / "+DATA.length+" 个交易日 · 隐藏日期";
+    const bar = app.querySelector(".bar i");
+    if(bar) bar.style.width = Math.round(REVEAL/DATA.length*100)+"%";
+  }
+
+  let mainLive = instantiate(liveHost, body.dataset.layout, null);
+
+  /* ---------- 主题：日间（默认） / 夜间 ---------- */
+  const THEME_KEY = "trainer.theme";
+  function applyThemeLabel(){
+    document.querySelectorAll("[data-theme-toggle]").forEach(btn=>{
+      btn.textContent = body.dataset.theme === "day" ? "夜间" : "日间";
+    });
+  }
+  function setTheme(t, persist){
+    body.dataset.theme = t;
+    document.querySelectorAll('[data-role="theme"] button').forEach(b=>b.classList.toggle("on", b.dataset.t===t));
+    document.querySelectorAll(".tw-presets button").forEach(b=>b.classList.toggle("on", b.dataset.t===t));
+    applyThemeLabel();
+    syncTweaks();
+    rerenderAll();
+    if(persist !== false){ try{ localStorage.setItem(THEME_KEY, t); }catch(e){} }
+  }
+  document.querySelectorAll('[data-role="theme"] button').forEach(b=>{
+    b.addEventListener("click", ()=>setTheme(b.dataset.t));
+  });
+  document.querySelectorAll("[data-theme-toggle]").forEach(btn=>{
+    btn.addEventListener("click", ()=>setTheme(body.dataset.theme==="day" ? "night" : "day"));
+  });
+
+  /* ---------- 布局切换 ---------- */
+  function setLayout(l){
+    body.dataset.layout = l;
+    document.querySelectorAll('[data-role="layout"] button').forEach(b=>b.classList.toggle("on", b.dataset.l===l));
+    mainLive.querySelector(".app.live").dataset.layout = l;
+    rerenderAll();
+  }
+  document.querySelectorAll('[data-role="layout"] button').forEach(b=>{
+    b.addEventListener("click", ()=>setLayout(b.dataset.l));
+  });
+
+  /* ---------- 设备切换 ---------- */
+  document.querySelectorAll('[data-role="device"] button').forEach(b=>{
+    b.addEventListener("click", ()=>{
+      body.dataset.device = b.dataset.d;
+      document.querySelectorAll('[data-role="device"] button').forEach(x=>x.classList.toggle("on", x===b));
+      document.querySelector(".canvas").style.setProperty("--app-w", b.dataset.d==="tablet" ? "1180px" : "1400px");
+      rerenderAll();
+    });
+  });
+
+  /* ---------- 布局对比 ---------- */
+  const compare = document.getElementById("compare");
+  const compareRow = document.getElementById("compare-row");
+  document.getElementById("btn-compare").addEventListener("click", (e)=>{
+    const on = compare.hidden;
+    compare.hidden = !on;
+    e.currentTarget.classList.toggle("on", on);
+    if(on && !compareRow.children.length){
+      [["three","三段式（推荐）"],["two","两栏"],["legacy","原版骨架"]].forEach(([l,label])=>{
+        const cell=document.createElement("div"); cell.className="compare-cell"; compareRow.appendChild(cell);
+        instantiate(cell, l, label);
+      });
+      compareRow.querySelectorAll(".cap").forEach(c=>{
+        c.style.fontSize="12px"; c.style.color="#7c8494"; c.style.margin="0 0 8px 2px";
+      });
+    }
+    setTimeout(rerenderAll, 60);
+  });
+
+  /* ---------- 调色面板 ---------- */
+  const tweaks = document.getElementById("tweaks");
+  const toggle = document.getElementById("tweaks-toggle");
+  toggle.hidden = false;
+  document.getElementById("tw-close").addEventListener("click", ()=>{ tweaks.hidden=true; toggle.hidden=false; });
+  toggle.addEventListener("click", ()=>{ tweaks.hidden=false; toggle.hidden=true; syncTweaks(); });
+
+  function hex(c){
+    if(!c) return "#000000";
+    if(c.startsWith("#")) return c;
+    const m=c.match(/rgba?\(([^)]+)\)/);
+    if(m){ const [r,g,b]=m[1].split(",").map(x=>parseInt(x,10)); return "#"+[r,g,b].map(v=>v.toString(16).padStart(2,"0")).join(""); }
+    return "#000000";
+  }
+
+  function syncTweaks(){
+    tweaks.querySelectorAll("input[data-var]").forEach(inp=>{
+      const name=inp.dataset.var;
+      const current=getComputedStyle(root).getPropertyValue(name).trim() ||
+                    getComputedStyle(body).getPropertyValue(name).trim();
+      if(inp.type==="color"){ inp.value=hex(current); inp.nextElementSibling.textContent=inp.value; }
+      else {
+        const num=parseFloat(current)||1;
+        if(inp.dataset.unit==="px"){ inp.value=Math.round(num); inp.nextElementSibling.textContent=inp.value+"px"; }
+        else { inp.value=num; inp.nextElementSibling.textContent=num.toFixed(2); }
+      }
+    });
+  }
+
+  tweaks.querySelectorAll("input[data-var]").forEach(inp=>{
+    inp.addEventListener("input", ()=>{
+      const name=inp.dataset.var;
+      if(inp.type==="color"){
+        root.style.setProperty(name, inp.value);
+        inp.nextElementSibling.textContent=inp.value;
+      } else {
+        const unit=inp.dataset.unit||"";
+        root.style.setProperty(name, inp.value+unit);
+        inp.nextElementSibling.textContent=inp.value+unit;
+      }
+      rerenderAll();
+    });
+  });
+
+  document.querySelectorAll(".tw-presets button").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      ["--bg","--panel","--fg","--accent","--up","--down","--r","--fs"].forEach(v=>root.style.removeProperty(v));
+      setTheme(b.dataset.t);
+    });
+  });
+
+  document.getElementById("tw-export").addEventListener("click", ()=>{
+    const out=document.getElementById("tw-out");
+    const vars={};
+    ["--bg","--panel","--panel2","--fg","--muted","--line","--accent","--up","--down","--r","--fs"].forEach(v=>{
+      vars[v]=getComputedStyle(body).getPropertyValue(v).trim();
+    });
+    const payload={theme:body.dataset.theme, tokens:vars};
+    if(!out) return;
+    out.style.display="block";
+    out.textContent=JSON.stringify(payload,null,2);
+    if(navigator.clipboard) navigator.clipboard.writeText(JSON.stringify(payload,null,2)).catch(()=>{});
+  });
+
+  /* ---------- 缩放：PC 滚轮/上下键，平板双指 ---------- */
+  let ZOOM=1;
+  const MIN_VIS=30;
+  function visibleCount(){ return Math.max(MIN_VIS, Math.min(REVEAL, Math.round(REVEAL/ZOOM))); }
+  function setZoom(z){
+    ZOOM=Math.max(1, Math.min(4, z));
+    const pct=Math.round(REVEAL/visibleCount()*100);
+    document.querySelectorAll(".zoom-val").forEach(el=>el.textContent=pct+"%");
+    rerenderAll();
+  }
+  document.addEventListener("click",(e)=>{
+    const b=e.target.closest && e.target.closest("[data-zoom]");
+    if(!b) return;
+    setZoom(ZOOM * (Number(b.dataset.zoom)>0 ? 1.2 : 1/1.2));
+  });
+  document.addEventListener("wheel",(e)=>{
+    const wrap=e.target.closest && e.target.closest(".chart-wrap");
+    if(!wrap) return;
+    e.preventDefault();
+    setZoom(ZOOM * (e.deltaY<0 ? 1.15 : 1/1.15));
+  },{passive:false});
+  document.addEventListener("keydown",(e)=>{
+    const tag=(e.target.tagName||"").toUpperCase();
+    if(tag==="INPUT"||tag==="TEXTAREA") return;
+    if(e.key==="ArrowUp"){ e.preventDefault(); setZoom(ZOOM*1.15); }
+    if(e.key==="ArrowDown"){ e.preventDefault(); setZoom(ZOOM/1.15); }
+  });
+  const pointers=new Map(); let pinchStart=null;
+  document.addEventListener("pointerdown",(e)=>{
+    const wrap=e.target.closest && e.target.closest(".chart-wrap");
+    if(!wrap || e.pointerType!=="touch") return;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===2){
+      const [a,b]=[...pointers.values()];
+      pinchStart={dist:Math.hypot(a.x-b.x,a.y-b.y), zoom:ZOOM};
+    }
+  });
+  document.addEventListener("pointermove",(e)=>{
+    if(!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===2 && pinchStart && pinchStart.dist>0){
+      const [a,b]=[...pointers.values()];
+      setZoom(pinchStart.zoom * Math.hypot(a.x-b.x,a.y-b.y)/pinchStart.dist);
+    }
+  });
+  document.addEventListener("pointerup",(e)=>{ pointers.delete(e.pointerId); if(pointers.size<2) pinchStart=null; });
+  document.addEventListener("pointercancel",(e)=>{ pointers.delete(e.pointerId); pinchStart=null; });
+
+  function rerenderAll(){
+    requestAnimationFrame(()=>{
+      document.querySelectorAll(".chart-svg").forEach(svg=>renderChart(svg));
+    });
+  }
+
+  // 首次
+  applyThemeLabel();
+  syncTweaks();
+  rerenderAll();
+  setTimeout(rerenderAll, 120);
+
+  /* ---------- 链接参数（给截图和分享用） ----------
+     ?variant=a|b|c  ?layout=three|two|legacy  ?device=tablet
+     ?only=compare（只留布局对比图） ?compare=1  ?tweaks=1
+  */
+  (function(){
+    const q = new URLSearchParams(location.search);
+    try{
+      const saved = localStorage.getItem(THEME_KEY);
+      if(saved === "day" || saved === "night") setTheme(saved, false);
+    }catch(e){}
+    if(q.get("snap")==="1"){
+      const st=document.createElement("style");
+      st.textContent="*{transition:none!important;animation:none!important}.tweaks-toggle{display:none!important}";
+      document.head.appendChild(st);
+    }
+    if(q.get("theme")) setTheme(q.get("theme"), false);
+    else {
+      const legacy = q.get("variant");
+      if(legacy) setTheme(legacy === "a" ? "day" : "night", false);
+    }
+    if(q.get("layout")) setLayout(q.get("layout"));
+    if(q.get("device")==="tablet"){
+      const btn = document.querySelector('[data-role="device"] button[data-d="tablet"]');
+      if(btn) btn.click();
+    }
+    if(q.get("only")){
+      const keep = q.get("only")==="compare" ? "compare" : (q.get("only")==="live" ? "f-live" : "");
+      document.querySelectorAll(".canvas > .frame").forEach(f=>{ if(f.id!==keep) f.hidden = true; });
+    }
+    if(q.get("compare")==="1"){
+      const btn = document.getElementById("btn-compare");
+      if(btn) btn.click();
+    }
+    if(q.get("menu")==="1"){ body.classList.add("show-menu"); }
+    if(q.get("tweaks")==="1"){
+      tweaks.hidden = false; toggle.hidden = true; syncTweaks();
+    }
+    setTimeout(rerenderAll, 200);
+  })();
+})();
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+

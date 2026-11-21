@@ -1,0 +1,12 @@
+# 运行期状态（AGENTS.md T4）
+cache/
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+# 本机日志与临时产物
+*.log
+.tmp/
+# 评测/调试留下的截图（报告 JSON 保留入库当证据）
+analysis/reports/*.png
