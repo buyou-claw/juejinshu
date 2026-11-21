@@ -31,7 +31,8 @@
   /* 滚轮连发时合并成一条命令：12 档/秒以内只发两次（不刷内核） */
   var WHEEL_FLUSH_MS = 120;
 
-  var loop = { running: false, timer: 0, nextAt: 0 };
+  var loop = { running: false, timer: 0, nextAt: 0, inflight: null,
+               want: false, wantAt: 0 };
   var wheel = { pending: 0, timer: 0 };
 
   function $(sel) { return document.querySelector(sel); }
@@ -142,7 +143,9 @@
   }
 
   /* 节奏 = 500 / speed 毫秒。按**绝对时刻**排下一拍（不是「响应回来再等一个周期」）：
-     否则每次往返的几十毫秒都加到周期上，4× 会被拉成 3× —— 速度就不真了。 */
+     否则每次往返的几十毫秒都加到周期上，4× 会被拉成 3× —— 速度就不真了。
+     落后了会补拍（节拍器语义）；只有落后超过两拍才重新对齐，避免主线程卡一下之后
+     一次性补十几根。 */
   function beatPeriod() {
     return Math.round(PLAY_BASE_MS / speedOf());
   }
@@ -151,7 +154,7 @@
     var period = beatPeriod();
     var now = Date.now();
     loop.nextAt = first ? now + period : loop.nextAt + period;
-    if (loop.nextAt < now) loop.nextAt = now + period;   // 落后太多就不追补，重新对齐
+    if (now - loop.nextAt > period * 2) loop.nextAt = now + period;
     loop.timer = setTimeout(beat, Math.max(0, loop.nextAt - now));
   }
 
@@ -161,8 +164,15 @@
     if (!isPlaying()) { stopLoop(); return; }      // 到期/暂停：内核把 playing 置回 false
     if (!onLiveScreen()) { armBeat(false); return; }    // 不在实战屏：不推进，节奏照留
     armBeat(false);                                // 先排下一拍：节奏与往返时间无关
-    send("replay.next", {}).then(function () {
+    /* 记住这一发：暂停要等它回来再发（两条命令走不同的连接，可能乱序落地 —— 乱序就会
+       「暂停后又多一根」，判据 2 的「暂停后 0 增长」也就成了碰运气）。 */
+    loop.inflight = send("replay.next", {}).then(function (res) {
+      loop.inflight = null;
       if (loop.running && !isPlaying()) stopLoop();
+      return res;
+    }, function (err) {
+      loop.inflight = null;
+      throw err;
     });
   }
 
@@ -179,10 +189,49 @@
     loop.timer = 0;
   }
 
+  /* 播放/暂停是用户意图（`want`），不是从快照反推的：点暂停那一刻可能还有一发在飞，
+     要等它落地再发 `replay.pause`，否则两条命令的到达顺序不受控；反过来，快照也可能是
+     「点播放之前就发出去的 GET」回来得晚，不能拿它把刚点下的播放反悔掉。 */
+  function requestPlay() {
+    loop.want = true;
+    loop.wantAt = Date.now();
+    send("replay.play", {});
+  }
+
+  function requestPause() {
+    loop.want = false;
+    stopLoop();
+    var pending = loop.inflight || Promise.resolve();
+    pending.catch(function () { /* 那一发失败也要把暂停发出去 */ })
+      .then(function () { send("replay.pause", {}); });
+  }
+
+  function togglePlay() {
+    if (loop.want || isPlaying()) requestPause();
+    else requestPlay();
+  }
+
   function syncPlayback(snapshot) {
     renderPlayState(snapshot);
-    if (sessionOf(snapshot).playing) ensureLoop();
-    else stopLoop();
+    var session = sessionOf(snapshot);
+    var playing = !!session.playing;
+    if (playing) {
+      if (loop.want) { ensureLoop(); return; }
+      stopLoop();
+      /* 用户已经不想播了（内核还没收到暂停）：补一发，幂等收敛 */
+      if (!loop.inflight) send("replay.pause", {}, { quiet: true });
+      return;
+    }
+    if (loop.want) {
+      /* 内核说没在播，但用户刚点了播放：可能只是旧快照 / 命令还在路上。
+         给它一秒；到期（播放起不来）就放弃意图，按钮回到「播放」。 */
+      if (session.expired || Date.now() - loop.wantAt > 1000) {
+        loop.want = false;
+        stopLoop();
+      }
+      return;
+    }
+    stopLoop();
   }
 
   /* ── 缩放（可见窗口归内核，截取归 chart.js；本屏只发命令）────────── */
@@ -316,8 +365,8 @@
     syncPlayback(snapshot);
   }
 
-  function send(cmd, args) {
-    if (JJS.send) return JJS.send(cmd, args || {});
+  function send(cmd, args, opts) {
+    if (JJS.send) return JJS.send(cmd, args || {}, opts);
     return Promise.resolve({ ok: false });
   }
 
@@ -343,9 +392,7 @@
     /* `replay.next` 的按钮→命令转发在 app.js 已经有一份（票 02），这里不再注册，
        否则一次点击会推两根。推进后的渲染由 afterRender 负责。
        `replay.play` 是两态开关：播放中点它 = 暂停（票 05，`docs/02` §7.4 的 `A 播放`）。 */
-    JJS.on("replay.play", function () {
-      send(isPlaying() ? "replay.pause" : "replay.play", {});
-    });
+    JJS.on("replay.play", togglePlay);
 
     /* 缩放：工具条 − / + 与百分比按钮（`docs/03` §6 的三个 data-id） */
     JJS.on("chart.zoom.in", function () { sendZoom({ delta: -1 }); });

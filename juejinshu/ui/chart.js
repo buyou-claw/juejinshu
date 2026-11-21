@@ -5,10 +5,15 @@
 
    opts（全部可选，为后面几票留的钩子）：
      hideDate   隐藏日期时横轴只给 `T-N`（`docs/04` §8 的 ORIGIN_TICK）
-     visible    只看尾部 N 根（05 的缩放；缺省 = 全部已揭示）
-     lines      [{color, data:[v|null,…]}]，与可见段等长；08 算好的均线这样递进来
+     visible    只看尾部 N 根（05 的缩放；缺省 = 全部已揭示）。**裁剪只在这里**：
+                内核给的 `chart.bars` 永远是全量已揭示，别在两边都裁。
+     lines      [{color, data:[v|null,…]}]；08 算好的均线这样递进来。长度可以给整段
+                已揭示（尾部按可见窗口对齐），也可以只给可见段 —— 两种都认。
      period     周期键（`1d` …），只在图例上用
      decimals   价格小数位（默认 2）
+
+   可见窗口边界：`JJS.chart.windowInfo()` → `{from, visible, total}`（08/13 按 index
+   摆线/摆标记时用它换算横坐标，`index < from` 的内容不在窗口里）。
 
    宿主：`[data-id="chart.canvas"]`（`.chart-wrap`）。颜色一律取 token
    （`--up/--down/--line/--muted/--chart-bg/--accent/--fg`），本文件不写死颜色，
@@ -25,6 +30,8 @@
   var lastBars = [];
   var lastOpts = null;
   var lastKey = "";
+  /* 最近一次画的可见窗口：`{from, visible, total}`（08/13 按 index 摆放时读它） */
+  var lastWindow = { from: 0, visible: 0, total: 0 };
   var painted = { w: 0, h: 0 };
 
   /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/画布尺寸，任一变了才重画。
@@ -117,6 +124,12 @@
     var visible = o.visible > 0 ? Math.min(o.visible | 0, all.length) : all.length;
     var from = all.length - visible;
     var data = all.slice(from);
+    /* 可见窗口的边界：08/13 要按 index 摆放线条/标记时读这一份（别自己再算一遍） */
+    lastWindow = { from: from, visible: visible, total: all.length };
+    /* 08 递进来的线：整段已揭示就给整段，这里取尾部与可见窗口对齐（票 05 的缩放） */
+    var lineSeries = (o.lines || []).map(function (line) {
+      return { line: line, data: (line && line.data ? line.data : []).slice(-data.length) };
+    });
     var colors = {
       up: cssv("--up", "#ea3b3b"),
       down: cssv("--down", "#18a05a"),
@@ -138,8 +151,8 @@
       if (d.h > hi) hi = d.h;
       if (d.l < lo) lo = d.l;
     });
-    (o.lines || []).forEach(function (line) {
-      (line && line.data ? line.data : []).forEach(function (v) {
+    lineSeries.forEach(function (item) {
+      item.data.forEach(function (v) {
         var n = Number(v);
         if (!isFinite(n) || n === 0) return;
         if (n > hi) hi = n;
@@ -188,11 +201,12 @@
         '" height="' + Math.max(1, yBot - yTop) + '" fill="' + col + '" rx="0.8"/>');
     });
 
-    // 08 递进来的线（均线之类）：与可见段等长，null 断开
-    (o.lines || []).forEach(function (line) {
-      if (!line || !line.data) return;
+    // 08 递进来的线（均线之类）：按可见窗口对齐，null 断开
+    lineSeries.forEach(function (item) {
+      var line = item.line;
+      if (!line) return;
       var path = "", started = false;
-      line.data.slice(0, data.length).forEach(function (val, i) {
+      item.data.forEach(function (val, i) {
         var n = Number(val);
         if (val == null || !isFinite(n)) { started = false; return; }
         path += (started ? "L" : "M") + xC(i).toFixed(1) + " " + yP(n).toFixed(1) + " ";
@@ -243,6 +257,7 @@
     svg.setAttribute("data-count", "0");
     svg.removeAttribute("data-last");
     lastKey = "";                                 // 清空后同一份数据也要能重画
+    lastWindow = { from: 0, visible: 0, total: 0 };
     wrap.querySelectorAll(".marker").forEach(function (n) { n.remove(); });
   }
 
@@ -250,6 +265,12 @@
     host: host,
     render: render,
     reset: reset,
+    /* 可见窗口边界（票 05）：`from` = 窗口首根在已揭示序列里的下标，`visible` = 根数，
+       `total` = 已揭示全量。08 画指标线、13 摆标记都按 `index - from` 定横坐标，
+       `index < from` 的标记不在窗口里（跳过，别画到图外）。 */
+    windowInfo: function () {
+      return { from: lastWindow.from, visible: lastWindow.visible, total: lastWindow.total };
+    },
     markers: function (/* snapshot */) { /* 10/13：买卖点与备注 */ },
     crosshair: function (/* on */) { /* 05：十字光标 */ },
     ruler: function (/* on, mode */) { /* 13：尺子 */ },

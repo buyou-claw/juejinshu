@@ -193,39 +193,51 @@ def test_play_button_switches_between_the_two_states(app):
 
 
 def test_speeds_really_scale_the_number_of_bars_advanced(app):
-    """1× / 2× / 4× 同一段时间内推进的根数比 ≈ 1:2:4（容差 30%），暂停后 0 增长。"""
+    """1× / 2× / 4× 同一段时间内推进的根数比 ≈ 1:2:4（容差 30%），暂停后 0 增长。
+
+    每档量两轮取平均：这台机器上同时有别的票在跑测试，单轮 3 秒的量化噪声能到 ±1 根，
+    两轮平均把噪声压下去（数字照原样打印，不挑好的那轮）。
+    """
     _start(app)
     rates = {}
     for speed in (1, 2, 4):
         app.click("replay.speed.{}".format(speed))
         assert app.wait_until(
             lambda: app.snapshot()["session"]["speed"] == speed, timeout=6), speed
-        app.click("replay.play")
-        assert app.wait_until(
-            lambda: app.snapshot()["session"]["playing"] is True, timeout=6)
-        # 只量**真在播**的那段：点击与等待的几十毫秒不算进速度
-        start_bars = read_bars(app)
-        t0 = time.perf_counter()
-        time.sleep(2.5)
-        advanced = read_bars(app) - start_bars
-        elapsed = time.perf_counter() - t0
-        app.click("replay.play")
-        assert app.wait_until(
-            lambda: app.snapshot()["session"]["playing"] is False, timeout=6)
-        rates[speed] = advanced / elapsed
-        # 暂停后 1 秒内一根都不许再涨
-        frozen = read_bars(app)
-        time.sleep(1.0)
-        assert read_bars(app) == frozen, "暂停后还在推进"
-        print("[replay] {}× {:.0f} ms 推进 {} 根 → {:.2f} 根/秒".format(
-            speed, elapsed * 1000, advanced, rates[speed]), file=sys.stderr)
+        rounds = []
+        for round_no in (1, 2):
+            app.click("replay.play")
+            assert app.wait_until(
+                lambda: app.snapshot()["session"]["playing"] is True, timeout=6)
+            # 只量**真在播**的那段：点击与等待的几十毫秒不算进速度
+            start_bars = read_bars(app)
+            t0 = time.perf_counter()
+            time.sleep(3.0)
+            advanced = read_bars(app) - start_bars
+            elapsed = time.perf_counter() - t0
+            app.click("replay.play")
+            assert app.wait_until(
+                lambda: app.snapshot()["session"]["playing"] is False, timeout=6)
+            # 暂停后 1 秒内一根都不许再涨（暂停要等还在飞的那一发落地，见 screens.live.js）
+            frozen = read_bars(app)
+            time.sleep(1.0)
+            assert read_bars(app) == frozen, \
+                "暂停后还在推进：{} → {}".format(frozen, read_bars(app))
+            assert advanced >= 3, \
+                "{}× 第 {} 轮在 {:.1f}s 里只推进了 {} 根（机器太忙，量不准）".format(
+                    speed, round_no, elapsed, advanced)
+            rounds.append(advanced / elapsed)
+            print("[replay] {}× 第 {} 轮 {:.0f} ms 推进 {} 根 → {:.2f} 根/秒".format(
+                speed, round_no, elapsed * 1000, advanced, rounds[-1]), file=sys.stderr)
+        rates[speed] = sum(rounds) / len(rounds)
 
     assert rates[1] > 0.5, "1× 几乎没有推进：{}".format(rates)
     for speed in (2, 4):
         ratio = rates[speed] / rates[1]
-        print("[replay] {}× / 1× = {:.2f}".format(speed, ratio), file=sys.stderr)
+        print("[replay] {}× / 1× = {:.2f}（平均 {:.2f} 根/秒 vs {:.2f}）".format(
+            speed, ratio, rates[speed], rates[1]), file=sys.stderr)
         assert abs(ratio - speed) <= speed * 0.3, \
-            "{}× 实际只有 {:.2f} 倍（容差 30%）".format(speed, ratio)
+            "{}× 实际只有 {:.2f} 倍（容差 30%）；实测 {}".format(speed, ratio, rates)
 
 
 # ---------------------------------------------------------------- 判据 3：缩放
@@ -350,6 +362,37 @@ def test_zoom_and_advance_never_reach_past_the_revealed_bars(app):
     assert labels and all(s.startswith("T-") for s in labels), labels[:4]
     # T-1 永远是**当前根**（未来那根不存在，所以横轴不许出现 T-0）
     assert "T-1" in labels and "T-0" not in labels, labels[:6]
+
+
+# ---------------------------------------------------------------- 给 08/13 的窗口接口
+
+def test_chart_exposes_the_visible_window_and_tail_aligns_the_lines(app):
+    """`chart.js` 的对外约定（08 画线、13 摆标记都读这一份）。"""
+    _start(app)
+    got = app.eval_js("""
+      (function () {
+        var bars = [], line = [], i;
+        for (i = 0; i < 100; i++) {
+          bars.push({ t: "", o: 10 + i * 0.01, h: 10.2 + i * 0.01,
+                      l: 9.9 + i * 0.01, c: 10 + i * 0.01, v: 1 });
+        }
+        for (i = 0; i < 70; i++) line.push(null);           // 前 70 根没有线
+        for (i = 0; i < 30; i++) line.push(10 + (70 + i) * 0.01);
+        var drawn = JJS.chart.render(bars, {
+          hideDate: true, visible: 30,
+          lines: [{ color: "#f0b429", data: line }]
+        });
+        var path = document.querySelector("svg.chart-svg path");
+        var d = path ? path.getAttribute("d") : "";
+        var info = JJS.chart.windowInfo();
+        JJS.applySnapshot(JJS.state.snap);                  // 还原真实快照
+        return { drawn: drawn, from: info.from, visible: info.visible, total: info.total,
+                 points: d ? (d.match(/[ML]/g) || []).length : 0 };
+      })()
+    """)
+    assert got["drawn"] == 30, "只画可见窗口"
+    assert (got["from"], got["visible"], got["total"]) == (70, 30, 100), got
+    assert got["points"] == 30, "线按窗口取尾部（整段已揭示也能对齐）：{}".format(got)
 
 
 if __name__ == "__main__":  # pragma: no cover
