@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """票 10 · 买卖点理由的**四态**（真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1，`docs/02` §7.2）：
@@ -113,6 +113,17 @@ def _double_click_marker(app: uiapp.App) -> None:
         " view: window})); })()")
 
 
+def _wait_editor(app: uiapp.App, timeout: float = 8.0) -> None:
+    """等**输入框真的出现在屏幕上**（用户能敲字的那一态），不是只等内核字段变了。
+
+    4 Hz 轮询下「内核已经是 editing」与「界面已把这一帧画出来」之间有一小段时差；
+    直接 `type_text` 会撞上 CDP 的「找不到可见元素」。
+    """
+    assert app.wait_until(
+        lambda: (_note(app) or {}).get("editing") is True
+        and _bubble(app)["inputHidden"] is False, timeout=timeout), "输入框没出来"
+
+
 # ---------------------------------------------------------------- 折叠（默认）
 
 @requires_lib
@@ -178,8 +189,8 @@ def test_double_click_enters_editing_with_placeholder_and_buttons(app):
     _start(app)
     _buy(app)
     _double_click_marker(app)
-    assert app.wait_until(
-        lambda: (_note(app) or {}).get("editing") is True, timeout=8), "双击没进编辑"
+    _wait_editor(app)
+    assert (_note(app) or {}).get("editing") is True, "双击没进编辑"
     bubble = _bubble(app)
     assert bubble["editing"] == "1"
     assert bubble["inputHidden"] is False and bubble["inputDisabled"] is False
@@ -195,8 +206,7 @@ def test_saving_from_the_bubble_writes_the_marker_dot_and_folds(app):
     _start(app)
     _buy(app)
     _double_click_marker(app)
-    assert app.wait_until(
-        lambda: (_note(app) or {}).get("editing") is True, timeout=8)
+    _wait_editor(app)
     app.type_text("note.editor", REASON)
     app.click("note.save")
     assert app.wait_until(lambda: _note(app) is None, timeout=8), "保存后气泡要收起来"
@@ -221,8 +231,7 @@ def test_cancel_editing_keeps_the_old_reason(app):
     assert app.wait_until(
         lambda: app.snapshot()["trades"][0]["reason"] == "原来那句", timeout=8)
     _double_click_marker(app)
-    assert app.wait_until(
-        lambda: (_note(app) or {}).get("editing") is True, timeout=8)
+    _wait_editor(app)
     app.type_text("note.editor", "改了一半又想算了")
     app.click("note.cancel")
     assert app.wait_until(
@@ -237,6 +246,8 @@ def test_escape_folds_the_bubble_instead_of_leaving_the_screen(app):
     _buy(app)
     app.click("chart.marker")
     assert app.wait_until(lambda: _note(app) is not None, timeout=8)
+    # 等界面真的把这条快照画出来（Esc 的处理读的是界面手里那份快照）：
+    assert app.wait_until(lambda: _bubble(app)["hidden"] is False, timeout=8)
     app.eval_js(
         "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape',"
         " bubbles: true, cancelable: true}))")

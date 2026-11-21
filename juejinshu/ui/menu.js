@@ -369,7 +369,11 @@
     var left = Math.max(8, Math.min(anchorX - box.width / 2,
                                      Math.max(8, window.innerWidth - box.width - 8)));
     var top = anchorY - box.height - NOTE_GAP;
-    if (top < 8) top = Math.min(anchorY + 24, window.innerHeight - box.height - 8);
+    if (top < 8) {
+      /* 上方放不下就翻到标记下面 —— 要留出整个命中区（24px）再过 18px，
+         否则气泡会盖住标记，用户「再点一次收起」的那一下会点在气泡上。 */
+      top = Math.min(anchorY + 24 + NOTE_GAP, window.innerHeight - box.height - 8);
+    }
     bubble.style.left = left + "px";
     bubble.style.top = top + "px";
   }
