@@ -26,7 +26,6 @@ from typing import Any, Sequence
 from ..core.errors import KernelError
 from ..data.pack import (RAW_DAILY_PERIOD, RAW_MINUTE_PERIOD, Bar, DataPack,
                          DirectoryPack)
-from . import not_implemented
 
 PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
 MINUTE_PERIODS = PERIODS[:5]
@@ -211,6 +210,20 @@ def directory_pack(lib: Any) -> Any:
     return wire(DirectoryPack(lib))
 
 
-def aggregate(bars: Sequence[Any], period: str) -> list[Any]:
-    """统一入口的旧签名（票 08 接）：`aggregate_bars` 的别名位，仍留给票 08。"""
-    raise not_implemented("domain/periods.aggregate")
+def aggregate(bars: Sequence[Bar], period: str) -> list[Bar]:
+    """8 周期统一入口（`docs/03` §13：`aggregate` 归票 08）：一个口子认全部 8 个键。
+
+    与 `aggregate_bars` 的区别只有一条**语义约定**（不是多一份口径）：
+
+    * 分钟级（`15m/30m/60m/120m`）的输入是**原始 5 分钟**；
+    * 周/月（`1w/1M`）的输入是**日线**，并且调用方必须已经把它裁到训练游标日
+      （`Session.bars` 是唯一裁剪点，`docs/03` §10）——
+
+    所以「训练中切到周/月时最后一根只用当前游标日为止的日线」这件事，由
+    「传进来的日线已经裁过」+「`date` 取组内最后一个交易日」两条一起保证：
+    最后一根的 `date` 恒等于游标日、`close` 恒等于当日日线 close，不可能看到未来
+    （`docs/04` §4.2 末尾那条双盲泄漏点；证据见 `test_periods_aggregate.py`）。
+
+    不在 8 个键里的周期 → `KernelError("BAD_REQUEST")`。
+    """
+    return aggregate_bars(bars, period)

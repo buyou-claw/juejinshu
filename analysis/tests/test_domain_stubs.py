@@ -53,7 +53,19 @@ def test_periods_are_the_eight_contract_keys():
     assert periods.PERIOD_LABELS["1M"] == "月线"
     assert periods.is_minute("120m") is True
     assert periods.is_minute("1d") is False
-    _raises_not_implemented(periods.aggregate, [], "1d")
+
+
+def test_periods_aggregate_is_implemented_by_ticket_08():
+    """票 08 接上了统一入口：8 个周期都算得出（不再是桩）。
+
+    逐周期的口径断言在 `test_periods_aggregate.py` / `test_periods_chart.py`，
+    这里只钉「桩已经拆掉」这件事。
+    """
+    assert periods.aggregate([], "1d") == []
+    assert periods.aggregate([], "1w") == []
+    with pytest.raises(KernelError) as exc:
+        periods.aggregate([], "2h")
+    assert exc.value.code == "BAD_REQUEST"
 
 
 def test_indicators_registry_starts_empty_with_defaults():
