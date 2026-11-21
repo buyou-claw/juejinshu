@@ -600,20 +600,3 @@ class ResourceProbe:
     def wait(self, timeout: float | None = None) -> bool:
         """等探测完成（测试与门用；界面不调）。"""
         return self._done.wait(timeout)
-
-
-class DirDataPack:
-    """旧名字的兼容壳：`DirectoryPack` 在 `data/pack.py`（票 03 的实现）。"""
-
-    def __init__(self, lib: ResourceLibrary) -> None:
-        from .pack import DirectoryPack  # noqa: PLC0415 — 避免 import 期循环
-
-        self._pack = DirectoryPack(lib)
-        self.lib = lib
-
-    def __repr__(self) -> str:
-        return f"DirDataPack({str(self.lib.path)!r})"
-
-    def bars(self, symbol: str, period: str, start: str | None = None,
-             end: str | None = None) -> list[Bar]:
-        return list(self._pack.bars(symbol, period, start, end))
