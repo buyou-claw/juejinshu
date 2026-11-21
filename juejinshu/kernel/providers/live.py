@@ -810,8 +810,9 @@ def _indicator_section(bars: list[Any], state: dict[str, Any]) -> dict[str, Any]
                    sub_key: indicators.params_for(sub_key, state["params"].get(sub_key))},
         "main_lines": main_lines,
         "sub_lines": sub_lines,
-        # 只增不改：`chart.js`（票 04 的 `renderSnapshot`）读这个键拿主图线条
-        "lines": main_lines,
+        # 08 曾在这里再挂一份 `lines` = `main_lines` 的副本（给票 04 的 `renderSnapshot` 过渡用）。
+        # 合并后 `chart.js` 只读 `main_lines`，副本已删：同一份序列发两遍是每帧白跑几十 KB
+        # （1000 根上一帧 400 KB 里有 1/4 是它），4× 播放因此卡在 5.6 根/秒。
         "panel_ratio": dict(PANEL_RATIO),
         "catalog": _catalog(),
     }

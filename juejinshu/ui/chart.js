@@ -423,12 +423,17 @@
     };
     out.push('<line x1="' + padL + '" y1="' + (volY + volH) + '" x2="' + (w - padR) +
       '" y2="' + (volY + volH) + '" stroke="' + colors.line + '" stroke-width="1"/>');
+    /* 一根柱一条 `<rect>` 在 400 根以上会把每帧的布局/绘制拖到 100 ms 量级（4× 播不动），
+       所以按颜色并成两条 `<path>`（每根柱自己的子路径）：像素一样，节点数从 N 降到 2 */
+    var volPath = { up: "", down: "" };
     data.forEach(function (d, i) {
       var bh = Math.max(0.6, (volY + volH) - yV(d.v));
-      out.push('<rect x="' + (xC(i) - bodyW / 2) + '" y="' + yV(d.v) + '" width="' + bodyW +
-        '" height="' + bh + '" fill="' + (d.c >= d.o ? colors.up : colors.down) +
-        '" opacity=".55" rx="0.6"/>');
+      var bx = xC(i) - bodyW / 2;
+      volPath[d.c >= d.o ? "up" : "down"] += "M" + bx.toFixed(1) + " " + yV(d.v).toFixed(1) +
+        "h" + bodyW.toFixed(1) + "v" + bh.toFixed(1) + "h-" + bodyW.toFixed(1) + "z";
     });
+    out.push('<path d="' + volPath.up + '" fill="' + colors.up + '" opacity=".55"/>');
+    out.push('<path d="' + volPath.down + '" fill="' + colors.down + '" opacity=".55"/>');
     out.push('<text x="' + padL + '" y="' + (volY - 3) + '" fill="' + colors.muted +
       '" font-size="10" font-family="Bahnschrift,sans-serif">VOL</text>');
 
@@ -452,13 +457,19 @@
         var values = line.data;
         var color = lineColor(line, colors, index);
         if (line.kind === "bar") {
+          /* 同上：柱状指标按系列并成一条 `<path>`（同色），不逐根建 `<rect>` */
+          var bars = "";
           for (var i = 0; i < data.length; i++) {
             var raw = Number(values[i]);
             if (values[i] == null || !isFinite(raw)) continue;
             var top = Math.min(zeroY, yS(raw));
             var height = Math.max(0.6, Math.abs(yS(raw) - zeroY));
-            out.push('<rect x="' + (xC(i) - bodyW / 2) + '" y="' + top + '" width="' + bodyW +
-              '" height="' + height + '" fill="' + color + '" opacity=".75" rx="0.6"/>');
+            var bx = xC(i) - bodyW / 2;
+            bars += "M" + bx.toFixed(1) + " " + top.toFixed(1) + "h" + bodyW.toFixed(1) +
+              "v" + height.toFixed(1) + "h-" + bodyW.toFixed(1) + "z";
+          }
+          if (bars) {
+            out.push('<path d="' + bars + '" fill="' + color + '" opacity=".75"/>');
           }
           return;
         }

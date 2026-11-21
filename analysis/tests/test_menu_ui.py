@@ -173,7 +173,7 @@ def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
         "menu.ruler.wave": ("panel", "mark.hint"),
         "menu.ruler.measure": ("panel", "mark.hint"),
         "menu.stop": ("panel", "mark.hint"),
-        "menu.indicator.params": ("toast", None),
+        "menu.indicator.params": ("panel", "chart.indicator.panel"),
         "menu.chart.settings": ("panel", "chart.settings.panel"),
         "menu.csv": ("toast", None),
     }
