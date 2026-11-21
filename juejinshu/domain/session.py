@@ -1,4 +1,4 @@
-"""训练会话（票 04）：开局 / 推进 / 到期 / 快照。
+"""训练会话（票 04 开局/推进/到期；票 05 播放状态与缩放窗口）。
 
 ## 口径（`docs/04` §3，v1 `engine.py:144-173` 的代码事实）
 
@@ -9,6 +9,16 @@
   `forbid_back` 本期恒 True）。它**只拦新开仓**，平仓照常 —— 判定归票 06/09 用。
 * `bar` 的 `prev_close` 取**上一根收盘**（日/周/月口径，`docs/04` §2.5），
   涨停/跌停与涨跌额都靠它；只有窗口首根没有上一根时才回落到数据自带的 `pre_close`。
+
+## 播放与缩放（票 05，`docs/02` §7.1、`docs/03` §5）
+
+* 播放状态只有两个域：`playing` 与 `speed`（1/2/4）。**定时器在界面**（`docs/03` §4：
+  播放由界面定时发 `replay.next`），域层只管状态与到期自动停 —— 走到终点就 `playing=False`，
+  因为「到终点后还能继续推」本身就是越界。
+* 缩放只改**可见根数**（`_zoom`，`None` = 跟随全部已揭示），范围 30 根 ~ 全部已揭示，
+  百分比 = 全部已揭示 / 可见根数（整数）；**不改游标、不改 `_bars`**（判据 3）。
+  可见窗口由**渲染层**按 `chart.zoom.visible` 截取（`ui/chart.js`），内核照旧给全量已揭示
+  —— 两边都裁会出现「图上一半」的双重截断。
 
 ## 双盲（`docs/03` §10）
 
@@ -21,6 +31,7 @@
 """
 from __future__ import annotations
 
+import math
 import random
 from typing import Any, Sequence
 
@@ -33,6 +44,18 @@ from . import blind, periods
 IDLE_LABEL = "股票 A"
 #: 训练中的周期：本票只做日线（其余 7 个周期归票 08）
 TRAIN_PERIOD = periods.DEFAULT_PERIOD
+#: 缩放下限：可见至少 30 根（`docs/02` §7.1）
+MIN_VISIBLE = 30
+#: 一次缩放档位换掉 20% 的可见根数（与 `design/ui-lab` 原型同口径，1.2 倍）
+ZOOM_STEP = 1.2
+#: 速度只认这三档（`docs/03` §5）
+SPEED_CHOICES = (1, 2, 4)
+
+
+def zoom_bounds(revealed: int) -> tuple[int, int]:
+    """可见根数的合法区间 `(下限, 上限)`：30 根 ~ 已揭示全量（已揭示不足 30 就贴着它）。"""
+    total = max(0, int(revealed))
+    return (min(MIN_VISIBLE, total), total)
 
 
 def _fmt_date(date: int) -> str:
@@ -62,6 +85,8 @@ class Session:
         self._expired = False
         self.playing = False
         self.speed = 1
+        #: 可见根数；`None` = 跟随全部已揭示（用户一放大就变成具体根数）
+        self._zoom: int | None = None
 
     # -- 形状 ---------------------------------------------------------
     def __repr__(self) -> str:
@@ -111,6 +136,12 @@ class Session:
             return None
         return self._bars[self._cursor]
 
+    def revealed_count(self) -> int:
+        """已揭示根数（含左侧上下文）；未开局 = 0。"""
+        if not self._opened:
+            return 0
+        return self._cursor + 1
+
     # -- 开局 ---------------------------------------------------------
     def open(self, settings: Any = None, pack: Any = None,
              seed: int | None = None, symbol: str | None = None) -> dict[str, Any]:
@@ -149,6 +180,7 @@ class Session:
         self._expired = self._cursor >= self._stop
         self.playing = False
         self.speed = 1
+        self._zoom = None
         self.label = self._label_for(picked)
         return self.snapshot()
 
@@ -175,16 +207,93 @@ class Session:
         self._expired = False
         self.playing = False
         self.speed = 1
+        self._zoom = None
+
+    # -- 播放（定时器在界面，`docs/03` §4）-----------------------------
+    def play(self) -> dict[str, Any]:
+        """开始播放（到终点不启动：没有可推的下一根）。"""
+        self._require_open()
+        if not self._expired:
+            self.playing = True
+        return self.snapshot()
+
+    def pause(self) -> dict[str, Any]:
+        """暂停播放（幂等：本来没播也返回同一份快照）。"""
+        self._require_open()
+        self.playing = False
+        return self.snapshot()
+
+    def set_speed(self, speed: Any) -> dict[str, Any]:
+        """调速：只认 1/2/4（`docs/03` §5），其它值抛 `BAD_CHOICE`。"""
+        self._require_open()
+        try:
+            wanted = int(speed)
+        except (TypeError, ValueError):
+            wanted = 0
+        if wanted not in SPEED_CHOICES:
+            raise KernelError("BAD_CHOICE", f"速度只能是 1 / 2 / 4，收到 {speed!r}")
+        self.speed = wanted
+        return self.snapshot()
+
+    def _require_open(self) -> None:
+        if not self._opened:
+            raise KernelError("BAD_PHASE", "还没开局：先开始训练")
+
+    # -- 缩放（只改可见根数，`docs/02` §7.1）---------------------------
+    def zoom_view(self) -> dict[str, Any]:
+        """`chart.zoom` 分区要的三个值：可见根数 / 已揭示全量 / 整数百分比。"""
+        total = self.revealed_count()
+        if not total:
+            return {"visible": 0, "total": 0, "pct": 100.0}
+        visible = self._visible_now(total)
+        pct = round(total / visible * 100) if visible else 100
+        return {"visible": visible, "total": total, "pct": float(pct)}
+
+    def set_visible(self, visible: Any) -> dict[str, Any]:
+        """把可见根数定到 `visible`（越界夹到 `zoom_bounds` 里），返回 `chart.zoom`。"""
+        self._require_open()
+        total = self.revealed_count()
+        lo, hi = zoom_bounds(total)
+        try:
+            wanted = int(visible)
+        except (TypeError, ValueError):
+            wanted = lo
+        clamped = max(lo, min(hi, wanted))
+        # 顶到全量就回到「跟随已揭示」：推进后仍然是 100%，不会飘到 1xx%
+        self._zoom = None if clamped >= total else clamped
+        return self.zoom_view()
+
+    def zoom(self, delta: Any) -> dict[str, Any]:
+        """按档位缩放：`delta<0` 放大（可见更少、百分比更大），`delta>0` 缩小。"""
+        self._require_open()
+        try:
+            steps = int(delta)
+        except (TypeError, ValueError):
+            steps = 0
+        if not steps:
+            return self.zoom_view()
+        target = self._visible_now(self.revealed_count())
+        for _ in range(abs(steps)):
+            target = (math.floor(target / ZOOM_STEP) if steps < 0
+                      else math.ceil(target * ZOOM_STEP))
+        return self.set_visible(target)
+
+    def _visible_now(self, total: int) -> int:
+        """当前可见根数：`_zoom` 为 None = 跟随全部已揭示，否则夹在合法区间里。"""
+        lo, hi = zoom_bounds(total)
+        if self._zoom is None:
+            return hi
+        return max(lo, min(hi, int(self._zoom)))
 
     # -- 推进 ---------------------------------------------------------
     def next_bar(self) -> dict[str, Any]:
-        """推进一根（到终点就停住并锁存 `expired`），返回新的会话快照。"""
-        if not self._opened:
-            raise KernelError("BAD_PHASE", "还没开局：先开始训练")
+        """推进一根（到终点就停住、锁存 `expired` 并**自动暂停**），返回新的会话快照。"""
+        self._require_open()
         if self._cursor < self._stop:
             self._cursor += 1
         if self._cursor >= self._stop:
             self._expired = True
+            self.playing = False          # 到期即停：播放不许推过终点
         return self.snapshot()
 
     # -- 下单（归票 06/07）--------------------------------------------
