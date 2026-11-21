@@ -57,6 +57,11 @@ def test_indicators_registry_starts_empty_with_defaults():
     assert indicators.DEFAULT_SUB == "MACD"
     assert isinstance(indicators.REG, dict)
     assert indicators.names() == []
+    # docs/04 §5：主图 6 + 副图 23 = 29
+    assert len(indicators.MAIN_KEYS) == 6
+    assert len(indicators.SUB_KEYS) == 23
+    assert len(indicators.ALL_KEYS) == 29
+    assert indicators.DEFAULT_PARAMS["MACD"] == (12, 26, 9)
     _raises_not_implemented(indicators.compute, "MA", [])
 
 
@@ -69,22 +74,38 @@ def test_archive_columns_are_the_eleven_v1_columns():
 
 
 def test_csvio_columns_follow_v1_trade_columns():
+    # docs/04 §9：v1 的 14 列 + 末尾「交易理由」= 15 列
     assert len(csvio.TRADE_COLUMNS) == 13
     assert csvio.TRADE_COLUMNS[0] == "交易日期"
+    assert csvio.TRADE_COLUMNS[1] == "操 作"
     assert csvio.TRADE_COLUMNS[-1] == "交易序号"
+    assert len(csvio.CSV_COLUMNS) == 15
     assert csvio.CSV_COLUMNS[0] == "序号"
+    assert csvio.CSV_COLUMNS[-1] == "交易理由"
     assert csvio.ENCODING == "utf-8-sig"
+    assert csvio.LINE_TERMINATOR == "\r\n"
     _raises_not_implemented(csvio.export, "x.csv", [])
 
 
 def test_settlement_shape_keys():
+    # 摘要 6 项 + 收益率 + 空仓天数；full 是 14 项 + v2 的 flat_days（docs/03 §8）
     assert len(settlement.SUMMARY_KEYS) == 7
-    assert len(settlement.FULL_KEYS) == 14
+    assert "duration_days" in settlement.SUMMARY_KEYS
+    assert len(settlement.FULL_KEYS) == 15
+    assert "avg_pnl" in settlement.FULL_KEYS
     payload = settlement.empty_payload()
     assert set(payload) == {"summary", "full", "markers", "csv_path"}
     assert set(payload["summary"]) == set(settlement.SUMMARY_KEYS)
     assert set(payload["full"]) == set(settlement.FULL_KEYS)
+    assert payload["summary"]["duration_days"] == 0
     assert payload["markers"] == [] and payload["csv_path"] is None
+
+
+def test_period_keys_and_v1_mapping():
+    assert periods.V1_TO_V2["M120"] == "120m"
+    assert periods.V1_TO_V2["Month"] == "1M"
+    assert len(periods.V1_PERIODS) == 8
+    assert periods.MINUTE_BUCKETS["120m"] == (1130, 1500)
 
 
 def test_trading_and_statistics_and_blind_stubs():

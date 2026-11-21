@@ -1,10 +1,7 @@
-"""CSV 导出（票 10 实现）：列名/顺序/编码逐字照 v1。
+"""CSV 导出（票 10 实现）：列名/顺序/编码/单元格格式逐字照 `docs/04` §9。
 
-v1 的写法（`engine.export_csv`）：`utf-8-sig`（带 BOM，Excel 直接认）、逗号分隔、
-首列 `序号` + `TRADE_COLUMNS` 13 列。「交易理由」列同源 `reason`（`adr/0005`）。
-
-注：`docs/03` §9 写「13 列」，v1 实际导出的是 `序号` + 13 列 = 14 列 —— 两处口径
-冲突已写进票 01 的报告，由票 10 定案；这里两个常量都摆出来，避免二次猜。
+v1 引擎 `export_csv` = `["序号"] + TRADE_COLUMNS` 14 列；v2 定稿在其后**追加一列
+`交易理由`** = 15 列（`adr/0005` 单源）。编码 `utf-8-sig`、逗号分隔、CRLF 行尾。
 """
 from __future__ import annotations
 
@@ -14,13 +11,15 @@ from . import not_implemented
 
 ENCODING = "utf-8-sig"
 DELIMITER = ","
+LINE_TERMINATOR = "\r\n"
 
+# 13 列逐字照抄 v1（注意「操 作」中间有一个空格）；不重排、不改名
 TRADE_COLUMNS: tuple[str, ...] = (
     "交易日期", "操 作", "股票代码", "股票名称", "成交价", "成本价",
     "盈亏情况", "盈亏比率", "成交数量", "成交金额", "手续费", "参考成本", "交易序号",
 )
-CSV_COLUMNS: tuple[str, ...] = ("序号",) + TRADE_COLUMNS
-REASON_COLUMN = "交易理由"  # 最终列集由票 10 按 docs/04 定；理由单源见 adr/0005
+CSV_COLUMNS: tuple[str, ...] = ("序号",) + TRADE_COLUMNS + ("交易理由",)
+REASON_COLUMN = "交易理由"
 
 
 def export(path: str, trades: Sequence[Any]) -> str:
