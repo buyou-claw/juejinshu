@@ -240,19 +240,33 @@ class Session:
             raise KernelError("BAD_PHASE", "还没开局：先开始训练")
 
     # -- 缩放（只改可见根数，`docs/02` §7.1）---------------------------
-    def zoom_view(self) -> dict[str, Any]:
+    def _zoom_total(self, total: Any = None) -> int:
+        """可见窗口的「全部」是几根。
+
+        日线 = 已揭示根数；切到别的周期时 `chart.bars` 是聚合后的根数（票 08），
+        由调用方把 `len(chart.bars)` 递进来 —— 缩放/百分比一律按**图上那一段**算，
+        否则 5 分钟 480 根会被日线根数夹住，「全部已揭示」永远回不去。
+        """
+        if total is None:
+            return self.revealed_count()
+        try:
+            return max(0, int(total))
+        except (TypeError, ValueError):
+            return self.revealed_count()
+
+    def zoom_view(self, total: Any = None) -> dict[str, Any]:
         """`chart.zoom` 分区要的三个值：可见根数 / 已揭示全量 / 整数百分比。"""
-        total = self.revealed_count()
+        total = self._zoom_total(total)
         if not total:
             return {"visible": 0, "total": 0, "pct": 100.0}
         visible = self._visible_now(total)
         pct = round(total / visible * 100) if visible else 100
         return {"visible": visible, "total": total, "pct": float(pct)}
 
-    def set_visible(self, visible: Any) -> dict[str, Any]:
+    def set_visible(self, visible: Any, total: Any = None) -> dict[str, Any]:
         """把可见根数定到 `visible`（越界夹到 `zoom_bounds` 里），返回 `chart.zoom`。"""
         self._require_open()
-        total = self.revealed_count()
+        total = self._zoom_total(total)
         lo, hi = zoom_bounds(total)
         try:
             wanted = int(visible)
@@ -261,22 +275,23 @@ class Session:
         clamped = max(lo, min(hi, wanted))
         # 顶到全量就回到「跟随已揭示」：推进后仍然是 100%，不会飘到 1xx%
         self._zoom = None if clamped >= total else clamped
-        return self.zoom_view()
+        return self.zoom_view(total)
 
-    def zoom(self, delta: Any) -> dict[str, Any]:
+    def zoom(self, delta: Any, total: Any = None) -> dict[str, Any]:
         """按档位缩放：`delta<0` 放大（可见更少、百分比更大），`delta>0` 缩小。"""
         self._require_open()
+        total = self._zoom_total(total)
         try:
             steps = int(delta)
         except (TypeError, ValueError):
             steps = 0
         if not steps:
-            return self.zoom_view()
-        target = self._visible_now(self.revealed_count())
+            return self.zoom_view(total)
+        target = self._visible_now(total)
         for _ in range(abs(steps)):
             target = (math.floor(target / ZOOM_STEP) if steps < 0
                       else math.ceil(target * ZOOM_STEP))
-        return self.set_visible(target)
+        return self.set_visible(target, total)
 
     def _visible_now(self, total: int) -> int:
         """当前可见根数：`_zoom` 为 None = 跟随全部已揭示，否则夹在合法区间里。"""

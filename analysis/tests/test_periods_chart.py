@@ -1,0 +1,306 @@
+# -*- coding: utf-8 -*-
+"""票 08 · 实战屏的 8 个周期（`chart.period` + `chart.bars` 分区）。
+
+判据（票面 1、2、4）：
+
+1. 8 个周期都能切；切到 5 分钟时**左侧至少 240 根上下文**；
+2. 15/30/60/120 由 5 分钟聚合、周/月由日线聚合（根数规则按 `docs/04` §4 独立算一遍）；
+3. **截止重采样（双盲泄漏点）**：游标在周/月中途时，最后一根的 `date` == 游标日、
+   `close` == 当日日线 close，图上没有任何游标日之后的时点；
+4. 切周期不动 `session.index` / 游标日期 / 成交记录（持仓/现金归 06/07，别被重置）。
+
+假资源库：日线 900 根 + **同一天的** 5 分钟（48 根/天），所以 15m 每天 16 根这类
+根数规则可以直接数出来，不必碰 7 GB 真库。
+"""
+from __future__ import annotations
+
+import datetime
+
+import pytest
+
+from juejinshu.core.errors import KernelError
+from juejinshu.data.pack import Bar
+from juejinshu.domain import blind, periods
+from juejinshu.kernel import api, bridge
+from juejinshu.kernel.providers import live
+
+from sample_bars import _minutes_of_session, daily
+
+BARS_PER_DAY = {"5m": 48, "15m": 16, "30m": 8, "60m": 4, "120m": 2}
+MINUTE_CONTEXT = live.MINUTE_CONTEXT_BARS
+
+
+# ---------------------------------------------------------------- 假资源库
+
+class FakeLib:
+    """`stocks()` / `daily_bars()` / `minute_bars()` 三个口，够 `blind.pick` 与 8 周期用。"""
+
+    def __init__(self, code: str = "sh600000", days: int = 900) -> None:
+        self.code = code
+        self.daily = daily(days)
+        self._minute = self._build_minutes(self.daily)
+        self.path = "C:/fake/resource_lib"
+
+    @staticmethod
+    def _build_minutes(dailies: list[Bar]) -> list[Bar]:
+        """每个交易日 48 根 5 分钟：收盘对齐当日日线收盘（方便断言「末根=当日」）。"""
+        times = _minutes_of_session(48)
+        out: list[Bar] = []
+        for bar in dailies:
+            prev = bar.open
+            for index, time in enumerate(times):
+                close = bar.close if index == len(times) - 1 else round(
+                    prev + (bar.close - prev) * 0.1, 4)
+                high = max(prev, close) + 0.01
+                low = min(prev, close) - 0.01
+                out.append(Bar(bar.date, time, prev, high, low, close, 1000.0, prev, 1))
+                prev = close
+        return out
+
+    def stocks(self) -> list[dict[str, str]]:
+        return [{"code": self.code, "name": "浦发银行", "market": "sh"}]
+
+    @property
+    def ready(self) -> bool:
+        return True
+
+    def summary(self) -> dict:
+        return {"symbols": 1, "daily_start": "2020-01-02", "daily_end": "2023-06-30",
+                "minute_start": "2020-01-02", "minute_end": "2023-06-30",
+                "resource_path": str(self.path), "bytes": 1}
+
+    def daily_bars(self, code: str) -> list[Bar]:
+        return list(self.daily) if code == self.code else []
+
+    def minute_bars(self, code: str, day=None, start=None, end=None) -> list[Bar]:
+        if code != self.code:
+            return []
+        lo = hi = None
+        if day is not None:
+            text = str(day).replace("-", "")
+            lo = hi = int(text)
+        else:
+            if start is not None:
+                lo = int(str(start).replace("-", ""))
+            if end is not None:
+                hi = int(str(end).replace("-", ""))
+        return [b for b in self._minute
+                if (lo is None or b.date >= lo) and (hi is None or b.date <= hi)]
+
+
+@pytest.fixture()
+def ctx(tmp_path):
+    saved = dict(bridge._HANDLERS)
+    context = api.KernelContext(root=tmp_path / "run", resource_lib=FakeLib(), seed=20260101)
+    yield context
+    bridge._HANDLERS.update(saved)
+
+
+def snap(ctx) -> dict:
+    return api.snapshot(ctx)
+
+
+def open_session(ctx, **args) -> dict:
+    payload = {"cash": 100000, "span_days": 313, "allow_short": False,
+               "hide_date": True, "hide_name": True, "random_pick": False,
+               "symbol": "sh600000"}
+    payload.update(args)
+    bridge.dispatch(ctx, "train.start", payload)
+    return snap(ctx)
+
+
+def switch(ctx, period: str) -> dict:
+    bridge.dispatch(ctx, "chart.period", {"period": period})
+    return snap(ctx)
+
+
+def cursor_date(ctx) -> int:
+    return live.current_session(ctx).bar().date
+
+
+def _weekday(date: int) -> int:
+    return datetime.date(date // 10000, (date // 100) % 100, date % 100).weekday()
+
+
+def _iso_week(date: int) -> tuple[int, int]:
+    day = datetime.date(date // 10000, (date // 100) % 100, date % 100)
+    iso = day.isocalendar()
+    return (iso[0], iso[1])
+
+
+def advance_to_mid_week(ctx) -> None:
+    """把游标推到「周中（周一~周三）且下一天还在同一 ISO 周」的那根。"""
+    session = live.current_session(ctx)
+    for _ in range(60):
+        date = session.bar().date
+        nxt = session.all_bars[session.cursor + 1].date
+        if _weekday(date) <= 2 and _iso_week(date) == _iso_week(nxt):
+            return
+        bridge.dispatch(ctx, "replay.next", {})
+    raise AssertionError("60 根内没找到周中的游标")
+
+
+# ---------------------------------------------------------------- 8 个周期
+
+@pytest.mark.parametrize("period", list(periods.PERIODS))
+def test_every_period_can_be_switched_and_renders_bars(ctx, period):
+    open_session(ctx)
+    got = switch(ctx, period)
+    assert got["chart"]["period"] == period
+    assert got["chart"]["bars"], period
+    closes = [bar["c"] for bar in got["chart"]["bars"]]
+    assert all(c > 0 for c in closes), period
+    # 末根就是游标那根（周期不同、时点相同）
+    session = live.current_session(ctx)
+    assert closes[-1] == pytest.approx(session.bar().close, rel=1e-9), period
+
+
+def test_bar_counts_follow_the_aggregation_rule(ctx):
+    """根数规则独立算一遍：分钟级按「每天桶数 × 窗口天数」，周/月按 ISO 周 / 月份分组数。"""
+    open_session(ctx, hide_date=False)
+    session = live.current_session(ctx)
+    revealed = session.bars
+    assert len(switch(ctx, "1d")["chart"]["bars"]) == len(revealed)
+    for period, per_day in BARS_PER_DAY.items():
+        bars = switch(ctx, period)["chart"]["bars"]
+        days = len({_bar_date(bar) for bar in bars})
+        assert len(bars) == per_day * days, period
+        assert len(bars) <= live.MINUTE_CONTEXT_BARS, f"{period} 超出窗口预算"
+        assert _bar_date(bars[-1]) == session.bar().date, f"{period} 末根不是游标日"
+    weeks = len({_iso_week(bar.date) for bar in revealed})
+    months = len({bar.date // 100 for bar in revealed})
+    assert len(switch(ctx, "1w")["chart"]["bars"]) == weeks
+    assert len(switch(ctx, "1M")["chart"]["bars"]) == months
+
+
+def test_five_minute_keeps_at_least_240_bars_of_left_context(ctx):
+    """票面判据 1：切到 5 分钟，游标左侧 ≥ 240 根上下文可往左翻。"""
+    open_session(ctx, hide_date=False)
+    got = switch(ctx, "5m")
+    bars = got["chart"]["bars"]
+    cursor = cursor_date(ctx)
+    assert len(bars) >= 241
+    assert sum(1 for bar in bars if _bar_date(bar) < cursor) >= 240
+    assert MINUTE_CONTEXT >= 480, "窗口预算（根）必须容得下 240 根上下文 + 当日"
+
+
+def test_minute_bars_carry_hhmm_and_respect_the_blind_mask(ctx):
+    open_session(ctx, hide_date=False)
+    got = switch(ctx, "15m")
+    last = got["chart"]["bars"][-1]
+    assert len(last["t"]) == 16 and last["t"][4] == "-" and last["t"][10] == " ", last["t"]
+    assert last["t"].endswith("15:00"), "末根是当日收盘那根"
+    open_session_after_abandon(ctx)
+    got = switch(ctx, "15m")
+    assert all(bar["t"] == "" for bar in got["chart"]["bars"])
+
+
+def open_session_after_abandon(ctx) -> None:
+    if snap(ctx)["phase"] != "idle":
+        bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
+    open_session(ctx)
+
+
+def _bar_date(bar: dict) -> int:
+    text = str(bar["t"]).replace("-", "").replace(":", "").replace(" ", "")
+    return int(text[:8])
+
+
+# ---------------------------------------------------------------- 截止重采样（防未来）
+
+def test_week_bar_stops_at_the_cursor_and_never_sees_the_future(ctx):
+    open_session(ctx, span_days=120, hide_date=False)
+    advance_to_mid_week(ctx)
+    session = live.current_session(ctx)
+    cursor = session.cursor
+    today = session.bar().date
+    got = switch(ctx, "1w")
+    last = got["chart"]["bars"][-1]
+    assert _bar_date(last) == today, "周线最后一根必须是游标日，不是本周最后一天"
+    assert last["c"] == pytest.approx(session.bar().close)
+    assert last["h"] >= last["c"] and last["l"] <= last["c"]
+    # 图上没有任何游标日之后的时点
+    assert max(_bar_date(bar) for bar in got["chart"]["bars"]) <= today
+    # 再推一根：末根跟着游标走（不是整周重算成未来）
+    bridge.dispatch(ctx, "replay.next", {})
+    session = live.current_session(ctx)
+    assert session.cursor == cursor + 1
+    last = switch(ctx, "1w")["chart"]["bars"][-1]
+    assert _bar_date(last) == session.bar().date
+
+
+def test_month_bar_stops_at_the_cursor(ctx):
+    open_session(ctx, span_days=120, hide_date=False)
+    session = live.current_session(ctx)
+    # 推进到「月份最后 5 个交易日之内」，这样月线才是未完成组
+    for _ in range(200):
+        nxt = session.all_bars[session.cursor + 1].date
+        if nxt // 100 != session.bar().date // 100:
+            break
+        bridge.dispatch(ctx, "replay.next", {})
+    got = switch(ctx, "1M")
+    last = got["chart"]["bars"][-1]
+    assert _bar_date(last) == session.bar().date
+    assert last["c"] == pytest.approx(session.bar().close)
+
+
+def test_weekly_high_low_only_come_from_revealed_days(ctx):
+    """最后一根周线的高/低 = 已揭示那几天的高/低（不许把本周未来的高低也算进去）。"""
+    open_session(ctx, span_days=120, hide_date=False)
+    advance_to_mid_week(ctx)
+    session = live.current_session(ctx)
+    week = _iso_week(session.bar().date)
+    revealed_same_week = [b for b in session.bars if _iso_week(b.date) == week]
+    got = switch(ctx, "1w")["chart"]["bars"][-1]
+    assert got["h"] == pytest.approx(max(b.high for b in revealed_same_week))
+    assert got["l"] == pytest.approx(min(b.low for b in revealed_same_week))
+    assert got["o"] == pytest.approx(revealed_same_week[0].open)
+
+
+# ---------------------------------------------------------------- 切周期保留
+
+def test_switching_period_keeps_the_cursor_and_the_trades(ctx):
+    open_session(ctx)
+    for _ in range(5):
+        bridge.dispatch(ctx, "replay.next", {})
+    before = snap(ctx)
+    session = live.current_session(ctx)
+    index_before, total_before = before["session"]["index"], before["session"]["total"]
+    date_before = session.bar().date
+    trades_before = len(before["trades"])
+    for period in periods.PERIODS:
+        got = switch(ctx, period)
+        assert got["session"]["index"] == index_before
+        assert got["session"]["total"] == total_before
+        assert live.current_session(ctx).bar().date == date_before
+        assert len(got["trades"]) == trades_before
+        assert got["phase"] == "training"
+
+
+def test_unknown_period_is_a_bad_request(ctx):
+    open_session(ctx)
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(ctx, "chart.period", {"period": "2h"})
+    assert exc.value.code == "BAD_REQUEST"
+    assert snap(ctx)["chart"]["period"] == "1d", "拒绝时不许改状态"
+
+
+def test_period_switch_on_an_idle_kernel_is_harmless(ctx):
+    got = switch(ctx, "1w")
+    assert got["chart"]["period"] == "1w"
+    assert got["chart"]["bars"] == []
+    assert got["phase"] == "idle"
+
+
+def test_both_commands_are_registered_by_this_provider():
+    for cmd in ("chart.period", "chart.indicator"):
+        assert cmd in bridge._HANDLERS, cmd
+        assert callable(bridge._HANDLERS[cmd])
+
+
+# ---------------------------------------------------------------- 拿真数据前的静态自检
+
+def test_minute_window_budget_covers_the_required_context():
+    """`MINUTE_CONTEXT_BARS` 的预算推导：5m 每天 48 根 → 480 根 = 10 天 ≥ 240 根上下文。"""
+    assert MINUTE_CONTEXT // BARS_PER_DAY["5m"] >= 5, "至少留 5 天 = 240 根"
+    assert blind.WARMUP >= 121

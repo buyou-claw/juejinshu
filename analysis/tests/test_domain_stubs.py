@@ -53,20 +53,34 @@ def test_periods_are_the_eight_contract_keys():
     assert periods.PERIOD_LABELS["1M"] == "月线"
     assert periods.is_minute("120m") is True
     assert periods.is_minute("1d") is False
-    _raises_not_implemented(periods.aggregate, [], "1d")
 
 
-def test_indicators_registry_starts_empty_with_defaults():
+def test_periods_aggregate_is_implemented_by_ticket_08():
+    """票 08 接上了统一入口：8 个周期都算得出（不再是桩）。
+
+    逐周期的口径断言在 `test_periods_aggregate.py` / `test_periods_chart.py`，
+    这里只钉「桩已经拆掉」这件事。
+    """
+    assert periods.aggregate([], "1d") == []
+    assert periods.aggregate([], "1w") == []
+    with pytest.raises(KernelError) as exc:
+        periods.aggregate([], "2h")
+    assert exc.value.code == "BAD_REQUEST"
+
+
+def test_indicators_registry_is_filled_by_ticket_08():
+    """票 08 把 29 个指标接上了：注册表非空、默认主/副图未变（逐条口径在 `test_indicators_*`）。"""
     assert indicators.DEFAULT_MAIN == "MA"
     assert indicators.DEFAULT_SUB == "MACD"
     assert isinstance(indicators.REG, dict)
-    assert indicators.names() == []
+    assert indicators.names() == list(indicators.ALL_KEYS) != []
     # docs/04 §5：主图 6 + 副图 23 = 29
     assert len(indicators.MAIN_KEYS) == 6
     assert len(indicators.SUB_KEYS) == 23
     assert len(indicators.ALL_KEYS) == 29
     assert indicators.DEFAULT_PARAMS["MACD"] == (12, 26, 9)
-    _raises_not_implemented(indicators.compute, "MA", [])
+    # 不再是桩：空输入算得出来（不是抛 NOT_IMPLEMENTED）
+    assert indicators.compute("MA", [])["series"]["MA"] == []
 
 
 def test_archive_columns_are_the_eleven_v1_columns():

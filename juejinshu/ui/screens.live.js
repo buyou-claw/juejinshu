@@ -1,22 +1,26 @@
 /* screens.live.js · 实战屏（票 04：状态条 / 进度 / 日线 / 到期徽标 / 返回三选一；
-   票 05：播放循环 / 速度 / 缩放 / 播放两态）
+   票 05：播放循环 / 速度 / 缩放 / 播放两态；票 08：8 周期与 29 指标工具条）
    ============================================================================
-   契约：`docs/03` §6（`data-id` / `data-test`）、§7（快照）、§10（双盲）、§11（四态与文案）；
-   `docs/02` §4（实战屏线框）、§7.1（缩放口径）、§7.4（键位）、§9（文案）。
+   契约：`docs/03` §6（`data-id` / `data-test`）、§5（命令）、§7（快照）、§10（双盲）、
+   §11（四态与文案）；`docs/02` §4（实战屏线框）、§7.1（缩放口径）、§7.4（键位）、§9（文案）。
 
    一切数字来自快照，界面不算口径（`docs/03` §1）：
      `session.bar`   → 状态条 6 个数字（现价=收盘，涨跌/涨幅由前收算）
      `session.index/total/expired` → 进度与到期徽标
      `session.playing/speed`       → 播放按钮两态 + 定时器节奏
-     `chart.bars`    → K 线（内核已裁好：只有已揭示部分）
+     `chart.bars`    → K 线（内核已裁好：只有已揭示部分，且已按周期聚合）
      `chart.zoom`    → 可见窗口（渲染层按 `visible` 截取，`chart.js` 负责画）
+     `chart.indicators` → 主图/副图指标序列 + 29 个键的目录 + 参数范围（本文件只负责摆）
 
-   播放由**界面**定时器发 `replay.next`（`docs/03` §4）：内核不起线程、不自己推进，
-   所以「速度」只是这里 `PLAY_BASE_MS / speed` 的节奏；到期由内核把 `playing` 置回
-   false，本屏看到就停（判据 1：到终点停住，且**不结算**）。
+    播放由**界面**定时器发 `replay.next`（`docs/03` §4）：内核不起线程、不自己推进，
+    所以「速度」只是这里 `PLAY_BASE_MS / speed` 的节奏；到期由内核把 `playing` 置回
+    false，本屏看到就停（判据 1：到终点停住，且**不结算**）。
 
-   注册点：`JJS.afterRender(fn)`（`app.js` 在每次应用快照后调一次）。本文件只写
-   自己那几个 `data-test` 节点与自己的键/滚轮行为，不碰别的屏。
+    08 的工具条只做两件事：把点击变成 `chart.period` / `chart.indicator` 命令，
+    再按快照把「哪根周期亮着、哪个指标亮着、参数是多少」画出来 —— 缩放/播放归 05。
+
+    注册点：`JJS.afterRender(fn)`（`app.js` 在每次应用快照后调一次）。本文件只写
+    自己那几个 `data-test` 节点、播放/缩放行为与指标菜单，不碰别的屏。
 */
 (function () {
   "use strict";
@@ -34,6 +38,15 @@
   var loop = { running: false, timer: 0, nextAt: 0, inflight: null,
                want: false, wantAt: 0 };
   var wheel = { pending: 0, timer: 0 };
+  /* 8 个周期的键（`docs/04` §4 的顺序；`data-id="chart.period.<key>"` 的后缀） */
+  var PERIODS = ["5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M"];
+  var SLOTS = ["main", "sub"];
+  var SLOT_LABEL = { main: "主图", sub: "副图" };
+
+  var menuOpen = false;
+  var catalogKey = "";
+  var itemHandlers = Object.create(null);      // 已注册的菜单项（重建 DOM 时不重复注册）
+  var paramSig = "";
 
   function $(sel) { return document.querySelector(sel); }
   function byId(id) { return document.querySelector('[data-id="' + id + '"]'); }
@@ -63,6 +76,11 @@
     var n = Number(value);
     el.classList.toggle("up", isFinite(n) && n > 0);
     el.classList.toggle("down", isFinite(n) && n < 0);
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
   }
 
   /* ── 状态条（docs/02 §4 顶部 + §6 的 data-test）─────────────────────── */
@@ -313,12 +331,121 @@
       JJS.chart.reset();
       return;
     }
+    if (JJS.chart.renderSnapshot) {
+      JJS.chart.renderSnapshot(snapshot);        // 周期/指标/隐藏日期一次递进去（唯一调用点）
+      return;
+    }
     JJS.chart.render(bars, {
       hideDate: (snapshot.session || {}).hide_date !== false,
       visible: chart.zoom && chart.zoom.visible,
-      period: chart.period,
-      lines: (chart.indicators && chart.indicators.lines) || []
+      period: chart.period
     });
+  }
+
+  /* ── 周期与指标工具条（08）：点击 → 命令；渲染 → 按快照 ───────────────── */
+
+  function indicatorsOf(snapshot) {
+    return (snapshot && snapshot.chart && snapshot.chart.indicators) || {};
+  }
+
+  function renderToolbar(snapshot) {
+    var ind = indicatorsOf(snapshot);
+    var main = ind.main || "MA";
+    var sub = ind.sub || "MACD";
+    setText('[data-test="chart.indicator.main"]', main);
+    setText('[data-test="chart.indicator.sub"]', sub);
+    setText('[data-test="chart.indicator.main_label"]', main);
+    setText('[data-test="chart.indicator.sub_label"]', sub);
+    var toggle = byId("chart.indicator.menu");
+    if (toggle) toggle.setAttribute("aria-expanded", String(menuOpen));
+    SLOTS.forEach(function (slot) {
+      var chip = byId("chart.indicator." + slot);
+      if (chip) chip.classList.toggle("on", menuOpen);
+    });
+    var items = document.querySelectorAll(".im-item");
+    Array.prototype.forEach.call(items, function (el) {
+      var slot = el.getAttribute("data-slot");
+      el.classList.toggle("on", el.getAttribute("data-key") === ind[slot]);
+    });
+    if (menuOpen) renderParams(snapshot);
+  }
+
+  /* 29 个键的目录：跟着快照走（界面不写第二份清单）；DOM 只在目录变了时重建 */
+  function buildMenu(snapshot) {
+    var cat = indicatorsOf(snapshot).catalog;
+    if (!cat) return;
+    var key = JSON.stringify(cat);
+    if (key === catalogKey) return;
+    catalogKey = key;
+    SLOTS.forEach(function (slot) {
+      var host = document.querySelector('.im-items[data-slot="' + slot + '"]');
+      if (!host) return;
+      host.innerHTML = "";
+      (cat[slot] || []).forEach(function (name) {
+        var id = "chart.indicator." + slot + "." + name;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "im-item";
+        btn.setAttribute("data-id", id);
+        btn.setAttribute("data-slot", slot);
+        btn.setAttribute("data-key", name);
+        btn.textContent = name;
+        host.appendChild(btn);
+        if (itemHandlers[id]) return;
+        itemHandlers[id] = true;
+        /* 选完**不收起**菜单：参数框就在下面，改完即时生效（`docs/02` §7.3 的「指标参数」） */
+        JJS.on(id, function () {
+          send("chart.indicator", { slot: slot, key: name });
+        });
+      });
+    });
+  }
+
+  /* 参数编辑框：默认值/上下界都由内核的 `catalog.params` 给（`docs/04` §5 + v1 的 min/max） */
+  function renderParams(snapshot) {
+    var host = byId("chart.indicator.params");
+    if (!host) return;
+    var ind = indicatorsOf(snapshot);
+    var catalog = ind.catalog || {};
+    var specs = catalog.params || {};
+    var groups = SLOTS.map(function (slot) {
+      var key = ind[slot];
+      if (!key) return "";
+      var spec = specs[key] || {};
+      var values = (ind.params || {})[key] || {};
+      var names = Object.keys(spec);
+      var inputs = names.map(function (name) {
+        var bounds = spec[name] || {};
+        var value = values[name] != null ? values[name] : bounds.default;
+        return '<label class="im-param">' + esc(name) +
+          '<input type="number" inputmode="numeric" data-slot="' + slot +
+          '" data-key="' + esc(key) + '" data-name="' + esc(name) +
+          '" min="' + Number(bounds.min) + '" max="' + Number(bounds.max) +
+          '" step="1" value="' + esc(String(value)) + '" title="' +
+          esc(SLOT_LABEL[slot] + " " + key + " 的 " + name) + '"></label>';
+      }).join("");
+      return '<div class="im-group" data-slot="' + slot + '"><span>' + esc(key) +
+        "</span>" + (inputs || '<span class="im-empty">无参数</span>') + "</div>";
+    }).join("");
+    if (groups === paramSig) return;
+    paramSig = groups;
+    host.innerHTML = groups;
+  }
+
+  function setMenu(open) {
+    menuOpen = !!open;
+    var panel = byId("chart.indicator.panel");
+    if (panel) panel.hidden = !menuOpen;
+    var toggle = byId("chart.indicator.menu");
+    if (toggle) toggle.setAttribute("aria-expanded", String(menuOpen));
+    SLOTS.forEach(function (slot) {
+      var chip = byId("chart.indicator." + slot);
+      if (chip) chip.classList.toggle("on", menuOpen);
+    });
+    if (menuOpen && JJS.state && JJS.state.snap) {
+      buildMenu(JJS.state.snap);
+      renderParams(JJS.state.snap);
+    }
   }
 
   /* ── 返回主界面的三选一（`nav.back` → `train.finish`，docs/03 §5）──── */
@@ -360,6 +487,8 @@
     if (!snapshot) return;
     renderStatus(snapshot);
     renderChart(snapshot);
+    buildMenu(snapshot);
+    renderToolbar(snapshot);
     renderDialogs(snapshot);
     renderZoomControls(snapshot);
     syncPlayback(snapshot);
@@ -368,6 +497,46 @@
   function send(cmd, args, opts) {
     if (JJS.send) return JJS.send(cmd, args || {}, opts);
     return Promise.resolve({ ok: false });
+  }
+
+  /* 参数框：改完（回车/失焦）立刻发命令 —— 参数即时生效（票面判据 3） */
+  function installParamEditor() {
+    var host = byId("chart.indicator.params");
+    if (!host) return;
+    var commit = function (ev) {
+      var el = ev.target;
+      if (!el || !el.getAttribute || !el.getAttribute("data-name")) return;
+      var value = Number(el.value);
+      if (!isFinite(value)) { el.value = el.getAttribute("value"); return; }
+      var params = {};
+      params[el.getAttribute("data-name")] = Math.round(value);
+      send("chart.indicator", {
+        slot: el.getAttribute("data-slot"),
+        key: el.getAttribute("data-key"),
+        params: params
+      });
+    };
+    host.addEventListener("change", commit);
+    host.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); commit(ev); }
+    });
+  }
+
+  /* 点空白/点别处收起菜单；ESC 也收起（捕获阶段，先于 app.js 的 Esc→返回） */
+  function installMenuDismiss() {
+    document.addEventListener("click", function (ev) {
+      if (!menuOpen) return;
+      var el = ev.target;
+      if (el && el.closest && (el.closest(".ind-menu")
+        || el.closest('[data-id^="chart.indicator."]'))) return;
+      setMenu(false);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (!menuOpen || ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMenu(false);
+    }, true);
   }
 
   function install() {
@@ -404,8 +573,23 @@
     });
     installWheel();
 
+    /* 8 个周期（08）：点了就发命令，亮哪一个由快照的 `chart.period` 决定（app.js 画） */
+    PERIODS.forEach(function (period) {
+      JJS.on("chart.period." + period, function () {
+        send("chart.period", { period: period });
+      });
+    });
+
+    /* 指标（08）：`指标 ▾` 与两个 chip 都是开合同一个菜单；菜单项在 buildMenu 里逐个注册 */
+    JJS.on("chart.indicator.menu", function () { setMenu(!menuOpen); });
+    JJS.on("chart.indicator.main", function () { setMenu(!menuOpen); });
+    JJS.on("chart.indicator.sub", function () { setMenu(!menuOpen); });
+
     /* `JJS.menu.confirm(opts)` 是 menu.js 留给「04/09 的二次确认」的入口，这里接上 */
     if (JJS.menu) JJS.menu.confirm = showConfirm;
+
+    installParamEditor();
+    installMenuDismiss();
   }
 
   JJS.screens = JJS.screens || {};
@@ -413,8 +597,10 @@
     render: afterRender,
     renderStatus: renderStatus,
     renderChart: renderChart,
+    renderToolbar: renderToolbar,
+    setMenu: setMenu,
     mount: function (snapshot) { afterRender(snapshot); },
-    keys: function () { /* 键位表在 app.js（12 键），本屏不额外加 */ }
+    keys: function () { /* 键位表在 app.js（12 键），本屏不额外加；Esc 只用来收菜单 */ }
   };
 
   if (document.readyState === "loading") {
