@@ -33,6 +33,11 @@ def app(tmp_path_factory):
         yield instance
 
 
+def _ui_session(app: uiapp.App) -> dict:
+    """界面**当前渲染的那一份** `session`（可能比内核落后一拍；断言前要等它追上）。"""
+    return app.eval_js("(JJS.state.snap && JJS.state.snap.session) || {}") or {}
+
+
 def _expired_game(app: uiapp.App, span: int = 4) -> dict:
     """开一局短跨度（跨度 4 个交易日），直接推到期；返回快照。"""
     if app.snapshot()["phase"] != "idle":
@@ -50,6 +55,11 @@ def _expired_game(app: uiapp.App, span: int = 4) -> dict:
     got = app.snapshot()
     assert got["phase"] == "training"
     assert got["session"]["expired"] is True, "推到跨度末端后 expired 要锁存为真"
+    # 等界面追上这一局（8 条命令可能都在一次轮询里跑完，界面还停在上一局的快照上）
+    game = got["session"]["game_id"]
+    assert app.wait_until(
+        lambda: _ui_session(app).get("game_id") == game, timeout=6), \
+        "界面没拿到这一局的快照"
     assert app.wait_until(
         lambda: app.eval_js(
             "document.querySelector('[data-id=\"status.expired\"]').hidden") is False,
@@ -145,7 +155,8 @@ def test_the_expiry_notice_resets_for_a_new_game(app):
     assert app.wait_until(lambda: app.snapshot()["phase"] == "idle", timeout=6)
     _expired_game(app)
 
-    assert _notice(app)["count"] == 0, "新一局要重新计数"
+    assert app.wait_until(lambda: _notice(app)["count"] == 0, timeout=6), \
+        "新一局要重新计数（界面追上新局之后）"
     _hide_toast(app)
     app.click("order.buy")
     assert app.wait_until(lambda: _toast_visible(app), timeout=6)
