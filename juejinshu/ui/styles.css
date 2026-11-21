@@ -29,6 +29,7 @@ body[data-theme="day"]{
   --up: #ea3b3b;
   --down: #18a05a;
   --chart-bg: #ffffff;
+  --overlay: #b8860b;
   --hero-a: #0b1b3a;
   --hero-b: #15408a;
   --shadow: 0 1px 2px rgba(14,23,38,.06), 0 18px 40px -24px rgba(14,23,38,.35);
@@ -48,6 +49,7 @@ body[data-theme="night"]{
   --up: #ff5a5a;
   --down: #2fbf74;
   --chart-bg: #0a1120;
+  --overlay: #ffd400;
   --hero-a: #0a1a38;
   --hero-b: #123a7a;
   --shadow: 0 1px 2px rgba(0,0,0,.5), 0 24px 60px -30px rgba(0,0,0,.9);
@@ -88,6 +90,9 @@ body[data-theme="night"]{
   --ma5: #f0b429;
   --ma10: #9b8cff;
   --ma20: #4aa8ff;
+
+  /* 大盘对照线的颜色写在两套主题块里（`--overlay`，13 号票）；与均线色一样固定，
+     不进调色面板。主题块里只留 token 声明，注释一律写到块外（票 01 的样式门这么要求）。 */
 
   --num: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
 }
@@ -511,12 +516,16 @@ body[data-touch="true"] kbd.key{ display: none; }
   display: flex;
   flex-direction: column;
   background: var(--chart-bg);
+  position: relative;                 /* 13：止损提示浮在操作条上方 */
 }
 .chart-wrap{ position: relative; flex: 1 1 auto; min-height: 0; }
 .chart-legend{
   position: absolute; left: 10px; top: 6px;
   font-size: 10.5px; color: var(--muted); font-family: var(--num); pointer-events: none;
+  display: flex; gap: 10px; max-width: calc(100% - 90px); flex-wrap: wrap;
 }
+.chart-legend span:empty{ display: none; }
+.chart-legend span:not(:first-child){ color: var(--accent); }
 .chart-crosshair{ position: absolute; inset: 0; pointer-events: none; border-left: 1px dashed var(--line); }
 .chart-crosshair[hidden]{ display: none; }
 
@@ -562,7 +571,66 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .ctx-menu button:hover:not([disabled]){ background: var(--panel2); }
 .ctx-menu button[disabled]{ opacity: .55; cursor: not-allowed; }
+.ctx-menu button .ov-state{ font-size: 10.5px; color: var(--accent); font-weight: 600; }
+.ctx-menu button kbd{
+  font-family: var(--num); font-size: 10px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 4px;
+}
 .ctx-menu .sep{ height: 1px; background: var(--line); margin: 4px 3px; }
+
+/* 13：选点态提示条 / 标注输入 / 图表设置 */
+.chart-hint{
+  position: absolute; left: 10px; bottom: 10px; z-index: 6;
+  display: flex; align-items: center; gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow);
+  font-size: 12px; color: var(--fg);
+}
+.chart-hint[hidden]{ display: none; }
+.mark-editor{
+  position: absolute; z-index: 7;
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow);
+}
+.mark-editor[hidden]{ display: none; }
+.mark-editor .inp{ width: 190px; height: 28px; }
+.chart-settings{
+  position: absolute; right: 12px; top: 12px; z-index: 7;
+  width: 232px; padding: 8px 10px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow);
+}
+.chart-settings[hidden]{ display: none; }
+.cs-head{ display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.cs-row{
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-top: 8px; font-size: 12px; color: var(--fg);
+}
+.cs-row b{ font-weight: 600; color: var(--muted); font-size: 11px; }
+.cs-btns{ display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.cs-btns .seg-btn{ border: 0; border-radius: 0; min-width: 34px; height: 24px; }
+.stop-hint{
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 8;
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(720px, calc(100% - 40px));
+  padding: 7px 12px;
+  background: var(--panel);
+  border: 1px solid var(--down);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow);
+  font-size: 12px; color: var(--fg);
+}
+.stop-hint[hidden]{ display: none; }
 
 .marker{
   position: absolute; width: 24px; height: 24px; padding: 0;
@@ -923,6 +991,30 @@ label.set-row{ cursor: default; }
 }
 .tools-tabs button[aria-selected="true"]{ border-color: var(--accent); color: var(--accent); }
 .tools-tabs button[disabled]{ opacity: .5; cursor: not-allowed; }
+
+/* 13：工具窗内容（三块互斥；表格只读） */
+.tools-body{ flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tools-pane{ flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; }
+.tools-pane[hidden]{ display: none; }
+.tools-empty{
+  margin: 0; padding: 14px 12px; text-align: center;
+  color: var(--muted); font-size: calc(13px * var(--fs));
+  border: 1px dashed var(--line); border-radius: var(--r-ctl);
+}
+.tools-empty[hidden]{ display: none; }
+.tools-head-line{
+  margin: 0; font-size: 11.5px; color: var(--muted);
+  font-family: var(--num); word-break: break-all;
+}
+.tools-table{ overflow: auto; }
+.tools-table.scroll{ flex: 1 1 auto; min-height: 0; }
+.tools-grid{ width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--num); }
+.tools-grid th, .tools-grid td{
+  padding: 5px 7px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.tools-grid th{ position: sticky; top: 0; background: var(--panel2); color: var(--muted); font-weight: 600; }
+.tools-grid td{ color: var(--fg); }
+.tools-grid th:first-child, .tools-grid td:first-child{ text-align: left; }
 
 .modal{
   position: fixed; inset: 0; z-index: 90;

@@ -338,7 +338,14 @@
     JJS.chart.render(bars, {
       hideDate: (snapshot.session || {}).hide_date !== false,
       visible: chart.zoom && chart.zoom.visible,
-      period: chart.period
+      period: chart.period,
+      lines: (chart.indicators && chart.indicators.lines) || [],
+      /* 票 13：右键层的结果也从快照来（标注 / 尺子 / 止损 / 大盘对照 / 线宽） */
+      annotations: chart.annotations || [],
+      ruler: chart.ruler || null,
+      stop: (snapshot.account || {}).stop_price,
+      overlay: chart.overlay || null,
+      lineWidth: (JJS.menu && JJS.menu.chartLineWidth) ? JJS.menu.chartLineWidth() : 1
     });
   }
 

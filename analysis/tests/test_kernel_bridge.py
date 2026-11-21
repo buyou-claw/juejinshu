@@ -15,6 +15,8 @@ COMMANDS = [
     "replay.speed", "chart.period", "chart.zoom", "chart.indicator", "chart.overlay",
     "order.open", "order.hold", "order.submit", "order.cancel", "note.open",
     "note.close", "note.save", "mark.annotation", "mark.stop", "archive.list",
+    # 票 13 增补：两点量度 → 快照 `chart.ruler`（`docs/03` §5 只增不改；待文档补行）
+    "mark.ruler",
     "archive.save", "archive.resume", "archive.delete", "archive.export",
     "archive.import", "csv.export", "theme.toggle", "theme.set", "theme.reset",
     "theme.export", "theme.import", "settings.update", "data.import_pack",
