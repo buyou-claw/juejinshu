@@ -63,8 +63,15 @@ class App:
 
     # -- 生命周期 ---------------------------------------------------
     def __enter__(self) -> "App":
-        self._start_kernel()
-        self._start_browser()
+        # 任何一步抛异常都要把已经拉起来的内核收掉：UI fixture 出错/超时路径上
+        # 原来会漏下 `python -m juejinshu serve` 孤儿进程，攒够了会把后面整批测试拖成假红
+        # （2026-11-21 实测一次跑批漏 18 个）。
+        try:
+            self._start_kernel()
+            self._start_browser()
+        except BaseException:
+            self.close()
+            raise
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -138,17 +145,7 @@ class App:
         if self.cdp is not None:
             self.cdp.close()
             self.cdp = None
-        if self._proc is not None:
-            try:
-                self._proc.terminate()
-                self._proc.wait(timeout=10)
-            except Exception:
-                try:
-                    self._proc.kill()
-                except Exception:
-                    pass
-            self._proc = None
-            self.pid = 0
+        self._kill_kernel()
         for handle in self._log_handles:
             try:
                 handle.close()
@@ -159,6 +156,39 @@ class App:
             import shutil
 
             shutil.rmtree(self._root, ignore_errors=True)
+
+    def _kill_kernel(self) -> None:
+        """收内核：先 terminate，超时就 taskkill /T /F（Windows）再 kill，最后确认进程没了。"""
+        proc = self._proc
+        self._proc = None
+        self.pid = 0
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=10)
+            return
+        except Exception:
+            pass
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                )
+            except Exception:
+                pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
 
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
