@@ -1,0 +1,142 @@
+"""快照形状（`docs/03` §7）：键必须齐、类型必须对；缺一个键就是界面崩。"""
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from juejinshu.kernel import api
+
+TOP_KEYS = {
+    "version", "phase", "capabilities", "data", "home", "start", "session", "account",
+    "chart", "trades", "settlement", "theme", "settings", "dialogs", "tools", "ui",
+}
+
+
+def _assert_keys(obj, keys, where):
+    missing = set(keys) - set(obj)
+    assert not missing, f"{where} 缺键：{sorted(missing)}"
+
+
+@pytest.fixture()
+def ctx(tmp_path):
+    return api.KernelContext(root=tmp_path)
+
+
+def test_top_level_keys(ctx):
+    snap = api.snapshot(ctx)
+    _assert_keys(snap, TOP_KEYS, "snapshot")
+    assert snap["version"] == "2.0.0"
+    assert snap["phase"] == "idle"
+
+
+def test_capabilities(ctx):
+    caps = api.snapshot(ctx)["capabilities"]
+    _assert_keys(caps, {"touch", "file_import", "window_controls", "dpi"}, "capabilities")
+    assert caps["touch"] is False
+    assert caps["dpi"] == 1.0
+
+
+def test_data_section_without_resource_lib_says_so(ctx):
+    data = api.snapshot(ctx)["data"]
+    _assert_keys(data, {"ready", "error", "resource_path", "symbols", "daily_start",
+                        "daily_end", "minute_pack"}, "data")
+    assert data["ready"] is False
+    assert data["error"]["code"] == "RESOURCE_MISSING"
+    assert data["error"]["title"] == "找不到行情资源库"
+    assert data["error"]["hint"] == "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
+    _assert_keys(data["minute_pack"], {"state", "path", "years"}, "data.minute_pack")
+
+
+def test_data_section_ready_when_resource_found(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "coverage.db").write_bytes(b"")
+    from juejinshu.data.resource import ResourceLibrary
+
+    ctx = api.KernelContext(root=tmp_path / "root", resource_lib=ResourceLibrary(lib))
+    data = api.snapshot(ctx)["data"]
+    assert data["ready"] is True
+    assert data["error"] is None
+    assert data["resource_path"] == str(lib)
+
+
+def test_home_and_start_sections(ctx):
+    snap = api.snapshot(ctx)
+    _assert_keys(snap["home"], {"stats", "archives"}, "home")
+    _assert_keys(snap["home"]["stats"], {"sessions", "win_rate", "cum_return",
+                                         "max_drawdown"}, "home.stats")
+    assert snap["home"]["archives"] == []
+    _assert_keys(snap["start"], {"cash", "span_days", "allow_short", "hide_date",
+                                 "hide_name", "random_pick", "advanced"}, "start")
+    assert snap["start"]["cash"] == 100000.0
+    assert snap["start"]["span_days"] == 313
+    assert len(snap["start"]["advanced"]) == 15
+
+
+def test_session_section(ctx):
+    session = api.snapshot(ctx)["session"]
+    _assert_keys(session, {"symbol", "symbol_label", "span_days", "index", "total",
+                           "expired", "playing", "speed", "bar"}, "session")
+    assert session["symbol"] is None
+    assert session["symbol_label"] == "股票 A"
+    assert session["speed"] == 1
+    _assert_keys(session["bar"], {"time", "open", "high", "low", "close", "volume",
+                                  "prev_close", "change", "change_pct"}, "session.bar")
+
+
+def test_account_section(ctx):
+    account = api.snapshot(ctx)["account"]
+    _assert_keys(account, {"cash", "equity", "long", "short", "stop_price"}, "account")
+    _assert_keys(account["long"], {"qty", "cost", "frozen"}, "account.long")
+    _assert_keys(account["short"], {"qty", "cost"}, "account.short")
+    assert account["cash"] == 100000.0
+
+
+def test_chart_section(ctx):
+    chart = api.snapshot(ctx)["chart"]
+    _assert_keys(chart, {"period", "zoom", "indicators", "bars", "overlay", "markers",
+                         "annotations", "ruler"}, "chart")
+    _assert_keys(chart["zoom"], {"visible", "total", "pct"}, "chart.zoom")
+    _assert_keys(chart["indicators"], {"main", "sub", "params"}, "chart.indicators")
+    assert chart["indicators"]["main"] == "MA"
+    assert chart["indicators"]["sub"] == "MACD"
+    assert chart["period"] == "1d"
+
+
+def test_other_sections_present(ctx):
+    snap = api.snapshot(ctx)
+    assert snap["trades"] == []
+    assert snap["settlement"] is None
+    _assert_keys(snap["theme"], {"theme", "tokens"}, "theme")
+    _assert_keys(snap["theme"]["tokens"], {"day", "night"}, "theme.tokens")
+    assert snap["theme"]["theme"] == "day"
+    assert len([k for k in snap["settings"] if k in ("initial_cash", "span_days")]) == 2
+    _assert_keys(snap["dialogs"], {"order", "note", "confirm"}, "dialogs")
+    _assert_keys(snap["tools"], {"open", "trade_history", "journal", "orig_detail"}, "tools")
+    _assert_keys(snap["ui"], {"toast"}, "ui")
+
+
+def test_settings_section_has_all_fifteen(ctx):
+    from juejinshu.core import config
+
+    settings = api.snapshot(ctx)["settings"]
+    for name in config.FIELD_META:
+        assert name in settings, name
+    assert settings["initial_cash"] == 100000.0
+
+
+def test_capabilities_env_override(monkeypatch, ctx):
+    monkeypatch.setenv("JJS_CAPABILITIES", "touch=1,dpi=1.5")
+    caps = api.snapshot(ctx)["capabilities"]
+    assert caps["touch"] is True
+    assert caps["dpi"] == 1.5
+
+
+def test_snapshot_reads_config_and_theme_from_root(tmp_path):
+    root = pathlib.Path(tmp_path)
+    (root / "config.json").write_text('{"span_days": 400}', encoding="utf-8")
+    (root / "theme.json").write_text('{"schema": 1, "theme": "night"}', encoding="utf-8")
+    snap = api.snapshot(api.KernelContext(root=root))
+    assert snap["start"]["span_days"] == 400
+    assert snap["theme"]["theme"] == "night"

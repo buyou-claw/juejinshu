@@ -1,1 +1,63 @@
-"""bridge：命令分发（docs/03 §5 清单），单锁串行。"""
+"""命令分发（`docs/03` §4/§5）。
+
+- 清单外的命令 → `UNKNOWN_CMD`；
+- 清单内但没人接手的命令 → `NOT_IMPLEMENTED`；
+- 别的票用 `register()` 把实现挂上来，**不改本文件**；
+- 全程单锁串行：一条命令跑完才轮到下一条（界面 4/10 Hz 轮询 + 用户点击）。
+"""
+from __future__ import annotations
+
+import threading
+from typing import Any, Callable
+
+from ..core.errors import KernelError
+
+# `docs/03` §5 的定稿清单（只增不改）
+KNOWN_COMMANDS: frozenset[str] = frozenset({
+    "train.start", "train.finish",
+    "replay.next", "replay.play", "replay.pause", "replay.speed",
+    "chart.period", "chart.zoom", "chart.indicator", "chart.overlay",
+    "order.open", "order.hold", "order.submit", "order.cancel",
+    "note.open", "note.close", "note.save",
+    "mark.annotation", "mark.stop",
+    "archive.list", "archive.save", "archive.resume", "archive.delete",
+    "archive.export", "archive.import",
+    "csv.export",
+    "theme.toggle", "theme.set", "theme.reset", "theme.export", "theme.import",
+    "settings.update", "data.import_pack",
+    "tools.open", "tools.close",
+    "nav.back", "ui.dismiss",
+})
+
+Handler = Callable[[Any, dict[str, Any]], Any]
+
+_HANDLERS: dict[str, Handler] = {}
+_LOCK = threading.Lock()
+
+
+def register(cmd: str, handler: Handler) -> None:
+    """把一条命令接到某个实现上。清单外的命令直接拒绝（拼错命令不该静默）。"""
+    if cmd not in KNOWN_COMMANDS:
+        raise KernelError("UNKNOWN_CMD", f"清单里没有这条命令：{cmd}")
+    with _LOCK:
+        _HANDLERS[cmd] = handler
+
+
+def is_known(cmd: str) -> bool:
+    return cmd in KNOWN_COMMANDS
+
+
+def dispatch(ctx: Any, cmd: str, args: dict[str, Any] | None = None) -> None:
+    """串行执行一条命令；失败抛 `KernelError`，由 `server.py` 包成 `ok:false`。"""
+    with _LOCK:
+        if cmd not in KNOWN_COMMANDS:
+            raise KernelError("UNKNOWN_CMD", f"未知命令：{cmd}")
+        handler = _HANDLERS.get(cmd)
+        if handler is None:
+            raise KernelError("NOT_IMPLEMENTED", f"命令 {cmd} 尚未实现")
+        try:
+            handler(ctx, dict(args or {}))
+        except KernelError:
+            raise
+        except Exception as exc:  # 业务异常统一收口，界面只认 KernelError
+            raise KernelError("INTERNAL", f"命令 {cmd} 执行失败：{exc}") from exc
