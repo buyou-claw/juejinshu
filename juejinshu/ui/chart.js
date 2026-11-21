@@ -79,7 +79,9 @@
     });
   }
 
-  /* 横轴刻度：隐藏日期只给 `T-N`（绝不出现月份），否则给 MM-DD */
+  /* 横轴刻度：隐藏日期只给 `T-N`（绝不出现月份），否则给 MM-DD。
+     `index` 是**已揭示序列里的绝对下标**、`total` 是已揭示全量 —— 缩放后可见窗口
+     是尾巴上的一段（`from`），所以刻度必须按绝对下标算，`T-1` 永远是当前根（票 05）。 */
   function tickLabel(bar, index, total, hideDate) {
     if (hideDate || !bar || !bar.t) return "T-" + (total - index);
     var text = String(bar.t);
@@ -212,21 +214,23 @@
     out.push('<text x="' + (w - padR + 29) + '" y="' + (lastY + 3.5) + '" fill="#fff" font-size="10.5" ' +
       'text-anchor="middle" font-family="Bahnschrift,sans-serif">' + num(last.c, digits) + "</text>");
 
-    // 横轴：T-N（隐藏日期）或 MM-DD；只在能放下的密度上标
+    // 横轴：T-N（隐藏日期）或 MM-DD；只在能放下的密度上标。
+    // 索引按**已揭示序列的绝对下标**给（`from + i`），缩放后 T-1 仍是当前根（票 05）
     var everyN = Math.max(1, Math.ceil(data.length / 8));
     for (var i = 0; i < data.length; i += everyN) {
       out.push('<text x="' + xC(i) + '" y="' + (h - 7) + '" fill="' + colors.muted +
         '" font-size="10" text-anchor="middle" font-family="Bahnschrift,sans-serif">' +
-        esc(tickLabel(data[i], i, data.length, !!o.hideDate)) + "</text>");
+        esc(tickLabel(data[i], from + i, all.length, !!o.hideDate)) + "</text>");
     }
     if ((data.length - 1) % everyN !== 0) {
       out.push('<text x="' + xC(data.length - 1) + '" y="' + (h - 7) + '" fill="' + colors.muted +
         '" font-size="10" text-anchor="end" font-family="Bahnschrift,sans-serif">' +
-        esc(tickLabel(last, data.length - 1, data.length, !!o.hideDate)) + "</text>");
+        esc(tickLabel(last, all.length - 1, all.length, !!o.hideDate)) + "</text>");
     }
 
     svg.innerHTML = out.join("");
     svg.setAttribute("data-count", String(data.length));
+    svg.setAttribute("data-visible", String(visible));
     svg.setAttribute("data-last", num(last.c, digits));
     return data.length;
   }

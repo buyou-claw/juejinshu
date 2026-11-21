@@ -968,11 +968,17 @@
         dispatch("nav.back", byId("nav.back"), ev);
         return;
       }
-      var map = { " ": "replay.next", ArrowLeft: "chart.pan.left", ArrowRight: "chart.pan.right" };
+      var map = { " ": "replay.next", ArrowUp: "chart.zoom.in", ArrowDown: "chart.zoom.out",
+                  ArrowLeft: "chart.pan.left", ArrowRight: "chart.pan.right" };
       var combo = map[ev.key];
       if (combo) {
         var target = byId(combo);
-        if (target) { ev.preventDefault(); dispatch(combo, target, ev); }
+        /* 这几个键只在实战屏有意义：在首页按 ↑/空格 不该发命令（会弹一条错误提示）；
+           控件自身置灰时也不发（例如还没有 K 线时的缩放键）。 */
+        if (target && !target.disabled && state.screen === "live") {
+          ev.preventDefault();
+          dispatch(combo, target, ev);
+        }
         return;
       }
       var key = String(ev.key).toLowerCase();
@@ -1061,14 +1067,15 @@
       el.setAttribute("aria-expanded", String(!full.hidden));
     });
 
-    /* 命令转发：界面这一半就位，内核那一半归 04/05/06/07/09（docs/03 §5） */
+    /* 命令转发：界面这一半就位，内核那一半归 04/05/06/07/09（docs/03 §5）。
+       `replay.play` 是**两态开关**（播放中再按 = 暂停），寄存器在 screens.live.js；
+       `chart.zoom.*` 同理（缩放口径归票 05）。 */
     [["order.buy", "order.open", { side: "buy" }],
      ["order.sell", "order.open", { side: "sell" }],
      ["order.short", "order.open", { side: "short" }],
      ["order.cover", "order.open", { side: "cover" }],
      ["order.hold", "order.hold", {}],
      ["replay.next", "replay.next", {}],
-     ["replay.play", "replay.play", {}],
      ["replay.speed.1", "replay.speed", { speed: 1 }],
      ["replay.speed.2", "replay.speed", { speed: 2 }],
      ["replay.speed.4", "replay.speed", { speed: 4 }],

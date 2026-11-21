@@ -1,15 +1,22 @@
-/* screens.live.js · 实战屏（票 04：状态条 / 进度 / 日线 / 到期徽标 / 返回三选一）
+/* screens.live.js · 实战屏（票 04：状态条 / 进度 / 日线 / 到期徽标 / 返回三选一；
+   票 05：播放循环 / 速度 / 缩放 / 播放两态）
    ============================================================================
    契约：`docs/03` §6（`data-id` / `data-test`）、§7（快照）、§10（双盲）、§11（四态与文案）；
-   `docs/02` §4（实战屏线框）、§9（文案）。
+   `docs/02` §4（实战屏线框）、§7.1（缩放口径）、§7.4（键位）、§9（文案）。
 
    一切数字来自快照，界面不算口径（`docs/03` §1）：
      `session.bar`   → 状态条 6 个数字（现价=收盘，涨跌/涨幅由前收算）
      `session.index/total/expired` → 进度与到期徽标
+     `session.playing/speed`       → 播放按钮两态 + 定时器节奏
      `chart.bars`    → K 线（内核已裁好：只有已揭示部分）
+     `chart.zoom`    → 可见窗口（渲染层按 `visible` 截取，`chart.js` 负责画）
+
+   播放由**界面**定时器发 `replay.next`（`docs/03` §4）：内核不起线程、不自己推进，
+   所以「速度」只是这里 `PLAY_BASE_MS / speed` 的节奏；到期由内核把 `playing` 置回
+   false，本屏看到就停（判据 1：到终点停住，且**不结算**）。
 
    注册点：`JJS.afterRender(fn)`（`app.js` 在每次应用快照后调一次）。本文件只写
-   自己那几个 `data-test` 节点，不碰别的屏。
+   自己那几个 `data-test` 节点与自己的键/滚轮行为，不碰别的屏。
 */
 (function () {
   "use strict";
@@ -19,6 +26,13 @@
   var CHOICE_IDS = { settle: "confirm.settle", abandon: "confirm.abandon",
                      continue: "confirm.continue" };
   var EMPTY_TEXT = "暂无数据，返回重新开局";     // docs/03 §11 的实战空态
+  /* 1× 每根 500 ms；2×/4× 减半再减半（docs/02 §7.4 的 `1 2 4 速度`） */
+  var PLAY_BASE_MS = 500;
+  /* 滚轮连发时合并成一条命令：12 档/秒以内只发两次（不刷内核） */
+  var WHEEL_FLUSH_MS = 120;
+
+  var loop = { running: false, timer: 0, nextAt: 0 };
+  var wheel = { pending: 0, timer: 0 };
 
   function $(sel) { return document.querySelector(sel); }
   function byId(id) { return document.querySelector('[data-id="' + id + '"]'); }
@@ -83,6 +97,148 @@
     var expired = byId("status.expired");
     if (expired) expired.hidden = !s.expired;
   }
+
+  /* ── 播放（定时器在这里，`docs/03` §4）────────────────────────────── */
+
+  function sessionOf(snapshot) {
+    return (snapshot && snapshot.session) || {};
+  }
+
+  function isPlaying() {
+    return !!sessionOf(JJS.state && JJS.state.snap).playing;
+  }
+
+  function speedOf() {
+    var speed = Number(sessionOf(JJS.state && JJS.state.snap).speed) | 0;
+    return speed === 2 || speed === 4 ? speed : 1;
+  }
+
+  function onLiveScreen() {
+    return document.body.dataset.screen === "live";
+  }
+
+  function renderPlayState(snapshot) {
+    var session = sessionOf(snapshot);
+    var playing = !!session.playing;
+    var expired = !!session.expired;
+    setText('[data-test="replay.play_label"]', playing ? "暂停" : "播放");
+    var button = byId("replay.play");
+    if (button) {
+      /* 两态在 DOM 上可读：`data-state` 给门/自动化，`aria-pressed` 给读屏 */
+      button.setAttribute("data-state", playing ? "playing" : "paused");
+      button.setAttribute("aria-pressed", String(playing));
+      button.classList.toggle("on", playing);
+      /* 到期只拦「新开仓」：推进与播放都停住并写清原因（docs/02 §9、docs/04 §3） */
+      button.disabled = expired;
+      button.title = expired ? "已到期 · 只可平仓"
+        : playing ? "暂停（A）" : "播放（A）· 每根按当前速度自动推进";
+    }
+    var next = byId("replay.next");
+    if (next) {
+      next.disabled = expired;
+      if (expired) next.title = "已到期 · 只可平仓";
+      else next.removeAttribute("title");
+    }
+  }
+
+  /* 节奏 = 500 / speed 毫秒。按**绝对时刻**排下一拍（不是「响应回来再等一个周期」）：
+     否则每次往返的几十毫秒都加到周期上，4× 会被拉成 3× —— 速度就不真了。 */
+  function beatPeriod() {
+    return Math.round(PLAY_BASE_MS / speedOf());
+  }
+
+  function armBeat(first) {
+    var period = beatPeriod();
+    var now = Date.now();
+    loop.nextAt = first ? now + period : loop.nextAt + period;
+    if (loop.nextAt < now) loop.nextAt = now + period;   // 落后太多就不追补，重新对齐
+    loop.timer = setTimeout(beat, Math.max(0, loop.nextAt - now));
+  }
+
+  function beat() {
+    loop.timer = 0;
+    if (!loop.running) return;
+    if (!isPlaying()) { stopLoop(); return; }      // 到期/暂停：内核把 playing 置回 false
+    if (!onLiveScreen()) { armBeat(false); return; }    // 不在实战屏：不推进，节奏照留
+    armBeat(false);                                // 先排下一拍：节奏与往返时间无关
+    send("replay.next", {}).then(function () {
+      if (loop.running && !isPlaying()) stopLoop();
+    });
+  }
+
+  function ensureLoop() {
+    if (loop.running || !isPlaying()) return;
+    loop.running = true;
+    armBeat(true);
+  }
+
+  function stopLoop() {
+    loop.running = false;
+    loop.nextAt = 0;
+    if (loop.timer) clearTimeout(loop.timer);
+    loop.timer = 0;
+  }
+
+  function syncPlayback(snapshot) {
+    renderPlayState(snapshot);
+    if (sessionOf(snapshot).playing) ensureLoop();
+    else stopLoop();
+  }
+
+  /* ── 缩放（可见窗口归内核，截取归 chart.js；本屏只发命令）────────── */
+
+  /* 没有 K 线时三个缩放控件置灰并说明原因（docs/03 §11 的 disabled 态）：
+     开局前点它只会换来一条内核错误，不如按规矩置灰。 */
+  var ZOOM_TITLES = {
+    "chart.zoom.in": "放大 · 可见更少（↑ 或滚轮向上）",
+    "chart.zoom.out": "缩小 · 可见更多（↓ 或滚轮向下）",
+    "chart.zoom.pct": "恢复 100%（全部已揭示）"
+  };
+
+  function renderZoomControls(snapshot) {
+    var bars = ((snapshot && snapshot.chart) || {}).bars || [];
+    var hasData = bars.length > 0;
+    Object.keys(ZOOM_TITLES).forEach(function (id) {
+      var el = byId(id);
+      if (!el) return;
+      el.disabled = !hasData;
+      el.title = hasData ? ZOOM_TITLES[id] : "开局后才有 K 线可缩放";
+    });
+  }
+
+  function canZoom() {
+    var chart = (JJS.state && JJS.state.snap && JJS.state.snap.chart) || {};
+    return !!(chart.bars && chart.bars.length);
+  }
+
+  function sendZoom(args) {
+    if (!canZoom()) return Promise.resolve({ ok: false, quiet: true });
+    return send("chart.zoom", args);
+  }
+
+  function flushWheel() {
+    wheel.timer = 0;
+    var delta = wheel.pending;
+    wheel.pending = 0;
+    if (delta) sendZoom({ delta: delta });
+  }
+
+  function onWheel(ev) {
+    if (!onLiveScreen()) return;
+    if (!canZoom()) return;
+    ev.preventDefault();
+    /* 上滚 = 放大（可见更少、百分比更大）；与 ↑ 同向（docs/02 §7.1） */
+    wheel.pending += ev.deltaY < 0 ? -1 : 1;
+    if (!wheel.timer) wheel.timer = setTimeout(flushWheel, WHEEL_FLUSH_MS);
+  }
+
+  function installWheel() {
+    var wrap = byId("chart.canvas");
+    if (!wrap || wrap.__jjsWheel) return;
+    wrap.addEventListener("wheel", onWheel, { passive: false });
+    wrap.__jjsWheel = true;
+  }
+
 
   /* ── 图表（数据只有一份来源：快照的 chart.bars）────────────────────── */
 
@@ -156,6 +312,8 @@
     renderStatus(snapshot);
     renderChart(snapshot);
     renderDialogs(snapshot);
+    renderZoomControls(snapshot);
+    syncPlayback(snapshot);
   }
 
   function send(cmd, args) {
@@ -183,7 +341,21 @@
       });
     });
     /* `replay.next` 的按钮→命令转发在 app.js 已经有一份（票 02），这里不再注册，
-       否则一次点击会推两根。推进后的渲染由 afterRender 负责。 */
+       否则一次点击会推两根。推进后的渲染由 afterRender 负责。
+       `replay.play` 是两态开关：播放中点它 = 暂停（票 05，`docs/02` §7.4 的 `A 播放`）。 */
+    JJS.on("replay.play", function () {
+      send(isPlaying() ? "replay.pause" : "replay.play", {});
+    });
+
+    /* 缩放：工具条 − / + 与百分比按钮（`docs/03` §6 的三个 data-id） */
+    JJS.on("chart.zoom.in", function () { sendZoom({ delta: -1 }); });
+    JJS.on("chart.zoom.out", function () { sendZoom({ delta: 1 }); });
+    JJS.on("chart.zoom.pct", function () {          // 恢复 100% = 全部已揭示
+      var zoom = (JJS.state && JJS.state.snap && JJS.state.snap.chart
+        && JJS.state.snap.chart.zoom) || {};
+      sendZoom({ visible: Math.max(1, Number(zoom.total) || 0) });
+    });
+    installWheel();
 
     /* `JJS.menu.confirm(opts)` 是 menu.js 留给「04/09 的二次确认」的入口，这里接上 */
     if (JJS.menu) JJS.menu.confirm = showConfirm;

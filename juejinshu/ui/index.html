@@ -195,9 +195,9 @@
         </div>
         <span class="toolbar-label">周期 <b data-test="chart.period_label">日</b></span>
         <div class="zoombar">
-          <button data-id="chart.zoom.out" disabled title="缩放由 05 号票接入">−</button>
-          <button class="zoom-pct" data-id="chart.zoom.pct" title="恢复 100%"><span data-test="chart.zoom_label">100%</span></button>
-          <button data-id="chart.zoom.in" disabled title="缩放由 05 号票接入">+</button>
+          <button data-id="chart.zoom.out" title="缩小 · 可见更多（↓ 或滚轮向下）" aria-label="缩小">−</button>
+          <button class="zoom-pct" data-id="chart.zoom.pct" title="恢复 100%（全部已揭示）"><span data-test="chart.zoom_label">100%</span></button>
+          <button data-id="chart.zoom.in" title="放大 · 可见更少（↑ 或滚轮向上）" aria-label="放大">+</button>
         </div>
         <div class="ind-chips">
           <button data-id="chart.indicator.main" disabled title="指标由 08 号票接入">MA</button>
@@ -244,7 +244,7 @@
         </div>
         <div class="act-group grow">
           <button class="act" data-id="replay.next"><span>下一根</span><kbd class="key" data-key="N">N</kbd></button>
-          <button class="act" data-id="replay.play"><span>播放</span><kbd class="key" data-key="A">A</kbd></button>
+          <button class="act" data-id="replay.play" aria-pressed="false" data-state="paused"><span data-test="replay.play_label">播放</span><kbd class="key" data-key="A">A</kbd></button>
           <div class="speed">
             <button class="on" data-id="replay.speed.1">1×</button>
             <button data-id="replay.speed.2">2×</button>
