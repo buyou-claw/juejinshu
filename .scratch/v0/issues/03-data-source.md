@@ -45,13 +45,13 @@ FAILED analysis/tests/test_uiapp_smoke.py::test_host_reads_kernel_snapshot_witho
 实测数字（本机 2026-11-21，只读 E:\ai_project\trader-pratice\resource_lib）：
 
 ```
-[探测] find()=1.69 ms  summary()=221.1 ms  合计=222.8 ms
+[探测] find()=0.6~1.7 ms  summary()=136~221 ms  合计=137~223 ms      # 冷/暖两轮实测
 [摘要] {"symbols": 3803, "daily_start": "2000-01-04", "daily_end": "2026-02-27",
         "minute_start": "2000-01-04", "minute_end": "2026-02-27",
         "resource_path": "E:\\ai_project\\trader-pratice\\resource_lib", "bytes": 7306913307}
-[解码] 日线 sh600000: 6215 根 / 11 ms（票面 0.5 s 口径）
-[解码] 5分钟 单日 20250102: 48 根 / 50 ms
-[解码] 5分钟 整段 298172 根: 439 ms（v1 逐根构造 1.5 s）
+[解码] 日线 sh600000: 6215 根 / 7~11 ms（票面 0.5 s 口径）
+[解码] 5分钟 单日 20250102: 48 根 / 36~50 ms
+[解码] 5分钟 整段 298172 根: 262~439 ms（v1 逐根构造 1.5 s）
 [周线] 20000107 o=24.75 h=27.50 l=24.75 c=26.90 v=367713 td=4     # docs/04 §4.2 实测值
 [15分钟] 16 桶 首根 945 o=10.30 c=10.32 v=95347 末根 1500 c=10.13    # 量合计 789071 = 5m 合计
 [月线] 首根 20000128 o=24.75 c=25.01 td=19；周线 1313 根 / 月线 313 根
