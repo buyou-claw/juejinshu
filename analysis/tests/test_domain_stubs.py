@@ -30,9 +30,9 @@ def _raises_not_implemented(fn, *args, **kwargs):
 def test_session_has_four_fixed_methods():
     for name in ("open", "next_bar", "submit_order", "snapshot"):
         assert callable(getattr(session.Session, name)), name
-    # 票 04 定稿签名：`open(settings, pack, seed=None)`（取数口是 DataPack，见 docs/03 §2）
+    # 票 04 定稿签名：`open(settings, pack, seed=None, symbol=None)`（取数口是 DataPack）
     sig = inspect.signature(session.Session.open)
-    assert list(sig.parameters) == ["self", "settings", "pack", "seed"]
+    assert list(sig.parameters) == ["self", "settings", "pack", "seed", "symbol"]
 
 
 def test_session_opens_idle_and_keeps_unowned_methods_explicit():

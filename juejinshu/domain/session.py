@@ -113,11 +113,12 @@ class Session:
 
     # -- 开局 ---------------------------------------------------------
     def open(self, settings: Any = None, pack: Any = None,
-             seed: int | None = None) -> dict[str, Any]:
+             seed: int | None = None, symbol: str | None = None) -> dict[str, Any]:
         """开局：随机选票选段、建游标，返回会话快照。
 
         `settings` 缺省用构造时那份；`pack` 是 `docs/03` §2 的唯一取数入口
-        （`periods.directory_pack(lib)`，PC 上就是资源库目录）。
+        （`periods.directory_pack(lib)`，PC 上就是资源库目录）；`symbol` 给了就
+        不随机（开局面板的「指定股票」）。
         **先确认数据装得下再进场** —— 选不出就抛 `DATA_NOT_READY`，界面不换屏。
         """
         if self._opened:
@@ -133,7 +134,8 @@ class Session:
         rng = random.Random(seed) if seed is not None else None
         span = int(getattr(self.settings, "span_days", 0) or 0)
         picked = blind.pick(resource, span, rng,
-                            pool_filter=getattr(self.settings, "pool_filter", "stock"))
+                            pool_filter=getattr(self.settings, "pool_filter", "stock"),
+                            symbol=symbol)
         bars = list(self.pack.bars(picked.symbol, TRAIN_PERIOD))
         if not bars:
             raise KernelError("DATA_NOT_READY",

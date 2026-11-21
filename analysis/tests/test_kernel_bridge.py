@@ -41,6 +41,14 @@ def test_contract_commands_are_known():
 
 @pytest.mark.parametrize("cmd", COMMANDS)
 def test_known_but_unimplemented(cmd, ctx):
+    """清单内的命令只有两种结局：真的跑到（某票接了）或明确报没实现。
+
+    `docs/03` §5 的命令按票逐条落地；已接上的命令由各自的票测行为，
+    这里只守「分发机制」 —— 没人接时必须给 `NOT_IMPLEMENTED`，不许静默。
+    """
+    if cmd in bridge._HANDLERS:
+        assert callable(bridge._HANDLERS[cmd])
+        return
     with pytest.raises(KernelError) as exc:
         bridge.dispatch(ctx, cmd, {})
     assert exc.value.code == "NOT_IMPLEMENTED"

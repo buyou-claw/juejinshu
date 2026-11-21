@@ -254,8 +254,8 @@ class BlindPick:
 
 
 def pick(resource: Any, span_days: int = 313, rng: random.Random | None = None,
-         pool_filter: str = "stock") -> BlindPick:
-    """随机挑一只票 + 一段窗口（`docs/04` §8）。
+         pool_filter: str = "stock", symbol: str | None = None) -> BlindPick:
+    """随机挑一只票 + 一段窗口（`docs/04` §8）；`symbol` 给了就用它（开局面板的「指定」）。
 
     逐只候选读日线，**先确认装得下** `span` 个交易日再定起点 —— 这就是票面判据
     「不出现进场才发现没数据」的落点。
@@ -269,13 +269,17 @@ def pick(resource: Any, span_days: int = 313, rng: random.Random | None = None,
     界面按 `error.text` 提示，**不换屏**。
     """
     span = max(0, int(span_days or 0))
+    need = max(MIN_TRAIN_ROOTS, span // 2)
+    if symbol:
+        return _pick_one(resource, str(symbol), span, need,
+                         rng if rng is not None else random.Random(),
+                         only_this=True)
     codes = pool_codes(resource, pool_filter)
     if not codes:
         raise KernelError("DATA_NOT_READY", "资源库里没有可训练的股票")
     chooser = rng if rng is not None else random.Random()
     order = list(codes)
     chooser.shuffle(order)
-    need = max(MIN_TRAIN_ROOTS, span // 2)
     best: tuple[int, str, list[Any], int] | None = None
     for code in order[:MAX_SYMBOL_TRIES]:
         bars = resource.daily_bars(code)
@@ -283,24 +287,44 @@ def pick(resource: Any, span_days: int = 313, rng: random.Random | None = None,
             continue
         low, high = window_start_range(bars, span)
         capacity = window_capacity(bars, low)
-        fits = (high >= low) if span > 0 else (capacity >= need)
-        if fits:
-            start = pick_start_index(bars, span, chooser, low=low, high=high)
-            stop = window_stop_index(bars, start, span)
-            return BlindPick(code, new_alias(rng=chooser), start, stop, len(bars))
+        if (high >= low) if span > 0 else (capacity >= need):
+            return _make_pick(code, bars, span, chooser, low, high)
         if capacity < need:
             continue                                  # 连最短可训练长度都没有：换下一只
         if best is None or capacity > best[0]:
             best = (capacity, code, bars, low)
     if best is not None:
         _capacity, code, bars, low = best
-        stop = window_stop_index(bars, low, span)     # 装不下 → 停在末根
-        return BlindPick(code, new_alias(rng=chooser), low, stop, len(bars))
+        return _make_pick(code, bars, span, chooser, low, low)   # 装不下 → 停在末根
     raise KernelError(
         "DATA_NOT_READY",
         f"行情数据不够：没有找到能装下 {span} 个交易日的股票"
         f"（试了 {min(len(order), MAX_SYMBOL_TRIES)} 只；换个小一点的跨度或换资源库）",
     )
+
+
+def _make_pick(code: str, bars: list[Any], span: int,
+               chooser: Any, low: int, high: int) -> BlindPick:
+    start = pick_start_index(bars, span, chooser, low=low, high=high)
+    stop = window_stop_index(bars, start, span)
+    return BlindPick(code, new_alias(rng=chooser), start, stop, len(bars))
+
+
+def _pick_one(resource: Any, code: str, span: int, need: int,
+              chooser: Any, only_this: bool = True) -> BlindPick:
+    """指定股票：有数据、且装得下（或至少够最短可训练长度）才开局。"""
+    bars = resource.daily_bars(code)
+    if not bars:
+        raise KernelError("DATA_NOT_READY", f"这只票没有行情数据：{code}")
+    low, high = window_start_range(bars, span)
+    capacity = window_capacity(bars, low)
+    fits = (high >= low) if span > 0 else (capacity >= need)
+    if not fits and capacity < need:
+        raise KernelError(
+            "DATA_NOT_READY",
+            f"{code} 的历史太短：装不下 {span} 个交易日（只有 {capacity} 个）",
+        )
+    return _make_pick(code, bars, span, chooser, low, high if fits else low)
 
 
 def pick_symbol(symbols: Sequence[Any], span_days: int = 313,
