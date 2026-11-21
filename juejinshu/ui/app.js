@@ -190,14 +190,32 @@
   function applyTokens(tokens, opts) {
     state.tokensFromUser = true;
     applyTokenSet(state.theme, tokens, opts);
+    schedulePushTheme();   // 先把颜色给用户，再异步写回内核（拖动取色器时不卡）
   }
+
+  /* 把当前主题这一套 token 写回内核（`theme.set`，票 12）：重启后调色还在。 */
+  var pushTimer = 0;
+
+  function schedulePushTheme() {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushTheme, 180);
+  }
+
+  function pushTheme() {
+    clearTimeout(pushTimer);
+    pushTimer = 0;
+    var tokens = tokenSet(state.theme);
+    if (!Object.keys(tokens).length) return;
+    send("theme.set", { theme: state.theme, tokens: tokens }, { quiet: true });
+  }
+  JJS.pushTheme = pushTheme;
 
   function toggleTheme() {
     var next = state.theme === "day" ? "night" : "day";
     state.localTheme = next;
     applyThemeName(next); // 界面层先记住（内核写失败也不丢）
     syncTweaks();
-    send("theme.toggle", {}); // 再写回内核；失败只影响重启后的内核态（12 号票接持久化）
+    send("theme.toggle", {}); // 再写回内核：`cache/theme.json`（票 12 持久化）
   }
 
   function cycleFontScale() {
@@ -219,6 +237,7 @@
     paintTokens();
     try { localStorage.removeItem(LS.tokens); } catch (e) {}
     setText('[data-test="settings.font_scale"]', "中");
+    send("theme.reset", {}, { quiet: true });  // 内核也回默认（票 12：重启后仍是默认）
     toast("已恢复默认颜色");
   }
 
@@ -585,37 +604,21 @@
     if (toggle) toggle.setAttribute("aria-expanded", String(!$("#settle-full").hidden));
   }
 
-  /* ── 渲染：设置（字段值来自 snapshot.settings；缺省给 —）─────────────── */
+  /* ── 渲染：设置（值来自 snapshot.settings；渲染细节在 screens.settings.js）── */
 
   function renderSettings(snap) {
-    var s = (snap && snap.settings) || null;
-    var fields = [
-      "theme", "font_scale", "initial_cash", "span_days", "fee_rate", "allow_short",
-      "allow_t0", "price_limit", "random_pool", "keep_drawings", "auto_stop",
-      "resource_path", "minute_pack", "records_dir"
-    ];
-    fields.forEach(function (name) {
-      var node = byId("settings.field." + name);
-      if (!node) return;
-      var holder = node.classList.contains("v") ? node : $(".v", node);
-      if (!holder) return;
-      var v = s && s[name] != null ? s[name] : null;
-      if (holder === node) {
-        node.textContent = v == null ? "—" : String(v);
-      } else {
-        holder.textContent = v == null ? "—" : String(v);
-      }
-    });
-    var resource = byId("settings.field.resource_path");
-    if (resource && (!s || s.resource_path == null)) {
-      var path = snap && snap.data && snap.data.resource_path;
-      if (path) resource.textContent = path;
+    var mod = JJS.screens && JJS.screens.settings;
+    if (mod && typeof mod.render === "function") {
+      mod.render(snap);   // 票 12：四段字段 / 主题 / 数据包
+      return;
     }
-    var version = byId("settings.field.version");
-    if (version) version.textContent = (snap && snap.version) || "2.0.0";
+    // 兜底（screens.settings.js 没加载）：只把只读行填上，不留空白
+    var s = (snap && snap.settings) || null;
+    ["resource_path", "minute_pack", "records_dir", "version"].forEach(function (name) {
+      var node = byId("settings.field." + name);
+      if (node) node.textContent = s && s[name] != null ? String(s[name]) : "—";
+    });
     setText('[data-test="settings.theme"]', state.theme === "day" ? "日间" : "夜间");
-    var fs = FONT_SCALES.filter(function (x) { return Math.abs(x.v - (parseFloat(cssVar("--fs")) || 1)) < 0.01; })[0];
-    setText('[data-test="settings.font_scale"]', fs ? fs.label : "中");
   }
 
   /* ── 开始卡（chips 就地展开，不跳页）────────────────────────────────── */
@@ -800,6 +803,15 @@
   JJS.applyTokens = function (tokens) { applyTokens(tokens); };
   JJS.setScreen = function (name) { setScreen(name); };
   JJS.openTweaks = openTweaks;
+  JJS.toast = toast;                 // 各屏（screens.*.js）用它报成功/失败
+  JJS.byId = byId;
+  JJS.selectTab = selectTab;
+  /* 主题被内核整份换掉（导入 / 重置）之后调用：下一次快照把内核那套 token 重新收下。 */
+  JJS.acceptKernelTheme = function () {
+    state.tokensFromUser = false;
+    state.kernelTokensKey = "";
+    try { localStorage.removeItem(LS.tokens); } catch (e) { /* 隐私模式忽略 */ }
+  };
 
   function send(cmd, args, opts) {
     var quiet = !!(opts && opts.quiet);
@@ -930,6 +942,16 @@
         setCash(el.value);
         return;
       }
+    });
+
+    /* 松手（change）→ 该提交的提交：调色立刻写回内核；输入框把新值发成命令。 */
+    document.addEventListener("change", function (ev) {
+      var el = ev.target;
+      if (!el || !el.getAttribute) return;
+      var id = el.getAttribute("data-id") || "";
+      if (!id) return;
+      if (id.indexOf("theme.") === 0) pushTheme();
+      if (handlers[id]) dispatch(id, el, ev);
     });
   }
 
