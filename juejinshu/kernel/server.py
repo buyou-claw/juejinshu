@@ -1,0 +1,224 @@
+"""HTTP 内核：静态界面 + `/api/health` `/api/snapshot` `/api/command`（`docs/03` §4）。
+
+- 端口默认 0（随机 loopback）；`JJS_PORT` 可指定；
+- 起好后若有 `JJS_READY_FILE`，把**实际端口**写进去（门靠它拿到地址）；
+- 静态目录默认 `juejinshu/ui/`（票 02 产）；目录还没有时 `/` 回 404，内核照活。
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from ..core import paths
+from ..core.errors import KernelError
+from . import api, bridge
+
+UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+
+MIME_OVERRIDES = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+
+
+def _mime(path: Path) -> str:
+    return MIME_OVERRIDES.get(path.suffix.lower()) or \
+        (mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+
+
+class KernelServer:
+    """一把 HTTPServer 的壳：`start()` 起线程，`shutdown()` 收摊。"""
+
+    def __init__(
+        self,
+        ctx: api.KernelContext | None = None,
+        ui_dir: Path | str | None = None,
+        host: str = "127.0.0.1",
+        port: int | None = None,
+    ) -> None:
+        self.ctx = ctx if ctx is not None else api.KernelContext()
+        self.ui_dir = Path(ui_dir) if ui_dir is not None else UI_DIR
+        self.host = host
+        self._wanted_port = _env_port() if port is None else int(port)
+        handler = _make_handler(self.ctx, self.ui_dir)
+        self._httpd = ThreadingHTTPServer((host, self._wanted_port), handler)
+        self._httpd.daemon_threads = True
+        self._thread: threading.Thread | None = None
+
+    @property
+    def port(self) -> int:
+        return int(self._httpd.server_address[1])
+
+    @property
+    def url(self) -> str:
+        return f"http://{self.host}:{self.port}/"
+
+    def start(self) -> int:
+        """绑定后调用：写 ready 文件、起服务线程，返回实际端口。"""
+        self._write_ready_file()
+        self._thread = threading.Thread(target=self._httpd.serve_forever,
+                                        name="jjs-kernel", daemon=True)
+        self._thread.start()
+        return self.port
+
+    def serve_forever(self) -> None:
+        self._httpd.serve_forever()
+
+    def shutdown(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def _write_ready_file(self) -> None:
+        target = os.environ.get(paths.ENV_READY_FILE, "").strip()
+        if not target:
+            return
+        path = Path(target)
+        entry = {"port": self.port, "url": self.url, "pid": os.getpid()}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(entry), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+
+def _env_port() -> int:
+    raw = os.environ.get(paths.ENV_PORT, "").strip()
+    try:
+        return int(raw) if raw else 0
+    except ValueError:
+        return 0
+
+
+def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestHandler]:
+    """每个服务器一份 handler 类（把 ctx / ui_dir 挂在类上，不用全局）。"""
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "juejinshu/2.0.0"
+        protocol_version = "HTTP/1.1"
+
+        # -- 基础 ---------------------------------------------------
+        def log_message(self, fmt: str, *args: Any) -> None:  # 静音：日志走 app.log
+            return
+
+        def _send(self, status: int, payload: bytes, content_type: str,
+                  extra: dict[str, str] | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(payload)
+
+        def _json(self, status: int, data: Any,
+                  extra: dict[str, str] | None = None) -> None:
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self._send(status, body, "application/json; charset=utf-8", extra)
+
+        def _text(self, status: int, text: str) -> None:
+            self._send(status, text.encode("utf-8"), "text/plain; charset=utf-8")
+
+        # -- 路由 ---------------------------------------------------
+        def do_GET(self) -> None:  # noqa: N802 (http.server 约定)
+            path = unquote(urlsplit(self.path).path)
+            if path == "/api/health":
+                from .. import __version__
+
+                self._json(200, {"ok": True, "version": __version__})
+                return
+            if path == "/api/snapshot":
+                self._json(200, api.snapshot(ctx), {"Cache-Control": "no-store"})
+                return
+            if path == "/":
+                self._serve_static("index.html")
+                return
+            if path.startswith("/ui/"):
+                self._serve_static(path[len("/ui/"):])
+                return
+            self._text(404, "not found")
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = unquote(urlsplit(self.path).path)
+            if path != "/api/command":
+                self._text(404, "not found")
+                return
+            try:
+                payload = self._read_json_body()
+                cmd = payload.get("cmd")
+                if not isinstance(cmd, str) or not cmd:
+                    raise KernelError("BAD_REQUEST", "缺少 cmd")
+                args = payload.get("args") or {}
+                if not isinstance(args, dict):
+                    raise KernelError("BAD_REQUEST", "args 必须是对象")
+            except KernelError as exc:
+                self._json(200, {"ok": False, "error": exc.to_dict(),
+                                 "snapshot": api.snapshot(ctx)})
+                return
+            try:
+                bridge.dispatch(ctx, cmd, args)
+            except KernelError as exc:
+                self._json(200, {"ok": False, "error": exc.to_dict(),
+                                 "snapshot": api.snapshot(ctx)})
+                return
+            self._json(200, {"ok": True, "snapshot": api.snapshot(ctx)})
+
+        # -- 细节 ---------------------------------------------------
+        def _read_json_body(self) -> dict[str, Any]:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise KernelError("BAD_REQUEST", "Content-Length 不合法") from None
+            raw = self.rfile.read(length) if length > 0 else b""
+            if not raw:
+                raise KernelError("BAD_REQUEST", "请求体是空的")
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise KernelError("BAD_REQUEST", f"请求体不是 JSON：{exc}") from None
+            if not isinstance(data, dict):
+                raise KernelError("BAD_REQUEST", "请求体必须是 JSON 对象")
+            return data
+
+        def _serve_static(self, rel: str) -> None:
+            target = (ui_dir / rel).resolve()
+            root = ui_dir.resolve()
+            if not target.is_relative_to(root) or not target.is_file():
+                self._text(404, "not found")
+                return
+            try:
+                self._send(200, target.read_bytes(), _mime(target))
+            except OSError:
+                self._text(500, "read error")
+
+    return Handler
+
+
+def serve(port: int | None = None) -> int:
+    """CLI `serve`：起内核并阻塞（门用它）。"""
+    srv = KernelServer(api.KernelContext(), port=port)
+    srv.start()
+    print(f"[juejinshu] kernel on {srv.url}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+    return 0

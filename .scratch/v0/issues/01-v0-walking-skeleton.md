@@ -1,4 +1,4 @@
-﻿# 01 · v0 走通骨架（掘金鼠双盲测试）
+# 01 · v0 走通骨架（掘金鼠双盲测试）
 
 - **What to build:** 一个能真正跑完一局双盲训练的 v0：四屏壳（首页/实战/结算/设置）、日间默认+夜间可切、8 周期、指标切换、12 键、四向交易、到期拦截、结算与 14 项统计、买卖点理由、存档与续训、CSV 导出、数据包读取。
 - **Blocked by:** 无
@@ -115,4 +115,11 @@ v0 不追视觉打磨，只保证「每一屏都在、每一步都能走、口�
 - 资源库 7.0 GB 在 v1 主 clone，靠 `YF_RESOURCE_LIB` 定位；仓库里不放数据。
 - 旧目录 `E:\ai_project\trader-practice-v2` 残留一个被图片查看器占用的空壳，删掉即可，不影响本票。
 - 提交与推送要人点头；`gh_push.py --dir E:\ai_project\juejinshu --ensure-key --refresh`。
+
+## 交付证据（骨架部分 · 2026-11-21）
+
+- 分支 `ticket/01-skeleton` → 集成分支 `d6cdafe`
+- `python analysis\run_tests.py` → 197 passed
+- 落地：core 层、domain 九模块签名桩、data 抽象、kernel(server/api/bridge)、analysis/{cdp,uiapp,run_tests}.py
+- 骨架之外的部分（四屏/交易/结算/存档/门）由票 02–14 交付；本票在 `accept_v0` 转绿时收尾。
 

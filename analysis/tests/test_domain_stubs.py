@@ -1,0 +1,116 @@
+"""domain 九个模块：存在、签名固定、未实现处显式抛 `NOT_IMPLEMENTED`。
+
+这些签名是给票 04/06/08/09/10/11 的接口；本票只钉形状，不实现口径。
+"""
+from __future__ import annotations
+
+import inspect
+
+import pytest
+
+from juejinshu.core.errors import KernelError
+from juejinshu.domain import (
+    archive,
+    blind,
+    csvio,
+    indicators,
+    periods,
+    session,
+    settlement,
+    statistics,
+    trading,
+)
+
+
+def _raises_not_implemented(fn, *args, **kwargs):
+    with pytest.raises(KernelError) as exc:
+        fn(*args, **kwargs)
+    assert exc.value.code == "NOT_IMPLEMENTED"
+
+
+def test_session_has_four_fixed_methods():
+    for name in ("open", "next_bar", "submit_order", "snapshot"):
+        assert callable(getattr(session.Session, name)), name
+    sig = inspect.signature(session.Session.open)
+    assert list(sig.parameters) == ["self", "config"]
+
+
+def test_session_stubs_are_explicit():
+    s = session.Session()
+    _raises_not_implemented(s.open, {})
+    _raises_not_implemented(s.next_bar)
+    _raises_not_implemented(s.submit_order, "buy", 100, 10.0)
+    _raises_not_implemented(s.snapshot)
+
+
+def test_periods_are_the_eight_contract_keys():
+    assert periods.PERIODS == ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
+    assert periods.PERIOD_LABELS["1d"] == "日线"
+    assert periods.PERIOD_LABELS["1M"] == "月线"
+    assert periods.is_minute("120m") is True
+    assert periods.is_minute("1d") is False
+    _raises_not_implemented(periods.aggregate, [], "1d")
+
+
+def test_indicators_registry_starts_empty_with_defaults():
+    assert indicators.DEFAULT_MAIN == "MA"
+    assert indicators.DEFAULT_SUB == "MACD"
+    assert isinstance(indicators.REG, dict)
+    assert indicators.names() == []
+    # docs/04 §5：主图 6 + 副图 23 = 29
+    assert len(indicators.MAIN_KEYS) == 6
+    assert len(indicators.SUB_KEYS) == 23
+    assert len(indicators.ALL_KEYS) == 29
+    assert indicators.DEFAULT_PARAMS["MACD"] == (12, 26, 9)
+    _raises_not_implemented(indicators.compute, "MA", [])
+
+
+def test_archive_columns_are_the_eleven_v1_columns():
+    names = [name for name, _width in archive.ARCHIVE_COLUMNS]
+    assert len(names) == 11
+    assert names[0] == "存档编号" and names[-1] == "当前状态"
+    assert "本次总收益" in names
+    _raises_not_implemented(archive.list_records)
+
+
+def test_csvio_columns_follow_v1_trade_columns():
+    # docs/04 §9：v1 的 14 列 + 末尾「交易理由」= 15 列
+    assert len(csvio.TRADE_COLUMNS) == 13
+    assert csvio.TRADE_COLUMNS[0] == "交易日期"
+    assert csvio.TRADE_COLUMNS[1] == "操 作"
+    assert csvio.TRADE_COLUMNS[-1] == "交易序号"
+    assert len(csvio.CSV_COLUMNS) == 15
+    assert csvio.CSV_COLUMNS[0] == "序号"
+    assert csvio.CSV_COLUMNS[-1] == "交易理由"
+    assert csvio.ENCODING == "utf-8-sig"
+    assert csvio.LINE_TERMINATOR == "\r\n"
+    _raises_not_implemented(csvio.export, "x.csv", [])
+
+
+def test_settlement_shape_keys():
+    # 摘要 6 项 + 收益率 + 空仓天数 = 7；full 恒 14 键，flat_days 只在 summary（docs/03 §8 定稿）
+    assert len(settlement.SUMMARY_KEYS) == 7
+    assert "duration_days" in settlement.SUMMARY_KEYS
+    assert "flat_days" in settlement.SUMMARY_KEYS
+    assert len(settlement.FULL_KEYS) == 14
+    assert "avg_pnl" in settlement.FULL_KEYS
+    assert "flat_days" not in settlement.FULL_KEYS
+    payload = settlement.empty_payload()
+    assert set(payload) == {"summary", "full", "markers", "csv_path"}
+    assert set(payload["summary"]) == set(settlement.SUMMARY_KEYS)
+    assert set(payload["full"]) == set(settlement.FULL_KEYS)
+    assert payload["summary"]["duration_days"] == 0
+    assert payload["markers"] == [] and payload["csv_path"] is None
+
+
+def test_period_keys_and_v1_mapping():
+    assert periods.V1_TO_V2["M120"] == "120m"
+    assert periods.V1_TO_V2["Month"] == "1M"
+    assert len(periods.V1_PERIODS) == 8
+    assert periods.MINUTE_BUCKETS["120m"] == (1130, 1500)
+
+
+def test_trading_and_statistics_and_blind_stubs():
+    _raises_not_implemented(trading.calc_fees, 1000.0, "buy")
+    _raises_not_implemented(statistics.summary, [], 100000.0)
+    _raises_not_implemented(blind.pick_symbol, [], 313, 1)
