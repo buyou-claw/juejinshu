@@ -1,0 +1,1131 @@
+/* ============================================================================
+   掘金鼠双盲测试 · 界面壳（routes / poll / command / theme / states / keys）
+
+   界面只有一份（adr/0006）：本文件负责四屏切换、快照轮询、命令发送、提示、
+   主题与 token、四态、键位表。各屏的具体渲染归各票（chart.js / screens.*.js /
+   menu.js），它们通过 JJS.on(data-id, fn) 注册行为，不改本文件。
+
+   契约：docs/03 §4（HTTP）、§6（data-id / data-test）、§7（快照）、§11（四态与文案）。
+   界面不读文件、不算口径：一切经 /api/snapshot 与 /api/command（docs/03 §1）。
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  var JJS = (window.JJS = window.JJS || {});
+
+  var API = { snapshot: "/api/snapshot", command: "/api/command" };
+
+  /* 12 键（docs/02 §7.4 / §6「12 键表」）。按钮上印的键位来自这里。 */
+  var KEYMAP = [
+    { key: "b", id: "order.buy", label: "买" },
+    { key: "m", id: "order.sell", label: "卖" },
+    { key: "x", id: "order.short", label: "开空" },
+    { key: "c", id: "order.cover", label: "平空" },
+    { key: "h", id: "order.hold", label: "持有" },
+    { key: "n", id: "replay.next", label: "下一根" },
+    { key: "a", id: "replay.play", label: "播放" },
+    { key: "1", id: "replay.speed.1", label: "1×" },
+    { key: "2", id: "replay.speed.2", label: "2×" },
+    { key: "4", id: "replay.speed.4", label: "4×" },
+    { key: "Enter", id: "session.finish", label: "结束并结算" },
+    { key: "Escape", id: "nav.back", label: "回主界面" }
+  ];
+
+  /* 文档 §7.4 还有 4 条，不在「12 键」表内（本票只登记，不实现）：空格下一根、
+     ←/→ 平移、Ctrl+S 存档。 */
+  var KEYMAP_EXTRA = [
+    { key: " ", id: "replay.next", label: "下一根（空格）" },
+    { key: "ArrowLeft", id: "chart.pan.left", label: "平移（←）" },
+    { key: "ArrowRight", id: "chart.pan.right", label: "平移（→）" },
+    { key: "s+ctrl", id: "archive.save", label: "存档（Ctrl+S）" }
+  ];
+
+  var LS = { theme: "jjs.theme", tokens: "jjs.tokens" };
+  var COLOR_KEYS = ["bg", "panel", "fg", "accent", "up", "down", "line", "muted"];
+  var TOKEN_KEYS = COLOR_KEYS.concat(["radius", "fontScale"]);
+  var POLL_MS = { idle: 250, playing: 100 }; // 静止 4 Hz / 播放 10 Hz（docs/03 §4）
+  var SCREENS = ["home", "live", "settle", "settings"];
+  var FONT_SCALES = [
+    { v: 0.9, label: "小" },
+    { v: 1.0, label: "中" },
+    { v: 1.15, label: "大" }
+  ];
+
+  var state = {
+    snap: null,
+    screen: "home",
+    phase: "idle",
+    pinned: null,
+    theme: "day",
+    localTheme: null,
+    /* token 两套各自一份（docs/02 §10：日间与夜间各存一套 radius/fontScale）。
+       只有「与默认值不同」的键才写进 inline style，否则切主题会被 inline 值挡住。 */
+    tokens: { day: {}, night: {} },
+    tokensFromUser: false, // 用户调过色就不再让内核默认值覆盖
+    kernelTokensKey: "",
+    pushed: false,
+    failures: 0,
+    toastTimer: 0,
+    start: {
+      cash: 100000,
+      spanMode: "313",
+      custom: 400,
+      short: false,
+      hideDate: true,
+      hideName: true,
+      random: true
+    },
+    /* 最近发给内核的命令（只保留尾部）：界面排障与门断言「动作真的发出去了」用。 */
+    sent: []
+  };
+  JJS.state = state;
+  JJS.KEYMAP = KEYMAP;
+  JJS.KEYMAP_EXTRA = KEYMAP_EXTRA;
+
+  var navStack = [];
+  var handlers = Object.create(null);
+  var pollTimer = 0;
+
+  /* ── 小工具 ──────────────────────────────────────────────────────────── */
+
+  function $(sel, root) {
+    return (root || document).querySelector(sel);
+  }
+  function $$(sel, root) {
+    return Array.prototype.slice.call((root || document).querySelectorAll(sel));
+  }
+  function byId(id) {
+    return $('[data-id="' + id + '"]');
+  }
+  function setText(sel, text) {
+    var el = typeof sel === "string" && sel.charAt(0) !== "[" && sel.charAt(0) !== "#"
+      ? $(sel)
+      : $(sel);
+    if (el) el.textContent = text;
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function cssVar(name) {
+    // token 落在 body 的主题块上（docs/02 §10 每套主题各存一份 radius/fontScale），
+    // 所以读 body 才是用户真正看到的那一份。
+    return getComputedStyle(document.body).getPropertyValue(name).trim();
+  }
+  function money(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return "—";
+    return "¥" + n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function signed(v, digits) {
+    var n = Number(v);
+    if (!isFinite(n)) return "—";
+    var d = digits == null ? 2 : digits;
+    return (n > 0 ? "+" : "") + n.toFixed(d);
+  }
+  function pct(v, digits) {
+    var n = Number(v);
+    if (!isFinite(n)) return "—";
+    var d = digits == null ? 2 : digits;
+    return (n > 0 ? "+" : "") + n.toFixed(d) + "%";
+  }
+
+  /* ── 主题与 token（adr/0003：一份布局，两套颜色）────────────────────── */
+
+  function applyThemeName(name, opts) {
+    if (name !== "day" && name !== "night") return;
+    state.theme = name;
+    document.body.dataset.theme = name;
+    var btn = byId("theme.toggle");
+    if (btn) btn.textContent = name === "day" ? "夜间" : "日间";
+    setText('[data-test="settings.theme"]', name === "day" ? "日间" : "夜间");
+    if (!opts || opts.persist !== false) {
+      state.localTheme = name; // 显式切过就记住，下一次轮询不再被内核默认值拽回去
+      try { localStorage.setItem(LS.theme, name); } catch (e) { /* 隐私模式忽略 */ }
+    }
+    paintTokens(); // 换主题就换上那一套 token（各存一份）
+  }
+
+  function tokenVar(key) {
+    if (key === "radius") return "--r-card";
+    if (key === "fontScale") return "--fs";
+    return "--" + key;
+  }
+
+  function tokenValue(key, v) {
+    if (key === "radius") return Number(v) + "px";
+    return String(v);
+  }
+
+  function tokenSet(themeName) {
+    return state.tokens[themeName] || (state.tokens[themeName] = {});
+  }
+
+  /* 把当前主题这一套 token 刷到 body 上；没值的键撤掉，让 CSS 里的默认值接管。 */
+  function paintTokens() {
+    var root = document.body.style;
+    var set = tokenSet(state.theme);
+    TOKEN_KEYS.forEach(function (k) {
+      var name = tokenVar(k);
+      if (set[k] == null || set[k] === "") root.removeProperty(name);
+      else root.setProperty(name, tokenValue(k, set[k]));
+    });
+    syncTweaks();
+  }
+
+  function applyTokenSet(themeName, tokens, opts) {
+    if (!tokens || typeof tokens !== "object") return;
+    var target = tokenSet(themeName);
+    TOKEN_KEYS.forEach(function (k) {
+      if (tokens[k] != null && tokens[k] !== "") target[k] = tokens[k];
+    });
+    if (themeName === state.theme) paintTokens();
+    if (!opts || opts.persist !== false) {
+      try { localStorage.setItem(LS.tokens, JSON.stringify(state.tokens)); } catch (e) {}
+    }
+  }
+
+  /* 调色改动只作用于当前主题（另一套保持自己那份，切换时各用各的） */
+  function applyTokens(tokens, opts) {
+    state.tokensFromUser = true;
+    applyTokenSet(state.theme, tokens, opts);
+  }
+
+  function toggleTheme() {
+    var next = state.theme === "day" ? "night" : "day";
+    state.localTheme = next;
+    applyThemeName(next); // 界面层先记住（内核写失败也不丢）
+    syncTweaks();
+    send("theme.toggle", {}); // 再写回内核；失败只影响重启后的内核态（12 号票接持久化）
+  }
+
+  function cycleFontScale() {
+    var current = parseFloat(cssVar("--fs")) || 1;
+    var idx = 0;
+    FONT_SCALES.forEach(function (s, i) {
+      if (Math.abs(s.v - current) < 0.001) idx = i;
+    });
+    var next = FONT_SCALES[(idx + 1) % FONT_SCALES.length];
+    applyTokens({ fontScale: next.v });
+    setText('[data-test="settings.font_scale"]', next.label);
+    send("theme.set", { theme: state.theme, tokens: { fontScale: next.v } });
+  }
+
+  function resetTokens() {
+    state.tokens = { day: {}, night: {} };
+    state.tokensFromUser = false;
+    state.kernelTokensKey = "";
+    paintTokens();
+    try { localStorage.removeItem(LS.tokens); } catch (e) {}
+    setText('[data-test="settings.font_scale"]', "中");
+    toast("已恢复默认颜色");
+  }
+
+  function openTweaks(open) {
+    var panel = $("#tw-panel");
+    if (!panel) return;
+    panel.hidden = !open;
+    if (open) syncTweaks();
+  }
+
+  function toHex(value) {
+    if (!value) return "#000000";
+    if (value.charAt(0) === "#") return value;
+    var m = value.match(/rgba?\(([^)]+)\)/);
+    if (!m) return "#000000";
+    var parts = m[1].split(",").map(function (x) { return parseInt(x, 10); });
+    return (
+      "#" +
+      parts
+        .slice(0, 3)
+        .map(function (v) { return v.toString(16).padStart(2, "0"); })
+        .join("")
+    );
+  }
+
+  function syncTweaks() {
+    COLOR_KEYS.forEach(function (k) {
+      var input = byId("theme.color." + k);
+      if (input) input.value = toHex(cssVar("--" + k));
+    });
+    var radius = byId("theme.radius");
+    if (radius) {
+      radius.value = String(Math.round(parseFloat(cssVar("--r-card")) || 14));
+      setText('[data-test="theme.radius"]', radius.value);
+    }
+    var fs = byId("theme.fontScale");
+    if (fs) {
+      var v = parseFloat(cssVar("--fs")) || 1;
+      fs.value = String(v);
+      setText('[data-test="theme.fontScale"]', v.toFixed(2));
+    }
+  }
+
+  /* ── 屏幕路由（四屏 + phase）────────────────────────────────────────── */
+
+  function screenForPhase(phase) {
+    if (phase === "training") return "live";
+    if (phase === "reviewing") return "settle";
+    return "home";
+  }
+
+  function setScreen(name, opts) {
+    if (SCREENS.indexOf(name) < 0) return;
+    var pin = !opts || opts.pin !== false;
+    if (state.screen !== name && pin) navStack.push(state.screen);
+    state.screen = name;
+    document.body.dataset.screen = name;
+    $$(".screen").forEach(function (el) {
+      el.hidden = el.getAttribute("data-screen") !== name;
+    });
+    if (pin) state.pinned = name;
+    layoutState();
+  }
+
+  function goBack() {
+    var prev = navStack.pop();
+    var target = prev || screenForPhase(state.phase);
+    if (target === state.screen) target = screenForPhase(state.phase);
+    setScreen(target, { pin: false });
+    state.pinned = target === screenForPhase(state.phase) ? null : target;
+  }
+
+  /* ── 四态（docs/03 §11 / docs/02 §8）────────────────────────────────── */
+
+  function showState(kind, opts) {
+    var o = opts || {};
+    var layer = $("#state-layer");
+    if (!layer) return;
+    var slotName = o.slot || (state.screen === "home" ? "archive" : state.screen);
+    var slot = $('.state-slot[data-slot="' + slotName + '"]') || $('.state-slot[data-slot="' + state.screen + '"]');
+    if (!slot) {
+      layer.hidden = true;
+      return;
+    }
+    if (layer.parentNode !== slot) slot.appendChild(layer);
+    layer.hidden = kind === "none";
+    [["loading", "#state-loading-text", o.text], ["empty", "#state-empty", o.text]].forEach(function (pair) {
+      var node = byId("state." + pair[0]);
+      if (!node) return;
+      node.hidden = kind !== pair[0];
+      if (kind === pair[0] && pair[2]) setText(pair[1], pair[2]);
+    });
+    var err = byId("state.error");
+    if (err) {
+      err.hidden = kind !== "error";
+      if (kind === "error") {
+        setText("#state-error-title", o.title || "找不到行情资源库");
+        setText("#state-error-hint", o.hint || "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁");
+      }
+    }
+  }
+
+  function layoutState() {
+    var snap = state.snap;
+    if (!snap) {
+      showState("loading", { slot: state.screen === "home" ? "home" : state.screen, text: "存档加载中…" });
+      return;
+    }
+    var data = snap.data || {};
+    if (data.ready === false) {
+      var err = data.error || {};
+      showState("error", {
+        slot: state.screen === "home" ? "home" : state.screen,
+        title: err.title || "找不到行情资源库",
+        hint: err.hint || "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
+      });
+      return;
+    }
+    if (state.screen === "home") {
+      var archives = (snap.home && snap.home.archives) || [];
+      if (!archives.length) {
+        showState("empty", { slot: "archive", text: "还没有训练记录，开始第一局" });
+        return;
+      }
+    }
+    if (state.screen === "settle") {
+      var rows = (snap.settlement && snap.settlement.markers) || [];
+      if (!rows.length) {
+        showState("empty", { slot: "settle", text: "无成交（0 笔）" });
+        return;
+      }
+    }
+    showState("none");
+  }
+
+  function toast(text) {
+    var el = byId("app.toast");
+    if (!el) return;
+    setText('[data-test="toast.text"]', text);
+    el.hidden = false;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(function () { el.hidden = true; }, 6000);
+  }
+
+  /* ── 渲染：首页 ─────────────────────────────────────────────────────── */
+
+  function renderHome(snap) {
+    var stats = snap && snap.home && snap.home.stats;
+    if (!stats) {
+      setText('[data-test="home.stat.sessions"]', "—");
+      setText('[data-test="home.stat.winrate"]', "—");
+      setText('[data-test="home.stat.return"]', "—");
+      setText('[data-test="home.stat.drawdown"]', "—");
+    } else {
+      setText('[data-test="home.stat.sessions"]', String(stats.sessions | 0) + " 局");
+      setText('[data-test="home.stat.winrate"]', Number(stats.win_rate || 0).toFixed(1) + "%");
+      setText('[data-test="home.stat.return"]', pct(stats.cum_return));
+      var dd = Number(stats.max_drawdown || 0);
+      setText('[data-test="home.stat.drawdown"]',
+        dd === 0 ? "0.00%" : "-" + Math.abs(dd).toFixed(2) + "%");
+    }
+    renderDataSummary(snap);
+    renderArchives(snap);
+    renderStartGate(snap);
+  }
+
+  function renderDataSummary(snap) {
+    var data = (snap && snap.data) || {};
+    var text;
+    if (data.ready === false) text = "资源库未就绪";
+    else if (!data.ready) text = "资源库状态未知";
+    else if (!data.symbols || !data.daily_start || !data.daily_end) {
+      // 资源库在、清单还没读（03 号票）：说清楚，别显示 0 只 / — → —
+      text = "资源库就绪 · 行情清单待接入";
+    } else {
+      text = "资源库就绪 · " + (data.symbols | 0) + " 只 · " + data.daily_start + " → " + data.daily_end;
+    }
+    setText('[data-test="data.summary"]', text);
+    var dot = $(".data-bar .dot");
+    if (dot) dot.classList.toggle("off", data.ready === false);
+  }
+
+  function renderStartGate(snap) {
+    var btn = byId("train.start");
+    if (!btn) return;
+    var ready = !!(snap && snap.data && snap.data.ready);
+    btn.disabled = !ready;
+    if (!ready) {
+      var err = (snap && snap.data && snap.data.error) || {};
+      btn.title = [err.title || "找不到行情资源库", err.hint].filter(Boolean).join("；");
+    } else {
+      btn.removeAttribute("title");
+    }
+  }
+
+  function archiveRow(a) {
+    var tpl = document.getElementById("tpl-archive-row");
+    var row = tpl && tpl.content && tpl.content.firstElementChild
+      ? tpl.content.firstElementChild.cloneNode(true)
+      : document.createElement("button");
+    row.className = "arch-row";
+    row.setAttribute("data-id", "home.archive.row");
+    row.setAttribute("data-archive-id", a.id);
+    var ret = Number(a.return_pct);
+    var cells = row.querySelectorAll("span");
+    if (cells[0]) cells[0].textContent = whenText(a);
+    if (cells[1]) {
+      cells[1].textContent = pct(ret);
+      cells[1].className = "ret num " + (ret >= 0 ? "up" : "down");
+    }
+    if (cells[2]) cells[2].textContent = Number(a.win_rate || 0).toFixed(1) + "%";
+    return row;
+  }
+
+  function renderArchives(snap) {
+    var list = $("#archive-list");
+    if (!list) return;
+    $$(".arch-row", list).forEach(function (el) { el.remove(); });
+    var archives = (snap && snap.home && snap.home.archives) || [];
+    archives.slice(0, 6).forEach(function (a) {
+      list.appendChild(archiveRow(a));
+    });
+  }
+
+  function whenText(a) {
+    var span = a.span ? a.span + " 天" : "不限";
+    return (a.time || "—") + " · " + span;
+  }
+
+  /* ── 渲染：实战（本票只填空值，行为归 04/05/08）────────────────────── */
+
+  function renderLive(snap) {
+    var s = snap && snap.session;
+    var bar = s && s.bar;
+    setText('[data-test="session.symbol_label"]', (s && s.symbol_label) || "—");
+    var cells = [
+      ["status.price", bar ? Number(bar.close).toFixed(2) : "—"],
+      ["status.change", bar ? signed(bar.change) : "—"],
+      ["status.change_pct", bar ? pct(bar.change_pct) : "—"],
+      ["status.open", bar ? Number(bar.open).toFixed(2) : "—"],
+      ["status.high", bar ? Number(bar.high).toFixed(2) : "—"],
+      ["status.low", bar ? Number(bar.low).toFixed(2) : "—"]
+    ];
+    cells.forEach(function (pair) { setText('[data-test="' + pair[0] + '"]', pair[1]); });
+
+    setText(
+      '[data-test="status.progress"]',
+      s ? "第 " + (s.index | 0) + " / " + (s.total | 0) + " 个交易日" + (s.hide_date ? " · 隐藏日期" : "") : "—"
+    );
+    var fill = $("#progress-fill");
+    if (fill) fill.style.width = s && s.total ? Math.round(((s.index | 0) / s.total) * 100) + "%" : "0";
+    var expired = byId("status.expired");
+    if (expired) expired.hidden = !(s && s.expired);
+
+    var acc = snap && snap.account;
+    setText('[data-test="account.cash"]', acc ? money(acc.cash) : "—");
+    setText('[data-test="account.qty"]', acc && acc.long ? String(acc.long.qty | 0) : "0");
+    setText('[data-test="account.cost"]', acc && acc.long && acc.long.cost ? Number(acc.long.cost).toFixed(2) : "—");
+    setText('[data-test="account.t1"]', acc && acc.long ? String(acc.long.frozen | 0) : "—");
+
+    var chart = snap && snap.chart;
+    setText('[data-test="chart.period_label"]', chart ? periodLabel(chart.period) : "日");
+    setText('[data-test="chart.zoom_label"]', chart && chart.zoom ? Number(chart.zoom.pct || 100).toFixed(0) + "%" : "100%");
+    setText('[data-test="chart.bars"]', chart && chart.bars ? String(chart.bars.length) + " 根" : "—");
+    var ph = $("#chart-placeholder");
+    if (ph) ph.hidden = !!(chart && chart.bars && chart.bars.length);
+
+    if (chart) {
+      $$(".periods button").forEach(function (b) {
+        b.classList.toggle("on", b.getAttribute("data-id") === "chart.period." + chart.period);
+      });
+    }
+    var speed = s && s.speed ? s.speed : 1;
+    $$(".speed button").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-id") === "replay.speed." + speed);
+    });
+    var shorts = (snap && snap.start && snap.start.allow_short) || (s && s.allow_short);
+    ["order.short", "order.cover"].forEach(function (id) {
+      var b = byId(id);
+      if (!b) return;
+      b.disabled = !shorts;
+      if (!shorts) b.title = "开局未勾选「允许做空」";
+      else b.removeAttribute("title");
+    });
+  }
+
+  function periodLabel(p) {
+    return {
+      "5m": "5分",
+      "15m": "15分",
+      "30m": "30分",
+      "60m": "60分",
+      "120m": "120分",
+      "1d": "日",
+      "1w": "周",
+      "1M": "月"
+    }[p] || "日";
+  }
+
+  /* ── 渲染：结算（结构 + 空值；数据归 09）────────────────────────────── */
+
+  function renderSettle(snap) {
+    var st = snap && snap.settlement;
+    var summary = (st && st.summary) || null;
+    var full = (st && st.full) || null;
+    var ret = summary ? summary.return_pct : null;
+    var headline = byId("settle.return");
+    if (headline) {
+      headline.textContent = ret == null ? "—" : pct(ret);
+      headline.className =
+        "big num " + (ret == null ? "is-empty" : ret >= 0 ? "up" : "down");
+    }
+    setText('[data-test="settle.summary"]', summary
+      ? "跨度 " + (snap.session ? snap.session.total + " 天" : "—") + " · 训练历时 " +
+        (summary.duration_days != null ? summary.duration_days + " 个交易日" : "—") +
+        " · " + (summary.trades | 0) + " 笔"
+      : "—");
+    var map = {
+      "settle-win": summary ? Number(summary.win_rate || 0).toFixed(1) + "%" : "—",
+      "settle-pf": summary ? Number(summary.profit_factor || 0).toFixed(2) : "—",
+      "settle-dd": summary ? "-" + Math.abs(Number(summary.max_drawdown || 0)).toFixed(2) + "%" : "—",
+      "settle-trades": summary ? String(summary.trades | 0) : "—",
+      "settle-dur": summary
+        ? summary.duration_days != null ? String(summary.duration_days) + " 天" : "—"
+        : "—",
+      "settle-flat": summary ? String(summary.flat_days | 0) : "—"
+    };
+    Object.keys(map).forEach(function (id) { setText("#" + id, map[id]); });
+
+    var fullRows = $$("#settle-full .fs-row b");
+    var fullKeys = [
+      "cash", "market_value", "equity", "account_pnl", "pnl_ratio", "return_pct",
+      "monthly_return", "yearly_return", "max_drawdown", "trades", "win_rate",
+      "profit_factor", "avg_pnl", "duration_days"
+    ];
+    fullRows.forEach(function (node, i) {
+      var key = fullKeys[i];
+      var v = full ? full[key] : null;
+      node.textContent = v == null ? "—" : typeof v === "number" ? String(v) : String(v);
+    });
+
+    var list = $("#trade-list");
+    if (list) {
+      $$(".trade-row", list).forEach(function (el) { el.remove(); });
+      var tpl = $("#tpl-settle-row");
+      ((st && st.markers) || []).forEach(function (m) {
+        var row = document.createElement("button");
+        row.className = "trade-row";
+        row.setAttribute("data-id", "settle.marker.row");
+        row.setAttribute("data-seq", m.seq);
+        row.innerHTML =
+          '<span class="dim" data-test="settle.marker.time">' + esc(m.time || "—") + "</span>" +
+          '<span class="tag ' + (/买/.test(m.action || "") ? "b" : "s") + '">' + esc(m.action || "—") + "</span>" +
+          '<span class="num" data-test="settle.marker.price">' + esc(Number(m.price || 0).toFixed(2)) + "</span>" +
+          '<span class="dim" data-test="settle.marker.reason">' + esc(m.reason || "添加理由") + "</span>" +
+          '<span class="num" data-test="settle.marker.return">' + esc(pct(m.return_pct)) + "</span>";
+        list.appendChild(row);
+      });
+      if (!(st && st.markers && st.markers.length) && tpl) {
+        // 空态由 state.empty 承担；模板保留在 DOM 里供后续票用。
+      }
+    }
+    var toggle = byId("settle.stats.toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", String(!$("#settle-full").hidden));
+  }
+
+  /* ── 渲染：设置（字段值来自 snapshot.settings；缺省给 —）─────────────── */
+
+  function renderSettings(snap) {
+    var s = (snap && snap.settings) || null;
+    var fields = [
+      "theme", "font_scale", "initial_cash", "span_days", "fee_rate", "allow_short",
+      "allow_t0", "price_limit", "random_pool", "keep_drawings", "auto_stop",
+      "resource_path", "minute_pack", "records_dir"
+    ];
+    fields.forEach(function (name) {
+      var node = byId("settings.field." + name);
+      if (!node) return;
+      var holder = node.classList.contains("v") ? node : $(".v", node);
+      if (!holder) return;
+      var v = s && s[name] != null ? s[name] : null;
+      if (holder === node) {
+        node.textContent = v == null ? "—" : String(v);
+      } else {
+        holder.textContent = v == null ? "—" : String(v);
+      }
+    });
+    var resource = byId("settings.field.resource_path");
+    if (resource && (!s || s.resource_path == null)) {
+      var path = snap && snap.data && snap.data.resource_path;
+      if (path) resource.textContent = path;
+    }
+    var version = byId("settings.field.version");
+    if (version) version.textContent = (snap && snap.version) || "2.0.0";
+    setText('[data-test="settings.theme"]', state.theme === "day" ? "日间" : "夜间");
+    var fs = FONT_SCALES.filter(function (x) { return Math.abs(x.v - (parseFloat(cssVar("--fs")) || 1)) < 0.01; })[0];
+    setText('[data-test="settings.font_scale"]', fs ? fs.label : "中");
+  }
+
+  /* ── 开始卡（chips 就地展开，不跳页）────────────────────────────────── */
+
+  function openChip(name) {
+    var panel = $("#chip-panel");
+    if (!panel) return;
+    var target = $('.cp[data-panel="' + name + '"]');
+    var wasOpen = panel.hidden === false && target && target.hidden === false;
+    $$(".cp").forEach(function (el) { el.hidden = true; });
+    $$(".chip").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
+    if (wasOpen) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    if (target) target.hidden = false;
+    var chip = byId("train.chip." + name);
+    if (chip) chip.setAttribute("aria-expanded", "true");
+  }
+
+  function setSpanMode(mode) {
+    state.start.spanMode = mode;
+    $$("[data-span-mode]").forEach(function (b) {
+      var on = b.getAttribute("data-span-mode") === mode;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    var input = byId("train.span.input");
+    if (input) {
+      input.disabled = mode !== "custom";
+      if (mode === "custom") input.focus();
+    }
+    renderStartChips();
+  }
+
+  function spanDays() {
+    if (state.start.spanMode === "unlimited") return 0;
+    if (state.start.spanMode === "custom") {
+      var n = parseInt(state.start.custom, 10);
+      if (!isFinite(n)) n = 300;
+      return Math.max(300, Math.min(500, n));
+    }
+    return 313;
+  }
+
+  function renderStartChips() {
+    var s = state.start;
+    setText('[data-test="start.cash"]', money(s.cash).replace(".00", ""));
+    var days = spanDays();
+    setText('[data-test="start.span"]', days > 0 ? days + " 个交易日" : "不限");
+    setText('[data-test="start.short"]', s.short ? "开启" : "关闭");
+    var hide = [];
+    if (s.hideDate) hide.push("日期");
+    if (s.hideName) hide.push("名称");
+    setText('[data-test="start.hide"]', hide.length ? hide.join(" · ") : "都不隐藏");
+    setText('[data-test="start.random"]', s.random ? "开" : "关");
+  }
+
+  function setCash(value) {
+    var n = Number(value);
+    if (!isFinite(n) || n <= 0) return;
+    state.start.cash = n;
+    $$("[data-cash]").forEach(function (b) {
+      b.classList.toggle("on", Number(b.getAttribute("data-cash")) === n);
+      b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-cash")) === n));
+    });
+    var input = byId("train.cash.input");
+    if (input && Number(input.value) !== n) input.value = String(n);
+    renderStartChips();
+  }
+
+  function startArgs() {
+    return {
+      cash: state.start.cash,
+      span_days: spanDays(),
+      allow_short: state.start.short,
+      hide_date: state.start.hideDate,
+      hide_name: state.start.hideName,
+      random_pick: state.start.random
+    };
+  }
+
+  function toggleAdvanced() {
+    var panel = $("#advanced-panel");
+    var btn = byId("train.advanced");
+    if (!panel) return;
+    panel.hidden = !panel.hidden;
+    if (btn) btn.setAttribute("aria-expanded", String(!panel.hidden));
+    renderAdvanced();
+  }
+
+  function renderAdvanced() {
+    var host = $("#adv-rows");
+    if (!host) return;
+    var adv = state.snap && state.snap.start && state.snap.start.advanced;
+    var keys = adv && typeof adv === "object" ? Object.keys(adv) : [];
+    if (!keys.length) {
+      host.innerHTML = '<span class="dim">—</span>';
+      return;
+    }
+    host.innerHTML = keys
+      .map(function (k) {
+        return "<span>" + esc(k) + " <b>" + esc(String(adv[k])) + "</b></span>";
+      })
+      .join("");
+  }
+
+  /* ── 存档抽屉 / 工具窗 ─────────────────────────────────────────────── */
+
+  function openArchive(id) {
+    var drawer = $("#archive-drawer");
+    if (!drawer) return;
+    renderArchives(state.snap);
+    var archives = (state.snap && state.snap.home && state.snap.home.archives) || [];
+    var pick = archives.filter(function (a) { return a.id === id; })[0] || archives[0];
+    var set = function (sel, v) { setText(sel, v == null ? "—" : String(v)); };
+    if (pick) {
+      set("#dd-time", pick.time);
+      set("#dd-span", pick.span ? pick.span + " 个交易日" : "不限");
+      set("#dd-return", pct(pick.return_pct));
+      set("#dd-win", Number(pick.win_rate || 0).toFixed(1) + "%");
+      set("#dd-symbol", pick.symbol || "双盲（未揭示）");
+    }
+    drawer.hidden = false;
+  }
+
+  /* ── HTTP：快照轮询 + 命令 ──────────────────────────────────────────── */
+
+  function applyCapabilities(caps) {
+    var touch = !!(caps && caps.touch);
+    document.body.dataset.touch = String(touch);
+  }
+
+  function onSnapshotTheme(snap) {
+    var t = snap.theme || {};
+    if (t.tokens && !state.tokensFromUser) {
+      // 内核给的是两套（docs/02 §10）；两套都收下按内容变化刷新，切主题时才各用各的
+      var key = JSON.stringify(t.tokens);
+      if (key !== state.kernelTokensKey) {
+        state.kernelTokensKey = key;
+        if (t.tokens.day || t.tokens.night) {
+          applyTokenSet("day", t.tokens.day, { persist: false });
+          applyTokenSet("night", t.tokens.night, { persist: false });
+        } else if (t.tokens.bg) {
+          applyTokenSet(state.theme, t.tokens, { persist: false });
+        }
+      }
+    }
+    var name = t.theme;
+    if (!name) return;
+    if (!state.localTheme) {
+      if (name !== state.theme) applyThemeName(name, { persist: false });
+      return;
+    }
+    if (name !== state.theme && !state.pushed) {
+      state.pushed = true; // 内核落后一次就够；之后不再纠缠
+      send("theme.toggle", {});
+    }
+  }
+
+  function applySnapshot(snap) {
+    if (!snap || typeof snap !== "object") return;
+    state.snap = snap;
+    var phase = snap.phase || "idle";
+    var changed = phase !== state.phase;
+    state.phase = phase;
+    applyCapabilities(snap.capabilities || {});
+    onSnapshotTheme(snap);
+    renderHome(snap);
+    renderLive(snap);
+    renderSettle(snap);
+    renderSettings(snap);
+    renderAdvanced();
+    if (changed) state.pinned = null;
+    if (!state.pinned) setScreen(screenForPhase(phase), { pin: false });
+    layoutState();
+  }
+  JJS.applySnapshot = applySnapshot;
+  JJS.applyThemeName = function (name) { applyThemeName(name); syncTweaks(); };
+  JJS.applyCapabilities = function (caps) { applyCapabilities(caps || {}); };
+  JJS.applyTokens = function (tokens) { applyTokens(tokens); };
+  JJS.setScreen = function (name) { setScreen(name); };
+  JJS.openTweaks = openTweaks;
+
+  function send(cmd, args, opts) {
+    var quiet = !!(opts && opts.quiet);
+    return fetch(API.command, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ cmd: cmd, args: args || {} })
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        state.sent.push({ cmd: cmd, ok: !!(data && data.ok) });
+        if (state.sent.length > 50) state.sent.shift();
+        if (data && data.snapshot) applySnapshot(data.snapshot);
+        if ((!data || data.ok !== true) && !quiet) {
+          var err = (data && data.error) || {};
+          toast(err.text || "命令没有生效：" + cmd);
+        }
+        return data;
+      })
+      .catch(function () {
+        state.sent.push({ cmd: cmd, ok: false });
+        if (!quiet) toast("内核连接中断，这次操作没有生效");
+        return { ok: false };
+      });
+  }
+  JJS.send = send;
+
+  function poll() {
+    pollTimer = 0;
+    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 1500) : 0;
+    fetch(API.snapshot, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (snap) {
+        state.failures = 0;
+        applySnapshot(snap);
+      })
+      .catch(function () {
+        state.failures += 1;
+        if (state.failures === 1) {
+          showState("error", {
+            slot: state.screen === "home" ? "home" : state.screen,
+            title: "连不上内核",
+            hint: "关掉窗口重新打开程序；若一直如此，看 logs\\app.log"
+          });
+        }
+      })
+      .then(function () {
+        if (timer) clearTimeout(timer);
+        schedule();
+      });
+  }
+
+  function schedule() {
+    if (document.hidden) {
+      pollTimer = setTimeout(schedule, 1000);
+      return;
+    }
+    var playing = !!(state.snap && state.snap.session && state.snap.session.playing);
+    pollTimer = setTimeout(poll, playing ? POLL_MS.playing : POLL_MS.idle);
+  }
+
+  /* ── 事件：一个入口，按 data-id 分发（后续票用 JJS.on 注册）────────── */
+
+  function on(id, fn) {
+    (handlers[id] || (handlers[id] = [])).push(fn);
+  }
+  JJS.on = on;
+
+  function dispatch(id, el, ev) {
+    var list = handlers[id];
+    if (!list) return false;
+    list.forEach(function (fn) {
+      try { fn(el, ev); } catch (e) { toast("界面出错：" + (e && e.message ? e.message : e)); }
+    });
+    return true;
+  }
+  JJS.trigger = function (id) {
+    var el = byId(id);
+    if (el && el.disabled) return false;
+    return dispatch(id, el, null);
+  };
+
+  function installEvents() {
+    document.addEventListener("click", function (ev) {
+      var el = ev.target && ev.target.closest ? ev.target.closest("[data-id]") : null;
+      if (!el) return;
+      if (el.disabled) return;
+      var id = el.getAttribute("data-id");
+      if (id === "home.archive.row") {
+        openArchive(el.getAttribute("data-archive-id"));
+        return;
+      }
+      dispatch(id, el, ev);
+    });
+
+    document.addEventListener("input", function (ev) {
+      var el = ev.target;
+      if (!el || !el.getAttribute) return;
+      var id = el.getAttribute("data-id") || "";
+      if (id.indexOf("theme.color.") === 0) {
+        var key = id.slice("theme.color.".length);
+        var tokens = {};
+        tokens[key] = el.value;
+        applyTokens(tokens);
+        return;
+      }
+      if (id === "theme.radius") {
+        applyTokens({ radius: Number(el.value) });
+        return;
+      }
+      if (id === "theme.fontScale") {
+        applyTokens({ fontScale: Number(el.value) });
+        setText('[data-test="settings.font_scale"]',
+          Math.abs(Number(el.value) - 0.9) < 0.01 ? "小" : Math.abs(Number(el.value) - 1.15) < 0.01 ? "大" : "中");
+        return;
+      }
+      if (id === "train.span.input") {
+        state.start.custom = el.value;
+        renderStartChips();
+        return;
+      }
+      if (id === "train.cash.input") {
+        setCash(el.value);
+        return;
+      }
+    });
+  }
+
+  function installKeys() {
+    document.addEventListener("keydown", function (ev) {
+      var tag = (ev.target && ev.target.tagName ? ev.target.tagName : "").toUpperCase();
+      var typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (typing) {
+        if (ev.key === "Escape") ev.target.blur();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === "s") {
+        ev.preventDefault();
+        toast("存档由 11 号票接入");
+        return;
+      }
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        if (state.screen === "home") dispatch("train.start", byId("train.start"), ev);
+        else if (state.screen === "live") dispatch("session.finish", byId("session.finish"), ev);
+        return;
+      }
+      if (ev.key === "Escape") {
+        var open = $("#tools-window");
+        if (open && !open.hidden) { open.hidden = true; return; }
+        dispatch("nav.back", byId("nav.back"), ev);
+        return;
+      }
+      var map = { " ": "replay.next", ArrowLeft: "chart.pan.left", ArrowRight: "chart.pan.right" };
+      var combo = map[ev.key];
+      if (combo) {
+        var target = byId(combo);
+        if (target) { ev.preventDefault(); dispatch(combo, target, ev); }
+        return;
+      }
+      var key = String(ev.key).toLowerCase();
+      var hit = KEYMAP.filter(function (b) { return b.key.toLowerCase() === key; })[0];
+      if (!hit) return;
+      var el = byId(hit.id);
+      if (!el || el.disabled) return;
+      ev.preventDefault();
+      dispatch(hit.id, el, ev);
+    });
+  }
+
+  /* ── 注册本票负责的行为（其余屏交 screens.*.js）────────────────────── */
+
+  function installHandlers() {
+    on("theme.toggle", toggleTheme);
+    on("settings.field.theme", toggleTheme);
+    on("settings.field.font_scale", cycleFontScale);
+    on("theme.tweaks", function () { openTweaks(true); });
+    on("theme.tweaks.close", function () { openTweaks(false); });
+    on("theme.reset", resetTokens);
+    on("nav.home", function () { setScreen("home"); });
+    on("nav.back", goBack);
+    on("nav.settings", function () { setScreen("settings"); });
+    on("nav.archive", function () { openArchive(null); });
+    on("nav.tools", function () {
+      var win = $("#tools-window");
+      if (win) win.hidden = !win.hidden;
+    });
+    on("tools.close", function () { $("#tools-window").hidden = true; });
+    on("archive.close", function () { $("#archive-drawer").hidden = true; });
+    on("app.toast", function () {
+      byId("app.toast").hidden = true;
+      send("ui.dismiss", {}, { quiet: true }); // 关提示失败就安静：不能再弹一条提示
+    });
+    on("train.start", function () {
+      send("train.start", startArgs());
+    });
+    on("train.advanced", toggleAdvanced);
+    ["cash", "span", "short", "hide", "random"].forEach(function (name) {
+      on("train.chip." + name, function () { openChip(name); });
+    });
+    on("train.span.313", function () { setSpanMode("313"); });
+    on("train.span.custom", function () { setSpanMode("custom"); });
+    on("train.span.unlimited", function () { setSpanMode("unlimited"); });
+    ["50000", "100000", "500000"].forEach(function (v) {
+      on("train.cash." + v, function () { setCash(v); });
+    });
+    on("train.toggle.short", function (el) {
+      state.start.short = !state.start.short;
+      el.setAttribute("aria-pressed", String(state.start.short));
+      el.classList.toggle("on", state.start.short);
+      el.textContent = state.start.short ? "允许做空" : "不允许做空";
+      renderStartChips();
+    });
+    on("train.toggle.hide_date", function (el) {
+      state.start.hideDate = !state.start.hideDate;
+      el.setAttribute("aria-pressed", String(state.start.hideDate));
+      el.classList.toggle("on", state.start.hideDate);
+      renderStartChips();
+    });
+    on("train.toggle.hide_name", function (el) {
+      state.start.hideName = !state.start.hideName;
+      el.setAttribute("aria-pressed", String(state.start.hideName));
+      el.classList.toggle("on", state.start.hideName);
+      renderStartChips();
+    });
+    on("train.toggle.random", function (el) {
+      state.start.random = !state.start.random;
+      el.setAttribute("aria-pressed", String(state.start.random));
+      el.classList.toggle("on", state.start.random);
+      el.textContent = state.start.random ? "随机选股" : "固定代码";
+      renderStartChips();
+    });
+    on("state.error.retry", function () {
+      state.failures = 0;
+      showState("loading", { slot: state.screen === "home" ? "home" : state.screen, text: "重新取数…" });
+      poll();
+    });
+    ["appearance", "training", "data", "about"].forEach(function (name) {
+      on("settings.tab." + name, function () { selectTab(name); });
+    });
+    on("settle.stats.toggle", function (el) {
+      var full = $("#settle-full");
+      full.hidden = !full.hidden;
+      el.setAttribute("aria-expanded", String(!full.hidden));
+    });
+
+    /* 命令转发：界面这一半就位，内核那一半归 04/05/06/07/09（docs/03 §5） */
+    [["order.buy", "order.open", { side: "buy" }],
+     ["order.sell", "order.open", { side: "sell" }],
+     ["order.short", "order.open", { side: "short" }],
+     ["order.cover", "order.open", { side: "cover" }],
+     ["order.hold", "order.hold", {}],
+     ["replay.next", "replay.next", {}],
+     ["replay.play", "replay.play", {}],
+     ["replay.speed.1", "replay.speed", { speed: 1 }],
+     ["replay.speed.2", "replay.speed", { speed: 2 }],
+     ["replay.speed.4", "replay.speed", { speed: 4 }],
+     ["session.finish", "train.finish", { choice: "settle" }]
+    ].forEach(function (row) {
+      on(row[0], function () { send(row[1], row[2]); });
+    });
+  }
+
+  function selectTab(name) {
+    $$(".settings-tabs button").forEach(function (b) {
+      b.setAttribute("aria-selected", String(b.getAttribute("data-id") === "settings.tab." + name));
+    });
+    $$(".set-pane").forEach(function (p) { p.hidden = p.getAttribute("data-pane") !== name; });
+  }
+
+  function installTweaks() {
+    $("#tw-panel").addEventListener("input", function (ev) {
+      var el = ev.target;
+      if (el && el.getAttribute && el.getAttribute("data-id") === "theme.radius") {
+        setText('[data-test="theme.radius"]', el.value);
+      }
+      if (el && el.getAttribute && el.getAttribute("data-id") === "theme.fontScale") {
+        setText('[data-test="theme.fontScale"]', Number(el.value).toFixed(2));
+      }
+    });
+  }
+
+  /* ── 启动 ──────────────────────────────────────────────────────────── */
+
+  function boot() {
+    try {
+      state.localTheme = localStorage.getItem(LS.theme);
+    } catch (e) {
+      state.localTheme = null;
+    }
+    if (state.localTheme === "day" || state.localTheme === "night") {
+      applyThemeName(state.localTheme, { persist: false });
+    } else {
+      applyThemeName(document.body.dataset.theme || "day", { persist: false });
+    }
+    try {
+      var saved = JSON.parse(localStorage.getItem(LS.tokens) || "null");
+      if (saved && typeof saved === "object") {
+        if (saved.day || saved.night) {
+          state.tokens.day = saved.day || {};
+          state.tokens.night = saved.night || {};
+          state.tokensFromUser = true; // 上次调过的色优先，别被内核默认值盖掉
+        }
+        paintTokens();
+      }
+    } catch (e) { /* 坏数据忽略 */ }
+
+    installEvents();
+    installHandlers();
+    installTweaks();
+    installKeys();
+    setScreen("home", { pin: false });
+    renderStartChips();
+    syncTweaks();
+    layoutState();
+    poll();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
