@@ -333,7 +333,7 @@
       </div>
     </section>
 
-    <!-- ── ④ 设置（docs/02 §6）────────────────────────────────────── -->
+    <!-- ── ④ 设置（docs/02 §6；字段名照 docs/03 §6 的 15 个定稿名）──────── -->
     <section class="screen settings" data-screen="settings" hidden>
       <div class="settings-tabs" role="tablist">
         <button role="tab" aria-selected="true" data-id="settings.tab.appearance">外观</button>
@@ -348,11 +348,13 @@
             <h4>外观</h4>
             <div class="set-row">
               <span>主题</span>
-              <button class="seg-btn dark" data-id="settings.field.theme"><span data-test="settings.theme">日间</span></button>
+              <button class="seg-btn dark" data-id="settings.field.theme" data-test="settings.theme"
+                      aria-pressed="false" title="切换日间 / 夜间">日间</button>
             </div>
             <div class="set-row">
               <span>字号</span>
-              <button class="seg-btn dark" data-id="settings.field.font_scale"><span data-test="settings.font_scale">中</span></button>
+              <button class="seg-btn dark" data-id="settings.field.font_scale" data-test="settings.font_scale"
+                      title="点一下换一档：小 / 中 / 大">中</button>
             </div>
             <div class="set-row">
               <span>调色</span>
@@ -369,29 +371,64 @@
             <div class="set-row">
               <span>导出 / 导入</span>
               <span class="row-actions">
-                <button class="btn-quiet small" data-id="theme.export" disabled title="主题导出由 12 号票接入">导出</button>
-                <button class="btn-quiet small" data-id="theme.import" disabled title="主题导入由 12 号票接入">导入</button>
+                <button class="btn-quiet small" data-id="theme.export" title="导出到 cache/theme.export.json">导出</button>
+                <button class="btn-quiet small" data-id="theme.import" title="选一个 schema 1 的主题文件">导入</button>
               </span>
             </div>
-            <p class="set-note">主题落在 <code>cache/theme.json</code>（schema 1）；坏文件回退默认并记日志，不弹窗。</p>
+            <input type="file" class="hidden-file" id="theme-file" accept=".json,application/json"
+                   aria-label="选择主题文件">
+            <p class="set-note">主题落在 <code>cache/theme.json</code>（schema 1）；导入先校验 schema 与键集，坏文件回退默认并记日志，不弹窗。</p>
           </section>
         </div>
 
         <div class="set-pane" data-pane="training" hidden>
           <section class="set-card">
             <h4>资金与跨度</h4>
-            <div class="set-row"><span>初始资金</span><span class="v num" data-id="settings.field.initial_cash">—</span></div>
-            <div class="set-row"><span>训练跨度</span><span class="v" data-id="settings.field.span_days">—</span></div>
-            <div class="set-row"><span>交易费率</span><span class="v" data-id="settings.field.fee_rate">—</span></div>
+            <label class="set-row"><span>初始资金</span>
+              <span class="ctl">
+                <input class="v num" type="number" inputmode="decimal" step="1000"
+                       min="1000" max="100000000" data-id="settings.field.initial_cash"
+                       data-test="settings.field.initial_cash" value="100000">
+                <span class="unit">元</span>
+              </span>
+            </label>
+            <label class="set-row"><span>训练跨度</span>
+              <span class="ctl">
+                <input class="v num" type="number" inputmode="numeric" step="1"
+                       min="0" max="5000" data-id="settings.field.span_days"
+                       data-test="settings.field.span_days" value="313">
+                <span class="unit">交易日</span>
+              </span>
+            </label>
+            <label class="set-row"><span>交易费率</span>
+              <span class="ctl">
+                <input class="v num" type="number" inputmode="decimal" step="0.0005"
+                       min="0" max="0.05" data-id="settings.field.fee_rate"
+                       data-test="settings.field.fee_rate" value="0.003">
+                <span class="unit">（0.003 = 3‰）</span>
+              </span>
+            </label>
           </section>
           <section class="set-card">
             <h4>交易规则</h4>
-            <div class="set-row"><span>允许做空</span><span class="v" data-id="settings.field.allow_short">—</span></div>
-            <div class="set-row"><span>允许 T+0</span><span class="v" data-id="settings.field.allow_t0">—</span></div>
-            <div class="set-row"><span>涨跌停限制</span><span class="v" data-id="settings.field.price_limit">—</span></div>
-            <div class="set-row"><span>随机选股池</span><span class="v" data-id="settings.field.random_pool">—</span></div>
-            <div class="set-row"><span>保留画线</span><span class="v" data-id="settings.field.keep_drawings">—</span></div>
-            <div class="set-row"><span>买入设止损</span><span class="v" data-id="settings.field.auto_stop">—</span></div>
+            <div class="set-row"><span>允许做空</span>
+              <button class="seg-btn dark" data-id="settings.field.allow_short"
+                      data-test="settings.field.allow_short" aria-pressed="false">关</button></div>
+            <div class="set-row"><span>允许 T+0</span>
+              <button class="seg-btn dark" data-id="settings.field.allow_t0"
+                      data-test="settings.field.allow_t0" aria-pressed="false">关</button></div>
+            <div class="set-row"><span>涨跌停限制</span>
+              <button class="seg-btn dark" data-id="settings.field.price_limit"
+                      data-test="settings.field.price_limit" aria-pressed="true">开</button></div>
+            <div class="set-row"><span>随机选股池</span>
+              <button class="seg-btn dark" data-id="settings.field.pool_filter"
+                      data-test="settings.field.pool_filter" title="点一下切换：个股 / 全部">个股</button></div>
+            <div class="set-row"><span>保留画线</span>
+              <button class="seg-btn dark" data-id="settings.field.keep_lines"
+                      data-test="settings.field.keep_lines" aria-pressed="true">开</button></div>
+            <div class="set-row"><span>买入设止损</span>
+              <button class="seg-btn dark" data-id="settings.field.set_stop_on_buy"
+                      data-test="settings.field.set_stop_on_buy" aria-pressed="false">关</button></div>
             <p class="set-note">这里的值是「下一局」的默认参数，不影响已开局的训练；开局面板里改的那次只对那一局生效。</p>
           </section>
         </div>
@@ -399,9 +436,15 @@
         <div class="set-pane" data-pane="data" hidden>
           <section class="set-card">
             <h4>资源库</h4>
-            <div class="set-row"><span>资源库路径</span><span class="v ellipsis" data-id="settings.field.resource_path">—</span></div>
-            <div class="set-row"><span>分钟数据包</span><span class="v" data-id="settings.field.minute_pack">—</span></div>
-            <div class="set-row"><span>存档目录</span><span class="v ellipsis" data-id="settings.field.records_dir">—</span></div>
+            <div class="set-row"><span>资源库路径</span>
+              <span class="v ellipsis" data-id="settings.field.resource_path"
+                    data-test="settings.field.resource_path">—</span></div>
+            <div class="set-row"><span>分钟数据包</span>
+              <span class="v" data-id="settings.field.minute_pack"
+                    data-test="settings.field.minute_pack">—</span></div>
+            <div class="set-row"><span>存档目录</span>
+              <span class="v ellipsis" data-id="settings.field.records_dir"
+                    data-test="settings.field.records_dir">—</span></div>
             <p class="set-note">资源库缺失时首页显示「未就绪」提示，不会崩；路径由 JJS_RESOURCE_LIB 或程序目录旁的 resource_lib 决定。</p>
           </section>
           <section class="set-card">
@@ -409,33 +452,52 @@
             <div class="set-row">
               <span>分钟数据包</span>
               <span class="row-actions">
-                <button class="btn-quiet small" data-id="settings.data.pack_import" disabled title="导入由 12 号票接入">导入数据包</button>
-                <button class="btn-quiet small" data-id="settings.data.pack_export" disabled title="导出由 12 号票接入">导出存档包</button>
+                <button class="btn-quiet small" data-id="settings.data.pack_import"
+                        title="选一个分钟数据包：PC 端只做文件选择与头校验">导入数据包</button>
+                <button class="btn-quiet small" data-id="settings.data.pack_export" disabled
+                        title="存档包导出由 11 号票接入">导出存档包</button>
               </span>
             </div>
-            <p class="set-note">导入是一次性复制 + 校验，可断点续传；失败不替换旧包。8 个周期共用 5 分钟与日线两份原始数据。</p>
+            <input type="file" class="hidden-file" id="pack-file" accept=".pack,.bin"
+                   aria-label="选择分钟数据包">
+            <p class="set-note">导入是一次性复制 + 校验；不认识的格式会直接说明支持哪一种，不会静默失败。8 个周期共用 5 分钟与日线两份原始数据。</p>
           </section>
         </div>
 
         <div class="set-pane" data-pane="about" hidden>
           <section class="set-card">
             <h4>关于</h4>
-            <div class="set-row"><span>版本</span><span class="v num" data-id="settings.field.version">2.0.0</span></div>
-            <div class="set-row"><span>数据来源</span><span class="v">原版数据包 + 自建离线行情库</span></div>
-            <div class="set-row"><span>存档格式</span><span class="v">11 列，兼容原版 history.ini</span></div>
+            <div class="set-row"><span>版本</span>
+              <span class="v num" data-id="settings.field.version"
+                    data-test="settings.field.version">2.0.0</span></div>
+            <div class="set-row"><span>数据来源</span>
+              <span class="v">自建离线行情库（日线 0.4 GB · 5 分钟线 6.1 GB）</span></div>
+            <div class="set-row"><span>存档格式</span>
+              <span class="v">11 列，兼容原版 history.ini</span></div>
             <p class="set-note">掘金鼠双盲测试 · 离线双盲 K 线训练器。不联网、无账号，成交与理由都保存在本机。</p>
           </section>
           <section class="set-card">
-            <h4>键位（12 键）</h4>
-            <div class="key-grid">
-              <span><kbd class="key">B</kbd> 买</span><span><kbd class="key">M</kbd> 卖</span>
-              <span><kbd class="key">X</kbd> 开空</span><span><kbd class="key">C</kbd> 平空</span>
-              <span><kbd class="key">H</kbd> 持有</span><span><kbd class="key">N</kbd> 下一根</span>
-              <span><kbd class="key">A</kbd> 播放</span><span><kbd class="key">1</kbd> 1×</span>
-              <span><kbd class="key">2</kbd> 2×</span><span><kbd class="key">4</kbd> 4×</span>
-              <span><kbd class="key">Enter</kbd> 结算</span><span><kbd class="key">Esc</kbd> 返回</span>
+            <h4>键位（12 组）</h4>
+            <div class="key-grid" id="about-keys">
+              <span class="key-group" data-keys="B"><kbd class="key">B</kbd><em>买</em></span>
+              <span class="key-group" data-keys="M"><kbd class="key">M</kbd><em>卖</em></span>
+              <span class="key-group" data-keys="X"><kbd class="key">X</kbd><em>开空</em></span>
+              <span class="key-group" data-keys="C"><kbd class="key">C</kbd><em>平空</em></span>
+              <span class="key-group" data-keys="H"><kbd class="key">H</kbd><em>持有</em></span>
+              <span class="key-group" data-keys="N·Space"><kbd class="key">N</kbd><kbd class="key">Space</kbd><em>下一根</em></span>
+              <span class="key-group" data-keys="A"><kbd class="key">A</kbd><em>播放</em></span>
+              <span class="key-group" data-keys="1·2·4"><kbd class="key">1</kbd><kbd class="key">2</kbd><kbd class="key">4</kbd><em>速度</em></span>
+              <span class="key-group" data-keys="←·→"><kbd class="key">←</kbd><kbd class="key">→</kbd><em>平移</em></span>
+              <span class="key-group" data-keys="Enter"><kbd class="key">Enter</kbd><em>结束并结算</em></span>
+              <span class="key-group" data-keys="Esc"><kbd class="key">Esc</kbd><em>回主界面</em></span>
+              <span class="key-group" data-keys="Ctrl+S"><kbd class="key">Ctrl+S</kbd><em>存档</em></span>
             </div>
-            <p class="set-note">空格 = 下一根，← → = 平移，Ctrl+S = 存档；平板上不显示键位角标。</p>
+            <p class="set-note">按钮上印的键位与这里同一张表（docs/02 §7.4）；平板上不显示键位角标。</p>
+          </section>
+          <section class="set-card">
+            <h4>许可与免责</h4>
+            <p class="set-note">本程序是个人离线复盘 / 训练工具：行情数据由用户自备的离线资源库提供，不联网、不构成任何投资建议。
+              成交与训练记录只写在本机 <code>cache/</code> 目录，卸载即删除。使用本程序产生的任何交易决策与盈亏由使用者自负。</p>
           </section>
         </div>
 

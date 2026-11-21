@@ -158,10 +158,15 @@ def test_expired_badge_follows_the_snapshot_latch(app):
     assert app.eval_js("document.querySelector('[data-id=\"status.expired\"]').hidden") is True
     doctored = json.loads(json.dumps(snap))
     doctored["session"]["expired"] = True
-    app.eval_js("(JJS.applySnapshot(%s), true)" % json.dumps(doctored, ensure_ascii=False))
-    assert app.eval_js("document.querySelector('[data-id=\"status.expired\"]').hidden") is False
-    assert "已到期 · 只可平仓" in app.eval_js(
-        "document.querySelector('[data-id=\"status.expired\"]').textContent")
+    # 界面背后有 4 Hz 的快照轮询：apply 与读徽标必须落在**同一次** eval 里，
+    # 否则中间夹进一次轮询，就会按服务器那份（未到期）把徽标盖回去（实测 1/40 概率）。
+    shown = app.eval_js(
+        "(function () { JJS.applySnapshot(%s);"
+        " var el = document.querySelector('[data-id=\"status.expired\"]');"
+        " return [el.hidden, el.textContent]; })()"
+        % json.dumps(doctored, ensure_ascii=False))
+    assert shown[0] is False
+    assert "已到期 · 只可平仓" in shown[1]
     app.eval_js("JJS.applySnapshot(%s)" % json.dumps(app.snapshot(), ensure_ascii=False))
     assert app.eval_js("document.querySelector('[data-id=\"status.expired\"]').hidden") is True
 
