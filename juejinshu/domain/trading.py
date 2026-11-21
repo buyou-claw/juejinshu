@@ -1,29 +1,303 @@
-"""交易口径（票 06 实现）：费用、T+1、涨跌停、整手、可买/可卖量、成交回报。
+"""交易口径（票 06）：费用、整手、可买/可卖量、涨跌停档位、持仓与成交回报。
 
-v1 口径（`docs/00` D05）：费率 3‰、每手 100 股、T+0 默认关、涨跌停限制开、
-做空默认关。**字段名与公式不改**。
+**这里是 `docs/04` §2 在 v2 的唯一落点**（v1 `engine.py:844-866` /
+`datasource.py:148-194` 的代码事实）。会话只负责「什么时候调用」，算术只写一份。
+
+```
+fee   = amount × fee_rate                 # amount = qty × price；**不取整**，全 float
+买开  cash -= amount + fee                long.cost  = (old·old_qty + amount + fee) / new_qty
+卖开  cash += amount − fee                short.cost = (old·old_qty + amount − fee) / new_qty
+卖平  cash += amount − fee                pnl = amount − fee − long.cost·qty
+买平  cash -= amount + fee                pnl = short.cost·qty − amount − fee
+```
+
+涨跌停（§2.5）：`limit = round(prev_close×(1±pct) + 1e-9, 2)`，档位按**板块**判，
+只有主板对 `ST/*ST` 降档到 ±5%；开多 `price >= limit_up − 1e-6` 拒、
+开空 `price <= limit_down + 1e-6` 拒，**平仓不判**。`price_limit=False` 时整套跳过。
+
+T+1（§2.4）：`可卖 = qty`（`allow_t0`）否则 `max(0, qty − today)`；
+`today` 只在**真的换日**时归零（`domain.session.next_bar` 负责），强平绕过。
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from . import not_implemented
+from ..core.errors import KernelError
 
 FEE_RATE_DEFAULT = 0.003
 LOT_DEFAULT = 100
 
-# 四向动作名与技术动作键的对应（票 07 的下单框按这个顺序排）
+#: 四向动作键（技术名）与 v1 的四字动作名（`docs/04` §11：快照/标记/CSV 共用同一串）
 SIDES = ("buy", "sell", "short", "cover")
 ACTIONS = {"buy": "买开仓", "sell": "卖平仓", "short": "卖开仓", "cover": "买平仓"}
+#: 平仓侧（不受到期拦截、不判涨跌停）；另两个是开仓侧
+CLOSING_SIDES = ("sell", "cover")
+OPENING_SIDES = ("buy", "short")
+
+# ---------------------------------------------------------------- 涨跌停档位
+
+BOARD_MAIN = "主板"
+BOARD_CHINEXT = "创业板"
+BOARD_STAR = "科创板"
+BOARD_BSE = "北交所"
+BOARD_FUND = "基金"
+
+BOARD_LIMIT_PCT = {
+    BOARD_MAIN: 0.10,
+    BOARD_CHINEXT: 0.20,
+    BOARD_STAR: 0.20,
+    BOARD_BSE: 0.30,
+    BOARD_FUND: 0.10,
+}
+#: 主板 ST/*ST 的降档（只在主板生效：创业板/科创板/北交所不设单独档）
+ST_LIMIT_PCT = 0.05
+
+FUND_CODE_PREFIXES = ("15", "16", "18", "50", "51", "52", "53", "55", "56", "58")
+BSE_CODE_PREFIXES = ("92", "8", "4")
+FUND_NAME_WORDS = ("ETF", "LOF", "基金", "FOF", "REIT")
+ST_NAME_PREFIXES = ("*ST", "ST", "SST", "S*ST")
 
 
-def calc_fees(amount: float, side: str = "buy") -> dict[str, Any]:
-    """算一笔成交的佣金 / 印花税 / 过户费与合计（票 06）。"""
-    raise not_implemented("domain/trading.calc_fees")
+def bare_code(code: str) -> str:
+    """去掉 `sh/sz/bj` 前缀的 6 位代码（`sh600000` → `600000`）。"""
+    body = str(code or "").strip().lower()
+    if body[:2] in ("sh", "sz", "bj"):
+        body = body[2:]
+    return body[-6:]
+
+
+def is_st_name(name: str) -> bool:
+    """名称是不是 ST/*ST（`startswith` 就够：实测 195 只全部以 `ST`/`*ST` 开头）。"""
+    return str(name or "").strip().upper().startswith(ST_NAME_PREFIXES)
+
+
+def board_of(code: str, market: str = "") -> str:
+    """由代码前缀（+ `market` 字段）判板块；判不出来的一律按主板。"""
+    num = bare_code(code)
+    if num.startswith(BSE_CODE_PREFIXES) or str(market or "").lower() in ("bj", "bse"):
+        return BOARD_BSE
+    if num.startswith(FUND_CODE_PREFIXES):
+        return BOARD_FUND
+    if num.startswith("30"):
+        return BOARD_CHINEXT
+    if num.startswith("68"):
+        return BOARD_STAR
+    return BOARD_MAIN
+
+
+def limit_pct_for(code: str, name: str = "", market: str = "") -> float:
+    """该标的的涨跌停幅度：板块档位 + **主板** ST 的 ±5%。"""
+    board = board_of(code, market)
+    pct = BOARD_LIMIT_PCT.get(board, BOARD_LIMIT_PCT[BOARD_MAIN])
+    if pct == BOARD_LIMIT_PCT[BOARD_MAIN] and is_st_name(name):
+        return ST_LIMIT_PCT
+    return pct
+
+
+def limit_prices(prev_close: float, pct: float) -> tuple[float, float]:
+    """`(涨停价, 跌停价)`：`round(prev_close×(1±pct) + 1e-9, 2)`（§2.5 的 +1e-9 别省）。"""
+    base = float(prev_close or 0.0)
+    return (round(base * (1 + pct) + 1e-9, 2), round(base * (1 - pct) + 1e-9, 2))
+
+
+# ---------------------------------------------------------------- 费用与数量
+
+def calc_fees(amount: float, side: str = "buy",
+              rate: float = FEE_RATE_DEFAULT) -> dict[str, Any]:
+    """一笔成交的费用：v1 只有一个数 `amount × rate`（没有印花税/过户费/最低佣金）。
+
+    返回 `docs/03` §7 的 `fees` 形状；`stamp`/`transfer` 恒 0 但**键要在**
+    （界面与存档都按这几个键取值）。
+    """
+    total = float(amount) * float(rate)
+    return {"rate": float(rate), "commission": total, "stamp": 0.0,
+            "transfer": 0.0, "total": total}
+
+
+def max_open_qty(cash: float, price: float,
+                 rate: float = FEE_RATE_DEFAULT, lot: int = LOT_DEFAULT) -> int:
+    """这个价位最多能开几手（整手）：先按 `price×(1+rate)` 粗算，再逐手退到付得起。
+
+    `docs/04` §2.2 的原算法：`qty = int(cash / (price×(1+rate)) // lot) × lot`，
+    再 `while amount + fee > cash: qty -= lot`；`price <= 0` → `0`。
+    """
+    p = float(price or 0.0)
+    budget = float(cash or 0.0)
+    step = max(1, int(lot or LOT_DEFAULT))
+    if p <= 0.0 or budget <= 0.0:
+        return 0
+    qty = int(budget / (p * (1.0 + float(rate))) // step) * step
+    while qty > 0:
+        amount = qty * p
+        if amount + amount * float(rate) <= budget:
+            return qty
+        qty -= step
+    return 0
+
+
+def sellable(qty: int, today: int, allow_t0: bool = False) -> int:
+    """可卖/可平数量（T+1）：`allow_t0` 全可卖，否则今日开仓那部分冻结（§2.4）。"""
+    total = max(0, int(qty or 0))
+    if allow_t0:
+        return total
+    return max(0, total - max(0, int(today or 0)))
+
+
+def frozen(qty: int, today: int, allow_t0: bool = False) -> int:
+    """状态条上「T+1 冻结」股数 = 持仓 − 可卖（`allow_t0` 时没有冻结）。"""
+    total = max(0, int(qty or 0))
+    return total - sellable(total, today, allow_t0)
+
+
+# ---------------------------------------------------------------- 持仓
+
+@dataclass
+class Leg:
+    """一条腿的持仓（`docs/04` §2.3 的 `Leg`）：多空各一份，**分开记账**。
+
+    `today` = 当日开仓数量（T+1 判据）；`code`/`mark_price` 只在有仓时非空。
+    清仓时 `cost/code/mark_price` 一起归零（§2.1 末条）。
+    """
+
+    qty: int = 0
+    cost: float = 0.0
+    today: int = 0
+    code: str = ""
+    mark_price: float = 0.0
+
+    @property
+    def flat(self) -> bool:
+        return self.qty <= 0
+
+    def clear(self) -> None:
+        """清仓：数量、成本、代码、标记价全部归零（v1 `engine.py:1008-1011`）。"""
+        self.qty = 0
+        self.cost = 0.0
+        self.today = 0
+        self.code = ""
+        self.mark_price = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"qty": int(self.qty), "cost": float(self.cost), "today": int(self.today),
+                "code": self.code, "mark_price": float(self.mark_price)}
+
+
+def apply_fill(leg: Leg, cash: float, side: str, qty: int, price: float,
+               rate: float = FEE_RATE_DEFAULT, code: str = "") -> dict[str, Any]:
+    """把一笔成交落到现金与这条腿上（§2.1 的四行公式，逐条照抄）。
+
+    调用前必须已经过 `validate_order`：本函数**不再**判整手/T+1/涨跌停/资金。
+    返回 `amount / fees / fee_total / pnl / pnl_pct / cash_after`；开仓侧 `pnl` 为 None。
+    """
+    if side not in SIDES:
+        raise KernelError("BAD_REQUEST", f"没有这个方向：{side}")
+    amount = float(qty) * float(price)
+    fees = calc_fees(amount, side, rate)
+    fee = fees["total"]
+    pnl: float | None = None
+    pnl_pct: float | None = None
+    if side == "buy":                       # 买开：付出现金，成本并入费用
+        cash -= amount + fee
+        new_qty = leg.qty + int(qty)
+        leg.cost = (leg.cost * leg.qty + amount + fee) / new_qty
+        leg.qty = new_qty
+        leg.today += int(qty)
+    elif side == "short":                   # 卖开：收到净现金，成本按净收入摊
+        cash += amount - fee
+        new_qty = leg.qty + int(qty)
+        leg.cost = (leg.cost * leg.qty + amount - fee) / new_qty
+        leg.qty = new_qty
+        leg.today += int(qty)
+    elif side == "sell":                    # 卖平：现金进、算多头盈亏
+        basis = leg.cost * int(qty)
+        cash += amount - fee
+        pnl = amount - fee - basis
+        pnl_pct = pnl / basis if basis else 0.0
+        leg.qty -= int(qty)
+    else:                                   # 买平：现金出、算空头盈亏
+        basis = leg.cost * int(qty)
+        cash -= amount + fee
+        pnl = basis - amount - fee
+        pnl_pct = pnl / basis if basis else 0.0
+        leg.qty -= int(qty)
+    if side in CLOSING_SIDES and leg.qty <= 0:
+        leg.clear()
+    elif side in OPENING_SIDES:
+        leg.code = code or leg.code
+        leg.mark_price = float(price)
+    return {"amount": amount, "fees": fees, "fee_total": fee,
+            "pnl": pnl, "pnl_pct": pnl_pct, "cash_after": float(cash)}
 
 
 def validate_order(
-    side: str, qty: int, price: float, *args: Any, **kwargs: Any
+    side: str,
+    qty: int,
+    price: float,
+    *,
+    lot: int = LOT_DEFAULT,
+    rate: float = FEE_RATE_DEFAULT,
+    cash: float = 0.0,
+    long: Leg | None = None,
+    short: Leg | None = None,
+    allow_short: bool = False,
+    allow_t0: bool = False,
+    expired: bool = False,
+    price_limit: bool = True,
+    prev_close: float = 0.0,
+    limit_pct: float = BOARD_LIMIT_PCT[BOARD_MAIN],
+    force: bool = False,
 ) -> dict[str, Any]:
-    """校验一单：整手、涨跌停、T+1 冻结、到期拦截（票 06 / 04）。"""
-    raise not_implemented("domain/trading.validate_order")
+    """校验一单（整手 / 到期 / 做空开关 / T+1 / 涨跌停 / 资金），返回成交参数。
+
+    通过 → `{side, action, qty, price, amount, fees, fee_total}`；不通过 → `KernelError`。
+    `force=True`（结束训练强平）只绕过 **T+1**，仍守整手、持仓、资金。
+    """
+    if side not in SIDES:
+        raise KernelError("BAD_REQUEST", f"没有这个方向：{side}")
+    action = ACTIONS[side]
+    step = max(1, int(lot or LOT_DEFAULT))
+    shares = int(qty or 0)
+    if shares <= 0:
+        raise KernelError("ORDER_REJECTED", "数量必须大于0")
+    if shares % step:
+        raise KernelError("ORDER_REJECTED", f"数量必须是{step}的整数倍")
+    leg = short if side in ("short", "cover") else long
+    leg = leg or Leg()
+    if side in ("short", "cover") and not allow_short:
+        raise KernelError("SHORT_DISABLED", "开局未勾选「允许做空」")
+    if side in OPENING_SIDES and expired:
+        raise KernelError("EXPIRED",
+                          "训练跨度已走完，只能平仓；点「结束并结算」出结果")
+    if side in CLOSING_SIDES:
+        if leg.qty <= 0:
+            raise KernelError("ORDER_REJECTED",
+                              f"当前没有{'空头' if side == 'cover' else '多头'}持仓")
+        if shares > leg.qty:
+            raise KernelError("ORDER_REJECTED", f"平仓数量超过持仓：{leg.qty} 股")
+        if not force:
+            limit = sellable(leg.qty, leg.today, allow_t0)
+            if shares > limit:
+                raise KernelError(
+                    "ORDER_REJECTED",
+                    f"T+1限制：今日开仓 {leg.today} 股不可平，可平 {limit} 股")
+    else:
+        if not force and price_limit:
+            up, down = limit_prices(prev_close, limit_pct)
+            if side == "buy" and float(price) >= up - 1e-6:
+                raise KernelError("ORDER_REJECTED",
+                                  f"价格 {float(price):.2f} 已达涨停价 {up:.2f}，无法买入")
+            if side == "short" and float(price) <= down + 1e-6:
+                raise KernelError("ORDER_REJECTED",
+                                  f"价格 {float(price):.2f} 已至跌停价 {down:.2f}，无法卖出")
+        if side == "buy":
+            amount = shares * float(price)
+            fee = amount * float(rate)
+            if amount + fee > float(cash) + 1e-6:
+                raise KernelError(
+                    "ORDER_REJECTED",
+                    f"可用资金不足：需要 {amount + fee:.2f}，可用 {float(cash):.2f}")
+    amount = shares * float(price)
+    fees = calc_fees(amount, side, rate)
+    return {"side": side, "action": action, "qty": shares, "price": float(price),
+            "amount": amount, "fees": fees, "fee_total": fees["total"]}

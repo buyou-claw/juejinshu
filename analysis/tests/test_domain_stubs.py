@@ -17,7 +17,6 @@ from juejinshu.domain import (
     session,
     settlement,
     statistics,
-    trading,
 )
 
 
@@ -115,6 +114,6 @@ def test_period_keys_and_v1_mapping():
 
 
 def test_trading_and_statistics_stubs():
-    # blind 已由票 04 接（选票选段的判据在 `test_blind_pick.py`），这里只剩仍是桩的两个
-    _raises_not_implemented(trading.calc_fees, 1000.0, "buy")
+    # blind 已由票 04 接（选票选段的判据在 `test_blind_pick.py`），
+    # trading 已由票 06 接（口径判据在 `test_trading_rules.py`），这里只剩仍是桩的 statistics
     _raises_not_implemented(statistics.summary, [], 100000.0)
