@@ -20,6 +20,8 @@
 * 成交记录 `trades[]` 保留**真日期与真代码**（CSV/存档要用，票 10/11），
   **不进快照**：投影与双盲打码在 `kernel/providers/live.py` 的出口处做（`docs/03` §10）。
 * `force_close()` 给票 09 的「结束并结算」用：`force=True` 绕过 T+1（`docs/04` §2.4）。
+* `mark_finished()`（票 09）：结算之后双盲解除 —— 真代码与真日期放开（`docs/04` §8：
+  `hidden_name = hide_name and not finished`），回看 K 线才有日期。
 
 ## 结算要的两本日记（票 09，`docs/04` §6.3）
 
@@ -131,6 +133,8 @@ class Session:
         self.speed = 1
         #: 可见根数；`None` = 跟随全部已揭示（用户一放大就变成具体根数）
         self._zoom: int | None = None
+        #: 结算过了没有（`docs/04` §8：结算后真名/真日期放开）
+        self._finished = False
         # -- 交易状态（票 06）：一局的钱、两本账、成交与权益曲线 --------------
         self.cash: float = float(getattr(self.settings, "initial_cash", 100000.0))
         self.long: trading.Leg = trading.Leg()
@@ -163,6 +167,11 @@ class Session:
     def expired(self) -> bool:
         """锁存位：走到跨度末端置真，之后不回落（`docs/04` §3）。"""
         return self._expired
+
+    @property
+    def finished(self) -> bool:
+        """这一局结算过了（结算后就是复盘态：真名与真日期放开，`docs/04` §8）。"""
+        return self._finished
 
     @property
     def start_index(self) -> int:
@@ -238,6 +247,7 @@ class Session:
         self._cursor = self._start
         self._opened = True
         self._expired = self._cursor >= self._stop
+        self._finished = False
         self.playing = False
         self.speed = 1
         self._zoom = None
@@ -268,11 +278,24 @@ class Session:
         self._start = self._stop = self._cursor = 0
         self._opened = False
         self._expired = False
+        self._finished = False
         self.playing = False
         self.speed = 1
         self._zoom = None
         self._meta = None
         self._reset_book()
+
+    def mark_finished(self) -> None:
+        """标记「这一局结算完了」：真名与真日期从此放开（`docs/04` §8、`docs/03` §10）。
+
+        只放宽**展示**：账本、成交、游标一个都不动 —— 结算屏与「回看 K 线」都还要用
+        它们（点行跳转靠 `seek()`）。
+        """
+        self._finished = True
+        self.playing = False
+        name = self._symbol_meta()[0]
+        if name:
+            self.label = name
 
     # -- 交易账本（票 06）----------------------------------------------
     def _reset_book(self) -> None:
@@ -617,11 +640,17 @@ class Session:
 
     # -- 快照 ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
-        """当前会话的只读快照（`docs/03` §7 的 `session` 分区）。"""
+        """当前会话的只读快照（`docs/03` §7 的 `session` 分区）。
+
+        **结算后**（`finished`）双盲自动解除：`symbol` 给真代码、`hide_date` 转假
+        （于是 `bar.time` 与 `chart.bars[].t` 跟着有值）—— 回看 K 线要有日期
+        （`docs/04` §8：`hidden_name = hide_name and not finished`）。
+        """
         settings = self.settings
         span = int(getattr(settings, "span_days", 0) or 0)
-        hide_date = bool(getattr(settings, "hide_date", True))
-        hide_name = bool(getattr(settings, "hide_name", True))
+        finished = bool(self._finished)
+        hide_date = bool(getattr(settings, "hide_date", True)) and not finished
+        hide_name = bool(getattr(settings, "hide_name", True)) and not finished
         base: dict[str, Any] = {
             "symbol": None,
             "symbol_label": IDLE_LABEL,
@@ -636,6 +665,8 @@ class Session:
             "hide_date": hide_date,
             "hide_name": hide_name,
             "allow_short": bool(getattr(settings, "allow_short", False)),
+            # 票 09 只增：结算后界面就知道「现在是复盘态」（真名/真日期已放开）
+            "finished": finished,
         }
         if not self._opened:
             return base

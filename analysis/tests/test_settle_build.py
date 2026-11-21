@@ -112,8 +112,11 @@ def test_markers_list_the_trades_in_order_with_empty_reason():
     # `docs/03` §8：return_pct 是百分数（平仓笔给盈亏比率，开仓笔 0）
     assert markers[0]["return_pct"] == 0.0
     assert markers[1]["return_pct"] == pytest.approx(-0.005982053838484547 * 100, abs=1e-9)
-    # 跳转要用：每行带着它在 `chart.bars` 里的下标（票面判据 5）
-    assert [m["index"] for m in markers] == [first["index"], second["index"]]
+    # 跳转要用：每行带着它**在窗口里的下标**（与 `session.index` 同一坐标，票面判据 5）。
+    # `trades[].index` 是整条日线里的绝对下标，两者差一个窗口起点。
+    start = sess.start_index
+    assert [m["index"] for m in markers] == [first["index"] - start,
+                                             second["index"] - start]
     assert [m["seq"] for m in markers] == [first["seq"], second["seq"]]
     assert markers[0]["time"] == first["time"] and markers[0]["time"].count("-") == 2
 

@@ -67,15 +67,21 @@ def books_of(session: Any) -> statistics.Books:
     )
 
 
-def markers_of(trades: Sequence[Any]) -> list[dict[str, Any]]:
+def markers_of(trades: Sequence[Any], start_index: int = 0) -> list[dict[str, Any]]:
     """成交 → 右卡「买卖点与理由」的行。
 
     键：`seq`（行号，界面的 `data-seq`）、`time`、`action`（四字动作名，`docs/04` §11）、
     `price`、`reason`（票 10 才写理由，空就是空串）、`return_pct`（百分数，平仓笔给
-    盈亏比率、开仓笔 0）、`index`（在 `chart.bars` 里的下标，点行跳转要用 ——
-    `docs/03` §8 的 markers 形状上**只增不改**地加了这一个键）。
+    盈亏比率、开仓笔 0）、`index`（点行跳转要用 —— `docs/03` §8 的 markers 形状上
+    **只增不改**地加了这一个键）。
+
+    `index` 用**与 `session.index` 相同的坐标**（0 = 窗口起点、逐根 +1）：
+    `trades[].index` 是它在整条日线里的绝对下标（票 06 的定义），减去窗口起点
+    才能和 `session.index`／`settle.jump` 对上。结算屏的判据就是
+    「点一行之后 `session.index` 等于这一行的 `index`」。
     """
     rows: list[dict[str, Any]] = []
+    offset = max(0, int(start_index or 0))
     for trade in trades or ():
         if not isinstance(trade, dict):
             continue
@@ -84,7 +90,7 @@ def markers_of(trades: Sequence[Any]) -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             pnl_pct = 0.0
         try:
-            index = int(trade.get("index") or 0)
+            index = int(trade.get("index") or 0) - offset
         except (TypeError, ValueError):
             index = 0
         rows.append({
@@ -94,7 +100,7 @@ def markers_of(trades: Sequence[Any]) -> list[dict[str, Any]]:
             "price": float(trade.get("price") or 0.0),
             "reason": str(trade.get("reason") or ""),
             "return_pct": pnl_pct * 100.0,
-            "index": index,
+            "index": max(0, index),
         })
     return rows
 
@@ -105,6 +111,7 @@ def build(session: Any) -> dict[str, Any]:
     return {
         "summary": statistics.summary(books),
         "full": statistics.full(books),
-        "markers": markers_of(getattr(session, "trades", ()) or ()),
+        "markers": markers_of(getattr(session, "trades", ()) or (),
+                              start_index=int(getattr(session, "start_index", 0) or 0)),
         "csv_path": None,
     }
