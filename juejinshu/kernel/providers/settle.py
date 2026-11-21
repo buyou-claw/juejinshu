@@ -115,11 +115,13 @@ def _cmd_settle_jump(ctx: Any, args: dict[str, Any]) -> None:
 
     参数认 `seq`（成交序号，界面行上是 `data-seq`）或 `index`（0 起、相对窗口起点）。
     `seq` 优先：界面拿得到的是行上的序号，不必自己去 markers 里翻下标。
+    **两个都不给 = 回到窗口末根**（「回看 K 线」那个主按钮：从结局那一根往回看）。
     """
     if _phase(ctx) != REVIEWING:
         raise KernelError("BAD_PHASE", "还没结算：没有可回看的买卖点")
     payload = payload_of(ctx) or {}
     markers = payload.get("markers") or []
+    session = live.current_session(ctx)
     if args.get("seq") is not None:
         try:
             seq = int(args.get("seq"))
@@ -135,8 +137,8 @@ def _cmd_settle_jump(ctx: Any, args: dict[str, Any]) -> None:
         except (TypeError, ValueError):
             raise KernelError("BAD_REQUEST", "要定位到哪一根？给一个下标") from None
     else:
-        raise KernelError("BAD_REQUEST", "settle.jump 需要 seq 或 index")
-    live.current_session(ctx).seek(index)
+        index = max(0, int(session.snapshot().get("total", 1)) - 1)
+    session.seek(index)
 
 
 def build(ctx: Any) -> dict[str, Any]:
