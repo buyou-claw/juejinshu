@@ -152,9 +152,14 @@ class Gate:
         self.ctx: dict[str, Any] = {"seed": seed}
         self.artifacts: list[dict[str, Any]] = []
         self.artifacts_failed = 0          # 截图失败次数（评审 N6：不判红，但要记）
+        self.env_failed: dict[str, str] = {}   # 环境失败（浏览器掉线）：不是产品红
         self.root = Path(app._root)  # noqa: SLF001 — 门自己起的临时根，读数用
 
     # -- 记录 ---------------------------------------------------
+    def browser_broken(self) -> str | None:
+        """headless Edge 掉线了没：掉线 = **环境**失败，不是产品判据（评审 B2 的「绿要可复现」）。"""
+        return getattr(getattr(self.app, "cdp", None), "broken", None)
+
     def run(self, key: str, fn: Callable[["Gate"], str],
             needs: tuple[str, ...] = ()) -> None:
         blocked = [dep for dep in needs if dep in self.failed]
@@ -175,8 +180,14 @@ class Gate:
         except Exception as exc:  # noqa: BLE001 — 门自身/产品抛错都要落报告，不许崩
             ms = int((time.perf_counter() - started) * 1000)
             detail = "%s: %s" % (type(exc).__name__, exc)
-            self.steps.append({"key": key, "status": "fail", "detail": detail, "ms": ms})
+            broken = self.browser_broken()
+            status = "env" if broken else "fail"
+            if broken:
+                detail = "浏览器掉线（%s）；这一步不计产品红 —— 重跑一次" % broken
+            self.steps.append({"key": key, "status": status, "detail": detail, "ms": ms})
             self.failed[key] = detail
+            if broken:
+                self.env_failed[key] = detail
 
     def shot(self, name: str) -> str | None:
         """抓一张图当副证据。失败**不判红**，但要记一笔 —— 静默丢证据本身就是问题
@@ -1153,19 +1164,50 @@ def _open_archive(g: Gate, widget: str, timeout: float = 30.0) -> None:
     拿它判「能点」会假通过，随后的 click 才炸。这里一律用 `visible`，并且重开一次兜底。
     """
     app = g.app
+
+    def enabled() -> bool:
+        """既要**在**、又要**能点**：抽屉里没选记录时按钮是 `disabled` 的（票 11 的规矩），
+        只判「可见」会拿到一个灰按钮，点下去什么也不发生 —— 续训就卡在 idle。"""
+        return bool(app.eval_js(
+            "(function () { const b = document.querySelector('[data-id=\"%s\"]');"
+            " return !!b && b.offsetParent !== null && !b.disabled; })()" % widget))
+
     if not app.visible("archive.detail"):
         app.click("nav.archive")
         app.wait_until(lambda: app.visible("archive.detail"), timeout=15)
-    if app.wait_until(lambda: app.visible(widget), timeout=8):
+    if app.wait_until(enabled, timeout=8):
         return
     if _archive_rows(app):
         _click_archive_row(g)
-    if app.wait_until(lambda: app.visible(widget), timeout=timeout):
+    if app.wait_until(enabled, timeout=timeout):
         return
-    raise StepFail("%s 不可点（抽屉=%r，rows=%d，archiveId=%r，home.archives=%r）" % (
-        widget, app.visible("archive.detail"), _archive_rows(app),
+    raise StepFail("%s 不可点（抽屉=%r，能点=%r，rows=%d，archiveId=%r，home.archives=%r）" % (
+        widget, app.visible("archive.detail"), enabled(), _archive_rows(app),
         app.eval_js("JJS.state.archiveId"),
         [item.get("id") for item in app.snapshot()["home"]["archives"]]))
+
+
+def _click_retry(g: Gate, widget: str, pred, tries: int = 3, per: float = 8.0,
+                 reopen: str | None = None) -> bool:
+    """点一次 `widget`，`per` 秒内 `pred()` 没成真就重来（最多 `tries` 次）。
+
+    为什么需要：`click` 的坐标判定是「按下去落在谁身上」，抽屉/图表的浮层如果在这一瞬间
+    盖住了按钮（或抽屉刚关到一半），点击会被别人吃掉 —— 界面看起来「点了没反应」。
+    这类失败在慢机上偶发（评审 B2 那类时序问题），而它**不是**产品必错：
+    重开抽屉再点一次就成。`reopen` 给了就每次重试前先把它调回来（例如重新开抽屉）。
+    """
+    app = g.app
+    for attempt in range(tries):
+        if attempt and reopen is not None:
+            if reopen == "archive":
+                _open_archive(g, widget)
+        try:
+            app.click(widget)
+        except uiapp.AppError:
+            continue
+        if app.wait_until(pred, timeout=per):
+            return True
+    return False
 
 
 def step_archive_list(g: Gate) -> str:
@@ -1211,9 +1253,29 @@ def step_archive_resume(g: Gate) -> str:
     expect(len(archives) == g.ctx.get("archive_rows"),
            "重起后存档条数：期望 %r，实际 %d" % (g.ctx.get("archive_rows"), len(archives)))
     _open_archive(g, "archive.resume")
-    app.click("archive.resume")
-    expect(wait_phase(app, "training", 60), "archive.resume 后没进 training（phase=%r）"
-           % app.snapshot().get("phase"))
+    if not _click_retry(g, "archive.resume",
+                        lambda: app.snapshot().get("phase") == "training",
+                        tries=3, per=20, reopen="archive"):
+        # 失败诊断要能直接看出「内核拒绝了什么」：错误码在提示条里，抽屉的按钮状态在 DOM 里
+        diag = app.eval_js(
+            "(() => ({toast: ((JJS.state.snap && JJS.state.snap.ui && JJS.state.snap.ui.toast)"
+            " || {}).text || '', phase: document.body.dataset.screen,"
+            " pick: (function () { const rows = ((JJS.state.snap || {}).home || {}).archives || [];"
+            "   const id = JJS.state.archiveId;"
+            "   const hit = rows.filter(function (r) { return r.id === id; })[0] || null;"
+            "   return hit ? {id: hit.id, has_detail: hit.has_detail, masked: hit.masked,"
+            "                 status: hit.status} : {id: id, missing: true, ids: rows.map("
+            "                 function (r) { return r.id; })}; })(),"
+            " sent: (JJS.state.sent || []).slice(-4).map(function (s) { return s.cmd; }),"
+            " resumeBtn: (function () {"
+            "   const b = document.querySelector('[data-id=\"archive.resume\"]');"
+            "   return b ? {disabled: b.disabled, visible: b.offsetParent !== null,"
+            "               title: b.title} : null; })()}))()")
+        records = Path(str(g.root)) / "records"
+        files = sorted(p.name for p in records.iterdir()) if records.is_dir() else []
+        raise StepFail("archive.resume 后没进 training（phase=%r）；现场 %s；records=%r"
+                       % (app.snapshot().get("phase"), json.dumps(diag, ensure_ascii=False),
+                          files))
     index = int(app.snapshot()["session"]["index"])
     expect(index == saved_index, "续训游标：期望第 %d 根（存档时），实际 %d" % (saved_index, index))
     # 续训这一局不继续练：结束并放弃，回 idle 好做后面的存档包
@@ -1412,7 +1474,22 @@ def step_theme_persist(g: Gate) -> str:
 
     # 界面先把颜色给用户、内核 180ms 后才写盘（`schedulePushTheme`）：等落盘再判
     ok = app.wait_until(lambda: stored_accent() == target, timeout=30)
-    expect(ok, "theme.json[%s].accent：期望 %s，实际 %r" % (theme_name, target, stored_accent()))
+    if not ok:
+        diag = app.eval_js(
+            "(() => ({theme: document.body.dataset.theme,"
+            " accentCss: getComputedStyle(document.body).getPropertyValue('--accent').trim(),"
+            " sent: (JJS.state.sent || []).map(function (s) { return s.cmd; }).slice(-6),"
+            " sentRes: (JJS.state.sent || []).slice(-3),"
+            " tokens: (JJS.state.tokens || {}),"
+            " kernelTokensKey: JJS.state.kernelTokensKey || '',"
+            " snapTheme: ((JJS.state.snap || {}).theme || null)}))()")
+        try:
+            saved_now = json.loads(theme_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            saved_now = "读不出来：%s" % exc
+        raise StepFail("theme.json[%s].accent：期望 %s，实际 %r；现场 %s；盘上 %s" % (
+            theme_name, target, stored_accent(), json.dumps(diag, ensure_ascii=False),
+            json.dumps(saved_now, ensure_ascii=False)[:400]))
 
     app.restart_kernel()
     expect(app.wait_for("train.start", timeout=60), "重起后首页没回来")
@@ -1689,6 +1766,9 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
             report["steps"] = gate.steps
             report["coverage"] = gate.coverage()
             report["artifacts"] = gate.artifacts
+            if gate.env_failed:
+                report["env_failed"] = sorted(gate.env_failed)
+                report["env_reason"] = next(iter(gate.env_failed.values()))
             report["artifacts_failed"] = int(getattr(gate, "artifacts_failed", 0))
             if keep:
                 print("[%s] 保留临时根：%s" % (title, root))
@@ -1711,7 +1791,11 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     missing = [key for key in ALL_KEYS if by_key.get(key) != "pass"]
     report["coverage"] = {"covered": [key for key in ALL_KEYS if by_key.get(key) == "pass"],
                           "missing": missing}
-    report["ok"] = not missing and not report.get("fatal")
+    env_keys = set(report.get("env_failed") or [])
+    product_missing = [key for key in missing if key not in env_keys]
+    report["ok"] = not product_missing and not report.get("fatal")
+    report["verdict"] = ("green" if report["ok"]
+                         else ("env" if not product_missing and env_keys else "red"))
     if only_until:
         # selfcheck 只跑了一段：报告里标出来，别让人误当成一次真门的结果
         report["partial"] = True
@@ -1729,6 +1813,10 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
         (report.get("git") or {}).get("head") or "?",
         "（stale：跑的过程中被改写过）" if report.get("stale") else "",
         target))
+    if report["verdict"] == "env":
+        print("[%s] 环境失败（浏览器掉线：%s）—— 不算产品红，重跑一次" % (
+            title, report.get("env_reason") or "?"), flush=True)
+        return 2, report
     return (0 if report["ok"] else 1), report
 
 

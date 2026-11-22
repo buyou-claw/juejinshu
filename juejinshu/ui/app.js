@@ -228,12 +228,30 @@
     }
     themeInFlight = true;
     themeDirty = false;
-    send("theme.set", { theme: state.theme, tokens: tokens }, { quiet: true })
-      .then(function () {}, function () {})
-      .then(function () {
-        themeInFlight = false;
-        if (themeDirty) pushTheme();
-      });
+    /* 必须给这次请求上闹钟：`fetch` 在核对端卡住时**永远不 settle**，而 `themeInFlight`
+       若一直为真，后面每一次调色都会被「路上还有一条」挡掉 —— 界面颜色变了、
+       `theme.json` 却一直是旧值（门在 `theme.persist` 上抓到过：`state.sent` 里根本没有
+       `theme.set`）。闹钟一到就放行，并把这次标记成待发（失败也重发一次）。 */
+    var settled = false;
+    var finish = function (failed) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      themeInFlight = false;
+      if (failed) themeDirty = true;
+      if (themeDirty) pushTheme();
+    };
+    var guard = setTimeout(function () { finish(true); }, 2000);
+    try {
+      var pending = send("theme.set", { theme: state.theme, tokens: tokens }, { quiet: true });
+      if (pending && typeof pending.then === "function") {
+        pending.then(function () { finish(false); }, function () { finish(true); });
+      } else {
+        finish(false);
+      }
+    } catch (e) {
+      finish(true);
+    }
   }
   JJS.pushTheme = pushTheme;
 

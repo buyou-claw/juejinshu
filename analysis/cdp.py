@@ -75,6 +75,8 @@ class CDP:
         self._proc: subprocess.Popen | None = None
         self._ws: Any = None
         self._next_id = 0
+        #: 连接断掉的原因（`None` = 还活着）；门据此把「环境失败」和「产品红」分开报
+        self.broken: str | None = None
 
     # -- 生命周期 ---------------------------------------------------
     def launch(
@@ -168,12 +170,20 @@ class CDP:
             raise CDPError("浏览器还没 launch()")
         self._next_id += 1
         msg_id = self._next_id
-        self._ws.send(json.dumps({"id": msg_id, "method": method,
-                                  "params": params or {}}))
+        try:
+            self._ws.send(json.dumps({"id": msg_id, "method": method,
+                                      "params": params or {}}))
+        except Exception as exc:  # noqa: BLE001 — 断开要报成人话，别漏 websockets 的异常类型
+            self.broken = f"{type(exc).__name__}: {exc}"
+            raise CDPError(f"浏览器连接断了（{exc}）：headless Edge 掉线，重跑一次") from None
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             remaining = max(0.1, deadline - time.monotonic())
-            raw = self._ws.recv(timeout=remaining)
+            try:
+                raw = self._ws.recv(timeout=remaining)
+            except Exception as exc:  # noqa: BLE001 — 断开的写法随 websockets 版本变
+                self.broken = f"{type(exc).__name__}: {exc}"
+                raise CDPError(f"浏览器连接断了（{exc}）：headless Edge 掉线，重跑一次") from None
             message = json.loads(raw)
             if message.get("id") != msg_id:
                 continue  # 事件通知，跳过
