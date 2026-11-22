@@ -38,16 +38,19 @@ def _section(text: str, num: int) -> str:
 
 
 def contract_field_names() -> list[str]:
-    """`docs/03` §6 的 15 个 `settings.field.<name>` 定稿名（去掉行尾注释）。"""
+    """`docs/03` §6 的 14 个 `settings.field.<name>` 定稿名（去掉行尾注释）。
+
+    14 而不是 15：v0.1 删了 `keep_lines`（§6 自己写着「`keep_lines` 已删」）。
+    """
     text = _section(DOC03.read_text(encoding="utf-8"), 6)
-    m = re.search(r"\*\*`settings\.field\.<name>` 的 15 个定稿名\*\*.*?```\n(.*?)```",
+    m = re.search(r"\*\*`settings\.field\.<name>` 的 14 个定稿名\*\*.*?```\n(.*?)```",
                   text, re.S)
     if not m:
-        raise AssertionError("docs/03 §6 找不到「15 个定稿名」代码块")
+        raise AssertionError("docs/03 §6 找不到「14 个定稿名」代码块")
     body = "\n".join(line.split("#", 1)[0] for line in m.group(1).splitlines())
     names = body.split()
-    if len(names) != 15:
-        raise AssertionError(f"docs/03 §6 的定稿名不是 15 个：{names}")
+    if len(names) != 14:
+        raise AssertionError(f"docs/03 §6 的定稿名不是 14 个：{names}")
     return names
 
 
@@ -64,12 +67,21 @@ def contract_key_groups() -> list[str]:
 
 
 def training_field_names() -> list[str]:
-    """`docs/02` §6 训练段的 9 个字段中文名（用来核对四段落位）。"""
+    """`docs/02` §6 训练段列的中文字段名（用来核对四段落位）。
+
+    `docs/02` 那张表是文档先行的老版本，还写着「保留画线」；v0.1 把 `keep_lines` 删了，
+    而本票不许改 `docs/02`（那是收票时统一改的）。所以这里按 `docs/03` §6 的
+    「`keep_lines` 已删」这条**独立的文档证据**把它排除，不是凭实现反推。
+    """
     text = DOC02.read_text(encoding="utf-8")
     m = re.search(r"^\| 训练 \| (.+?) \|$", text, re.M)
     if not m:
         raise AssertionError("docs/02 §6 找不到训练段")
     return [part.strip() for part in m.group(1).split("、")]
+
+
+#: `docs/03` §6 明写「已删」的字段名 → `docs/02` §6 里对应的中文标签。
+DELETED_BY_DOC03 = {"keep_lines": "保留画线"}
 
 
 # ---------------------------------------------------------------- DOM 解析
@@ -107,11 +119,12 @@ def dom_field_names() -> list[str]:
 # ---------------------------------------------------------------- 15 个定稿名
 
 
-def test_contract_lists_fifteen_field_names():
-    """文档自己得是 15 个（防止解析静默变空后所有断言一起失效）。"""
+def test_contract_lists_fourteen_field_names():
+    """文档自己得是 14 个（防止解析静默变空后所有断言一起失效）。"""
     names = contract_field_names()
-    assert len(names) == 15
+    assert len(names) == 14
     assert names[:3] == ["initial_cash", "span_days", "fee_rate"]
+    assert "keep_lines" not in names
 
 
 def test_dom_has_exactly_the_contract_field_names():
@@ -122,7 +135,7 @@ def test_dom_has_exactly_the_contract_field_names():
     extra = [n for n in got if n not in want]
     assert not missing, "DOM 缺定稿字段：%r" % (missing,)
     assert not extra, "DOM 出现定稿表以外的字段（改名或臆造）：%r" % (extra,)
-    assert len(got) == 15
+    assert len(got) == 14
 
 
 def test_three_old_field_names_are_gone():
@@ -133,10 +146,19 @@ def test_three_old_field_names_are_gone():
 
 
 def test_training_section_covers_docs_02_fields():
-    """训练段的 9 个字段名（`docs/02` §6）与 `settings.field.*` 的 9 个训练字段一一对应。"""
-    names = training_field_names()
-    assert len(names) == 9, names
-    # 文档给的是中文标签；这里核对「每个中文标签在训练段里都有一个可改控件」。
+    """训练段覆盖 `docs/02` §6 的字段（减去 `docs/03` §6 明写「已删」的那一个）。
+
+    `keep_lines` 的排除不是凭实现反推：`docs/03` §6 必须自己写着「`keep_lines` 已删」，
+    这条测试同时盯住那句文档证据 —— 文档把它写回来，这里就会红。
+    """
+    d03 = DOC03.read_text(encoding="utf-8")
+    for field in DELETED_BY_DOC03:
+        assert f"`{field}` 已删" in d03, (
+            "docs/03 §6 没有记录 %s 被删；删字段必须在契约里留痕" % field)
+
+    names = [label for label in training_field_names()
+             if label not in DELETED_BY_DOC03.values()]
+    assert len(names) == 8, names
     html = HTML.read_text(encoding="utf-8")
     training = re.search(r'<div class="set-pane" data-pane="training"[^>]*>(.*?)\n        </div>',
                          html, re.S)
@@ -144,6 +166,8 @@ def test_training_section_covers_docs_02_fields():
     pane = training.group(1)
     for label in names:
         assert label in pane, f"训练段缺字段：{label}"
+    for gone in DELETED_BY_DOC03.values():
+        assert gone not in pane, f"设置页不该再有「{gone}」（v0.1 已删）"
 
 
 # ---------------------------------------------------------------- 12 组键表

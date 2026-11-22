@@ -245,8 +245,8 @@
     });
     JJS.on("settle.replay", function () { jump(null); });
     JJS.on("settle.again", function () {
-      /* 「再来一局」= 放弃这一局回首页；开局面板的参数在 `JJS.state.start` 里没收，
-         真的开新局由用户点「开始训练」（那一发会带上当前面板参数）。 */
+      /* 「再来一局」= 放弃这一局回首页；开局参数在 `cache/config.json`（首页参数卡与设置页
+         同一份数据），真的开新局由用户点「开始训练」。 */
       send("train.finish", { choice: "abandon" });
     });
     JJS.on("settle.csv", exportCsv);

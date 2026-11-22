@@ -63,71 +63,160 @@
 
         <div class="state-slot" data-slot="home"></div>
 
-        <!-- 开始卡 -->
-        <div class="start-card">
-          <h2>开始一局双盲训练</h2>
-          <p class="sub">随机 A 股 · 隐藏日期与名称 · 每根 K 线一次决策</p>
-
-          <div class="chips">
-            <button class="chip" data-id="train.chip.cash" aria-expanded="false">初始资金 <b data-test="start.cash">¥100,000</b></button>
-            <button class="chip" data-id="train.chip.span" aria-expanded="false">跨度 <b data-test="start.span">313 个交易日</b></button>
-            <button class="chip" data-id="train.chip.short" aria-expanded="false">做空 <b data-test="start.short">关闭</b></button>
-            <button class="chip" data-id="train.chip.hide" aria-expanded="false">隐藏 <b data-test="start.hide">日期 · 名称</b></button>
-            <button class="chip" data-id="train.chip.random" aria-expanded="false">随机选股 <b data-test="start.random">开</b></button>
+        <!-- 开局参数卡（docs/02 §3）：一张卡、两段、11 项，点一次就改，没有开合件。
+             左边「常用」6 项、右边「规则」5 项；每项 = 标签 + 一句解释 + 控件。
+             解释文案逐字照 docs/02 §3 的表（改一个字就是违约，`test_home_card_ui` 盯着）。 -->
+        <div class="start-card param-card">
+          <div class="param-card-head">
+            <h2>这一局怎么练</h2>
+            <p class="sub">随机 A 股 · 隐藏日期与名称 · 每根 K 线一次决策</p>
           </div>
 
-          <div class="chip-panel" id="chip-panel" hidden>
-            <div class="cp" data-panel="cash" hidden>
-              <span class="cp-label">初始资金（下一局生效）</span>
-              <div class="cp-row">
-                <button class="seg-btn" data-id="train.cash.50000" data-cash="50000">¥50,000</button>
-                <button class="seg-btn on" data-id="train.cash.100000" data-cash="100000">¥100,000</button>
-                <button class="seg-btn" data-id="train.cash.500000" data-cash="500000">¥500,000</button>
-                <input class="inp" type="number" min="1000" step="1000" value="100000"
-                       data-id="train.cash.input" aria-label="初始资金">
+          <div class="param-grid">
+            <section class="param-col">
+              <h3 class="param-head">常用</h3>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">初始资金</span>
+                  <span class="param-desc" title="这一局的本金。只影响收益率的算法，不影响行情">这一局的本金。只影响收益率的算法，不影响行情</span>
+                </span>
+                <!-- 11 项之一：`train.field.initial_cash` 这一格就是「改初始资金」的控件；
+                     数字框自己还叫 `train.cash.input`（`docs/03` §6 已发布的编号，只增不改）。 -->
+                <span class="param-ctl cash-ctl" data-id="train.field.initial_cash" title="点这一格改初始资金">
+                  <button class="seg-btn" data-id="train.cash.50000" data-cash="50000" aria-pressed="false">5 万</button>
+                  <button class="seg-btn" data-id="train.cash.100000" data-cash="100000" aria-pressed="true">10 万</button>
+                  <button class="seg-btn" data-id="train.cash.500000" data-cash="500000" aria-pressed="false">50 万</button>
+                  <input class="inp narrow" type="number" inputmode="decimal" step="1000"
+                         min="1000" max="100000000" value="100000"
+                         data-id="train.cash.input" data-test="start.cash" aria-label="初始资金">
+                </span>
               </div>
-            </div>
-            <div class="cp" data-panel="span" hidden>
-              <span class="cp-label">训练跨度（个交易日）</span>
-              <div class="cp-row">
-                <button class="seg-btn on" data-id="train.span.313" data-span-mode="313">313（默认）</button>
-                <button class="seg-btn" data-id="train.span.custom" data-span-mode="custom">自定义 300–500</button>
-                <button class="seg-btn" data-id="train.span.unlimited" data-span-mode="unlimited">不限</button>
-                <input class="inp" type="number" min="300" max="500" step="1" value="400" disabled
-                       data-id="train.span.input" aria-label="自定义跨度（300–500）" title="选「自定义」后可填 300–500">
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">跨度</span>
+                  <span class="param-desc" title="这一局走多少个交易日。走完就到期，只能平仓">这一局走多少个交易日。走完就到期，只能平仓</span>
+                </span>
+                <span class="param-ctl span-ctl">
+                  <button class="seg-btn" data-id="train.field.span_days" aria-pressed="true">313</button>
+                  <button class="seg-btn" data-id="train.span.custom" aria-pressed="false">自定义</button>
+                  <button class="seg-btn" data-id="train.span.unlimited" aria-pressed="false">不限</button>
+                  <input class="inp narrow" type="number" inputmode="numeric" step="1"
+                         min="300" max="500" value="313"
+                         data-id="train.span.input" data-test="start.span"
+                         aria-label="自定义跨度（300–500）" title="自定义跨度：300–500 个交易日">
+                </span>
               </div>
-            </div>
-            <div class="cp" data-panel="short" hidden>
-              <span class="cp-label">做空</span>
-              <div class="cp-row">
-                <button class="seg-btn on" data-id="train.toggle.short" aria-pressed="false">不允许做空</button>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">允许做空</span>
+                  <span class="param-desc" title="开了才有「开空 / 平空」；A 股普通账户不能做空，默认关">开了才有「开空 / 平空」；A 股普通账户不能做空，默认关</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.allow_short"
+                          data-test="start.short" aria-pressed="false">关</button>
+                </span>
               </div>
-            </div>
-            <div class="cp" data-panel="hide" hidden>
-              <span class="cp-label">双盲隐藏</span>
-              <div class="cp-row">
-                <button class="seg-btn on" data-id="train.toggle.hide_date" aria-pressed="true">隐藏日期</button>
-                <button class="seg-btn on" data-id="train.toggle.hide_name" aria-pressed="true">隐藏名称</button>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">隐藏日期</span>
+                  <span class="param-desc" title="横轴只显示 T-100 这样的序号，不显示年月日">横轴只显示 T-100 这样的序号，不显示年月日</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.hide_date"
+                          data-test="start.hide" aria-pressed="true">开</button>
+                </span>
               </div>
-            </div>
-            <div class="cp" data-panel="random" hidden>
-              <span class="cp-label">选股</span>
-              <div class="cp-row">
-                <button class="seg-btn on" data-id="train.toggle.random" aria-pressed="true">随机选股</button>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">隐藏名称</span>
+                  <span class="param-desc" title="标题只显示假名（GP 开头），不显示股票名">标题只显示假名（GP 开头），不显示股票名</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.hide_name" aria-pressed="true">开</button>
+                </span>
               </div>
-            </div>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">随机选股</span>
+                  <span class="param-desc" title="从资源库随机抽一只；关掉就用上次那只">从资源库随机抽一只；关掉就用上次那只</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.random_stock"
+                          data-test="start.random" aria-pressed="true">开</button>
+                </span>
+              </div>
+            </section>
+
+            <section class="param-col">
+              <h3 class="param-head">规则</h3>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">交易费率</span>
+                  <span class="param-desc" title="买卖各扣一次（佣金 + 印花税 + 过户费），默认 3‰">买卖各扣一次（佣金 + 印花税 + 过户费），默认 3‰</span>
+                </span>
+                <span class="param-ctl">
+                  <input class="inp narrow" type="number" inputmode="decimal" step="0.0005"
+                         min="0" max="0.05" value="0.003"
+                         data-id="train.field.fee_rate" aria-label="交易费率（0.0000–0.0500）"
+                         title="交易费率：0.0000–0.0500，步长 0.0005">
+                </span>
+              </div>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">允许 T+0</span>
+                  <span class="param-desc" title="开了才能当天买当天卖；A 股是 T+1，默认关">开了才能当天买当天卖；A 股是 T+1，默认关</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.allow_t0" aria-pressed="false">关</button>
+                </span>
+              </div>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">涨跌停限制</span>
+                  <span class="param-desc" title="开了模拟真实盘口：涨停买不进、跌停卖不出">开了模拟真实盘口：涨停买不进、跌停卖不出</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.price_limit" aria-pressed="true">开</button>
+                </span>
+              </div>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">随机选股池</span>
+                  <span class="param-desc" title="个股 = 只抽股票；全部 = 连 ETF、指数一起抽">个股 = 只抽股票；全部 = 连 ETF、指数一起抽</span>
+                </span>
+                <span class="param-ctl">
+                  <!-- 视觉上两段（个股 / 全部），但只有一个节点：点一下切到另一档 -->
+                  <button class="seg2" data-id="train.field.pool_filter" data-value="stock"
+                          title="点一下切换：个股 / 全部"><i>个股</i><i>全部</i></button>
+                </span>
+              </div>
+
+              <div class="param-row">
+                <span class="param-text">
+                  <span class="param-label">买入设止损</span>
+                  <span class="param-desc" title="开了，买入成交后弹提示，一键把止损设在现价附近">开了，买入成交后弹提示，一键把止损设在现价附近</span>
+                </span>
+                <span class="param-ctl">
+                  <button class="seg-btn toggle" data-id="train.field.set_stop_on_buy" aria-pressed="false">关</button>
+                </span>
+              </div>
+            </section>
           </div>
 
           <div class="start-actions">
             <button class="cta" data-id="train.start">
               开始训练 <kbd class="key" data-key="Enter">Enter</kbd>
             </button>
-            <button class="link" data-id="train.advanced" aria-expanded="false">高级设置 ▾</button>
-          </div>
-
-          <div class="advanced-panel" id="advanced-panel" hidden>
-            <span class="cp-label">开局高级参数（来自快照 `start.advanced`）</span>
-            <div class="adv-rows" id="adv-rows"><span class="dim">—</span></div>
           </div>
         </div>
 
@@ -142,12 +231,15 @@
           </div>
           <div class="arch-list" id="archive-list">
             <template id="tpl-archive-row">
-              <button class="arch-row" data-id="home.archive.row" data-archive-id="">
+              <!-- 整行点击 = 复盘（`review.open {id}`，票 02 落命令）；行尾「详情」开 11 列抽屉。
+                   行是 div 不是 button：里面还有「详情」按钮，button 不能套 button。 -->
+              <div class="arch-row" role="button" tabindex="0" data-id="home.archive.row" data-archive-id="">
                 <span class="when" data-test="home.archive.row"></span>
                 <span class="ret num"></span>
                 <span class="win num"></span>
-                <span class="open">打开回看</span>
-              </button>
+                <button class="btn-quiet small detail" data-id="home.archive.detail"
+                        title="看这条存档的 11 列明细">详情</button>
+              </div>
             </template>
             <div class="state-slot" data-slot="archive"></div>
           </div>
@@ -474,13 +566,11 @@
             <div class="set-row"><span>随机选股池</span>
               <button class="seg-btn dark" data-id="settings.field.pool_filter"
                       data-test="settings.field.pool_filter" title="点一下切换：个股 / 全部">个股</button></div>
-            <div class="set-row"><span>保留画线</span>
-              <button class="seg-btn dark" data-id="settings.field.keep_lines"
-                      data-test="settings.field.keep_lines" aria-pressed="true">开</button></div>
             <div class="set-row"><span>买入设止损</span>
               <button class="seg-btn dark" data-id="settings.field.set_stop_on_buy"
                       data-test="settings.field.set_stop_on_buy" aria-pressed="false">关</button></div>
-            <p class="set-note">这里的值是「下一局」的默认参数，不影响已开局的训练；开局面板里改的那次只对那一局生效。</p>
+            <p class="set-note">这里的值与首页参数卡是<b>同一份数据</b>（都写 <code>cache/config.json</code>），
+              改哪边另一边都跟着变；它们都是「下一局」的默认参数，不影响已经开局的那一局。</p>
           </section>
         </div>
 
@@ -721,6 +811,7 @@
 <script src="ui/chart.js" defer></script>
 <script src="ui/screens.live.js" defer></script>
 <script src="ui/screens.settle.js" defer></script>
+<script src="ui/screens.home.js" defer></script>
 <script src="ui/screens.settings.js" defer></script>
 <script src="ui/menu.js" defer></script>
 <script src="ui/screens.review.js" defer></script>

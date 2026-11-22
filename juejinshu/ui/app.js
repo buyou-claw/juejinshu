@@ -75,15 +75,6 @@
        标记盒子被重画挪位，按下落在空处）。只影响渲染时机，不动数据。 */
     hold: 0,
     pendingSnap: null,
-    start: {
-      cash: 100000,
-      spanMode: "313",
-      custom: 400,
-      short: false,
-      hideDate: true,
-      hideName: true,
-      random: true
-    },
     /* 最近发给内核的命令（只保留尾部）：界面排障与门断言「动作真的发出去了」用。 */
     sent: []
   };
@@ -455,6 +446,9 @@
     renderArchives(snap);
     renderStartGate(snap);
     refreshDrawer();                  // 抽屉开着：11 列与按钮态跟着最新快照刷新
+    // 参数卡（票 01）：11 项控件由 screens.home.js 画，值来自快照 `settings`
+    var mod = JJS.screens && JJS.screens.home;
+    if (mod && typeof mod.render === "function") mod.render(snap);
   }
 
   function renderDataSummary(snap) {
@@ -496,7 +490,7 @@
     var tpl = document.getElementById("tpl-archive-row");
     var row = tpl && tpl.content && tpl.content.firstElementChild
       ? tpl.content.firstElementChild.cloneNode(true)
-      : document.createElement("button");
+      : document.createElement("div");
     row.className = "arch-row";
     row.setAttribute("data-id", "home.archive.row");
     row.setAttribute("data-archive-id", a.id);
@@ -842,112 +836,6 @@
     setText('[data-test="settings.theme"]', state.theme === "day" ? "日间" : "夜间");
   }
 
-  /* ── 开始卡（chips 就地展开，不跳页）────────────────────────────────── */
-
-  function openChip(name) {
-    var panel = $("#chip-panel");
-    if (!panel) return;
-    var target = $('.cp[data-panel="' + name + '"]');
-    var wasOpen = panel.hidden === false && target && target.hidden === false;
-    $$(".cp").forEach(function (el) { el.hidden = true; });
-    $$(".chip").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
-    if (wasOpen) {
-      panel.hidden = true;
-      return;
-    }
-    panel.hidden = false;
-    if (target) target.hidden = false;
-    var chip = byId("train.chip." + name);
-    if (chip) chip.setAttribute("aria-expanded", "true");
-  }
-
-  function setSpanMode(mode) {
-    state.start.spanMode = mode;
-    $$("[data-span-mode]").forEach(function (b) {
-      var on = b.getAttribute("data-span-mode") === mode;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
-    });
-    var input = byId("train.span.input");
-    if (input) {
-      input.disabled = mode !== "custom";
-      if (mode === "custom") input.focus();
-    }
-    renderStartChips();
-  }
-
-  function spanDays() {
-    if (state.start.spanMode === "unlimited") return 0;
-    if (state.start.spanMode === "custom") {
-      var n = parseInt(state.start.custom, 10);
-      if (!isFinite(n)) n = 300;
-      return Math.max(300, Math.min(500, n));
-    }
-    return 313;
-  }
-
-  function renderStartChips() {
-    var s = state.start;
-    setText('[data-test="start.cash"]', money(s.cash).replace(".00", ""));
-    var days = spanDays();
-    setText('[data-test="start.span"]', days > 0 ? days + " 个交易日" : "不限");
-    setText('[data-test="start.short"]', s.short ? "开启" : "关闭");
-    var hide = [];
-    if (s.hideDate) hide.push("日期");
-    if (s.hideName) hide.push("名称");
-    setText('[data-test="start.hide"]', hide.length ? hide.join(" · ") : "都不隐藏");
-    setText('[data-test="start.random"]', s.random ? "开" : "关");
-  }
-
-  function setCash(value) {
-    var n = Number(value);
-    if (!isFinite(n) || n <= 0) return;
-    state.start.cash = n;
-    $$("[data-cash]").forEach(function (b) {
-      b.classList.toggle("on", Number(b.getAttribute("data-cash")) === n);
-      b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-cash")) === n));
-    });
-    var input = byId("train.cash.input");
-    if (input && Number(input.value) !== n) input.value = String(n);
-    renderStartChips();
-  }
-
-  function startArgs() {
-    return {
-      cash: state.start.cash,
-      span_days: spanDays(),
-      allow_short: state.start.short,
-      hide_date: state.start.hideDate,
-      hide_name: state.start.hideName,
-      random_pick: state.start.random
-    };
-  }
-
-  function toggleAdvanced() {
-    var panel = $("#advanced-panel");
-    var btn = byId("train.advanced");
-    if (!panel) return;
-    panel.hidden = !panel.hidden;
-    if (btn) btn.setAttribute("aria-expanded", String(!panel.hidden));
-    renderAdvanced();
-  }
-
-  function renderAdvanced() {
-    var host = $("#adv-rows");
-    if (!host) return;
-    var adv = state.snap && state.snap.start && state.snap.start.advanced;
-    var keys = adv && typeof adv === "object" ? Object.keys(adv) : [];
-    if (!keys.length) {
-      host.innerHTML = '<span class="dim">—</span>';
-      return;
-    }
-    host.innerHTML = keys
-      .map(function (k) {
-        return "<span>" + esc(k) + " <b>" + esc(String(adv[k])) + "</b></span>";
-      })
-      .join("");
-  }
-
   /* ── 存档抽屉 / 工具窗 ─────────────────────────────────────────────── */
 
   /* ── HTTP：快照轮询 + 命令 ──────────────────────────────────────────── */
@@ -1000,7 +888,6 @@
     renderLive(snap);
     renderSettle(snap);
     renderSettings(snap);
-    renderAdvanced();
     if (changed) state.pinned = null;
     if (!state.pinned) setScreen(screenForPhase(phase, snap), { pin: false });
     layoutState();
@@ -1139,9 +1026,10 @@
       if (el.disabled) return;
       var id = el.getAttribute("data-id");
       if (id === "home.archive.row") {
-        /* 票 03 / `docs/02` §7.5：整行点击 = **进复盘**（不是开抽屉、不是开新局）。
-           先把 pin 清掉：连着读第二条档时 phase 不变，换屏只能靠 `phase + review.active`
-           重新选（`screenForPhase`）。行尾的「详情」按钮走 `home.archive.detail`。 */
+        // 整行 = 复盘（`review.open {id}`；`docs/02` §7.5，命令归票 02）
+        /* 票 03：先把 pin 清掉 —— 连着读第二条档时 phase 不变，换屏只能靠
+           `phase + review.active` 重新选（`screenForPhase`）。行尾的「详情」按钮
+           走 `home.archive.detail`（票 01）。 */
         state.pinned = null;
         send("review.open", { id: el.getAttribute("data-archive-id") });
         return;
@@ -1168,15 +1056,6 @@
         applyTokens({ fontScale: Number(el.value) });
         setText('[data-test="settings.font_scale"]',
           Math.abs(Number(el.value) - 0.9) < 0.01 ? "小" : Math.abs(Number(el.value) - 1.15) < 0.01 ? "大" : "中");
-        return;
-      }
-      if (id === "train.span.input") {
-        state.start.custom = el.value;
-        renderStartChips();
-        return;
-      }
-      if (id === "train.cash.input") {
-        setCash(el.value);
         return;
       }
     });
@@ -1302,43 +1181,14 @@
       send("ui.dismiss", {}, { quiet: true }); // 关提示失败就安静：不能再弹一条提示
     });
     on("train.start", function () {
-      send("train.start", startArgs());
+      // 参数已经一条条写进 `settings`（首页参数卡 / 设置页同一份数据），开局就用它：
+      // 不再从界面另抄一份参数，两边不可能对不上。
+      send("train.start", {});
     });
-    on("train.advanced", toggleAdvanced);
-    ["cash", "span", "short", "hide", "random"].forEach(function (name) {
-      on("train.chip." + name, function () { openChip(name); });
-    });
-    on("train.span.313", function () { setSpanMode("313"); });
-    on("train.span.custom", function () { setSpanMode("custom"); });
-    on("train.span.unlimited", function () { setSpanMode("unlimited"); });
-    ["50000", "100000", "500000"].forEach(function (v) {
-      on("train.cash." + v, function () { setCash(v); });
-    });
-    on("train.toggle.short", function (el) {
-      state.start.short = !state.start.short;
-      el.setAttribute("aria-pressed", String(state.start.short));
-      el.classList.toggle("on", state.start.short);
-      el.textContent = state.start.short ? "允许做空" : "不允许做空";
-      renderStartChips();
-    });
-    on("train.toggle.hide_date", function (el) {
-      state.start.hideDate = !state.start.hideDate;
-      el.setAttribute("aria-pressed", String(state.start.hideDate));
-      el.classList.toggle("on", state.start.hideDate);
-      renderStartChips();
-    });
-    on("train.toggle.hide_name", function (el) {
-      state.start.hideName = !state.start.hideName;
-      el.setAttribute("aria-pressed", String(state.start.hideName));
-      el.classList.toggle("on", state.start.hideName);
-      renderStartChips();
-    });
-    on("train.toggle.random", function (el) {
-      state.start.random = !state.start.random;
-      el.setAttribute("aria-pressed", String(state.start.random));
-      el.classList.toggle("on", state.start.random);
-      el.textContent = state.start.random ? "随机选股" : "固定代码";
-      renderStartChips();
+    on("home.archive.detail", function (el) {
+      // 行尾「详情」：开 11 列抽屉。派发只走最近的那个 `data-id`，所以不会同时触发整行（复盘）
+      var row = el && el.closest ? el.closest('[data-id="home.archive.row"]') : null;
+      openArchive(row ? row.getAttribute("data-archive-id") : null);
     });
     on("state.error.retry", function () {
       state.failures = 0;
@@ -1424,7 +1274,6 @@
     installTweaks();
     installKeys();
     setScreen("home", { pin: false });
-    renderStartChips();
     syncTweaks();
     layoutState();
     poll();

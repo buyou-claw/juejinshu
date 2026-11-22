@@ -61,12 +61,35 @@ def _screen(app: uiapp.App) -> str:
     return str(app.eval_js("document.body.dataset.screen"))
 
 
+MUTE_TOAST = """
+(() => {
+  const snap = JJS.state.snap || {};
+  const toast = (snap.ui && snap.ui.toast) || {};
+  /* 把当前这条提示的 seq 记成「已看过」，轮询就不会再把它弹回来 */
+  if (toast.seq) JJS.state.toastSeq = Number(toast.seq);
+  const el = document.querySelector('[data-id="app.toast"]');
+  if (el) el.hidden = true;
+  return true;
+})()
+"""
+
+
+def _mute_toast(app: uiapp.App) -> None:
+    """收掉底部提示条。
+
+    它是 `position: fixed` 压在页面底部，而票 01 之后首页变高了，存档行正好落在那一块
+    —— 不收掉的话点「整行」会点在提示条上（`ui.dismiss`），复盘根本没开。
+    """
+    app.eval_js(MUTE_TOAST)
+
+
 def _goto_home(app: uiapp.App) -> None:
     """回首页（`nav.home` 在最上面一层；pin 清掉，别让下一次换屏被钉住）。"""
     app.eval_js("JJS.state.pinned = null")
     if _screen(app) != "home":
         app.click("nav.home")
     assert app.wait_until(lambda: _screen(app) == "home", timeout=15), "回不了首页"
+    _mute_toast(app)
 
 
 def _reset(app: uiapp.App) -> None:
@@ -145,12 +168,16 @@ def _open_review(app: uiapp.App, ident: str) -> dict:
     这件事（连着读第二条档时 phase 不变，屏幕得靠 pin 决定 —— 那是另一条路径）。
     """
     _reset(app)
-    assert app.wait_until(lambda: app.eval_js(
-        "document.querySelector(%s) !== null" % json.dumps(_row_selector(ident))), timeout=20), \
+    assert app.wait_until(lambda: app.visible(_row_selector(ident)), timeout=20), \
         "首页没有这条存档的行：%s" % ident
+    _mute_toast(app)                 # 点之前再收一次：提示条会盖住行（票 01 之后首页变高）
     app.click(_row_selector(ident))
     assert app.wait_until(lambda: app.snapshot()["phase"] == "reviewing", timeout=20), \
-        "点存档行没进复盘（phase=%r）" % app.snapshot()["phase"]
+        "点存档行没进复盘（phase=%r，screen=%r，sent=%r，toast=%r）" % (
+            app.snapshot()["phase"], _screen(app),
+            app.eval_js("JSON.stringify((JJS.state.sent || []).slice(-4))"),
+            app.eval_js("((JJS.state.snap && JJS.state.snap.ui"
+                        " && JJS.state.snap.ui.toast) || {}).text"))
     assert app.wait_until(lambda: _screen(app) == "live", timeout=20), \
         "复盘不在实战屏（screen=%r）" % _screen(app)
     return app.snapshot()
@@ -478,6 +505,7 @@ def test_missing_code_degrades_to_stats_only_with_a_chinese_hint(app):
     before = _fingerprint(_records_dir(app))
 
     _goto_home(app)
+    _mute_toast(app)
     app.click(_row_selector(ident))
     assert app.wait_until(lambda: app.snapshot()["phase"] == "reviewing", timeout=20), \
         "缺票时应当降级进复盘，而不是抛错（phase=%r）" % app.snapshot()["phase"]

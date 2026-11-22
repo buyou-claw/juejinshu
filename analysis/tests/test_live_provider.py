@@ -162,13 +162,13 @@ def test_status_numbers_come_from_the_last_chart_bar(ctx):
     assert last["c"] == pytest.approx(got["session"]["bar"]["close"])
 
 
-def test_all_fifteen_settings_apply_to_this_session_only(ctx, lib):
-    """判据 1：15 项从 `settings` + `args` 来；开局面板只改这一局，不写回设置。"""
+def test_all_surviving_settings_apply_to_this_session_only(ctx, lib):
+    """判据 1：14 项从 `settings` + `args` 来；开局参数只改这一局，不写回设置。"""
     before = dict(ctx.settings.to_dict())
     args = {"cash": 500000, "span_days": 400, "allow_short": True,
             "hide_date": False, "hide_name": False, "random_pick": False,
             "symbol": "sh600000", "fee_rate": 0.0015, "lot": 200, "allow_t0": True,
-            "forbid_back": True, "clear_watchlist": True, "keep_lines": False,
+            "forbid_back": True, "clear_watchlist": True,
             "set_stop_on_buy": True, "price_limit": False, "pool_filter": "all"}
     got = open_session(ctx, **args)
     session = live.current_session(ctx)

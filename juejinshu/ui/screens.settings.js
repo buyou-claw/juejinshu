@@ -15,7 +15,7 @@
   var JJS = (window.JJS = window.JJS || {});
   JJS.screens = JJS.screens || {};
 
-  var BOOL_FIELDS = ["allow_short", "allow_t0", "price_limit", "keep_lines", "set_stop_on_buy"];
+  var BOOL_FIELDS = ["allow_short", "allow_t0", "price_limit", "set_stop_on_buy"];
   var NUM_FIELDS = ["initial_cash", "span_days", "fee_rate"];
   var POOL_CHOICES = [
     { value: "stock", label: "个股" },

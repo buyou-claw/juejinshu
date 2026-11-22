@@ -90,10 +90,11 @@ def test_home_visible_within_three_seconds(app):
     assert "隐藏日期与名称" in app.eval_js(
         "document.querySelector('[data-screen=\"home\"] .start-card .sub').textContent"
     )
-    for chip in ("cash", "span", "short", "hide", "random"):
-        assert app.eval_js(
-            "document.querySelectorAll('[data-id=\"train.chip.%s\"]').length" % chip
-        ) == 1
+    # 参数卡（票 01）：11 项平铺，没有 chip
+    assert app.eval_js(
+        "document.querySelectorAll('[data-screen=\"home\"] [data-id^=\"train.field.\"]').length"
+    ) == 11
+    assert app.eval_js("document.querySelectorAll('[data-id^=\"train.chip\"]').length") == 0
     # 4 个统计位、4 列存档表头
     assert app.eval_js(
         "document.querySelectorAll('[data-screen=\"home\"] .stat').length"
@@ -126,21 +127,22 @@ def test_empty_archives_show_empty_state(home):
     assert home.eval_js("document.querySelectorAll('[data-id=\"home.archive.row\"]').length") == 0
 
 
-def test_chip_opens_options_without_leaving_page(home):
-    """chip 点击就地展开；跨度三选一 + 300–500 输入框；两套主题都看得清。"""
-    home.click("train.chip.span")
-    assert home.eval_js("document.getElementById('chip-panel').hidden") is False
-    assert _screen(home) == "home"
-    for opt in ("313", "custom", "unlimited", "input"):
+def test_span_options_are_always_on_screen(home):
+    """跨度三档 + 300–500 输入框**一直露着**（没有 chip、没有开合）；两套主题都看得清。"""
+    assert home.eval_js("document.getElementById('chip-panel') === null")
+    for opt in ("field.span_days", "span.custom", "span.unlimited", "span.input"):
         assert home.eval_js(
-            "document.querySelector('[data-id=\"train.span.%s\"]').offsetParent!==null" % opt
-        ), "跨度选项 train.span.%s 没露出来" % opt
+            "(() => { const el = document.querySelector('[data-id=\"train.%s\"]');"
+            " return el !== null && el.offsetParent !== null; })()" % opt
+        ), "跨度选项 train.%s 没露出来" % opt
     home.click("train.span.custom")
     assert home.eval_js(
-        "document.querySelector('[data-id=\"train.span.input\"]').disabled"
-    ) is False
+        "document.activeElement === document.querySelector('[data-id=\"train.span.input\"]')"
+    ), "点「自定义」没把焦点交给跨度输入框"
     home.click("train.span.unlimited")
-    assert "不限" in home.text("start.span")
+    assert home.wait_until(
+        lambda: home.value("train.span.input") == "", timeout=5
+    ), "「不限」时跨度框还留着一个数字（%r）" % home.value("train.span.input")
     for theme in ("day", "night"):
         home.eval_js("JJS.applyThemeName('%s')" % theme)
         fg = home.eval_js(

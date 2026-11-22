@@ -76,7 +76,9 @@ def test_home_and_start_sections(ctx):
                                  "hide_name", "random_pick", "advanced"}, "start")
     assert snap["start"]["cash"] == 100000.0
     assert snap["start"]["span_days"] == 313
-    assert len(snap["start"]["advanced"]) == 15
+    # 14 项 = v1 的 15 项去掉 `keep_lines`（v0.1 删了「保留画线」）
+    assert len(snap["start"]["advanced"]) == 14
+    assert "keep_lines" not in snap["start"]["advanced"]
 
 
 def test_session_section(ctx):
