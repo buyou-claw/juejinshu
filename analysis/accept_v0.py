@@ -157,8 +157,25 @@ class Gate:
 
     # -- 记录 ---------------------------------------------------
     def browser_broken(self) -> str | None:
-        """headless Edge 掉线了没：掉线 = **环境**失败，不是产品判据（评审 B2 的「绿要可复现」）。"""
-        return getattr(getattr(self.app, "cdp", None), "broken", None)
+        """浏览器**不可用**了没：掉线，或者页面卡死（真的算不动 1+1）。
+
+        这两种都是**环境**失败，不是产品判据（评审 B2 的「绿要可复现」）：
+        机器被占满时 headless Edge 会被饿到几十秒不响应，点什么都「没反应」——
+        把它算成产品红，等于用机器的忙闲给产品判死刑。
+        """
+        browser = getattr(self.app, "cdp", None)
+        dead = getattr(browser, "broken", None)
+        if dead:
+            return dead
+        started = time.perf_counter()
+        try:
+            self.app.eval_js("1 + 1")
+        except Exception as exc:  # noqa: BLE001
+            return f"页面无响应：{type(exc).__name__}: {exc}"
+        spent = time.perf_counter() - started
+        if spent > 5.0:
+            return "页面卡了 %.1f s（1+1 都要这么久）" % spent
+        return None
 
     def run(self, key: str, fn: Callable[["Gate"], str],
             needs: tuple[str, ...] = ()) -> None:
