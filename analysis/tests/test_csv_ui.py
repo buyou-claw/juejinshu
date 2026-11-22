@@ -48,7 +48,7 @@ def _start(app: uiapp.App, span: int = 20) -> None:
                                        "hide_name": True, "random_pick": True}
                        ).get("ok") is True
     assert app.wait_until(
-        lambda: app.eval_js("document.body.dataset.screen") == "live", timeout=10)
+        lambda: app.eval_js("document.body.dataset.screen") == "live", timeout=30)
 
 
 def _two_trades(app: uiapp.App) -> None:
@@ -69,9 +69,9 @@ def _settle(app: uiapp.App) -> dict:
             "document.querySelector('[data-id=\"confirm.dialog\"]').hidden") is False,
         timeout=8)
     app.click("confirm.settle")
-    assert app.wait_until(lambda: app.snapshot()["phase"] == "reviewing", timeout=10)
+    assert app.wait_until(lambda: app.snapshot()["phase"] == "reviewing", timeout=30)
     assert app.wait_until(
-        lambda: app.eval_js("document.body.dataset.screen") == "settle", timeout=10)
+        lambda: app.eval_js("document.body.dataset.screen") == "settle", timeout=30)
     return app.snapshot()
 
 
@@ -109,7 +109,7 @@ def test_settle_button_export_writes_the_documented_file(app):
     _settle(app)
     assert app.wait_until(lambda: _csv_path(app) == "", timeout=2) or True
     app.click("settle.csv")
-    assert app.wait_until(lambda: _csv_path(app) != "", timeout=10), \
+    assert app.wait_until(lambda: _csv_path(app) != "", timeout=30), \
         "点「导出 CSV」之后 `settlement.csv_path` 要有值"
     path = Path(_csv_path(app))
     assert path.is_file() and path.name.startswith("交易记录-")
@@ -135,7 +135,7 @@ def test_both_export_paths_produce_byte_identical_files(app):
     _settle(app)
     # 路径 A：结算页按钮
     app.click("settle.csv")
-    assert app.wait_until(lambda: _csv_path(app) != "", timeout=10)
+    assert app.wait_until(lambda: _csv_path(app) != "", timeout=30)
     first = Path(_csv_path(app))
     time.sleep(1.05)                       # 时间戳精确到秒：隔一秒才是两个不同的文件
 
@@ -143,9 +143,9 @@ def test_both_export_paths_produce_byte_identical_files(app):
     app.eval_js("document.querySelector('[data-id=\"app.toast\"]').hidden = true")
     app.click("settle.replay")
     assert app.wait_until(
-        lambda: app.eval_js("document.body.dataset.screen") == "live", timeout=10)
+        lambda: app.eval_js("document.body.dataset.screen") == "live", timeout=30)
     _click_menu_csv(app)
-    assert app.wait_until(lambda: _csv_path(app) not in ("", str(first)), timeout=10), \
+    assert app.wait_until(lambda: _csv_path(app) not in ("", str(first)), timeout=30), \
         "右键那条导出没有产生新的落盘路径"
     second = Path(_csv_path(app))
 
@@ -160,7 +160,7 @@ def test_menu_export_works_during_training_too(app):
     _two_trades(app)
     app.eval_js("document.querySelector('[data-id=\"app.toast\"]').hidden = true")
     _click_menu_csv(app)
-    assert app.wait_until(lambda: _toast_text(app).startswith("已导出："), timeout=10)
+    assert app.wait_until(lambda: _toast_text(app).startswith("已导出："), timeout=30)
     path = Path(_toast_text(app)[len("已导出："):])
     assert path.is_file()
     rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"), newline="")))

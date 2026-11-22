@@ -29,11 +29,21 @@
 | 9 | **两端契约先定稿再改**：状态快照、事件、`DataPack`、存档包、token、控件编号只增不改；改要写 ADR | 平板阶段需要改契约才能接上 |
 | 10 | 不自动提交、不自动 push | `git log` 出现未经确认的提交 |
 
-## 门（待建）
+## 门
 
-`accept_v0`：随机开局（跨度 ≥300 交易日）→ 走完一局 → 用掉 `docs/01` 的全部落位 → 全绿。
-口径见 `docs/00` §6。门没建之前，阶段性验证用 `design/ui-lab` 的界面和 `docs/01` 的人工走查，
-并在汇报里写「未验证」。
+| 命令 | 干什么 | 多久 |
+|---|---|---|
+| `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
+| `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：故意改坏一条断言，必须变红 | 20 秒 |
+| `python analysis\check_docs.py` | **文档与代码对齐**：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列，对不上就红并指出改哪个文件 | 2 秒 |
+| `python analysis\run_tests.py` | 全量用例 | 5–7 分钟 |
+| `python analysis\run_tests.py --fast` | 跳过界面层（`*_ui.py`）与门本体 | 1 分钟 |
+
+提交时 `.githooks/pre-commit` 自动跑 `check_docs.py` + `--fast`；装钩子：
+`git config core.hooksPath .githooks`（本机已装）。`commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
+
+判据口径见 `docs/00` §6；门的步骤键与 `docs/01` 每一行的对应见 `docs/03` §14（两边必须逐个相等，
+`check_docs.py` 会拦）。
 
 ## 陷阱
 
@@ -54,6 +64,19 @@ v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交�
 ### T4 `cache/` 是运行期状态
 
 主题、调参、存档都在 `cache/`，不入库；主题 schema 见 `docs/02` §7。
+
+### T5 界面 4 Hz 重绘：读数要原子、动作要能重试
+
+页面每 250 ms 整屏重绘一次（播放时 100 ms）。所以：
+
+- **一次 `eval_js` 拿全**要判断的值；分两次读，中间那次重绘会把状态换掉（踩过很多次）；
+- 点完不生效先看是不是「坐标读到时和按下时不一样」——`analysis/cdp.py` 的 `click` 已经会按住重绘并重试；
+- 等待一律 `wait_until(..., timeout=N)`，`sleep` 只用来给动画让路。
+
+### T6 Windows 上写盘会被别人开着
+
+`os.replace` 撞上「目标文件正被读」会给 `WinError 5 拒绝访问`（杀软、索引器、门的读文件都会）。
+`core/store.write_json_atomic` 已经带忙等重试；自己新写落盘路径时照它的做法，别把一次共享冲突当成永久失败。
 
 ## Agent skills
 

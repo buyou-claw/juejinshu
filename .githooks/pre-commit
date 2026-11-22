@@ -1,0 +1,18 @@
+#!/bin/sh
+# 提交前门（`git config core.hooksPath .githooks` 之后生效）。
+#
+# 只跑「快且确定」的两件：文档对齐（几秒）+ 快速用例（跳过真起浏览器的门）。
+# 全量门（约 6 分钟）留给 `python analysis\run_tests.py` 和 `python analysis\accept_v0.py`，
+# 提交钩子里塞太慢的检查，最后一定会被 `--no-verify` 绕过，等于没有。
+set -e
+
+cd "$(git rev-parse --show-toplevel)"
+
+if git diff --cached --name-only | grep -qxE '\.tmp/.*|cache/.*'; then
+    echo "[pre-commit] .tmp/ 与 cache/ 不进库（AGENTS T4）：git rm --cached <文件>" >&2
+    git diff --cached --name-only | grep -E '\.tmp/|cache/' >&2
+    exit 1
+fi
+
+python analysis/check_docs.py
+python analysis/run_tests.py --fast -q

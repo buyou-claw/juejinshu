@@ -1,0 +1,23 @@
+#!/bin/sh
+# 提交信息前缀（`docs/agents/issue-tracker.md` 的五种）：
+#   <NN>: …   merge: <NN> …   v0: …   评审 <编号>: …   accept_v0: …
+# 另放行 git 自己生成的 Merge / Revert。
+msg_file="$1"
+first_line=$(head -n 1 "$msg_file")
+
+case "$first_line" in
+    [0-9][0-9]:*|merge:*|v0:*|评审*|accept_v0:*|Merge*|Revert*|fixup!*|squash!*)
+        exit 0
+        ;;
+esac
+
+cat >&2 <<'EOF'
+[commit-msg] 提交信息前缀不在五种之内（见 docs/agents/issue-tracker.md）：
+  <NN>: <做了什么>            票内实现与收票
+  merge: <NN> <标题>          合入集成分支
+  v0: <做了什么>              文档/契约/跨票收尾
+  评审 <编号>: <做了什么>      代码评审的修复
+  accept_v0: <做了什么>       门与报告
+EOF
+echo "[commit-msg] 实际第一行：$first_line" >&2
+exit 1
