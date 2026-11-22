@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: `--fast` 跳过的用例：真起 headless Edge 的那两层（门本体与全部 `*_ui.py`）。
+#: `--fast` 跳过的用例：真起 headless Edge 的那两层（门本体与全部 `*_ui.py`，现 12 个）。
 #: 目的只有一个 —— 提交钩子里跑得完（几十秒）；界面那一层交给收工前的全量与门。
 FAST_SKIP_GLOBS = (
     "analysis/tests/test_accept_run.py",

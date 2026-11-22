@@ -62,7 +62,9 @@ def test_detail_keeps_the_v1_keys_plus_archive_summary_and_resume(tmp_path):
         assert key in detail, key
     assert set(detail["long"]) == {"qty", "cost", "today", "code", "mark_price"}
     assert set(detail["stock"]) == {"code", "name", "market"}
-    assert len(detail["settings"]) == 15
+    # v1 有 15 项设置；v0.1 删了 `keep_lines`，新档写 14 项（老档读入时那一项被忽略）
+    assert len(detail["settings"]) == 14
+    assert "keep_lines" not in detail["settings"]
     # v2 增补的三块
     assert detail["archive"]["number"] == 1
     assert detail["archive"]["days"] > 0

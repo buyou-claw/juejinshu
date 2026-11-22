@@ -26,10 +26,11 @@ from juejinshu.kernel import api, bridge
 
 DOC03 = Path(__file__).resolve().parents[2] / "docs" / "03-实现架构与接口契约.md"
 
-# 独立抄 `docs/04` §1 的 15 项（训练段只露 9 项，但命令认全 15 个名字）
+# 独立抄 `docs/04` §1 的 15 项，去掉 v0.1 删掉的 `keep_lines` = 14 项
+# （训练段只露 8 项，但命令认全 14 个名字）
 TRAINING_KEYS = ("initial_cash", "fee_rate", "lot", "allow_short", "allow_t0",
                  "hide_date", "hide_name", "forbid_back", "span_days", "random_stock",
-                 "clear_watchlist", "keep_lines", "set_stop_on_buy", "price_limit",
+                 "clear_watchlist", "set_stop_on_buy", "price_limit",
                  "pool_filter")
 
 
@@ -41,8 +42,8 @@ def _section(text: str, num: int) -> str:
 
 
 def contract_field_names() -> list[str]:
-    """`docs/03` §6 的 15 个定稿名（与 test_settings_fields 同源，独立解析一遍）。"""
-    m = re.search(r"\*\*`settings\.field\.<name>` 的 15 个定稿名\*\*.*?```\n(.*?)```",
+    """`docs/03` §6 的 14 个定稿名（与 test_settings_fields 同源，独立解析一遍）。"""
+    m = re.search(r"\*\*`settings\.field\.<name>` 的 14 个定稿名\*\*.*?```\n(.*?)```",
                   _section(DOC03.read_text(encoding="utf-8"), 6), re.S)
     body = "\n".join(line.split("#", 1)[0] for line in m.group(1).splitlines())
     return body.split()
@@ -69,19 +70,22 @@ def config_json(root: Path) -> dict:
 # ------------------------------------------------------------------ 契约面
 
 
-def test_snapshot_settings_cover_the_fifteen_contract_names(root):
-    """快照 `settings` 必须给出 15 个定稿名对应的可读值（界面照它渲染）。"""
+def test_snapshot_settings_cover_the_fourteen_contract_names(root):
+    """快照 `settings` 必须给出 14 个定稿名对应的可读值（界面照它渲染）。"""
     snap = api.snapshot(make_ctx(root))
-    for name in contract_field_names():
+    names = contract_field_names()
+    assert len(names) == 14
+    for name in names:
         assert name in snap["settings"], f"settings 分区缺 {name}"
     assert snap["settings"]["version"] == "2.0.0"
 
 
-def test_snapshot_settings_keep_all_fifteen_v1_fields(root):
-    """`settings` 仍是 v1 的 15 项（`docs/04` §1）：界面只露 9 项，键不许少。"""
+def test_snapshot_settings_keep_the_v1_fields_that_survived(root):
+    """`settings` 仍是 v1 的字段（`docs/04` §1 去掉 `keep_lines`）：界面只露 8 项，键不许少。"""
     settings = api.snapshot(make_ctx(root))["settings"]
     for name in TRAINING_KEYS:
         assert name in settings, f"settings 分区缺 v1 字段 {name}"
+    assert "keep_lines" not in settings
 
 
 # ------------------------------------------------------------------ 真的生效
@@ -111,12 +115,12 @@ def test_update_survives_kernel_restart(root):
     assert again["start"]["allow_short"] is True
 
 
-def test_update_accepts_every_v1_field(root):
-    """15 个 v1 字段都能改（设置页只露 9 个，其余给高级面板/门用）。"""
+def test_update_accepts_every_surviving_v1_field(root):
+    """14 个 v1 字段都能改（设置页只露 8 个，其余给首页参数卡/门用）。"""
     ctx = make_ctx(root)
     update(ctx, "training", {"lot": 200, "forbid_back": True, "clear_watchlist": True,
                             "random_stock": False, "hide_date": False, "hide_name": False,
-                            "pool_filter": "all", "keep_lines": False,
+                            "pool_filter": "all",
                             "set_stop_on_buy": True, "price_limit": False,
                             "allow_t0": True})
     settings = api.snapshot(ctx)["settings"]
@@ -124,7 +128,6 @@ def test_update_accepts_every_v1_field(root):
     assert settings["forbid_back"] is True
     assert settings["pool_filter"] == "all"
     assert settings["set_stop_on_buy"] is True
-    assert settings["keep_lines"] is False
     assert config_json(root)["span_days"] == 313
 
 
