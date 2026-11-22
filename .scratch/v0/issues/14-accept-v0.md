@@ -232,3 +232,21 @@ run4 exit=0｜全绿 39/39｜ 73344 ms｜seed=371256895      （HEAD=754fbe7）
 ```
 
 `python analysis\run_tests.py -q` → **994 passed, 1 skipped**（HEAD `754fbe7`）。
+
+### 5 最终结论（本页收尾）
+
+```
+$ python analysis\accept_v0.py
+[accept_v0] 全绿｜失败 0 步｜覆盖 39/39｜99555 ms｜seed=567885758｜HEAD=49a7b00
+退出码 0          （报告 git.head = head_after = 49a7b00，dirty=0，artifacts_failed=0）
+
+$ python analysis\run_tests.py -q
+994 passed, 1 skipped
+
+$ python analysis\accept_v0.py --selfcheck
+退出码 1，失败 1 步：chart.daily   ✓ 门有牙齿
+```
+
+**绿/红的口径**（这一轮最后定下来的）：退出码 `0` = 全绿；`1` = 产品红；`2` = 环境失败
+（浏览器掉线，或页面被慢机饿到 5 秒算不动 `1+1` —— 不算产品错，重跑）。报告里
+`git.head` 与 `git.head_after` 不同即 `stale: true`，那份不算结论。
