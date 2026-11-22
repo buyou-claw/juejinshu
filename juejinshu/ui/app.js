@@ -957,8 +957,12 @@
       return;
     }
     if (name !== state.theme && !state.pushed) {
-      state.pushed = true; // 内核落后一次就够；之后不再纠缠
-      send("theme.toggle", {});
+      state.pushed = true;
+      /* 用**幂等的 set** 把内核拉齐，不要 `theme.toggle`：`toggle` 是「翻转」，
+         当两边本来就不同步（或上一发在路上/丢了）时，翻转会把内核翻到第三个状态，
+         于是 `theme.json.theme` 和界面白天/夜间对不上（门在 `theme.persist` 上
+         抓到过：界面 day、盘上 night）。set 说「内核应该是 day」，重复发也无害。 */
+      send("theme.set", { theme: state.theme }, { quiet: true });
     }
   }
 
