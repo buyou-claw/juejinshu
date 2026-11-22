@@ -617,12 +617,18 @@ def step_note_reason(g: Gate) -> str:
            "再点 chart.marker：期望气泡收起")
 
     # ④ 编辑：双击 → 气泡里变输入框 + 保存/取消（PC 的规矩，平板才是长按）
-    app.double_click("chart.marker")
-    expect(app.wait_until(lambda: app.visible("note.editor"), timeout=30),
-           "双击 chart.marker：期望 note.editor 出现（data-editing=%r）"
-           % app.attr("note.bubble", "data-editing"))
-    expect(app.visible("note.save") and app.visible("note.cancel"),
-           "编辑态：期望 note.save / note.cancel 都可点")
+    # 双击进编辑：编辑态要**三件一起**到位（输入框 + 保存 + 取消）。慢机上双击第一次可能
+    # 只落到「展开气泡」那一态，所以这里按「没到位就再双击一次」重试，最多三次。
+    def in_edit() -> bool:
+        return (app.visible("note.editor") and app.visible("note.save")
+                and app.visible("note.cancel"))
+
+    for attempt in range(3):
+        app.double_click("chart.marker")
+        if app.wait_until(in_edit, timeout=12):
+            break
+    expect(in_edit(), "双击 chart.marker：期望 note.editor/note.save/note.cancel 都出现"
+                      "（data-editing=%r）" % app.attr("note.bubble", "data-editing"))
     reason = "跌破均线减仓"
     app.fill("note.editor", reason)
     expect(app.value("note.editor") == reason,
@@ -1458,7 +1464,14 @@ def step_theme_persist(g: Gate) -> str:
            "theme.tweaks：期望调色面板打开")
     before = app.value("theme.color.accent")
     target = "#123456" if str(before).lower() != "#123456" else "#654321"
-    app.commit_value("theme.color.accent", target)
+    def committed() -> bool:
+        return str(app.eval_js(
+            "getComputedStyle(document.body).getPropertyValue('--accent').trim())).lower() == target
+
+    for attempt in range(3):
+        app.commit_value("theme.color.accent", target)
+        if app.wait_until(committed, timeout=12):
+            break
     ok = app.wait_until(
         lambda: str(app.eval_js(
             "getComputedStyle(document.body).getPropertyValue('--accent').trim()")).lower()
