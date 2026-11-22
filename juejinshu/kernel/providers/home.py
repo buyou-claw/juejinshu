@@ -64,6 +64,10 @@ _ARCHIVE_CACHE_ATTR = "_jjs_archive_cache"
 _ARCHIVE_ID_ATTR = "_jjs_archive_id"
 #: 提示条序号（`docs/03` §7 的 `ui.toast`）
 _TOAST_SEQ_ATTR = "_jjs_toast_seq"
+#: 这一屏复盘是从哪条档进来的（票 03 的 `review` 分区：`{number, label, error}`）。
+#: 由 `review.open` 记、`review.exit` / `train.start` / `train.finish` 清 ——
+#: 界面据此区分「从存档进的复盘」（复盘外壳）与「刚结算那一局」（仍是 settle 屏）。
+_REVIEW_ATTR = "_jjs_review"
 #: 删除确认：等界面的 `confirm.yes/no`（挂在 live 的同一个 `dialogs.confirm` 上）
 DELETE_KIND = "archive_delete"
 DEFAULT_IMPORT_NAME = "存档包.zip"
@@ -230,9 +234,49 @@ def _start_section(ctx: Any) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- review 分区（票 03）
+
+def review_state(ctx: Any) -> dict[str, Any] | None:
+    """这一屏复盘是从哪条档进来的（`None` = 不是从存档进来的）。"""
+    got = getattr(ctx, _REVIEW_ATTR, None)
+    return dict(got) if isinstance(got, dict) else None
+
+
+def set_review(ctx: Any, number: int, label: str,
+               error: dict[str, Any] | None = None) -> None:
+    """记下「正在复盘 B<n>」；`error` 非空表示这一档是**降级复盘**（图取不到）。"""
+    setattr(ctx, _REVIEW_ATTR, {"number": int(number), "label": str(label),
+                                "error": dict(error) if error else None})
+
+
+def clear_review(ctx: Any) -> None:
+    """离开复盘（退出 / 开新局 / 结算）：下一次 `review` 分区回默认值。"""
+    setattr(ctx, _REVIEW_ATTR, None)
+
+
+def _review_section(ctx: Any) -> dict[str, Any]:
+    """`review` 分区（`docs/03` §7，只增）：`{active, label, number, error}`。
+
+    `active` 只在 `phase == "reviewing"` **且**这一屏确实是从存档读进来的时为真 ——
+    刚结算那一局也停在 `reviewing`，但它是 settle 屏（`docs/02` §5/§7.5 两条入口
+    只有第二条有档号）。界面按它选屏与选外壳，内核不替界面决定画什么。
+    """
+    got = review_state(ctx)
+    active = bool(got) and _session_state(ctx) == "reviewing"
+    payload = got or {}
+    return {
+        "active": active,
+        "label": payload.get("label") if active else None,
+        "number": int(payload.get("number")) if active and payload.get("number") is not None
+        else None,
+        "error": dict(payload["error"]) if active and isinstance(payload.get("error"), dict)
+        else None,
+    }
+
+
 def build(ctx: Any) -> dict[str, Any]:
     return {"data": _data_section(ctx), "home": _home_section(ctx),
-            "start": _start_section(ctx)}
+            "start": _start_section(ctx), "review": _review_section(ctx)}
 
 
 # ---------------------------------------------------------------- 命令胶水
@@ -488,6 +532,55 @@ def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
 
 # ---------------------------------------------------------------- review.open / review.exit
 
+def _missing_review_error(record: Any, code: str) -> dict[str, Any]:
+    """降级复盘的原因（票 03 / `docs/02` §7.5「取数失败」）：中文说明 + `RESOURCE_MISSING`。
+
+    文案里必须有「只给统计」四个字（判据按它断言），也要说清是哪一档、哪只票。
+    """
+    return {
+        "code": "RESOURCE_MISSING",
+        "title": f"找不到 {record.label} 的行情（{code or '空'}）",
+        "hint": "只给统计与 11 列，不给图；存档一个字节都没动",
+    }
+
+
+def _archive_name(ctx: Any, detail: dict[str, Any], code: str) -> str:
+    """这一档的真名：**存档里记着的那份优先**（写档那一刻查到的真名）。
+
+    降级复盘时资源库里根本没有这只票，现查只会得到空串；存档里的 `stock.name`
+    才是当时看到的那个名字。两份都没有才留空（界面退回代码）。
+    """
+    stock = detail.get("stock") if isinstance(detail.get("stock"), dict) else {}
+    name = str(stock.get("name") or "").strip()
+    if name:
+        return name
+    return _name_market(ctx, code)[0]
+
+
+def _publish_stored_settlement(ctx: Any, detail: dict[str, Any], session: Any) -> None:
+    """降级复盘的统计：**用存档里存的那份 summary**（没有就给空形状），不重算。
+
+    图都取不到了，重算只会把「这一档当时算出来的结果」换成另一份数
+    （`docs/02` §7.5：只给统计与 11 列）。买卖点仍按存档里的成交摆。
+    """
+    from . import settle as settle_provider           # noqa: PLC0415 — 避免 import 环
+
+    payload = settlement.empty_payload()
+    stored = detail.get("summary") if isinstance(detail.get("summary"), dict) else {}
+    for key in settlement.SUMMARY_KEYS:
+        if key in stored:
+            payload["summary"][key] = stored[key]
+    full = stored.get("full")
+    if isinstance(full, dict):
+        for key in settlement.FULL_KEYS:
+            if key in full:
+                payload["full"][key] = full[key]
+    payload["markers"] = settlement.markers_of(
+        getattr(session, "trades", ()) or (),
+        start_index=int(getattr(session, "start_index", 0) or 0))
+    setattr(ctx, settle_provider.SETTLE_ATTR, payload)
+
+
 def _cmd_review_open(ctx: Any, args: dict[str, Any]) -> None:
     """读档进复盘（`docs/03` §5/§9、`docs/02` §7.5、`adr/0011`）。
 
@@ -495,12 +588,14 @@ def _cmd_review_open(ctx: Any, args: dict[str, Any]) -> None:
 
     1. 读档：`archive.resume_payload`（没有明细的老档在这里就给中文错误）；
     2. 重取行情：存档不落 bars（`docs/04` §7），用 `stock.code` + `period` 现要；
-       要不到 → `RESOURCE_MISSING` +「只给统计」，**不崩、不静默改档**；
     3. 恢复：游标 / 两本账 / 成交 / 理由 / 止损（`archive.restore_session`）；
     4. 进复盘：`mark_review()` 解除双盲 → `seek(0)` 回到窗口第 1 根 → `state.review()`。
 
+    **取不到行情不再抛错（票 03）**：换成「降级复盘」—— 照进 `reviewing`，`review.error`
+    填 `RESOURCE_MISSING` + 中文 title/hint，游标/成交能恢复多少恢复多少（bars 为空就空），
+    `settlement` 用**存档里存的那份 summary**（没有就空）。存档一个字节都不写。
+
     顺手把这一档的统计挂回 `settlement`（看统计）并清掉上一局遗留的临时 UI 状态。
-    盘上的存档一个字节都不写（读档路径）。
     """
     phase = _session_state(ctx)
     if phase == "training":
@@ -517,33 +612,42 @@ def _cmd_review_open(ctx: Any, args: dict[str, Any]) -> None:
     code, period = payload["code"], payload["period"]
     settings = config.Settings.from_dict(detail.get("settings") or {})
     pack = _pack_of(ctx)
+    bars: list[Any] = []
+    error: dict[str, Any] | None = None
     if pack is None:
-        raise KernelError("RESOURCE_MISSING",
-                          "找不到行情资源库：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁")
-    try:
-        bars = list(pack.bars(code, period))
-    except Exception as exc:                          # noqa: BLE001 — 取数失败一律算「取不到」
-        append_log(f"[WARN] review.open 取 {code} 的 {period} 失败：{exc}")
-        bars = []
-    if not bars:
-        raise KernelError(
-            "RESOURCE_MISSING",
-            f"找不到 {record.label} 的行情（{code}），只给统计与 11 列，不给图")
+        error = _missing_review_error(record, code)
+    else:
+        try:
+            bars = list(pack.bars(code, period))
+        except Exception as exc:                      # noqa: BLE001 — 取数失败一律算「取不到」
+            append_log(f"[WARN] review.open 取 {code} 的 {period} 失败：{exc}")
+            bars = []
+        if not bars:
+            error = _missing_review_error(record, code)
 
-    name, _market = _name_market(ctx, code)
+    name = _archive_name(ctx, detail, code)
     session = live_provider.current_session(ctx)
-    archive.restore_session(session, detail, bars, settings=settings, name=name)
+    archive.restore_session(session, detail, bars, settings=settings, name=name,
+                            allow_empty_bars=bool(error))
     session.pack = pack
     setattr(ctx, live_provider.STOP_ATTR, _stop_from_detail(detail))
-    _publish_settlement(ctx, session)                 # 这一档的 6 项 + 14 项 + 买卖点
+    if error is None:
+        _publish_settlement(ctx, session)             # 这一档的 6 项 + 14 项 + 买卖点
+    else:
+        _publish_stored_settlement(ctx, detail, session)
+        append_log(f"[WARN] review.open {record.label} 降级："
+                   f"{error['title']}（只给统计，不改档）")
 
     session.mark_review()                             # 双盲解除（真名/真日期），末端钉住
+    if name:
+        session.label = name                          # 真名（存档里记着的那份，别退回假名）
     session.seek(0)                                   # 窗口第 1 根（不是结算末根）
     state = getattr(ctx, "state", None)
     if state is not None:
         state.review()                                # idle → reviewing（其它阶段抛 BAD_PHASE）
     _clear_transients(ctx)
     bind_archive(ctx, record.number, session)
+    set_review(ctx, record.number, record.label, error)
     drop_cache(ctx)
     append_log(f"[INFO] review.open ← {record.label}（cursor={session.cursor}，"
                f"{len(bars)} 根，{len(session.trades)} 笔）")
@@ -565,6 +669,7 @@ def _cmd_review_exit(ctx: Any, args: dict[str, Any]) -> None:
         session.close()
     _clear_transients(ctx)
     _clear_settlement(ctx)
+    clear_review(ctx)
     append_log("[INFO] review.exit → idle（不改档）")
 
 

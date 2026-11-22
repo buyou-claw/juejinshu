@@ -252,6 +252,7 @@
     <section class="screen live" data-screen="live" hidden>
       <div class="live-top">
         <div class="quote-row">
+          <span class="review-badge" data-id="review.badge" data-test="review.badge" hidden></span>
           <span class="sym" data-test="session.symbol_label">—</span>
           <span class="q"><i>现价</i><b class="num" data-test="status.price">—</b></span>
           <span class="q"><i>涨跌</i><b class="num" data-test="status.change">—</b></span>
@@ -324,6 +325,8 @@
           <div class="chart-placeholder" id="chart-placeholder">
             <div class="ph-inner">暂无数据，返回重新开局</div>
           </div>
+          <!-- 票 03：降级复盘的中文提示（这只票在当前资源库里找不到 → 只给统计） -->
+          <div class="review-hint" data-test="review.hint" hidden></div>
           <div class="chart-crosshair" data-id="chart.crosshair" hidden></div>
 
           <!-- 13 号票：右键层。8 项 = docs/02 §7.3（没有画线工具） -->
@@ -377,15 +380,18 @@
           </button>
         </template>      </div>
 
-      <footer class="action-bar">
-        <div class="act-group">
+      <!-- 底部操作条：训练一组 / 复盘一组。**同一时刻只有一组在 DOM 里**
+           （票 03 的判据：「交易动作不存在」是整条移除，不是置灰；`screens.review.js`
+           按 phase 把另一组摘下来，回训练态再挂回去）。 -->
+      <footer class="action-bar" id="action-bar">
+        <div class="act-group" data-role="train">
           <button class="act buy" data-id="order.buy"><span>买入</span><kbd class="key" data-key="B">B</kbd></button>
           <button class="act sell" data-id="order.sell"><span>卖出</span><kbd class="key" data-key="M">M</kbd></button>
           <button class="act off" data-id="order.short" disabled title="开局未勾选「允许做空」"><span>开空</span><kbd class="key" data-key="X">X</kbd></button>
           <button class="act off" data-id="order.cover" disabled title="开局未勾选「允许做空」"><span>平空</span><kbd class="key" data-key="C">C</kbd></button>
           <button class="act" data-id="order.hold"><span>持有</span><kbd class="key" data-key="H">H</kbd></button>
         </div>
-        <div class="act-group grow">
+        <div class="act-group grow" data-role="train">
           <button class="act" data-id="replay.next"><span>下一根</span><kbd class="key" data-key="N">N</kbd></button>
           <button class="act" data-id="replay.play" aria-pressed="false" data-state="paused"><span data-test="replay.play_label">播放</span><kbd class="key" data-key="A">A</kbd></button>
           <div class="speed">
@@ -394,7 +400,12 @@
             <button data-id="replay.speed.4">4×</button>
           </div>
         </div>
-        <button class="act end" data-id="session.finish"><span>结束并结算</span><kbd class="key" data-key="Enter">Enter</kbd></button>
+        <button class="act end" data-id="session.finish" data-role="train"><span>结束并结算</span><kbd class="key" data-key="Enter">Enter</kbd></button>
+        <div class="act-group grow" data-role="review" hidden>
+          <button class="act" data-id="review.stats" data-test="review.stats" title="这一局的 6 项 + 14 项（复用结算面板）">看统计</button>
+          <button class="act" data-id="review.csv" data-test="review.csv" title="成交明细 15 列（含交易理由）">导出 CSV</button>
+          <button class="act end" data-id="review.exit" data-test="review.exit" title="回首页（存档一个字节都不动）">退出复盘</button>
+        </div>
       </footer>
     </section>
 
@@ -803,5 +814,6 @@
 <script src="ui/screens.home.js" defer></script>
 <script src="ui/screens.settings.js" defer></script>
 <script src="ui/menu.js" defer></script>
+<script src="ui/screens.review.js" defer></script>
 </body>
 </html>

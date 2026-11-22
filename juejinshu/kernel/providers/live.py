@@ -812,14 +812,20 @@ def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int 
     * 日线：`chart.bars` 就是已揭示的日线（从绝对 0 起、含左侧 warmup），所以数组下标
       = `trades[].index`（与标注 `chart.annotations[].index`、尺子同一套）；
     * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`；
-    * 分钟：一条日线级决策没有「哪一分钟」可言，**返回 None**（图上不摆，气泡照旧可开）。
+    * 分钟：一条日线级决策没有「哪一分钟」可言，按日期落到**成交日在该周期的最后一根**
+      （票 03 的判据：切周期时买卖点按日期映射，不会消失）；成交日不在窗口里才返回
+      `None`（图上不摆，气泡照旧可开）。
     """
-    if periods.is_minute(period):
-        return None
     if period == "1d":
         position = int(trade.get("index") or 0)
         return position if 0 <= position < len(bars) else None
     target = int(trade.get("date") or 0)
+    if periods.is_minute(period):
+        hit = None
+        for position, bar in enumerate(bars):
+            if int(getattr(bar, "date", 0)) == target:
+                hit = position
+        return hit
     for position, bar in enumerate(bars):
         if int(getattr(bar, "date", 0)) >= target:
             return position
@@ -1095,6 +1101,13 @@ def _merged_settings(ctx: Any, args: dict[str, Any]) -> config.Settings:
     return config.Settings.from_dict(payload)
 
 
+def _clear_review_marker(ctx: Any) -> None:
+    """离开复盘（开新局 / 结束）时把 `review` 分区收掉（票 03 的分区归 `home` 产出）。"""
+    from . import home as home_provider                # noqa: PLC0415 — 避免 import 环
+
+    home_provider.clear_review(ctx)
+
+
 def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     """开局：先确认数据装得下，再换状态（票面判据「不出现进场才发现没数据」）。"""
     state = getattr(ctx, "state", None)
@@ -1113,6 +1126,7 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
     _set_note(ctx, None)                             # 上一局的理由气泡也收掉
     setattr(ctx, CSV_PATH_ATTR, None)                # 上一局导出的 CSV 路径不跟过来
+    _clear_review_marker(ctx)                        # 新一局不是复盘（票 03 的 review 分区）
     if state is not None:
         state.start()
 
@@ -1170,6 +1184,9 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
         raise KernelError("BAD_CHOICE", f"无效的选择：{choice}")
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 收摊/换屏：下单框一起收掉
+    # 「结束并结算」之后这一屏不再是「从存档进的复盘」：结算屏没有档号（票 03 的
+    # `review` 分区，界面据此选 settle 屏而不是复盘外壳）。
+    _clear_review_marker(ctx)
     if choice == "abandon":
         current_session(ctx).close()
         if state is not None:

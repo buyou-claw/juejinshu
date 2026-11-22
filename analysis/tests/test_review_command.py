@@ -350,27 +350,75 @@ def test_opening_the_same_archive_twice_is_idempotent(tmp_path):
     assert observe() == first
 
 
-# ---------------------------------------------------------------- 缺票
+# ---------------------------------------------------------------- 缺票（降级复盘）
 
 def test_review_of_a_delisted_code_says_stats_only_and_keeps_the_archive(tmp_path):
-    """判据 10：资源库里没有这只票 → `RESOURCE_MISSING` + 「只给统计」，不崩、不改档。"""
+    """判据 10（票 03 改写）：资源库里没有这只票 → **降级复盘**，不抛错、不改档。
+
+    新契约（票面「取数失败走降级复盘」）：`review.open` 照进 `reviewing`，
+    `review.active = true`、`review.error = RESOURCE_MISSING` + 中文 title/hint
+    （含「只给统计」）；游标/成交能恢复多少恢复多少（bars 为空就空），
+    `settlement` 用存档里存的 summary（这一档是训练中存的快照档，没有 summary → 空形状），
+    存档一个字节都不动。
+    """
     build_snapshot(tmp_path)
     path = records_dir(tmp_path) / "jyRec1.json"
     detail = json.loads(path.read_text("utf-8"))
     detail["stock"]["code"] = "sh999999"
     path.write_text(json.dumps(detail, ensure_ascii=False, indent=1), "utf-8")
     before = fingerprint(tmp_path)
+    saved = detail
 
     ctx = lab.make_ctx(tmp_path)
-    with pytest.raises(KernelError) as exc:
-        bridge.dispatch(ctx, "review.open", {"id": "B1"})
-    assert exc.value.code == "RESOURCE_MISSING"
-    assert "找不到 B1 的行情（sh999999）" in exc.value.text
-    assert "只给统计" in exc.value.text, exc.value.text
-    assert fingerprint(tmp_path) == before, "缺票不许静默改档"
+    bridge.dispatch(ctx, "review.open", {"id": "B1"})          # 不再抛（降级复盘）
+
     got = snap(ctx)
-    assert got["phase"] == "idle"
-    assert got["session"]["symbol"] is None
+    assert got["phase"] == "reviewing", "降级复盘也要进复盘态"
+    review = got["review"]
+    assert review["active"] is True
+    assert review["number"] == 1 and review["label"] == "B1"
+    error = review["error"]
+    assert error is not None and error["code"] == "RESOURCE_MISSING"
+    assert "找不到 B1 的行情（sh999999）" in error["title"], error
+    assert "只给统计" in error["hint"], error
+
+    # 游标与成交能恢复多少恢复多少；bars 为空就空
+    assert got["session"]["index"] == 0, "降级复盘也停在窗口第 1 根"
+    assert got["session"]["symbol"] == "sh999999", "双盲已解除：真代码照给"
+    assert got["chart"]["bars"] == [], "取不到票就没有 K 线"
+    assert len(got["chart"]["markers"]) == len(saved["trades"]), "成交照旧恢复"
+    assert [row["reason"] for row in got["trades"]] == [
+        row.get("reason", "") for row in saved["trades"]]
+    assert got["settlement"] is not None, "「只给统计」：settlement 要有形状"
+    assert len(got["settlement"]["full"]) == 14
+    assert all(value in (0, 0.0) for value in got["settlement"]["full"].values()), \
+        "快照档没有存 summary：14 项给空形状，不重算"
+    assert fingerprint(tmp_path) == before, "降级复盘不许动存档一个字节"
+
+
+def test_review_section_marks_the_archive_and_is_cleared_by_the_next_game(tmp_path):
+    """`review` 分区（`docs/03` §7 票 03 增补）：记住档号，开新局 / 退出就清掉。"""
+    build_snapshot(tmp_path)
+    ctx = lab.make_ctx(tmp_path)
+    assert snap(ctx)["review"] == {"active": False, "label": None,
+                                   "number": None, "error": None}, "未复盘时是默认值"
+
+    bridge.dispatch(ctx, "review.open", {"id": "B1"})
+    got = snap(ctx)["review"]
+    assert (got["active"], got["label"], got["number"], got["error"]) == (True, "B1", 1, None)
+
+    bridge.dispatch(ctx, "review.exit", {})
+    assert snap(ctx)["review"]["active"] is False, "退出复盘要收掉"
+    assert snap(ctx)["review"]["label"] is None
+
+    # 再从存档进来一次，然后开新局：训练态不是复盘，分区要清
+    bridge.dispatch(ctx, "review.open", {"id": "B1"})
+    assert snap(ctx)["review"]["active"] is True
+    bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
+    bridge.dispatch(ctx, "train.start", {"cash": 100000, "span_days": 20,
+                                         "random_pick": True})
+    assert snap(ctx)["phase"] == "training"
+    assert snap(ctx)["review"]["active"] is False, "开新局之后不该还挂着上一条档"
 
 
 # ---------------------------------------------------------------- 两种档
