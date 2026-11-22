@@ -1014,6 +1014,9 @@ label.set-row{ cursor: default; }
 .toast{
   position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
   z-index: 80;
+  /* 提示条只在视觉上盖住底部：点穿过去，别把首页存档行的命中抢走（票 03 的复盘入口
+     就在那一带）。关掉它的那个 × 自己收回 `pointer-events: auto`。 */
+  pointer-events: none;
   display: flex; align-items: center; gap: 12px;
   max-width: min(760px, 86vw);
   padding: 10px 16px;
@@ -1025,7 +1028,7 @@ label.set-row{ cursor: default; }
   cursor: pointer;
 }
 .toast[hidden]{ display: none; }
-.toast-x{ opacity: .6; }
+.toast-x{ opacity: .6; pointer-events: auto; }
 
 .tw-panel{
   position: fixed; right: 16px; bottom: 16px; z-index: 70;
