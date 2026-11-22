@@ -1,3 +1,283 @@
+# v0 代码评审记录（基线 `d42f3bb`）
+
+> 对象：`git diff d42f3bb..v0-integration`。评审起点是 `v0-integration @ c84bc48`（01:00:20），
+> 收笔时 tip 已是 `9873226`（08:11:55）——**评审期间集成分支又前进了 13 个提交**（见 §6）。
+> 所有结论都标了它属于哪个 SHA；凡是运行期间 checkout 被改写的测量，按证据作废（§6）。
+>
+> 按 `code-review` 的两轴（Standards / Spec）分头核，并排报告（§4）。**没有重跑 `accept_v0`**
+> （70–115 s 且会改写 `analysis/reports/accept_v0.json`），沿用仓库里的报告 JSON。
+>
+> 前一轮评审（`c84bc48`）的 2 blocker + 7 non-blocker 已被 9 个提交修掉（`0dc0db0` … `c112abc`），
+> 逐条对照见 §5；原文我逐字留在本文件末尾的附录里。本文不重复列已修项。
+
+## 1 结论
+
+**可以收 v0 的代码与规格实现，但要先修 2 条 blocker**——两条都不是产品缺陷，而是
+「**声明与证据对不上**」：提交前缀的规矩两处文档互相打架（`issue-tracker.md` 说未定、
+`docs/03` 说已定稿，44/148 条手写提交不合规），以及**门的「全绿」没有钉在 SHA 上**——
+我在稳定树 `c84bc48` 上实测到一次红（`1 failed, 986 passed, 1 skipped`），
+而这条用例单跑必过，是 4 Hz 重绘把点击插队掉的时序竞态。
+
+规格侧（`docs/00` §6 七条）我逐条核过的都对得上；Standards 侧的代码面（分层、画线禁令、
+理由单源、11/15 列口径、主题 token、`cache/` 不入库）全部守住。**blocker 2 条。**
+
+## 2 必须修（blocker）
+
+### B1 提交前缀：两处文档互相打架，44 条手写提交不合已定稿的格式
+
+- **违反**：`AGENTS.md` #1「文档先于代码」/#2「表与实现各说一套」的同类病——这里是
+  **文档与文档各说一套**；`docs/03` §12 已把格式定稿，`docs/agents/issue-tracker.md`
+  却还写着「未定」。
+- **证据**：
+  ```
+  $ (Get-Content docs\agents\issue-tracker.md)[21]
+  - 分支与提交：一张票一个 `ticket/<NN>-<slug>` 分支；提交信息前缀等本仓库的规矩定稿后补在这里
+
+  $ (Get-Content docs\03-实现架构与接口契约.md)[373]
+  - 提交信息：`<NN>: <做了什么>`（本仓库定稿，替代 v1 的「依据来源」标签）。
+  ```
+  而 `git log d42f3bb..9873226 --format=%s` 共 148 条，**61 条不合 `<NN>: `**，其中 44 条是
+  手写（`v0: …` 17、`merge: <NN> …` 15、`accept_v0: …` 3、`评审 …` 1、其他 8），
+  另 17 条是 git 自生成的 `Merge branch …`（可不算）：
+  ```
+  $ $all=git log d42f3bb..HEAD --format="%s"; $bad=$all|?{$_ -notmatch '^\d{2}: '}
+  total=148 nonconforming=61 handwritten=44
+  ```
+  44 条前缀里至少有 4 种约定在并行使用（`<NN>:` / `v0:` / `merge:` / `评审`），
+  而唯一被文档写下来的只有第一种。
+- **最小修法**：把**实际**在用的约定一次写进 `issue-tracker.md:22` 与 `docs/03:374`，
+  例如「票内实现 `<NN>: …`／文档与契约 `v0: …`／评审修复 `评审 <编号>: …`／合并
+  `merge: <NN> …`」，并注明**历史不回填**（改写 148 条提交的代价远大于收益）。
+  这样下一位 agent 不会照 `issue-tracker.md` 读到「未定」各写各的。
+
+### B2 门的「全绿」没钉在 SHA 上；稳定树实测到一次红（时序竞态）
+
+- **违反**：`AGENTS.md` #7「跑过的才算数」、`docs/03:369`（`run_tests.py` 判据 = 「退出码 0，全绿」）、
+  `docs/00` §6 末句「全绿 = v0 完成」。
+- **证据 ①（有效测量：运行期间无并发提交）** 在 `c84bc48` 上跑全量，**红**：
+  ```
+  $ git log --pretty='%h %ad %s' -1 c84bc48      # 01:00:20，下一次提交在 02:36:38
+  c84bc48 01:00:20 accept_v0: 集成分支上复跑一次（seed=1962938633，全绿 39/39，70 s）
+
+  $ python analysis\run_tests.py -q
+  FAILED analysis/tests/test_note_ui.py::test_clicking_the_same_marker_again_folds_it
+  analysis\tests\test_note_ui.py:167: AssertionError
+  1 failed, 986 passed, 1 skipped in 336.15s
+  ```
+  同一条用例单跑必过、整文件连跑两次全过 → 是竞态不是产品必错：
+  ```
+  $ python -m pytest analysis/tests/test_note_ui.py::test_clicking_the_same_marker_again_folds_it -q
+  1 passed in 4.01s
+  $ python -m pytest analysis/tests/test_note_ui.py -q     # 连跑两次
+  11 passed in 15.19s / 11 passed in 13.99s
+  ```
+  机理：`analysis/tests/test_note_ui.py:166` 的 `app.click("chart.marker")` →
+  `analysis/cdp.py:232-243` **先读一次 `_rect()`，再连发 `mouseMoved/mousePressed/mouseReleased`
+  三次事件**；而页面每 250 ms（4 Hz）整屏重绘，标记盒子的位置在这中间可能已经变了，
+  按下就落在空处。失败断言是 `test_note_ui.py:167` 的 `wait_until(_note is not None, timeout=8)`。
+- **证据 ②（无效测量，按纪律作废）** 另外三次全量跑都撞上「跑的过程中 checkout 被改写」：
+  `520dab3→c112abc`、`c112abc→05efd4e`、`05efd4e→9873226`。这三次分别是
+  `3 failed / 989 passed`、`8 failed / 984 passed`、`1 failed / 991 passed`，但被测代码在
+  运行中途被换掉了（内核子进程是按当前工作树起的），**不作任何结论**。唯一一次中途无改写的
+  绿跑是 `1c03cba`（`987 passed, 1 skipped`，退出码 0）。
+- **证据 ③（结构性）** 报告自身永远落后一代：`analysis/reports/accept_v0.json` 记
+  `git.head = c112abc`，而含它的提交是 `0d3a070`（报告没法记自己所在的提交）。
+- **最小修法**：
+  1. 冻结分支后跑**一次**两道门，把 **SHA** 同时写进汇报与报告（`git.head` 之外再加一个
+     `report_commit`，或就让汇报带 SHA）；
+  2. `cdp.click` 改成「读两次 rect 一致再点」或「点完等不到就重试一次」——两行代码，
+     把 4 Hz 重绘的插队窗口关掉。
+
+## 3 建议修（non-blocker）
+
+| # | 位置 | 问题 | 最小修法 |
+|---|---|---|---|
+| N1 | `analysis/tests/test_kernel_bridge.py:48-61` | `test_known_but_unimplemented` 是**钉桩期**用例：命令已接上时它只是 `return`，40+ 条命令现在全都走这条分支 → 这条用例现在**恒真**；且它读私有 `bridge._HANDLERS`（L38/40/55），违反票 01「Testing Decisions：不断言内部函数调用、私有字段或实现细节」 | 删掉 `return` 分支，改成断言「清单内每条命令都有 handler」（`bridge.KNOWN_COMMANDS ⊆ …` 的公开口径），或直接删这条（各票已各自覆盖行为） |
+| N2 | `analysis/tests/test_shell_ui.py:362-366` | `expected = home.command("train.start", …)`；`if expected.get("ok"): pytest.skip(…)` —— 票 04 已接，`train.start` 必成功 ⇒ 这条**恒跳过**，L369 的 toast 断言永不执行。而 toast 失败路径已由 `test_expiry_ui.py:99-124`、`test_csv_ui.py:125-164` 真覆盖 | 删掉这条，或换成必然失败的命令（如 `chart.period {"period":"bad"}`）重写断言 |
+| N3 | `analysis/tests/test_settle_ui.py:47-54` | 模块级 `orders_ready` fixture 用 `NOT_IMPLEMENTED` 决定 `pytest.skip` —— 一旦 `order.submit` 回归成未实现，**整个结算屏 UI 套件从红变绿**（N1 已修的 settings 那处是同类，这里是第二处） | `NOT_IMPLEMENTED` 改 `pytest.fail`；`skip` 只留给「本机无资源库」 |
+| N4 | `analysis/tests/test_expiry_ui.py:116-117` | `assert app.wait_until(…) or True` —— `or True` 让这条 `wait_until` 的结果**永远为真**，是死表达式（真正的判据是下一行 L118） | 去掉 `assert … or True`，只留 `wait_until` 调用 |
+| N5 | `juejinshu/kernel/providers/live.py`（1293 行 / 81 个顶层 `def`） | 一个「分区文件」承载 04/05/06/07/08/10/13 六张票（图/下单/理由/回放生命周期/标注）；同一句守卫逐字重复 5 处：L317、L396、L670、L1145、L1177（`KernelError("BAD_PHASE", "还没开局：先开始训练")`）。Fowler：Duplicated Code + Divergent Change | 抽一个 `_require_training(ctx)` 收掉 5 处；再按裁判点拆 `live_chart.py / live_order.py / live_note.py / live_replay.py`，`install()` 的注册表留在 `live.py` |
+| N6 | `analysis/reports/accept_v0.json` | `git.head` 永远落后一代（结构性的，随 B2 一起修） | 见 B2 修法 1 |
+| N7 | `.scratch/v0/issues/*.md` | 14/14 已 `resolved`，但 `docs/agents/issue-tracker.md:9` 写「批次/阶段结项：票据随交付一起删除，**不保留历史需求文档**；证据留在提交信息与门的报告里」 | 收 v0 时删目录，或在票面写一句「留作本轮评审索引」的理由（本文引用了 `01` 的交付证据，删前先搬） |
+
+## 4 两轴并排
+
+### Standards 轴 —— 代码面通过，文档一致性与提交卫生不通过
+
+逐条对 `AGENTS.md` 10 条硬规矩核过：
+
+- **#1/#2（文档先于代码、01 是唯一清单）**：`docs/01` 的 31 行与门报告的 31 个覆盖键一一对上
+  （`accept_v0.py:60-70` 的 `COVERAGE_KEYS` 逐字抄 `docs/03` §14），报告的 `coverage.missing = []`。
+  `trade.delete` 那行的缺口已在 `0dc0db0` 补上（`docs/01:58`）。**之前的唯一硬伤已修**。
+- **#5（双主题只换 token）通过**：`styles.css` 里只有两处主题选择器
+  （`body[data-theme="day"]:20` / `body[data-theme="night"]:40`），两块**只有颜色差**，
+  `--r-card: 14px`、`--fs: 1` 两边同值；没有第二套字号或布局。
+- **#6（理由单源）通过**：`reason` 只有一份，存档/CSV/气泡/结算四处读同一字段，没有
+  `remark`/`memo`/`review_note` 第二份备注。
+- **#3（口径照 v1）通过**：存档 11 列逐格对上 `docs/04` §7（GBK + CRLF，
+  `archive.py:365 text.encode("gbk")`、`:345 "\r\n".join(...)`、`CSZJ/YkNum` 走 `:.0f`）；
+  CSV = 序号 + 13 + `交易理由` = **15 列**（`csvio.py:45-49`），`utf-8-sig` + CRLF。
+- **#8（PC 先行）通过**——这一条我**专门反查过「是不是偷偷写了平板分支」**，结论是**没写**：
+  `app.js:892-895 applyCapabilities()` 只干一件事 `document.body.dataset.touch = String(touch)`，
+  JS 里再无任何 `touch` 行为分支；`capabilities.touch` 只落在 CSS 尺寸上。
+- **违规项**：只有提交前缀一处（B1）——两处文档互斥 + 44/148 手写提交不合规。
+
+**我核实过、明确「不算违反」的两处**（防止有人照直觉去「修」）：
+
+1. `styles.css:1120-1134` 的 `body[data-touch="true"]` 13 条几何覆盖（顶栏 56 / 工具条 44 /
+   操作条 84 / 正文 15px / 按钮 68×104 / 按钮字 16px）**不是第二套布局**：
+   `docs/02` §2 的「平板」列把这些数值逐条写死了（`docs/02:32-38`），
+   `docs/00` §6 第 6 条又把「平板分辨率下 12 个按钮 ≥64dp」列为 **v0 判据**，
+   而门的 `step_ui_tablet_buttons`（`accept_v0.py:1449-1512`）真的另开一个
+   `1200×800` 窗口（`JJS_CAPABILITIES=touch=1,dpi=2`）去**量 12 个按钮的盒子**。
+   这是照规格实现并被门咬住的活，删掉反而会让 §6.6 无判据。
+2. `core/config.py:112 "keep_lines"`（设置里那个「保留画线」开关）**不是 `docs/01` 表外的入口**：
+   `docs/03:189`「`settings.field.<name>` 的 15 个定稿名」与 `docs/04:25` 的
+   Settings 15 项都把 `keep_lines` 逐字列进去了（口径照 v1，规矩 #3）。
+   `docs/01` §4 禁的是**画线工具**（`linetool.py` 那套 UI），不是这个设置项。
+
+### Spec 轴 —— `docs/00` §6 七条逐条成立；缺口在门的可复现性（B2），不在规格
+
+| §6 | 判据 | 我的核法 | 结论 |
+|---|---|---|---|
+| 1 | 随机开局，跨度 ≥300 交易日 | 报告 `start.span`：「跨度 374 个交易日（300–500 自定义，≥300 判据成立）」；`flow.random_start` 374 | 成立 |
+| 2 | 走完一局：8 周期 / 29 指标 / 缩放 / 四向 / 写理由折叠展开 / 到期拦截 / 结算 | 报告 `chart.periods`「8 个周期都切过」、`chart.indicators`「29/29 各点开一次」、`trade.four_way`、`note.reason`、`session.expiry`、`session.finish` 全 pass | 成立 |
+| 3 | 结算页 6 项 + 14 项展开；买卖点跳转 | `settle.summary` / `settle.full_stats` / `settle.jump` pass；14 项公式见下 | 成立 |
+| 4 | 存档保存/退出/重进/续训；CSV 字段与原版一致 | `archive.list` / `archive.resume` / `archive.delete` / `csv.export` pass；11 列 + 15 列见 §4 Standards | 成立 |
+| 5 | 导出存档包 → 导入 → 统计一致 | `archive.pack` pass | 成立 |
+| 6 | 日夜各走一遍；调色改一项重启仍生效；平板 12 按钮 ≥64dp | `theme.daynight` / `theme.persist` / `ui.tablet_buttons` pass，且后者是真量盒子（见上） | 成立 |
+| 7 | `docs/01` 每行至少覆盖一次，缺一即红 | `COVERAGE_KEYS` 31 键 + 7 流程 + 1 旁支 = 39，报告 `total_keys=39`、`missing=[]` | 成立 |
+
+**关键实现点抽查（读代码，不是读报告）**：
+
+- **双盲隔离在内核侧**：`domain/session.py:199` `return list(self._bars[: self._cursor + 1])`，
+  `kernel/providers/live.py:921` 拿的是 `session.bars`（已按游标裁过），本文件 L884-886 的注释
+  写明「`bars` 永远是全量已揭示，裁剪点只有渲染层一处」——**未来 bar 根本不出内核**，
+  不是靠界面遮挡。
+- **到期是锁存位，只拦开仓**：`session.py:534` `self._expired = True`（只在 `open()` 时 L284 复位），
+  `session.py:589` `if name in trading.OPENING_SIDES and self.expired: raise KernelError("EXPIRED", …)`
+  ——只挡 `buy`/`short`；提示文案一局一次由 `screens.live.js:485-512` 的 `expiryNotice`
+  按内核给的 `session.game_id` 判「新的一局」，`continue` 不换 id 故不重弹。
+- **结算 14 项与 `docs/04` §6.1 逐条相符**（`domain/statistics.py:127-168`）：#2 持仓市值只算多头
+  （`long_value`，符合 §6.1 #2 与 §2.3「别修正它」）；#7/#8 幂公式
+  `(1+r)^(1/(days/20.4)) − 1` / `(days/244)`，`r ≤ −1` 或 `periods ≤ 0` → 0（`_force_one`）；
+  #9 最大回撤 `peak > 0` 才计（`_max_drawdown:96-106`）；#10 交易次数含开平（`len(trades)`）；
+  #14 训练历时 = 唯一日期数（`days_of`）；#13 平均盈亏按平仓笔（§6.3 的 v2 定稿）。
+  §6.2 的摘要**直接取 `full()` 的结果**不重算（`summary()` 注释即此判据）。
+- **存档 `history.ini`**：GBK + CRLF + 11 列逐格（见 Standards #3）；`adr/0009` 已把
+  v1 的 7 个键 + v2 的第 8 个 `Status` 写成决策。
+- **CSV 15 列**：`序号 + 13 + 交易理由`，顺序逐字照 `docs/04` §9（含「操 作」中间那个空格）。
+- **平板不写生产代码（`adr/0006`）**：`capabilities.touch` 只影响显示（见 Standards #8），
+  没有平板容器、没有 `accept_tablet`、没有触摸分支。
+
+## 5 前一轮（`c84bc48`）的 findings 与处置
+
+| 编号 | 内容 | 处置 | 提交 |
+|---|---|---|---|
+| B1 | `trade.delete` 在 `docs/01` 无落位 | 已修：`docs/01:58` 加行、`docs/02` §5 写清「无二次确认」 | `0dc0db0` |
+| B2 | `history.ini` 多出第 8 键 `Status` 无 ADR | 已修：新增 `docs/adr/0009-存档索引增补-Status.md`、`docs/04` §7 列 8 键 | `1dee8f2` `14407fe` |
+| N1 | settings 用例把任何开局失败洗成 skip | 已修：只放行环境类错误码 | `624e9d4` |
+| N2 | 断言私有 `provider._SIZE_CACHE` | 已修：改行为断言 | `b7d7810` |
+| N3 | 两份 `.scratch/t10-*.py` 自写「不入库」却入库 | 已修：删除，票面留一行说明 | `2f86805` |
+| N4 | 实战空态文案带内部票号 | 已修：与 `docs/03` §11 统一 | `1c03cba` |
+| N5 | `_check_replay` 只查持仓不查资金（删成交可重放出负现金 −300） | 已修：资金逐笔累加，`need > cash + 1e-6` 即 `ORDER_REJECTED` | `520dab3` |
+| N6 | 门截图失败静默 | 已修：`artifacts_failed` 计数进报告（现值 0） | `520dab3` |
+| N7 | 分钟图缓存 key 用 `id(pack)`，换库不扔缓存 | 已修：`_pack()` 重建时 `setattr(ctx, CHART_CACHE_ATTR, {})`；另加会咬人的碰撞用例 | `520dab3` `c112abc` |
+
+> 我复核过 N7 的原判断：`_pack()`（`live.py:118-128`）把 pack 缓存在 `ctx.PACK_ATTR` 上并返回
+> **同一个对象**，`id()` 不会因 GC 回收，所以「地址被回收复用」这条不成立；真正的缺陷只是
+> 「换库不清缓存」。修复方向正确。
+
+## 6 关于「评审期间分支在动」
+
+这不是抱怨，是测量纪律问题，写进记录以免后人拿错 SHA 对账：
+
+```
+$ git log --pretty='%h %ad %s' --date=format:'%H:%M:%S' c84bc48..9873226 | Measure-Object -Line
+13 commits（01:00:20 → 08:11:55）
+
+c84bc48 01:00:20  accept_v0: 集成分支上复跑一次（seed=1962938633，全绿 39/39）
+0dc0db0 02:36:38  评审 B1
+1dee8f2 02:37:35  评审 B2 / 14407fe 02:37:55 评审 B2
+624e9d4 02:40:15  评审 N1        b7d7810 02:41:34 评审 N2
+2f86805 02:41:54  评审 N3        1c03cba 02:42:48 评审 N4
+520dab3 07:47:56  评审 N5/N6/N7   c112abc 07:50:17 评审 N7（用例改咬人）
+0d3a070 07:58:46  accept_v0 复跑（39/39, 94.5s）
+05efd4e 07:59:31  01 收票
+620699c 08:09:39  01 证据对齐（992 passed / 1 skipped）
+9873226 08:11:55  accept_v0 终跑（39/39, 115.5s, artifacts_failed=0）
+```
+
+我 5 次全量测试里，**4 次撞上运行期间 checkout 被改写**（我按 `TIP_BEFORE`/`TIP_AFTER` 核出来的）。
+因此：**除了 §2 B2 证据①（`c84bc48`，运行期间无并发提交）与 `1c03cba` 那次绿跑，其余一概不作证据。**
+
+## 7 范围外（不建议 v0 做）
+
+- 平板容器 / 触摸手势 / `accept_tablet` / APK（`adr/0006`、`docs/00` §2）。
+- 画线工具与 v1 已 `remove` 的 35 组旁支（`docs/01` §4）。
+- `live.py` 的按票拆文件：它现在是 1293 行，但 §13 的落点表就是「六票共用 `providers/live.py`」，
+  为并行改结构属于 v1 之前不该动的重构；只在「有人要改这块」时顺手拆（N5）。
+- 把 `accept_v0` 跑进 `run_tests.py`（现在是两道具独立门，`docs/03:369-370` 有意分开）。
+
+---
+
+# 附：实际跑过的命令与输出尾行
+
+```
+$ git rev-parse d42f3bb           → d42f3bbdc814de7faf3d572c651481b41934d995
+$ git rev-parse --abbrev-ref HEAD → v0-integration
+
+$ git diff --stat d42f3bb..9873226 | Select-Object -Last 1
+ 146 files changed, 36732 insertions(+), 84 deletions(-)
+
+$ git log d42f3bb..9873226 --oneline | Measure-Object -Line
+ 148
+
+$ python analysis\run_tests.py -q            # @c84bc48，运行期间无并发提交
+ FAILED analysis/tests/test_note_ui.py::test_clicking_the_same_marker_again_folds_it
+ analysis\tests\test_note_ui.py:167: AssertionError
+ 1 failed, 986 passed, 1 skipped in 336.15s (0:05:36)          [exit 1]
+
+$ python analysis\run_tests.py -q            # @1c03cba（工作树有未提交编辑）
+ 987 passed, 1 skipped in 264.60s (0:04:24)                     [exit 0]
+
+$ python -m pytest analysis/tests/test_note_ui.py::test_clicking_the_same_marker_again_folds_it -q
+ 1 passed in 4.01s
+$ python -m pytest analysis/tests/test_note_ui.py -q          # ×2
+ 11 passed in 15.19s / 11 passed in 13.99s
+
+$ python analysis\run_tests.py -q            # 三次撞上 checkout 被改写，作废
+ 3 failed, 989 passed, 1 skipped in 447.07s  (TIP 520dab3 → c112abc)
+ 8 failed, 984 passed, 1 skipped in 381.94s  (TIP c112abc → 05efd4e)
+ 1 failed, 991 passed, 1 skipped in 501.19s  (TIP 05efd4e → 9873226)
+
+$ git status --porcelain     → （空，工作树干净）
+
+$ (Get-Content analysis\reports\accept_v0.json | ConvertFrom-Json)
+ ok=True steps=39 total_keys=39 seed=1443826210 dur=94514ms head=c112abc branch=v0-integration
+ artifacts_failed=0  nonzero-status-steps=0     # 未重跑 accept_v0，只读现成报告
+
+$ 分层反向 import（三条 grep 全空）
+ Select-String -Path juejinshu\{core,domain,data}\*.py -Pattern 'juejinshu\.(kernel|ui)'
+ → 无命中
+
+$ 画线（docs/01 §4 的禁令）
+ Select-String -Path juejinshu\ui\*.js -Pattern 'trendline|hline|fib|ray|drawLine|drawing'
+ → 无命中（门的 menu.no_linetool 也守这条）
+
+$ git check-ignore -v cache/  → .gitignore:2:cache/	cache/
+
+$ 提交前缀合规
+ total=148 nonconforming=61 handwritten=44
+ (v0: 17 / merge: 15 / accept_v0 3 / 评审 1 / other 8；另 17 条 git 自动 Merge branch)
+```
+
+---
+
+# 附录 · 上一轮评审原文（`c84bc48`，已全部处置，留作证据）
+
+> 以下是提交 `520dab3` 里入库的原文，逐字保留；它的 2 blocker + 7 non-blocker 的处置见正文 §5。
+
 # v0 代码评审（2026-11-22，基线 d42f3bb）
 
 > 对象：`v0-integration` @ `c84bc48`，基线 `d42f3bb`（144 文件 / +36043 −83）。

@@ -70,6 +70,11 @@
     archiveId: null,
     /* 内核提示条看过的序号：同一条只弹一次（`docs/03` §7 的 `ui.toast`） */
     toastSeq: 0,
+    /* 重绘闸：门/C 端在派发一次真实输入前后把它按住，别让 4 Hz 的整屏重绘
+       在「读到坐标」和「按下」之间把目标挪走（评审 B2 实测过这个竞态：
+       标记盒子被重画挪位，按下落在空处）。只影响渲染时机，不动数据。 */
+    hold: 0,
+    pendingSnap: null,
     start: {
       cash: 100000,
       spanMode: "313",
@@ -988,6 +993,18 @@
   }
   JJS.send = send;
 
+  /* 按住 / 松开重绘（门在派发真实输入时用；`state.hold` 可嵌套，最后一个松手的人触发补画） */
+  JJS.holdRender = function (on) {
+    if (on) state.hold += 1;
+    else state.hold = Math.max(0, state.hold - 1);
+    if (state.hold === 0 && state.pendingSnap) {
+      var snap = state.pendingSnap;
+      state.pendingSnap = null;
+      applySnapshot(snap);
+    }
+    return state.hold;
+  };
+
   function poll() {
     pollTimer = 0;
     var ctrl = typeof AbortController === "function" ? new AbortController() : null;
@@ -999,6 +1016,10 @@
       })
       .then(function (snap) {
         state.failures = 0;
+        if (state.hold > 0) {          /* 有人按住了重绘：先把快照存着，松手再画一次 */
+          state.pendingSnap = snap;
+          return;
+        }
         applySnapshot(snap);
       })
       .catch(function () {

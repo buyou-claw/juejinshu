@@ -1582,6 +1582,13 @@ def resolve_resource_lib(explicit: str | None) -> Path:
 
 
 def git_info() -> dict[str, str]:
+    """报告要能回答「这次绿是哪份代码的绿」（评审 B2）。
+
+    `head` 是**开跑前**的提交，`head_after` 是**跑完**的提交；两者不同说明跑的过程中
+    工作树被改写过（并行提交 / checkout），这份报告就**不能**当结论用 —— 报告里标
+    `"stale": true` 并在控制台喊一声。`dirty` 记「有没有未提交改动」，同样是为了让
+    读报告的人知道被验的到底是哪份代码。
+    """
     def run(*args: str) -> str:
         try:
             import subprocess
@@ -1591,7 +1598,13 @@ def git_info() -> dict[str, str]:
         except Exception:  # noqa: BLE001
             return ""
     return {"branch": run("rev-parse", "--abbrev-ref", "HEAD"),
-            "head": run("rev-parse", "--short", "HEAD")}
+            "head": run("rev-parse", "--short", "HEAD"),
+            "dirty": "1" if run("status", "--porcelain") else "0"}
+
+
+def git_head_now() -> str:
+    """跑完再看一眼 HEAD（与 `git_info()["head"]` 比，用来判「跑的过程中被改写」）。"""
+    return git_info()["head"]
 
 
 # --------------------------------------------------------------------------- selfcheck
@@ -1686,6 +1699,14 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
         if not quiet:
             traceback.print_exc()
     report["duration_ms"] = int((time.perf_counter() - started) * 1000)
+    # 「这次绿是哪份代码的绿」（评审 B2）：跑完再看一眼 HEAD，跑的过程中被改写就标 stale。
+    head_after = git_head_now()
+    report.setdefault("git", {})
+    report["git"]["head_after"] = head_after
+    if head_after and report["git"].get("head") and head_after != report["git"]["head"]:
+        report["stale"] = True
+        print("[%s] 警告：跑的过程中 HEAD 变了（%s → %s）—— 这份报告不能当结论，"
+              "冻结分支后重跑" % (title, report["git"]["head"], head_after), flush=True)
     by_key = {step["key"]: step["status"] for step in report["steps"]}
     missing = [key for key in ALL_KEYS if by_key.get(key) != "pass"]
     report["coverage"] = {"covered": [key for key in ALL_KEYS if by_key.get(key) == "pass"],
@@ -1699,12 +1720,15 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     failed_keys = [key for key in ALL_KEYS if by_key.get(key) != "pass"]
-    print("[%s] %s｜失败 %d 步｜覆盖 %d/%d｜%d ms｜seed=%d｜报告 %s" % (
+    print("[%s] %s｜失败 %d 步｜覆盖 %d/%d｜%d ms｜seed=%d｜HEAD=%s%s｜报告 %s" % (
         title,
         "全绿" if report["ok"] else "红：" + "、".join(failed_keys[:8])
         + ("…" if len(failed_keys) > 8 else ""),
         len(failed_keys), len(report["coverage"]["covered"]), len(ALL_KEYS),
-        report["duration_ms"], resolved_seed, target))
+        report["duration_ms"], resolved_seed,
+        (report.get("git") or {}).get("head") or "?",
+        "（stale：跑的过程中被改写过）" if report.get("stale") else "",
+        target))
     return (0 if report["ok"] else 1), report
 
 

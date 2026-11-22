@@ -21,6 +21,7 @@ with App(root=r"D:\\tmp\\run", resource_lib=r"D:\\lib\\resource_lib") as app:
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import subprocess
@@ -281,6 +282,25 @@ class App:
     def eval_js(self, expression: str) -> Any:
         return self._need_cdp().eval_js(expression)
 
+    @contextlib.contextmanager
+    def _frozen(self):
+        """派发真实输入时不重绘（`JJS.holdRender`，见 `cdp.CDP._hold` 的说明）。
+
+        4 Hz 整屏重绘会在「读到坐标」与「按下」之间挪动目标；评审 B2 在标记上实测到过。
+        这里只是把渲染按住一小段，不动数据，页面上没有这个钩子就静默跳过。
+        """
+        try:
+            self._need_cdp()._hold(True)
+        except Exception:  # noqa: BLE001 — 没有钩子/页面还没起，照常派发
+            pass
+        try:
+            yield
+        finally:
+            try:
+                self._need_cdp()._hold(False)
+            except Exception:  # noqa: BLE001
+                pass
+
     # -- 更多真实输入（票 14 加；`cdp.CDP` 的口只在这里转一层）-------------
     def exists(self, data_id: str) -> bool:
         """元素在不在 DOM 里（不看可见性）。"""
@@ -349,6 +369,10 @@ class App:
 
     def wheel(self, data_id: str, delta: int = -120) -> None:
         """真滚轮：派到元素中心（`Input.dispatchMouseEvent` type=mouseWheel）。"""
+        with self._frozen():
+            self._wheel_unfrozen(data_id, delta)
+
+    def _wheel_unfrozen(self, data_id: str, delta: int) -> None:
         rect = self._need_cdp()._rect(_pick(data_id))
         x = round(rect["x"] + rect["width"] / 2, 2)
         y = round(rect["y"] + rect["height"] / 2, 2)
@@ -359,6 +383,10 @@ class App:
 
     def right_click(self, data_id: str) -> None:
         """真右键：按下/抬起都在元素中心，浏览器自己合成 `contextmenu`。"""
+        with self._frozen():
+            self._right_click_unfrozen(data_id)
+
+    def _right_click_unfrozen(self, data_id: str) -> None:
         rect = self._need_cdp()._rect(_pick(data_id))
         x = round(rect["x"] + rect["width"] / 2, 2)
         y = round(rect["y"] + rect["height"] / 2, 2)
@@ -391,6 +419,10 @@ class App:
 
     def double_click(self, selector_or_id: str) -> None:
         """在元素中心双击（`click_xy(count=2)` 的便捷写法）。"""
+        with self._frozen():
+            self._double_click_unfrozen(selector_or_id)
+
+    def _double_click_unfrozen(self, selector_or_id: str) -> None:
         rect = self._need_cdp()._rect(_pick(selector_or_id))
         x = round(rect["x"] + rect["width"] / 2, 2)
         y = round(rect["y"] + rect["height"] / 2, 2)

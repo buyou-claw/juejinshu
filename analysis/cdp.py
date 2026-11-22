@@ -229,18 +229,55 @@ class CDP:
         return {"x": float(rect["x"]), "y": float(rect["y"]),
                 "width": float(rect["width"]), "height": float(rect["height"])}
 
+    def _hold(self, on: bool) -> None:
+        """按住/松开页面的重绘闸（`app.js` 的 `JJS.holdRender`）。
+
+        没有闸的时候，4 Hz 的整屏重绘会在「读到元素坐标」与「按下鼠标」之间把目标挪走 ——
+        评审 B2 在 `chart.marker` 上实测到过：鼠标按下落在空处，用例单跑必过、跑批偶红。
+        闸只管渲染时机，不动数据；页面没有这个钩子（比如静态原型）就静默跳过。
+        """
+        try:
+            self.eval_js("(function(){ if (window.JJS && JJS.holdRender) JJS.holdRender(%s); })()"
+                         % ("true" if on else "false"))
+        except CDPError:
+            pass
+
     def click(self, selector: str) -> None:
-        rect = self._rect(selector)
-        x = round(rect["x"] + rect["width"] / 2, 2)
-        y = round(rect["y"] + rect["height"] / 2, 2)
-        self._send("Input.dispatchMouseEvent",
-                   {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
-        self._send("Input.dispatchMouseEvent",
-                   {"type": "mousePressed", "x": x, "y": y, "button": "left",
-                    "buttons": 1, "clickCount": 1})
-        self._send("Input.dispatchMouseEvent",
-                   {"type": "mouseReleased", "x": x, "y": y, "button": "left",
-                    "buttons": 0, "clickCount": 1})
+        """在元素中心派发一次真点击。
+
+        两道保险（评审 B2）：① 派发期间按住重绘（`_hold`），免得 4 Hz 重画把目标挪走；
+        ② 目标可能还没画出来（刚发的命令还在路上），所以「读不到 / 两次读到的位置不一致」
+        时重试几次 —— 三次读不到才报错。
+        """
+        last: Exception | None = None
+        for attempt in range(3):
+            self._hold(True)
+            try:
+                rect = self._rect(selector)
+                if attempt:
+                    again = self._rect(selector)
+                    if abs(again["x"] - rect["x"]) > 1 or abs(again["y"] - rect["y"]) > 1:
+                        continue
+                x = round(rect["x"] + rect["width"] / 2, 2)
+                y = round(rect["y"] + rect["height"] / 2, 2)
+                self._send("Input.dispatchMouseEvent",
+                           {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
+                self._send("Input.dispatchMouseEvent",
+                           {"type": "mousePressed", "x": x, "y": y, "button": "left",
+                            "buttons": 1, "clickCount": 1})
+                self._send("Input.dispatchMouseEvent",
+                           {"type": "mouseReleased", "x": x, "y": y, "button": "left",
+                            "buttons": 0, "clickCount": 1})
+                return
+            except CDPError as exc:
+                last = exc
+                import time
+
+                time.sleep(0.15 * (attempt + 1))
+            finally:
+                self._hold(False)
+        if last is not None:
+            raise last
 
     def type_text(self, selector: str, text: str) -> None:
         self._rect(selector)  # 不存在就报错
