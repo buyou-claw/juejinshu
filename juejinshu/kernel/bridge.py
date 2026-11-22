@@ -26,7 +26,7 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "settle.jump",
     # 票 10 增补（`docs/03` §5「只增不改」）：删掉一笔成交（理由一起消失，账本重放）
     "trade.delete",
-    "archive.list", "archive.save", "archive.resume", "archive.delete",
+    "archive.list", "archive.save", "archive.delete",
     "archive.export", "archive.import",
     # 票 02 增补（`docs/03` §5「只增不改」）：存档的唯一读法 = 复盘（ADR 0011）
     "review.open", "review.exit",

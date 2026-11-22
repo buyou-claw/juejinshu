@@ -4,7 +4,7 @@
 两条判据：
 
 1. **报告形状 + 覆盖齐全**：跑一次真门，报告里每个花名册键都有 `pass`/`fail` 的实测
-   结果，`coverage.covered ∪ coverage.missing` 正好等于 39 个键，且退出码与 `ok` 一致；
+   结果，`coverage.covered ∪ coverage.missing` 正好等于 40 个键，且退出码与 `ok` 一致；
 2. **门有牙齿**：`--selfcheck` 把一条断言故意改坏（`status.price` 期望 +1），
    门必须变红、退出码 1。
 
@@ -65,7 +65,7 @@ def test_shot_failure_is_counted_and_printed_not_silent(capsys):
 @SLOW
 @requires_lib
 def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
-    """真跑一遍：报告形状 + 39 个键一个不缺 + 退出码即结论。"""
+    """真跑一遍：报告形状 + 40 个键一个不缺 + 退出码即结论。"""
     target = tmp_path / "accept_v0.json"
     code, report = accept_v0.run_gate(seed=20260101, keep=False,
                                       json_path=str(target), quiet=True)
@@ -92,11 +92,11 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
         assert step["detail"].strip(), "%s 的 detail 是空的" % step["key"]
         assert int(step["ms"]) >= 0
 
-    # 覆盖：39 个键一个不缺，pass/fail 都要有（判据 2）
+    # 覆盖：40 个键一个不缺，pass/fail 都要有（判据 2）
     covered, missing = saved["coverage"]["covered"], saved["coverage"]["missing"]
     assert sorted(covered + missing) == sorted(accept_v0.ALL_KEYS), "覆盖清单与花名册不一致"
     assert not (set(covered) & set(missing)), "同一个键既 covered 又 missing"
-    assert saved["total_keys"] == 39
+    assert saved["total_keys"] == 40
 
     # 退出码即结论
     assert saved["ok"] is (not missing)
@@ -109,7 +109,7 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
         if key in missing:
             assert statuses[key] == "fail"
 
-    print("[accept_v0] 退出码 %d｜覆盖 %d/39｜耗时 %d ms｜seed %d" % (
+    print("[accept_v0] 退出码 %d｜覆盖 %d/40｜耗时 %d ms｜seed %d" % (
         code, len(covered), saved["duration_ms"], saved["seed"]), file=sys.stderr)
     if missing:
         print("[accept_v0] 还红着：%s" % "、".join(missing), file=sys.stderr)

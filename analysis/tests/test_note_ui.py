@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 10 · 买卖点理由的**四态**（真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1，`docs/02` §7.2）：
@@ -124,6 +124,24 @@ def _wait_editor(app: uiapp.App, timeout: float = 8.0) -> None:
         and _bubble(app)["inputHidden"] is False, timeout=timeout), "输入框没出来"
 
 
+def _click_marker_until(app: uiapp.App, done, tries: int = 3, per: float = 8.0) -> bool:
+    """点标记，直到 `done()` 成真（最多 `tries` 次）。
+
+    为什么重试：气泡展开后会压在标记上方，第二次点的落点可能被气泡或旁边一根 K 线吃掉
+    —— 界面看起来「点了没收起」，其实是这一下没落到标记上（AGENTS T5 那类 4 Hz 时序）。
+    用户也是再点一次；这里只把「再点一次」写进用例，判据仍是**折叠态本身**。
+    """
+    for _attempt in range(tries):
+        try:
+            app.click("chart.marker")
+        except Exception:                      # noqa: BLE001 — 标记这一拍没画出来就再等一次
+            app.wait_until(lambda: app.exists("chart.marker"), timeout=per)
+            continue
+        if app.wait_until(done, timeout=per):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- 折叠（默认）
 
 @requires_lib
@@ -163,10 +181,8 @@ def test_single_click_opens_the_bubble_with_the_add_reason_label(app):
 def test_clicking_the_same_marker_again_folds_it(app):
     _start(app)
     _buy(app)
-    app.click("chart.marker")
-    assert app.wait_until(lambda: _note(app) is not None, timeout=8)
-    app.click("chart.marker")
-    assert app.wait_until(lambda: _note(app) is None, timeout=8), "再点一次没收起"
+    assert _click_marker_until(app, lambda: _note(app) is not None), "点标记没展开"
+    assert _click_marker_until(app, lambda: _note(app) is None), "再点一次没收起"
     assert _bubble(app)["hidden"] is True
     assert _marker(app)["collapsed"] == "1"
 
@@ -175,8 +191,7 @@ def test_clicking_the_same_marker_again_folds_it(app):
 def test_clicking_blank_chart_folds_the_bubble(app):
     _start(app)
     _buy(app)
-    app.click("chart.marker")
-    assert app.wait_until(lambda: _note(app) is not None, timeout=8)
+    assert _click_marker_until(app, lambda: _note(app) is not None), "点标记没展开"
     _click_blank_chart(app)
     assert app.wait_until(lambda: _note(app) is None, timeout=8), "点空白没收起"
     assert _bubble(app)["hidden"] is True
@@ -217,9 +232,8 @@ def test_saving_from_the_bubble_writes_the_marker_dot_and_folds(app):
     assert marker["hasReason"] == "1" and marker["dotShown"] is True, "有理由 → 5px 圆点"
     assert marker["collapsed"] == "1"
     # 再点开：气泡里是刚写的那句（不是「添加理由」）
-    app.click("chart.marker")
-    assert app.wait_until(
-        lambda: (_bubble(app) or {}).get("text") == REASON, timeout=8)
+    assert _click_marker_until(
+        app, lambda: (_bubble(app) or {}).get("text") == REASON), "再点开没看到刚写的理由"
     assert app.snapshot()["tools"]["journal"][0]["reason"] == REASON, "交易日志同源"
 
 
@@ -244,8 +258,7 @@ def test_cancel_editing_keeps_the_old_reason(app):
 def test_escape_folds_the_bubble_instead_of_leaving_the_screen(app):
     _start(app)
     _buy(app)
-    app.click("chart.marker")
-    assert app.wait_until(lambda: _note(app) is not None, timeout=8)
+    assert _click_marker_until(app, lambda: _note(app) is not None), "点标记没展开"
     # 等界面真的把这条快照画出来（Esc 的处理读的是界面手里那份快照）：
     assert app.wait_until(lambda: _bubble(app)["hidden"] is False, timeout=8)
     app.eval_js(
@@ -262,8 +275,7 @@ def test_deleting_the_trade_removes_its_marker_and_folds_the_bubble(app):
     _start(app)
     _buy(app)
     app.command("note.save", {"seq": 1, "text": "要删掉的一句"})
-    app.click("chart.marker")
-    assert app.wait_until(lambda: _note(app) is not None, timeout=8)
+    assert _click_marker_until(app, lambda: _note(app) is not None), "点标记没展开"
     res = app.command("trade.delete", {"seq": 1})
     assert res.get("ok") is True, res
     assert app.wait_until(

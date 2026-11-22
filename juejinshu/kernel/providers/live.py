@@ -1271,8 +1271,36 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
 
 # ---------------------------------------------------------------- nav.back / finish
 
+def _close_idle_session(ctx: Any) -> None:
+    """回 idle 的收摊：把内存里那一局关掉，顺手清掉只属于它那一屏的临时状态。
+
+    为什么必须关：`Session.open()` 在「已经在一局里」时以 `BAD_PHASE` 拒绝（`domain/session.py`）。
+    结算屏（`reviewing`）或复盘屏按「返回」只改 phase、不关会话的话，首页「开始训练」
+    会报「已经在一局里了，先结束或放弃这一局」—— 删掉续训（`adr/0010`）之后，
+    「结算 → 返回首页 → 再来一局」是唯一的再开一局路径，必须走通。
+
+    关掉的只是**内存里那一份**：盘上的存档一个字节都不动（那归 `archive.*` 管）。
+    """
+    session = current_session(ctx)
+    if getattr(session, "opened", False):
+        session.close()
+    _set_confirm(ctx, None)
+    setattr(ctx, ORDER_ATTR, None)
+    setattr(ctx, NOTE_ATTR, None)
+    setattr(ctx, RULER_ATTR, None)
+    from . import home as home_provider                  # noqa: PLC0415 — 避免 import 环
+    from . import settle as settle_provider              # noqa: PLC0415
+
+    home_provider.clear_review(ctx)
+    setattr(ctx, settle_provider.SETTLE_ATTR, None)
+
+
 def _cmd_nav_back(ctx: Any, args: dict[str, Any]) -> None:
-    """回主界面：训练中**只问不动**（三个选项回到内核的是 `train.finish`）。"""
+    """回主界面：训练中**只问不动**（三个选项回到内核的是 `train.finish`）。
+
+    非训练态（结算屏 / 复盘屏 / 空闲）直接回 `idle`，并把内存里那一局收干净
+    （`_close_idle_session`）—— 否则首页的「开始训练」会被「已经在一局里了」挡住。
+    """
     state = getattr(ctx, "state", None)
     if state is not None and state.phase == "training":
         asked = state.back_home()
@@ -1286,6 +1314,8 @@ def _cmd_nav_back(ctx: Any, args: dict[str, Any]) -> None:
     _set_confirm(ctx, None)
     if state is not None:
         state.back_home()
+        if state.phase == "idle":
+            _close_idle_session(ctx)
 
 
 def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:

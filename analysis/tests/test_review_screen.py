@@ -140,7 +140,7 @@ def _newest_archive(app: uiapp.App) -> str:
 
 
 def _make_snapshot_archive(app: uiapp.App, *, steps: int = 40, span: int = 90) -> str:
-    """训练中按 Ctrl+S 存一档（B 状态「续训中」）：两笔成交、各带一条理由。"""
+    """训练中按 Ctrl+S 存一档（B 状态「快照」）：两笔成交、各带一条理由。"""
     _reset(app)
     _start_training(app, span=span)
     _advance(app, steps)
@@ -247,8 +247,31 @@ def test_home_row_opens_review_on_the_first_bar(app, archive_id):
     assert got["chart"]["bars"], "图上是那一局的 K 线"
 
 
-# ---------------------------------------------------------------- 2 训练外壳不在 DOM
+@requires_lib
+def test_drawer_review_button_opens_the_archive_instead_of_resuming(app, archive_id):
+    """存档抽屉只剩「复盘」（`adr/0010`）：点它进同一屏复盘，**不**回训练态。"""
+    _reset(app)
+    app.eval_js("JJS.state.pinned = null")
+    app.click("nav.archive")
+    assert app.wait_until(lambda: app.visible("archive.detail"), timeout=15), "抽屉没打开"
+    assert not app.exists("archive.resume"), "「继续训练」按钮要删掉"
+    assert app.exists("archive.review"), "抽屉里要有「复盘」"
+    label = (app.eval_js("(document.querySelector('[data-id=\"archive.review\"]')"
+                         " || {}).textContent || ''") or "").strip()
+    assert label == "复盘", "抽屉里的按钮文案：期望「复盘」，实际 %r" % label
 
+    app.click("archive.review")
+    assert app.wait_until(lambda: app.snapshot()["phase"] == "reviewing", timeout=20), \
+        "点抽屉里的「复盘」没进复盘（phase=%r）" % app.snapshot()["phase"]
+    got = app.snapshot()
+    assert got["review"]["active"] is True, got["review"]
+    assert got["review"]["label"] == archive_id, got["review"]
+    assert int(got["session"]["index"]) == 0, "复盘停在窗口第 1 根"
+    assert app.wait_until(lambda: not app.visible("archive.detail"), timeout=15), \
+        "点完「复盘」抽屉要收起来"
+
+
+# ---------------------------------------------------------------- 2 训练外壳不在 DOM
 @requires_lib
 def test_training_shell_is_absent_from_the_dom_in_review(app, archive_id):
     """判据 7：11 个训练控件**在 DOM 里不存在**（不是置灰、不是 hidden）。"""

@@ -128,10 +128,10 @@ def test_home_archives_carry_the_eleven_columns_and_four_stats(tmp_path):
     # 只增的字段：11 列就在这里，界面的抽屉直接摆
     assert len(item["columns"]) == 11
     assert item["columns"][0] == "B1"
-    # 训练中存的档 = 还没练完 → 续训中（结算之后再存才变「已完成」）
-    assert item["columns"][-1] == "续训中"
+    # 训练中按 Ctrl+S 存的是**快照**（只能复盘；结算之后再存才变「已完成」）
+    assert item["columns"][-1] == "快照"
     assert item["has_detail"] is True
-    assert item["status"] == archive.STATUS_RESUMING
+    assert item["status"] == archive.STATUS_SNAPSHOT
 
     stats = snap["home"]["stats"]
     assert set(stats) == {"sessions", "win_rate", "cum_return", "max_drawdown"}
@@ -139,7 +139,7 @@ def test_home_archives_carry_the_eleven_columns_and_four_stats(tmp_path):
 
 
 def test_status_flips_to_done_once_the_same_game_is_settled(tmp_path):
-    """同一局：训练中存一次（续训中）→ 结算（票 09 把 phase 推到 reviewing）→ 再存。
+    """同一局：训练中存一次（快照）→ 结算（票 09 把 phase 推到 reviewing）→ 再存。
 
     再存**更新同一条**而不是新开一条 —— 指纹（代码 + 起点 + 跨度）没变。
     """
@@ -147,7 +147,7 @@ def test_status_flips_to_done_once_the_same_game_is_settled(tmp_path):
     lab.start_session(ctx)
     lab.advance(ctx, 2)
     bridge.dispatch(ctx, "archive.save", {})
-    assert lab.snapshot(ctx)["home"]["archives"][0]["status"] == archive.STATUS_RESUMING
+    assert lab.snapshot(ctx)["home"]["archives"][0]["status"] == archive.STATUS_SNAPSHOT
 
     ctx.state.finish()                       # 这一步由票 09 做（settle）
     bridge.dispatch(ctx, "archive.save", {})
@@ -155,6 +155,70 @@ def test_status_flips_to_done_once_the_same_game_is_settled(tmp_path):
     assert [item["id"] for item in archives] == ["B1"]
     assert archives[0]["status"] == archive.STATUS_DONE
     assert archives[0]["columns"][-1] == "已完成"
+
+
+def test_status_words_are_only_done_and_snapshot():
+    """`docs/04` §7 第 11 列：取值只有 `已完成` / `快照`，`续训中` 不再产生。"""
+    assert archive.STATUS_DONE == "已完成"
+    assert archive.STATUS_SNAPSHOT == "快照"
+    assert not hasattr(archive, "STATUS_RESUMING"), "续训中的常量要删掉（票 05）"
+
+
+LEGACY_INI = (
+    "[System]\r\nRecordNum=1\r\n[JyData1]\r\n"
+    "JyDate=2026-11-20\r\nStartDate=20190102\r\nStartid=1\r\nEndDate=20190301\r\n"
+    "FileName=jyRec1.ini\r\nCSZJ=100000\r\nYkNum=100\r\nStatus=续训中\r\n"
+)
+
+
+def test_legacy_resuming_archive_is_read_as_snapshot_without_touching_the_file(tmp_path):
+    """老档里写着「续训中」：读出来不崩、按「快照」同等对待，盘上一个字都不改。"""
+    ctx = lab.make_ctx(tmp_path)
+    records_dir = lab.records_dir_of(ctx)
+    records_dir.mkdir(parents=True, exist_ok=True)
+    ini = records_dir / "history.ini"
+    ini.write_bytes(LEGACY_INI.encode("gbk"))
+    before = ini.read_bytes()
+
+    records, _num = archive.load_index(records_dir)
+    assert records[0].status == archive.STATUS_SNAPSHOT
+    listed = archive.list_records(records_dir)
+    assert listed[0].row()[-1] == "快照"
+    assert listed[0].payload()["status"] == "快照"
+
+    got = lab.snapshot(ctx)["home"]["archives"][0]
+    assert got["status"] == "快照"
+    assert got["columns"][-1] == "快照"
+    assert ini.read_bytes() == before, "读一遍不许改盘上的字"
+
+
+def test_legacy_resuming_status_shows_as_snapshot_in_the_orig_detail(tmp_path):
+    """`tools.orig_detail`（原版明细）读同一个 `Status` 键：老值也按「快照」摆。"""
+    ctx = lab.make_ctx(tmp_path)
+    records_dir = lab.records_dir_of(ctx)
+    records_dir.mkdir(parents=True, exist_ok=True)
+    (records_dir / "history.ini").write_bytes(LEGACY_INI.encode("gbk"))
+
+    bridge.dispatch(ctx, "tools.open", {"name": "orig_detail"})
+    rows = lab.snapshot(ctx)["tools"]["orig_detail"]["rows"]
+    assert rows and rows[0][-1] == "快照", rows
+
+
+def test_ctrl_s_toast_says_snapshot_while_training_and_saved_after_settle(tmp_path):
+    """提示条文案：训练中「已存快照 B<n>」，结算之后仍是「已存档 B<n>」。"""
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx)
+    lab.advance(ctx, 2)
+    bridge.dispatch(ctx, "archive.save", {})
+    assert lab.snapshot(ctx)["ui"]["toast"]["text"] == "已存快照 B1"
+    detail = json.loads((lab.records_dir_of(ctx) / "jyRec1.json").read_text("utf-8"))
+    assert detail["finished"] is False, "快照还没练完：finished=false（v1 同义）"
+
+    ctx.state.finish()                       # 票 09 的结算把 phase 推到 reviewing
+    bridge.dispatch(ctx, "archive.save", {})
+    assert lab.snapshot(ctx)["ui"]["toast"]["text"] == "已存档 B1"
+    detail = json.loads((lab.records_dir_of(ctx) / "jyRec1.json").read_text("utf-8"))
+    assert detail["finished"] is True
 
 
 def test_list_is_newest_first_and_the_index_survives_a_restart(tmp_path):

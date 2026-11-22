@@ -28,6 +28,7 @@ import pytest
 from juejinshu.core.errors import KernelError
 from juejinshu.domain import archive
 from juejinshu.kernel import bridge
+from juejinshu.kernel.providers import live
 
 import archive_lab as lab
 
@@ -83,7 +84,7 @@ def trade(ctx: Any, side: str, qty: int, reason: str = "") -> dict[str, Any]:
 
 
 def build_snapshot(tmp_path: Path, *, steps: int = 12) -> None:
-    """训练中按 Ctrl+S 存一档（状态「续训中」，票 05 之后叫「快照」），然后回 idle。"""
+    """训练中按 Ctrl+S 存一档（状态「快照」），然后回 idle。"""
     ctx = lab.make_ctx(tmp_path)
     lab.start_session(ctx, span_days=313, hide_date=True, hide_name=True)
     lab.advance(ctx, steps)
@@ -131,10 +132,11 @@ def ledger(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- 命令存在
 
-def test_review_commands_are_known_and_archive_resume_is_kept():
+def test_review_commands_are_the_only_way_into_an_archive():
+    """存档的唯一读法 = 复盘；续训（`archive.resume`）连命令层一起删（`adr/0010`）。"""
     assert bridge.is_known("review.open")
     assert bridge.is_known("review.exit")
-    assert bridge.is_known("archive.resume"), "续训由票 05 删，本票不动它"
+    assert not bridge.is_known("archive.resume"), "续训由票 05 删掉了"
     for cmd in ("review.open", "review.exit"):
         assert callable(bridge._HANDLERS.get(cmd)), f"{cmd} 要有人接"
 
@@ -211,7 +213,7 @@ def test_review_open_refuses_while_training(tmp_path):
 
 
 def test_review_of_an_index_only_archive_says_what_is_missing(tmp_path):
-    """老档只有 ini：沿用 `resume_payload` 的中文错误，不崩、不改档。"""
+    """老档只有 ini：沿用 `review_payload` 的中文错误，不崩、不改档。"""
     ctx = lab.make_ctx(tmp_path)
     archive.write_index(records_dir(tmp_path), [archive.Record(
         number=2, jy_date="2026-11-20", start_date=20200102, end_date=20201231,
@@ -425,10 +427,10 @@ def test_review_section_marks_the_archive_and_is_cleared_by_the_next_game(tmp_pa
 
 def test_snapshot_and_finished_archives_open_the_same_way(tmp_path):
     """判据 11：训练中存的「快照」档与结算后的「已完成」档行为一致。"""
-    build_snapshot(tmp_path)                     # B1：训练中存
-    build_finished(tmp_path)                     # B2：结算后存
+    build_snapshot(tmp_path)                     # B1：训练中存（快照）
+    build_finished(tmp_path)                     # B2：结算后存（已完成）
 
-    assert detail_of(tmp_path, 1)["archive"]["status"] == archive.STATUS_RESUMING
+    assert detail_of(tmp_path, 1)["archive"]["status"] == archive.STATUS_SNAPSHOT
     assert detail_of(tmp_path, 2)["archive"]["status"] == archive.STATUS_DONE
 
     for ident, number in (("B1", 1), ("B2", 2)):
@@ -474,19 +476,80 @@ def test_switching_archives_recomputes_the_revealed_segment(tmp_path):
     assert got["session"]["index"] == 0 and got["phase"] == "reviewing"
 
 
-def test_resume_after_a_review_does_not_reveal_the_reviewed_segment(tmp_path):
-    """读完一条档再走续训（票 05 才删它）：训练态只看到存档那一刻，没有剧透。"""
-    build_snapshot(tmp_path, steps=200)          # B1（先读它）
-    build_snapshot(tmp_path, steps=1)            # B2（再续它）
-    ctx = reopen(tmp_path, "B1")
+def test_review_reads_a_later_game_without_revealing_the_earlier_one(tmp_path):
+    """读完一条档再读另一条：全览按**这一档**的游标重算，上一条的末端不带过来。
 
-    bridge.dispatch(ctx, "archive.resume", {"id": "B2"})
+    （续训时代那条判据的另一半 ——「训练态不带全览末端」——随续训一起消失；
+    这里守的是仍然存在的那一半：换档只换这一档的已揭示段。）
+    """
+    build_snapshot(tmp_path, steps=200)          # B1（游标远）
+    build_snapshot(tmp_path, steps=1)            # B2（游标近：先读它）
+    ctx = reopen(tmp_path, "B2")
+    first = len(snap(ctx)["chart"]["bars"])
+
+    bridge.dispatch(ctx, "review.open", {"id": "B1"})
 
     got = snap(ctx)
-    assert got["phase"] == "training"
-    saved = detail_of(tmp_path, 2)
-    assert len(got["chart"]["bars"]) == int(saved["cursor"]) + 1, "训练态不许带上一条的全览"
-    assert got["session"]["index"] == int(saved["cursor"]) - int(saved["start_index"])
+    assert got["phase"] == "reviewing"
+    assert len(got["chart"]["bars"]) == int(detail_of(tmp_path, 1)["cursor"]) + 1
+    assert len(got["chart"]["bars"]) > first, "换到游标更远的那一档：全览要跟着长"
+    assert got["session"]["index"] == 0
+
+
+# ---------------------------------------------------------------- 从续训搬过来的判据
+
+def test_review_falls_back_to_the_v1_cursor_when_the_resume_block_is_empty(tmp_path):
+    """`resume` 子对象坏了还有 v1 顶层的 `cursor` 兜底（老档 / 手改档都走这条）。"""
+    build_snapshot(tmp_path, steps=4)
+    path = records_dir(tmp_path) / "jyRec1.json"
+    detail = json.loads(path.read_text("utf-8"))
+    assert detail["resume"]["cursor"] == detail["cursor"]
+    detail["resume"] = {}                                   # 只剩 v1 的键
+    path.write_text(json.dumps(detail, ensure_ascii=False), "utf-8")
+
+    got = snap(reopen(tmp_path))
+    assert got["phase"] == "reviewing"
+    assert got["session"]["index"] == 0
+    # 全览只到 v1 的 cursor 那一根（窗口末端 = 存档那一刻）
+    assert len(got["chart"]["bars"]) == int(detail["cursor"]) + 1
+
+
+def test_review_keeps_the_expired_latch(tmp_path):
+    """到期位是锁存位：存档里存过 `span_end_reached`，读档进复盘仍然是到期的。"""
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx, span_days=40, hide_name=False)
+    lab.advance(ctx, 60)                                    # 40 天窗口很快就到底
+    assert lab.session_of(ctx).expired is True
+    bridge.dispatch(ctx, "archive.save", {})
+    bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
+
+    assert snap(reopen(tmp_path))["session"]["expired"] is True
+
+
+def test_review_restores_the_stop_price(tmp_path):
+    """止损位存在明细里：读档进复盘时账本里读得到（复盘态改不了，但要看得到）。"""
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx, hide_name=False)
+    lab.advance(ctx, 3)
+    bridge.dispatch(ctx, "mark.stop", {"price": 9.87})       # 票 13 的止损位
+    bridge.dispatch(ctx, "archive.save", {})
+    bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
+
+    again = reopen(tmp_path)
+    assert live.stop_price(again) == pytest.approx(9.87)
+    assert snap(again)["account"]["stop_price"] == pytest.approx(9.87)
+
+
+def test_review_keeps_the_cash_and_the_two_legs_written_in_the_archive(tmp_path):
+    """账本与游标三项（现金 / 多头 / 空头）与明细里那一份逐值相等。"""
+    build_snapshot(tmp_path, steps=12)
+    saved = detail_of(tmp_path)
+    got = snap(reopen(tmp_path))
+    assert got["account"]["cash"] == pytest.approx(float(saved["cash"]))
+    assert got["account"]["long"]["qty"] == int(saved["long"]["qty"])
+    assert got["account"]["long"]["cost"] == pytest.approx(float(saved["long"]["cost"]))
+    assert got["account"]["short"]["qty"] == int(saved["short"]["qty"])
+    assert len(got["trades"]) == len(saved["trades"])
 
 
 if __name__ == "__main__":  # pragma: no cover

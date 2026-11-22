@@ -15,16 +15,9 @@ from juejinshu.domain import archive
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-#: **文档先行、代码在后**：这几条差异属于票 02–05（存档复盘 / 删续训），票 01 收不了。
-#: 这张表只允许「还有哪些红」，任何**表外**的差异都必须让上面那条断言变红；
-#: 票 05 收齐后它们全绿，本表随之变空（删掉即可）。
-PENDING_TICKETS = (
-    "命令 archive.resume 在 docs/03 有登记",         # 05：删命令
-    "控件 archive.resume 在 docs/03 有登记",         # 05：删控件
-    "步骤键 archive.resume 在 docs/03 §14 有行",     # 05：门第 4 步改写
-    "docs/03 §14 的 archive.snapshot 在门里存在",     # 04/05：快照判据
-    "docs/03 §14 的 review.open 在门里存在",         # 02–05：复盘判据
-)
+#: 票 05 收票之后这张表**是空的**：文档与代码一条差异都不许有。
+#: （票 01 曾用它挡「文档先行、代码在后」的票 02–05 待办；那些待办都落地了，表随之清空。）
+PENDING_TICKETS: tuple[str, ...] = ()
 
 
 def _problems(out: str) -> list[str]:
@@ -39,14 +32,12 @@ def _problems(out: str) -> list[str]:
 
 
 def test_docs_and_code_are_aligned(capsys):
-    """要么 0 条差异（票 05 之后），要么**只剩**票 02–05 的那几条。"""
+    """严格 0 差异：`check_docs` 退出码 0、输出里一条 `[NO]` 都没有。"""
     code = check_docs.main()
     out = capsys.readouterr().out
     problems = _problems(out)
-    unexpected = [item for item in problems if item not in PENDING_TICKETS]
-    assert not unexpected, "出现本票范围外的文档/代码差异：%r\n%s" % (unexpected, out)
-    if code == 0:
-        assert problems == []
+    assert code == 0, "文档与代码对不上：%r\n%s" % (problems, out)
+    assert problems == []
 
 
 def test_it_catches_a_key_the_docs_never_mention(monkeypatch, capsys):

@@ -101,7 +101,7 @@ def save_archive(ctx: Any, session: Any, payload: dict[str, Any]) -> dict[str, A
     """写存档（归票 11）：发 `archive.save`，**写档失败不打断结算**。
 
     为什么走命令而不是直接调 `archive.save_record`：写档的完整口径（11 列、`history.ini` 镜像、
-    续训绑定、编号分配、双盲状态 `续训中/已完成`）都在票 11 的 `home._cmd_archive_save` 里，
+    档号绑定、编号分配、双盲状态 `快照/已完成`）都在票 11 的 `home._cmd_archive_save` 里，
     这里再拼一遍就等于第二份真相。`except Exception` 是有意的：写档不是结算的一部分，
     目录不可写、路径被占、票 11 的接口变形，都只该让存档列表空着，不该把已算好的结算拖没。
     """

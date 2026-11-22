@@ -1,11 +1,11 @@
-"""存档（票 11）：11 列、`history.ini` 兼容镜像、`jyRec<k>.json` 明细、续训、`.zip` 存档包。
+"""存档（票 11）：11 列、`history.ini` 兼容镜像、`jyRec<k>.json` 明细、读档（复盘）、`.zip` 存档包。
 
 ## 两件落盘物（`docs/03` §9）
 
 | 文件 | 内容 | 谁读 |
 |---|---|---|
 | `<records_dir>\\history.ini` | 索引：`[System]RecordNum=n` + 每条 `[JyData{k}]` **八个键** | v1 `records.py`、本版、票 13 的「原版明细」 |
-| `<records_dir>\\jyRec<k>.json` | 明细：v1 `session.to_dict()` 的键 + `archive` + `summary` + `journal` + v2 的 `resume` | 续训、统计、导出 |
+| `<records_dir>\\jyRec<k>.json` | 明细：v1 `session.to_dict()` 的键 + `archive` + `summary` + `journal` + v2 的 `resume` | 复盘（`review.open`）、统计、导出 |
 
 11 列名与宽度逐字照 v1 `records.ARCHIVE_COLUMNS`（`docs/00` D09、`adr/0005` 单源）。
 
@@ -76,9 +76,13 @@ DASH = "\u2014"
 #: 隐藏日期时，存档列表里两列日期的替换串（`docs/04` §8 的 `MASK_DATE`）
 MASK_DATE = blind.MASK_DATE
 
-#: 当前状态的两档（`docs/04` §7 第 11 列：v2 用「已完成 / 续训中」）
+#: 当前状态的两档（`docs/04` §7 第 11 列：v2 用「已完成 / 快照」）。
+#: 训练中按 Ctrl+S 存的是**快照**（只能复盘，`adr/0010`）；结算之后才写「已完成」。
 STATUS_DONE = "已完成"
-STATUS_RESUMING = "续训中"
+STATUS_SNAPSHOT = "快照"
+#: 老档里可能已经写着这个值（v2 早期版本产生过）：**只在读侧**归一化成「快照」，
+#: 盘上的字一个都不改（`adr/0010` 的 Consequences）。
+LEGACY_STATUS_RESUMING = "续训中"
 
 #: 存档包版本号（`docs/03` §9：包内带 `2.0.0`，导入先校验）
 PACK_VERSION = "2.0.0"
@@ -242,6 +246,19 @@ class Record:
         }
 
 
+def normalize_status(value: Any) -> str:
+    """读侧的取值归一化：缺键 → `已完成`；老值「续训中」→「快照」；其余原样。
+
+    **只改读出来的这份**，不写盘（`adr/0010`：老档里的旧值留着，界面上按「快照」同等对待）。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return STATUS_DONE
+    if text == LEGACY_STATUS_RESUMING:
+        return STATUS_SNAPSHOT
+    return text
+
+
 def record_from_section(section: dict[str, str], number: int) -> Record:
     """一段 `[JyDataN]` → `Record`（键名大小写不敏感；缺的键给默认值，不抛）。"""
     folded = {str(key).strip().lower(): str(value).strip()
@@ -256,7 +273,7 @@ def record_from_section(section: dict[str, str], number: int) -> Record:
         file_name=take("FileName") or f"jyRec{int(number)}.ini",
         initial_cash=_as_float(take("CSZJ")),
         pnl=_as_float(take("YkNum")),
-        status=take("Status") or STATUS_DONE,
+        status=normalize_status(take("Status")),
     )
 
 
@@ -651,7 +668,7 @@ def session_to_dict(session: Any, *, record: Record, name: str = "", market: str
                     journal: Sequence[Any] | None = None) -> dict[str, Any]:
     """把一局会话写成明细的字典（v1 `engine.to_dict()` 的 18 键逐字 + v2 三块）。
 
-    **假名不进这里**（`docs/04` §7 末尾「双盲假名不落档」）：真代码要落（续训要重新取
+    **假名不进这里**（`docs/04` §7 末尾「双盲假名不落档」）：真代码要落（复盘要重新取
     bars），假名每次开局现生成，落档就等于给了一条关联信道。
     """
     settings = getattr(session, "settings", None)
@@ -669,7 +686,7 @@ def session_to_dict(session: Any, *, record: Record, name: str = "", market: str
         "short": session.short.to_dict(),
         "realized": float(getattr(session, "realized", 0.0)),
         "current_date": current,
-        "finished": bool(status != STATUS_RESUMING),
+        "finished": bool(status != STATUS_SNAPSHOT),
         "span_end_reached": bool(getattr(session, "expired", False)),
         "settings": settings.to_dict() if hasattr(settings, "to_dict") else {},
         "trades": [dict(row) for row in getattr(session, "trades", ()) or ()],
@@ -787,7 +804,7 @@ def delete_record(records_dir: Path | str, number: int) -> bool:
     return True
 
 
-# ---------------------------------------------------------------- 续训
+# ---------------------------------------------------------------- 读档（复盘）
 
 def find_record(records_dir: Path | str, ident: Any) -> Record | None:
     """按 `B3` / `3` / `3.0` 找一条存档（界面两种写法都送过）。"""
@@ -814,11 +831,14 @@ def parse_ident(ident: Any) -> int | None:
     return int(digits) if digits and digits == text.strip() else None
 
 
-def resume_payload(records_dir: Path | str, ident: Any) -> dict[str, Any]:
-    """续训要的东西：`{"record": Record, "detail": dict, "code": str, "period": str}`。
+def review_payload(records_dir: Path | str, ident: Any) -> dict[str, Any]:
+    """读档要的东西：`{"record": Record, "detail": dict, "code": str, "period": str}`。
+
+    名字里的 `resume` 是**明细里那个子对象**（`docs/04` §7 的 v2 键），与"接着训练"无关：
+    复盘（`review.open`）就吃这一份。
 
     明细缺失（老存档只有 `jyRecN.ini` 的 Delphi 转储）→ 抛 `ARCHIVE_FAILED`：
-    「没有明细，只能看不能续」比「续进去了但是空的」诚实。
+    「没有明细，只能看不能复盘」比「复盘进去了但是空的」诚实。
     """
     record = find_record(records_dir, ident)
     if record is None:
@@ -828,11 +848,11 @@ def resume_payload(records_dir: Path | str, ident: Any) -> dict[str, Any]:
         raise KernelError(
             "ARCHIVE_FAILED",
             f"{record.label} 只有索引没有明细（jyRec{record.number}.json），"
-            "续训要的游标与持仓没存过；只能看列表与 11 列")
+            "复盘要的游标与持仓没存过；只能看列表与 11 列")
     stock = detail.get("stock") if isinstance(detail.get("stock"), dict) else {}
     code = str(stock.get("code") or "") or record.code
     if not code:
-        raise KernelError("ARCHIVE_FAILED", f"{record.label} 的明细里没有股票代码，续不了")
+        raise KernelError("ARCHIVE_FAILED", f"{record.label} 的明细里没有股票代码，打不开")
     resume = detail.get("resume") if isinstance(detail.get("resume"), dict) else {}
     period = str(resume.get("period") or detail.get("period") or "1d")
     return {"record": record, "detail": detail, "code": code, "period": period}
@@ -844,7 +864,7 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
     """把明细搬回一个**已经构造好**的 `Session`（`domain/session.py` 是别的票的地盘）。
 
     为什么要摸私有属性：`Session` 对外只有 `open()`（随机选段），没有「定位到某根」的
-    入口。存档续训恰恰要「精确回到某一根 + 两本账 + 成交」，所以这里按 v1
+    入口。复盘读档恰恰要「精确回到某一根 + 两本账 + 成交」，所以这里按 v1
     `TrainingSession.from_dict()` 的顺序逐项搬：窗口 → 游标 → 现金 → 两条腿 → 成交
     → 权益曲线。**幂等**：同一份明细搬两次结果一样。
 
@@ -861,7 +881,7 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
     span = int(getattr(settings, "span_days", 0) or 0)
     others = list(bars or ())
     if not others and not allow_empty_bars:
-        raise KernelError("ARCHIVE_FAILED", "取不到这只票的行情，续不了这一局")
+        raise KernelError("ARCHIVE_FAILED", "取不到这只票的行情，打不开这一局")
 
     if others:
         start = max(0, min(int(detail.get("start_index") or 0), len(others) - 1))
@@ -903,7 +923,7 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
                             for pair in (detail.get("equity_curve") or ())
                             if isinstance(pair, (list, tuple)) and len(pair) >= 2]
     session.watch_count = int(detail.get("watch_count") or 0)
-    # 双盲假名**重新生成**（落档的只有真代码）：每次续训都是一个新假名
+    # 双盲假名**重新生成**（落档的只有真代码）：每次开局 / 读档都是一个新假名
     if bool(getattr(settings, "hide_name", True)):
         session.label = alias or blind.new_alias()
     else:
@@ -1051,7 +1071,7 @@ def import_pack(records_dir: Path | str, *, path: Path | str | None = None,
         _write_bytes(detail_path(records_dir, record),
                      json.dumps(detail, ensure_ascii=False, indent=1).encode("utf-8"))
     else:
-        # 没有明细的包：至少把 11 列落盘（列表能看到，续训会明确说「没有明细」）
+        # 没有明细的包：至少把 11 列落盘（列表能看到，复盘会明确说「没有明细」）
         append_log(f"[INFO] 导入 {record.label}：包内没有明细，只落索引行")
     keep = [row for row in records if row.number != number]
     keep.append(record)

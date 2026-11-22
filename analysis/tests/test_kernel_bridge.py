@@ -21,7 +21,7 @@ COMMANDS = [
     "settle.jump",
     # 票 10 增补：删掉一笔成交（理由一起消失、账本重放；同上，只增不改）
     "trade.delete",
-    "archive.save", "archive.resume", "archive.delete", "archive.export",
+    "archive.save", "archive.delete", "archive.export",
     "archive.import", "csv.export", "theme.toggle", "theme.set", "theme.reset",
     "theme.export", "theme.import", "settings.update", "data.import_pack",
     "tools.open", "tools.close", "nav.back", "ui.dismiss",

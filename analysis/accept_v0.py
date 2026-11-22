@@ -13,10 +13,11 @@ python analysis\\accept_v0.py --selfcheck      # 证明门有牙齿：故意改�
 1. 随机开局，跨度 ≥300 交易日；
 2. 走完一局：8 周期 / 29 个指标 / 缩放（滚轮 + ↑↓）/ 四向交易 / 写理由 / 到期拦截 / 结算；
 3. 结算页 6 项 + 14 项展开 + 点一行跳转；
-4. 存档保存 → 退出（关内核重起）→ 续训；导出 CSV；
+4. 存档保存 → 训练中 Ctrl+S 存快照（只能复盘）→ 关内核重起 → 复盘（第 1 根、买卖点与理由都在、
+   补写的理由与标注落盘、再关再开两样都还在）；导出 CSV；
 5. 存档包导出 → 导入 → 统计一致；
 6. 日夜切换、调色改一项后重启仍生效、平板尺寸下 12 个按钮 ≥64dp；
-7. **覆盖判据**：`docs/03` §14 的 31 个行键 + 7 个流程键（+ `docs/01` §4「画线工具不给入口」= 39）
+7. **覆盖判据**：`docs/03` §14 的 31 个行键 + 8 个流程键（+ `docs/01` §4「画线工具不给入口」= 40）
    每一条都要有实测结果，缺键即红。
 
 规矩：全程**真实输入**驱动真窗口（`app.click` / CDP 键盘 / 真滚轮 / 真右键 / 真文件选择），
@@ -54,7 +55,8 @@ PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
 PERIOD_LABELS = {"5m": "5分", "15m": "15分", "30m": "30分", "60m": "60分",
                  "120m": "120分", "1d": "日", "1w": "周", "1M": "月"}
 FLOW_KEYS = ("flow.random_start", "settle.full_stats", "settle.jump",
-             "archive.pack", "theme.daynight", "theme.persist", "ui.tablet_buttons")
+             "archive.snapshot", "archive.pack", "theme.daynight", "theme.persist",
+             "ui.tablet_buttons")
 
 #: `docs/03` §14 的 31 个行键（逐字，顺序即文档顺序）
 COVERAGE_KEYS = (
@@ -65,7 +67,7 @@ COVERAGE_KEYS = (
     "menu.annotation", "menu.rulers", "menu.stop", "menu.indicator_params",
     "menu.overlay", "menu.chart_settings", "csv.export",
     "tools.trade_history", "settle.summary", "tools.journal", "archive.list",
-    "tools.orig_detail", "archive.resume", "archive.delete", "settings.four",
+    "tools.orig_detail", "review.open", "archive.delete", "settings.four",
     "shell.route",
 )
 #: `docs/01` §4「画线工具不给入口」没有对应行号，但它是本表的旁支判据
@@ -276,7 +278,11 @@ def step_start_params(g: Gate) -> str:
 
 
 def step_start_span(g: Gate) -> str:
-    """§1 选择区间：自定义 300–500，落到内核的 `span_days`（开局后就是 `session.total`）。"""
+    """§1 选择区间：自定义 300–500，落到内核的 `span_days`（开局后就是 `session.total`）。
+
+    `aria-pressed` 与快照**一起等**：界面是 4 Hz 整屏重绘（AGENTS T5），"等值落地、
+    再立刻读另一个值"会读到上一帧 —— 慢机上就是一条假红。
+    """
     app = g.app
     span = random.Random(g.seed).randint(300, 500)
     if span == 313:                            # 313 是「默认那一档」，别让它冒充自定义
@@ -285,11 +291,15 @@ def step_start_span(g: Gate) -> str:
     app.click("train.span.custom")
     app.fill("train.span.input", str(span))
     app.press("Tab")
-    ok = app.wait_until(lambda: app.snapshot()["start"]["span_days"] == span, timeout=30)
-    expect(ok, "start.span_days：期望 %d，实际 %r"
-           % (span, app.snapshot()["start"]["span_days"]))
-    pressed = app.attr("train.span.custom", "aria-pressed")
-    expect(pressed == "true", "train.span.custom：期望 aria-pressed=true（当前档），实际 %r" % pressed)
+
+    def state() -> tuple[Any, Any]:
+        return (app.snapshot()["start"]["span_days"],
+                app.attr("train.span.custom", "aria-pressed"))
+
+    if not app.wait_until(lambda: state() == (span, "true"), timeout=30):
+        got_span, got_pressed = state()
+        raise StepFail("start.span_days / train.span.custom：期望 (%d, 'true')，实际 (%r, %r)"
+                       % (span, got_span, got_pressed))
     return "跨度 %d 个交易日（自定义 300–500，≥300 判据成立）" % span
 
 
@@ -892,14 +902,17 @@ def step_menu_no_linetool(g: Gate) -> str:
 def ensure_live(g: Gate) -> None:
     """回到实战屏：解掉「钉屏」，让 4 Hz 快照按 phase 自己把屏摆回 live。
 
+    **训练与复盘共用这一块屏**（复盘换的只是外壳，`screens.review.js`），所以两种 phase
+    都算「在实战屏」—— 只认 `training` 会让复盘的右键层判据卡在"想回实战屏"。
+
     （`JJS.state.pinned = null` 是产品自己的路由开关，仓库里的 UI 用例也这么用；
     这里只用来**复原现场**，任何一条判据都不靠它。）
     """
     app = g.app
     if screen(app) == "live":
         return
-    expect(app.snapshot()["phase"] == "training",
-           "想回实战屏，但 phase=%r（期望 training）" % app.snapshot()["phase"])
+    expect(app.snapshot()["phase"] in ("training", "reviewing"),
+           "想回实战屏，但 phase=%r（期望 training / reviewing）" % app.snapshot()["phase"])
     app.eval_js("JJS.state.pinned = null")
     expect(wait_screen(app, "live", 30), "解钉之后没回实战屏（screen=%r）" % screen(app))
 
@@ -1220,7 +1233,7 @@ def _open_archive(g: Gate, widget: str, timeout: float = 30.0) -> None:
 
     def enabled() -> bool:
         """既要**在**、又要**能点**：抽屉里没选记录时按钮是 `disabled` 的（票 11 的规矩），
-        只判「可见」会拿到一个灰按钮，点下去什么也不发生 —— 续训就卡在 idle。"""
+        只判「可见」会拿到一个灰按钮，点下去什么也不发生（读档就卡在 idle）。"""
         return bool(app.eval_js(
             "(function () { const b = document.querySelector('[data-id=\"%s\"]');"
             " return !!b && b.offsetParent !== null && !b.disabled; })()" % widget))
@@ -1246,22 +1259,21 @@ def _open_archive(g: Gate, widget: str, timeout: float = 30.0) -> None:
         [item.get("id") for item in app.snapshot()["home"]["archives"]]))
 
 
-def _click_retry(g: Gate, widget: str, pred, tries: int = 3, per: float = 8.0,
-                 reopen: str | None = None) -> bool:
-    """点一次 `widget`，`per` 秒内 `pred()` 没成真就重来（最多 `tries` 次）。
+def _click_retry(g: Gate, target: str, pred, tries: int = 3, per: float = 8.0,
+                 before: Callable[[], None] | None = None) -> bool:
+    """点一次 `target`（`data-id` 或 CSS 选择器），`per` 秒内 `pred()` 没成真就重来（最多 `tries` 次）。
 
-    为什么需要：`click` 的坐标判定是「按下去落在谁身上」，抽屉/图表的浮层如果在这一瞬间
-    盖住了按钮（或抽屉刚关到一半），点击会被别人吃掉 —— 界面看起来「点了没反应」。
+    为什么需要：`click` 的坐标判定是「按下去落在谁身上」，浮层（底部提示条 / 抽屉 / 图表菜单）
+    如果在这一瞬间盖住了目标，点击会被别人吃掉 —— 界面看起来「点了没反应」。
     这类失败在慢机上偶发（评审 B2 那类时序问题），而它**不是**产品必错：
-    重开抽屉再点一次就成。`reopen` 给了就每次重试前先把它调回来（例如重新开抽屉）。
+    先收拾一下（`before()`，例如收掉提示条）再点一次就成。
     """
     app = g.app
     for attempt in range(tries):
-        if attempt and reopen is not None:
-            if reopen == "archive":
-                _open_archive(g, widget)
+        if attempt and before is not None:
+            before()
         try:
-            app.click(widget)
+            app.click(target)
         except uiapp.AppError:
             continue
         if app.wait_until(pred, timeout=per):
@@ -1277,7 +1289,7 @@ def step_archive_list(g: Gate) -> str:
     expect(_archive_rows(app) >= 1,
            "home.archive.row：期望至少 1 行真存档，实际 %d 行" % _archive_rows(app))
     row = txt(app, "home.archive.row")
-    _open_archive(g, "archive.delete")      # 只要选中了记录，这个按钮就可点（续训还要求有明细）
+    _open_archive(g, "archive.delete")      # 只要选中了记录，这个按钮就可点（复盘还要求有明细）
     heads = app.eval_js(
         "Array.from(document.querySelectorAll('#dd-columns-head th'))"
         ".map(function (th) { return th.textContent.trim(); })")
@@ -1292,58 +1304,289 @@ def step_archive_list(g: Gate) -> str:
         len(save), row[:22], "/".join(heads[:4]) + "…")
 
 
-def step_archive_resume(g: Gate) -> str:
-    """流程 4：存档 → 退出（关内核重起）→ 续训，游标接上。"""
+def _mute_toast(app: uiapp.App) -> None:
+    """收掉底部提示条：它是 `position: fixed`，会盖住首页最下面那行存档。
+
+    只动界面那一层的显示与「这条看过了」的序号（`JJS.state.toastSeq`），不发命令、
+    不改内核状态 —— 与 `analysis/tests/test_review_screen.py` 的 `_mute_toast` 同一招。
+    """
+    app.eval_js(
+        "(() => { const el = document.querySelector('[data-id=\"app.toast\"]');"
+        " if (el) el.hidden = true;"
+        " const snap = JJS.state.snap || {};"
+        " const toast = (snap.ui && snap.ui.toast) || {};"
+        " if (toast.seq) JJS.state.toastSeq = Number(toast.seq);"
+        " return true; })()")
+
+
+def _date_text(value: int) -> str:
+    """`20240506` → `2024-05-06`（只给门自己比字用）。"""
+    text = str(int(value))
+    return "%s-%s-%s" % (text[:4], text[4:6], text[6:]) if len(text) == 8 else ""
+
+
+def _detail_on_disk(g: Gate, number: int) -> dict[str, Any]:
+    """读盘上那一档的明细（判据要落到文件，不是只信快照）。"""
+    path = Path(str(g.root)) / "records" / ("jyRec%d.json" % int(number))
+    expect(path.is_file(), "盘上没有这一档的明细：%s" % path.name)
+    return json.loads(path.read_text("utf-8"))
+
+
+def _open_review_row(g: Gate, ident: str, timeout: float = 30.0) -> None:
+    """首页点这一条存档行 → 复盘（`review.open`；`docs/02` §7.5 的唯一入口）。
+
+    为什么不能只点一次：底部提示条可能正好盖住最下面那行（实测过），慢机上也可能
+    点在「行还没画出来」的那一拍。重试时先收提示条，再点同一行。
+    """
+    app = g.app
+    selector = '[data-id="home.archive.row"][data-archive-id="%s"]' % ident
+    expect(app.wait_until(lambda: app.visible(selector), timeout=15),
+           "首页没有 %s 这一行（rows=%r）" % (
+               ident, [item.get("id") for item in app.snapshot()["home"]["archives"]]))
+    if _click_retry(g, selector, lambda: app.snapshot().get("phase") == "reviewing",
+                    tries=3, per=timeout, before=lambda: _mute_toast(app)):
+        return
+    raise StepFail("点存档行 %s 没进复盘（phase=%r；rows=%r；toast=%r）" % (
+        ident, app.snapshot().get("phase"),
+        [item.get("id") for item in app.snapshot()["home"]["archives"]],
+        txt(app, "toast.text")))
+
+
+def step_archive_snapshot(g: Gate) -> str:
+    """流程 4 前半（`docs/00` §6 第 4 步）：训练中 Ctrl+S → 存出「快照」档，只能复盘。
+
+    判据（票面第 3 条 + `adr/0010`）：状态列写「快照」、提示条说「已存快照 B<n>」；
+    打开它进的是**复盘**（不是训练态），游标停在窗口第 1 根，而且全览只到按下 Ctrl+S
+    那一刻 —— 后面的 K 线不出现也不剧透。
+    """
     app = g.app
     ensure_clean(g)
-    saved_index = int(g.ctx.get("settled_index", -1))
-    expect(saved_index >= 0, "没记下结算时的游标（session.expiry 没跑到）")
-    if app.visible("archive.detail"):
-        app.click("archive.close")
-    app.wait_until(lambda: not app.visible("archive.detail"), timeout=30)
+    _goto_home(g)
+    # 结算屏（`reviewing`，不是从存档进的）先回 idle：`Esc` = 返回主界面（12 键位之一），
+    # 在非训练态它直接把 phase 收回 idle —— 顶部「返回」按钮在首页是收起的，点不到。
+    if app.snapshot()["phase"] != "idle":
+        app.press("Escape")
+        expect(wait_phase(app, "idle", 30),
+               "Esc 回 idle 失败（phase=%r）" % app.snapshot().get("phase"))
+    before = {item["id"] for item in app.snapshot()["home"]["archives"]}
+    # 换一局必须换指纹：门用固定种子，跨度又一样时会抽到**同一只票、同一段**，
+    # `archive.save` 就把它当成「同一局再存」更新 B1 —— 新局还是空的，B1 的买卖点会被盖掉。
+    # 点一下「跨度」的默认档（结算那一局是 300–500 的自定义跨度），指纹就不同了。
+    app.click("train.field.span_days")
+    expect(app.wait_until(lambda: app.snapshot()["start"]["span_days"] == 313, timeout=30),
+           "train.field.span_days：期望回到 313，实际 %r"
+           % app.snapshot()["start"]["span_days"])
+
+    app.click("train.start")
+    if not wait_phase(app, "training", 30):
+        diag = app.eval_js(
+            "(() => { const b = document.querySelector('[data-id=\"train.start\"]');"
+            " const r = b ? b.getBoundingClientRect() : null;"
+            " const snap = JJS.state.snap || {};"
+            " return {screen: document.body.dataset.screen, pinned: JJS.state.pinned,"
+            "   disabled: !!(b && b.disabled), box: r ? [r.left, r.top, r.width, r.height] : null,"
+            "   title: b ? b.title : null,"
+            "   toast: ((snap.ui && snap.ui.toast) || {}).text || '',"
+            "   phase: snap.phase,"
+            "   sent: (JJS.state.sent || []).slice(-4).map(function (s) { return s.cmd; })}; })()")
+        raise StepFail("train.start 没进训练（phase=%r）；现场 %s；内核日志尾 %r"
+                       % (app.snapshot().get("phase"), json.dumps(diag, ensure_ascii=False),
+                          app._kernel_log_tail(800)))  # noqa: SLF001 — 失败诊断要能看见内核说了什么
+    for _ in range(3):                       # 走几根再存：快照不该停在窗口第 1 根
+        index = int(app.snapshot()["session"]["index"])
+        app.click("replay.next")
+        expect(app.wait_until(
+            lambda: int(app.snapshot()["session"]["index"]) > index, timeout=30),
+            "replay.next：游标没动（还是第 %d 根）" % index)
+    index_before = int(app.snapshot()["session"]["index"])
+
+    app.press("s", modifiers=2)              # Ctrl+S（真键盘）
+
+    def fresh() -> dict[str, Any] | None:
+        rows = [item for item in app.snapshot()["home"]["archives"]
+                if item["id"] not in before]
+        return rows[0] if rows else None
+
+    expect(app.wait_until(lambda: fresh() is not None, timeout=30),
+           "Ctrl+S 之后首页没多出存档（%r）"
+           % [item["id"] for item in app.snapshot()["home"]["archives"]])
+    row = fresh() or {}
+    number = int(row.get("number") or 0)
+    g.ctx["snapshot_id"] = row.get("id")
+    expect(row.get("status") == "快照",
+           "训练中按 Ctrl+S 存下的档：状态列期望「快照」，实际 %r（整行 %r）"
+           % (row.get("status"), row.get("columns")))
+    expect((row.get("columns") or [""])[-1] == "快照",
+           "11 列第 11 列：期望「快照」，实际 %r" % (row.get("columns") or [""])[-1])
+    expect("已存快照" in txt(app, "toast.text"),
+           "Ctrl+S 的提示条：期望含「已存快照」，实际 %r" % txt(app, "toast.text"))
+    saved = _detail_on_disk(g, number)
+    expect(saved["archive"]["status"] == "快照",
+           "明细 archive.status：期望「快照」，实际 %r" % saved["archive"]["status"])
+
+    # 收摊：放弃这一局（快照已经落盘，放弃不删档）→ 回 idle 才能读档复盘
+    app.click("session.finish")
+    expect(app.wait_until(lambda: app.visible("confirm.dialog"), timeout=30),
+           "session.finish：期望弹三选一确认框")
+    app.click("confirm.abandon")
+    expect(wait_phase(app, "idle", 30),
+           "放弃这一局之后没回 idle（phase=%r）" % app.snapshot().get("phase"))
+
+    # 只能复盘：点它 → reviewing（不是 training），第 1 根，全览只到按下那一刻
+    _open_review_row(g, str(row.get("id")))
+    got = app.snapshot()
+    expect(got["phase"] == "reviewing", "快照档点开是 %r，期望复盘" % got["phase"])
+    expect(bool((got.get("review") or {}).get("active")) is True,
+           "review.active：期望 true（从存档进来的复盘），实际 %r" % got.get("review"))
+    expect(int(got["session"]["index"]) == 0,
+           "复盘游标：期望窗口第 1 根，实际 %d" % int(got["session"]["index"]))
+    bars = got["chart"]["bars"]
+    expect(len(bars) == int(saved["cursor"]) + 1,
+           "快照复盘的全览：期望 %d 根（按下 Ctrl+S 那一刻），实际 %d"
+           % (int(saved["cursor"]) + 1, len(bars)))
+    expect(bars[-1]["t"] == _date_text(int(saved["current_date"])),
+           "全览末根：期望存档那根 %r，实际 %r"
+           % (_date_text(int(saved["current_date"])), bars[-1]["t"]))
+
+    app.click("review.exit")
+    expect(wait_phase(app, "idle", 30),
+           "review.exit 之后没回 idle（phase=%r）" % app.snapshot().get("phase"))
+    return "Ctrl+S（第 %d 根）→ %s 状态「快照」→ 点开只到窗口第 1 根/%d 根，退出回 idle" % (
+        index_before, row.get("id"), len(bars))
+
+
+def step_review_open(g: Gate) -> str:
+    """流程 4（`docs/00` §6 第 4 步，逐字）：存档 → 关内核 → 重新启动 → 复盘 →
+    第 1 根 → 买卖点与理由都在 → 补写一条理由（落盘）→ 加一条标注（落盘）→ 再关再开都还在。
+
+    这是 `adr/0010` 改写的第 4 步：验的是「读完、改完、重启后还在」，不再是「接上继续练」。
+    真值一律回到盘上的 `jyRec<n>.json`：补写的东西要看文件，不能只信内存里的快照。
+    """
+    app = g.app
+    ensure_clean(g)
+    _goto_home(g)
+    ident = str(g.ctx.get("archive_id") or "")
+    expect(ident, "没记下要复盘的存档编号（archive.list 没跑到）")
+    number = int(ident[1:])
+    saved = _detail_on_disk(g, number)
+    trades = saved.get("trades") or []
+    expect(trades, "%s 里没有成交：这一档没有买卖点可验" % ident)
+
+    # 抽屉里不许再有「继续训练」，取而代之的是「复盘」（`adr/0010`）
+    expect(app.count('[data-id="archive.resume"]') == 0,
+           "存档抽屉里还有「继续训练」按钮（`adr/0010`：续训不做）")
+    expect(app.count('[data-id="archive.review"]') == 1,
+           "存档抽屉里缺「复盘」按钮（期望正好 1 个，实际 %d 个）"
+           % app.count('[data-id="archive.review"]'))
+    expect(app.count('[data-id="home.archive.detail"]') >= 1,
+           "首页的「详情」按钮（11 列抽屉入口）没了")
+
+    # 存档 → **关掉内核 → 重新启动**（进程内状态全丢，只剩盘上的档）
+    rows_before = len(app.snapshot()["home"]["archives"])
     restart_started = time.perf_counter()
     app.restart_kernel()
     expect(app.wait_for("train.start", timeout=60), "重起后首页没回来")
     restarted_ms = int((time.perf_counter() - restart_started) * 1000)
     snap = app.snapshot()
     expect(snap["phase"] == "idle", "重起后 phase：期望 idle，实际 %r" % snap["phase"])
-    archives = snap["home"]["archives"]
-    expect(len(archives) == g.ctx.get("archive_rows"),
-           "重起后存档条数：期望 %r，实际 %d" % (g.ctx.get("archive_rows"), len(archives)))
-    _open_archive(g, "archive.resume")
-    if not _click_retry(g, "archive.resume",
-                        lambda: app.snapshot().get("phase") == "training",
-                        tries=3, per=20, reopen="archive"):
-        # 失败诊断要能直接看出「内核拒绝了什么」：错误码在提示条里，抽屉的按钮状态在 DOM 里
-        diag = app.eval_js(
-            "(() => ({toast: ((JJS.state.snap && JJS.state.snap.ui && JJS.state.snap.ui.toast)"
-            " || {}).text || '', phase: document.body.dataset.screen,"
-            " pick: (function () { const rows = ((JJS.state.snap || {}).home || {}).archives || [];"
-            "   const id = JJS.state.archiveId;"
-            "   const hit = rows.filter(function (r) { return r.id === id; })[0] || null;"
-            "   return hit ? {id: hit.id, has_detail: hit.has_detail, masked: hit.masked,"
-            "                 status: hit.status} : {id: id, missing: true, ids: rows.map("
-            "                 function (r) { return r.id; })}; })(),"
-            " sent: (JJS.state.sent || []).slice(-4).map(function (s) { return s.cmd; }),"
-            " resumeBtn: (function () {"
-            "   const b = document.querySelector('[data-id=\"archive.resume\"]');"
-            "   return b ? {disabled: b.disabled, visible: b.offsetParent !== null,"
-            "               title: b.title} : null; })()}))()")
-        records = Path(str(g.root)) / "records"
-        files = sorted(p.name for p in records.iterdir()) if records.is_dir() else []
-        raise StepFail("archive.resume 后没进 training（phase=%r）；现场 %s；records=%r"
-                       % (app.snapshot().get("phase"), json.dumps(diag, ensure_ascii=False),
-                          files))
-    index = int(app.snapshot()["session"]["index"])
-    expect(index == saved_index, "续训游标：期望第 %d 根（存档时），实际 %d" % (saved_index, index))
-    # 续训这一局不继续练：结束并放弃，回 idle 好做后面的存档包
-    app.click("session.finish")
-    expect(app.wait_until(lambda: app.visible("confirm.dialog"), timeout=30),
-           "续训后 session.finish 没弹确认框")
-    app.click("confirm.abandon")
-    expect(wait_phase(app, "idle", 30), "放弃续训后没回 idle（phase=%r）"
-           % app.snapshot().get("phase"))
-    return "重起 %d ms → 续训接上第 %d 根 → 放弃回 idle" % (restarted_ms, index)
+    expect(len(snap["home"]["archives"]) == rows_before,
+           "重起后存档条数：期望 %d，实际 %d"
+           % (rows_before, len(snap["home"]["archives"])))
+
+    # 从首页点那条档进复盘：第 1 根 + 买卖点与理由都在
+    _open_review_row(g, ident)
+    got = app.snapshot()
+    expect(got["phase"] == "reviewing", "点存档行之后 phase：期望 reviewing，实际 %r"
+           % got["phase"])
+    expect(bool((got.get("review") or {}).get("active")) is True,
+           "review.active：期望 true，实际 %r" % got.get("review"))
+    expect(int(got["session"]["index"]) == 0,
+           "游标：期望窗口第 1 根，实际 %d" % int(got["session"]["index"]))
+    expect(got["session"]["symbol"] == str(saved["stock"]["code"]),
+           "复盘要解除双盲：期望真代码 %r，实际 %r"
+           % (saved["stock"]["code"], got["session"]["symbol"]))
+    markers = got["chart"]["markers"]
+    expect(len(markers) == len(trades),
+           "买卖点条数：期望 %d（存档成交笔数），实际 %d" % (len(trades), len(markers)))
+    for archived, marker in zip(trades, markers):
+        expect(marker["reason"] == str(archived.get("reason") or ""),
+               "买卖点 %r 的理由：期望 %r，实际 %r"
+               % (archived.get("seq"), archived.get("reason"), marker["reason"]))
+
+    # 补写一条理由：点标记 → 读**内核实际打开的那一笔** → 双击 → 写 → 存
+    # （四个买卖点挨得近，命中区会互相压住：点的那个元素不一定是开气泡的那一笔，
+    #  所以笔号一律以 `dialogs.note.seq` 为准 —— `step_note_reason` 同一套口径。）
+    marker_sel = '[data-id="chart.marker"]'
+    app.click(marker_sel)
+    expect(app.wait_until(lambda: app.visible("note.bubble"), timeout=30),
+           "点 chart.marker：期望 note.bubble 展开")
+    note = (app.snapshot().get("dialogs") or {}).get("note") or {}
+    seq = int(note.get("seq") or 0)
+    expect(seq, "note.open 之后 dialogs.note 里没有 seq（实际 %r）" % note)
+    reason = "复盘补写：这里该减仓"
+    marker_sel = '[data-id="chart.marker"][data-seq="%d"]' % seq
+
+    def in_edit() -> bool:
+        return (app.visible("note.editor") and app.visible("note.save")
+                and app.visible("note.cancel"))
+
+    for _attempt in range(3):
+        app.double_click(marker_sel)
+        if app.wait_until(in_edit, timeout=12):
+            break
+    expect(in_edit(), "双击 chart.marker[data-seq=%d]：期望 note.editor 出现" % seq)
+    app.fill("note.editor", reason)
+    app.click("note.save")
+    expect(app.wait_until(
+        lambda: any(str(row.get("seq")) == str(seq) and row.get("reason") == reason
+                    for row in app.snapshot()["chart"]["markers"]), timeout=30),
+        "note.save 之后 seq=%d 的理由没变成 %r（现在 %r）"
+        % (seq, reason, [row.get("reason") for row in app.snapshot()["chart"]["markers"]]))
+    on_disk = _detail_on_disk(g, number)
+    expect(any(str(row.get("seq")) == str(seq) and row.get("reason") == reason
+               for row in on_disk.get("trades") or ()),
+           "补写的理由没落盘：jyRec%d.json 里 seq=%d 还是 %r"
+           % (number, seq, [row.get("reason") for row in on_disk.get("trades") or ()]))
+
+    # 加一条标注（右键图层）：选一根 K 线 → 写字 → 存
+    note = "复盘标注：这里是缩量回踩"
+    annotated_before = len(app.snapshot()["chart"]["annotations"])
+    _right_click_menu(g, "menu.annotation")
+    expect(app.wait_until(lambda: app.visible("mark.hint"), timeout=30),
+           "menu.annotation：期望进入选点态（mark.hint）")
+    x, y = _chart_xy(g, 0.55)
+    app.click_xy(x, y)
+    expect(app.wait_until(lambda: app.visible("mark.editor.panel"), timeout=30),
+           "点画布之后：期望 mark.editor.panel 出现")
+    app.fill("mark.editor", note)
+    app.click("mark.save")
+    expect(app.wait_until(
+        lambda: len(app.snapshot()["chart"]["annotations"]) == annotated_before + 1,
+        timeout=30),
+        "标注条数：期望 %d，实际 %d"
+        % (annotated_before + 1, len(app.snapshot()["chart"]["annotations"])))
+    on_disk = _detail_on_disk(g, number)
+    expect(any(str(row.get("text")) == note for row in on_disk.get("annotations") or ()),
+           "标注没落盘：jyRec%d.json 的 annotations 是 %r"
+           % (number, on_disk.get("annotations")))
+
+    # 再关再开：两样都还在（盘上的字 + 重新读进来的快照）
+    app.restart_kernel()
+    expect(app.wait_for("train.start", timeout=60), "第二次重起后首页没回来")
+    _open_review_row(g, ident)
+    again = app.snapshot()
+    expect(any(str(row.get("seq")) == str(seq) and row.get("reason") == reason
+               for row in again["trades"]),
+           "再开之后理由丢了：期望 seq=%d 的理由是 %r，实际 %r"
+           % (seq, reason, [row.get("reason") for row in again["trades"]]))
+    expect(any(str(row.get("text")) == note for row in again["chart"]["annotations"]),
+           "再开之后标注丢了：实际 %r" % again["chart"]["annotations"])
+
+    app.click("review.exit")
+    expect(wait_phase(app, "idle", 30),
+           "review.exit 之后没回 idle（phase=%r）" % app.snapshot().get("phase"))
+    return ("重起 %d ms → %s 复盘（第 1 根，%d 个买卖点/理由齐全）→ 补写理由 seq=%d + 标注 → "
+            "再关再开两样都在" % (restarted_ms, ident, len(markers), seq))
 
 
 def step_archive_pack(g: Gate) -> str:
@@ -1353,6 +1596,9 @@ def step_archive_pack(g: Gate) -> str:
     _goto_home(g)
     _open_archive(g, "archive.export")
     records = g.root / "records"
+    # 到这一步首页不止一条档（结算写的那条 + 训练中 Ctrl+S 的快照），条数一律按实测走
+    count_before = len(app.snapshot()["home"]["archives"])
+    expect(count_before >= 1, "首页没有存档可导出（前置流程没跑通）")
     before = {path.name for path in records.glob("*.zip")}
     app.click("archive.export")
     ok = app.wait_until(
@@ -1374,8 +1620,9 @@ def step_archive_pack(g: Gate) -> str:
            "archive.delete：期望弹二次确认")
     app.click("confirm.yes")
     expect(app.wait_until(
-        lambda: len(app.snapshot()["home"]["archives"]) == 0, timeout=30),
-        "删完之后期望 0 条存档，实际 %d" % len(app.snapshot()["home"]["archives"]))
+        lambda: len(app.snapshot()["home"]["archives"]) == count_before - 1, timeout=30),
+        "删完之后期望 %d 条存档，实际 %d"
+        % (count_before - 1, len(app.snapshot()["home"]["archives"])))
     app.click("archive.close")
 
     # 导入：点按钮 → 给文件选择框塞真文件 → 界面 FileReader → archive.import
@@ -1385,19 +1632,20 @@ def step_archive_pack(g: Gate) -> str:
     time.sleep(0.3)
     app.set_files("#archive-import-file", pack)
     ok = app.wait_until(
-        lambda: len(app.snapshot()["home"]["archives"]) == 1, timeout=60)
+        lambda: len(app.snapshot()["home"]["archives"]) == count_before, timeout=60)
     if not ok:
-        records = sorted(path.name for path in records.glob("*"))
+        listing = sorted(path.name for path in records.glob("*"))
         raise StepFail(
-            "archive.import：期望导回来 1 条，实际 %d 条｜toast=%r｜records\\ 里 %s"
-            % (len(app.snapshot()["home"]["archives"]), txt(app, "toast.text"), records))
+            "archive.import：期望导回来 %d 条，实际 %d 条｜toast=%r｜records\\ 里 %s"
+            % (count_before, len(app.snapshot()["home"]["archives"]),
+               txt(app, "toast.text"), listing))
     back = app.snapshot()["home"]["archives"][0]["return_pct"]
     expect(abs(float(back) - float(got_return)) < 1e-6,
            "导入后收益率：期望 %r（导出时），实际 %r" % (got_return, back))
     app.click("archive.close")
     g.ctx["pack_path"] = str(pack)
-    return "包 %s（%d 项）→ 删 → 导入：收益率 %r 一致" % (
-        pack.name, len(names), back)
+    return "包 %s（%d 项）→ 删 → 导入：%d 条回到 %d 条、收益率 %r 一致" % (
+        pack.name, len(names), count_before - 1, count_before, back)
 
 
 def step_archive_delete(g: Gate) -> str:
@@ -1688,8 +1936,9 @@ SEQUENCE: tuple[tuple[str, Callable[[Gate], str], tuple[str, ...]], ...] = (
     # 原版明细读的是 `records\history.ini`：结算写档之后才有行（顺序即依赖）
     ("tools.orig_detail", step_tools_orig_detail, ("archive.list",)),
     ("archive.list", step_archive_list, ("session.finish",)),
-    ("archive.resume", step_archive_resume, ("archive.list",)),
-    ("archive.pack", step_archive_pack, ("archive.resume",)),
+    ("archive.snapshot", step_archive_snapshot, ("archive.list",)),
+    ("review.open", step_review_open, ("archive.snapshot",)),
+    ("archive.pack", step_archive_pack, ("review.open",)),
     ("archive.delete", step_archive_delete, ("archive.pack",)),
     ("settings.four", step_settings_four, ("shell.route",)),
     ("theme.daynight", step_theme_daynight, ("shell.route",)),
@@ -1797,7 +2046,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
              ) -> tuple[int, dict[str, Any]]:
     """跑一遍门。`only_until` / `mutate` 只给 `--selfcheck` 用。
 
-    真门永远跑全部 39 步、不改任何断言（`only_until=None, mutate=None`）。
+    真门永远跑全部 40 步、不改任何断言（`only_until=None, mutate=None`）。
     selfcheck 用 `mutate` 把一条断言故意改坏、用 `only_until` 跑到那里就收工 ——
     机制一模一样（同一条 `run_gate`、同一份报告、同一个退出码），只是省两分钟。
     """
