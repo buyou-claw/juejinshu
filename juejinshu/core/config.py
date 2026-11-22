@@ -1,7 +1,10 @@
-"""Settings：v1 `engine.Settings` 的全部 15 项 + `cache/config.json` 读写。
+"""Settings：v1 `engine.Settings` 的 15 项去掉 `keep_lines` = **14 项** + `config.json` 读写。
 
 字段名、默认值、取值范围照 v1（`docs/00` D03），**不改名**：存档、CSV、设置页
-都按这些名字对齐。设置里的值是「下一局的默认参数」，不影响已开局（`docs/02` §6）。
+都按这些名字对齐。v0.1 删了「保留画线」（画线工具在 v1 就没了，这个开关不起作用，
+`adr/0010` 的后果段、`.scratch/v0.1/spec.md` 的「删字段」）：读旧配置时该键被
+`from_dict` 的 `FIELD_META` 白名单自然忽略，不报错、也不记坏值日志。
+设置里的值是「下一局的默认参数」，不影响已开局（`docs/02` §6）。
 
 坏文件、坏取值都**逐字段回退默认**并记日志，不弹窗、不崩（`docs/03` §3）。
 `settings.update` 走 `parse_update()`：**严格**（坏值给中文错误、一个字节都不写），
@@ -21,7 +24,7 @@ from .store import append_log
 
 @dataclass(slots=True)
 class Settings:
-    """一局训练的默认参数。字段顺序即 v1 的顺序。"""
+    """一局训练的默认参数。字段顺序即 v1 的顺序（`keep_lines` 已删，v0.1）。"""
 
     initial_cash: float = 100000.0
     fee_rate: float = 0.003
@@ -34,7 +37,6 @@ class Settings:
     span_days: int = 313
     random_stock: bool = True
     clear_watchlist: bool = False
-    keep_lines: bool = True
     set_stop_on_buy: bool = False
     price_limit: bool = True
     pool_filter: str = "stock"
@@ -67,12 +69,17 @@ class Settings:
 
 DEFAULT = Settings()
 
+#: v0.1 删掉的字段名。读入时 `from_dict` 只遍历 `FIELD_META`，它们本来就被忽略；
+#: 这一条管的是**写回**：`save()` 保留非 `Settings` 键（票 08 的指标选择也住这个文件），
+#: 如果不点名，旧 `config.json` 里的死键会一代代跟着活到新版（票面判据「config 里不再有它」）。
+RETIRED_KEYS: tuple[str, ...] = ("keep_lines",)
+
 # ---------------------------------------------------------------- 设置页的落位
-# `docs/03` §6 的 15 个 `settings.field.<name>` 定稿名，**逐字照抄、不许改名**：
-# 训练 9（= v1 `Settings` 字段名）+ 外观 2 + 数据 3 + 关于 1（只读显示行）。
+# `docs/03` §6 的 14 个 `settings.field.<name>` 定稿名，**逐字照抄、不许改名**：
+# 训练 8（= v1 `Settings` 字段名，`keep_lines` 已删）+ 外观 2 + 数据 3 + 关于 1（只读显示行）。
 PAGE_FIELDS: tuple[str, ...] = (
     "initial_cash", "span_days", "fee_rate", "allow_short", "allow_t0", "price_limit",
-    "pool_filter", "keep_lines", "set_stop_on_buy",
+    "pool_filter", "set_stop_on_buy",
     "theme", "font_scale",
     "resource_path", "minute_pack", "records_dir",
     "version",
@@ -83,7 +90,7 @@ SECTIONS: tuple[str, ...] = ("appearance", "training", "data", "about")
 # 每一段露哪些字段（`docs/02` §6 的表；数据段与关于段只有只读行）
 SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "appearance": ("theme", "font_scale"),
-    "training": PAGE_FIELDS[:9],
+    "training": PAGE_FIELDS[:8],
     "data": ("resource_path", "minute_pack", "records_dir"),
     "about": ("version",),
 }
@@ -109,7 +116,6 @@ FIELD_META: dict[str, dict[str, Any]] = {
                   "note": "<=0 表示不限（回放整条历史）"},
     "random_stock": {"label": "随机选股", "kind": "bool", "section": "training"},
     "clear_watchlist": {"label": "清空自选", "kind": "bool", "section": "training"},
-    "keep_lines": {"label": "保留画线", "kind": "bool", "section": "training"},
     "set_stop_on_buy": {"label": "买入时设止损", "kind": "bool", "section": "training"},
     "price_limit": {"label": "涨跌停限制", "kind": "bool", "section": "training"},
     "pool_filter": {"label": "随机选股池", "kind": "enum", "section": "training",
@@ -207,13 +213,16 @@ def save(settings: Settings, path: Path | str | None = None) -> None:
     票 08 的指标选择与参数存在同一个文件里，早先这里直接 `write_json_atomic(settings.to_dict())`
     会把它们整段抹掉（票 08 只好在 `providers/live.py` 里做 3 秒一次的自愈补写）。根因在保存这一侧：
     谁只负责 15 项，就不该顺手删掉别人的段。
+
+    反过来，**已删掉的老字段**（`RETIRED_KEYS`）要顺手抹掉：它们不在 `FIELD_META` 里，
+    不点名就会被当成「别人的段」原样留下来。
     """
     target = Path(path) if path is not None else paths.config_path()
     payload = settings.to_dict()
     existing = store.read_json(target, dict)
     if isinstance(existing, dict):
         for key, value in existing.items():
-            if key not in payload:
+            if key not in payload and key not in RETIRED_KEYS:
                 payload[key] = value
     store.write_json_atomic(target, payload)
 

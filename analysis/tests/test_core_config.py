@@ -1,4 +1,4 @@
-"""config：v1 的 15 项 Settings、默认值、落盘与坏文件回退（`docs/03` §2/§9）。"""
+"""config：v1 的字段去掉 `keep_lines` 的 14 项、默认值、落盘与坏文件回退（`docs/03` §2/§9）。"""
 from __future__ import annotations
 
 import dataclasses
@@ -8,7 +8,9 @@ import pytest
 
 from juejinshu.core import config
 
-# 独立抄一遍 v1 `engine.Settings` 的字段名与默认值，不从实现里算
+# 独立抄一遍 v1 `engine.Settings` 的字段名与默认值，不从实现里算。
+# 唯一差别：v0.1 删了 `keep_lines`（「保留画线」，画线工具 v1 已删，开关不起作用；
+# `.scratch/v0.1/spec.md` 的「删字段」、`docs/03` §6「keep_lines 已删」）。
 V1_DEFAULTS = {
     "initial_cash": 100000.0,
     "fee_rate": 0.003,
@@ -21,15 +23,15 @@ V1_DEFAULTS = {
     "span_days": 313,
     "random_stock": True,
     "clear_watchlist": False,
-    "keep_lines": True,
     "set_stop_on_buy": False,
     "price_limit": True,
     "pool_filter": "stock",
 }
 
 
-def test_fifteen_fields_match_v1():
-    assert len(V1_DEFAULTS) == 15
+def test_fourteen_fields_match_v1_minus_keep_lines():
+    assert len(V1_DEFAULTS) == 14
+    assert "keep_lines" not in V1_DEFAULTS
     names = [f.name for f in dataclasses.fields(config.Settings)]
     assert names == list(V1_DEFAULTS)
 

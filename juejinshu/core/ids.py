@@ -16,18 +16,27 @@ THEME_TWEAKS = "theme.tweaks"
 APP_TOAST = "app.toast"
 
 # ---------------------------------------------------------------- 首页
+# 参数卡：11 项各一个控件，点一次就改（没有开合件，`adr/0010` 取代 adr/0002 的 chip 方案）。
+# 编号用 `train.field.<Settings 字段名>`，与设置页的 `settings.field.<name>` 同名对齐。
 TRAIN_START = "train.start"
-TRAIN_ADVANCED = "train.advanced"
-TRAIN_CHIP_CASH = "train.chip.cash"
-TRAIN_CHIP_SPAN = "train.chip.span"
-TRAIN_CHIP_SHORT = "train.chip.short"
-TRAIN_CHIP_HIDE = "train.chip.hide"
-TRAIN_CHIP_RANDOM = "train.chip.random"
-TRAIN_SPAN_313 = "train.span.313"
+TRAIN_FIELD_PREFIX = "train.field."  # + 11 个字段名（见 TRAIN_FIELD_NAMES）
 TRAIN_SPAN_CUSTOM = "train.span.custom"
 TRAIN_SPAN_UNLIMITED = "train.span.unlimited"
 TRAIN_SPAN_INPUT = "train.span.input"
-HOME_ARCHIVE_ROW = "home.archive.row"  # 带 data-archive-id
+TRAIN_CASH_50000 = "train.cash.50000"
+TRAIN_CASH_100000 = "train.cash.100000"
+TRAIN_CASH_500000 = "train.cash.500000"
+TRAIN_CASH_INPUT = "train.cash.input"
+HOME_ARCHIVE_ROW = "home.archive.row"        # 带 data-archive-id；整行 → 复盘
+HOME_ARCHIVE_DETAIL = "home.archive.detail"  # 行尾「详情」→ 11 列抽屉（不触发整行）
+
+#: 参数卡的 11 项 = `docs/02` §3 那张表（常用 6 + 规则 5）；名字是 `Settings` 的字段名。
+#: 常用 6：初始资金 / 跨度 / 允许做空 / 隐藏日期 / 隐藏名称 / 随机选股
+#: 规则 5：交易费率 / 允许 T+0 / 涨跌停限制 / 随机选股池 / 买入设止损
+TRAIN_FIELD_NAMES: tuple[str, ...] = (
+    "initial_cash", "span_days", "allow_short", "hide_date", "hide_name", "random_stock",
+    "fee_rate", "allow_t0", "price_limit", "pool_filter", "set_stop_on_buy",
+)
 
 # ---------------------------------------------------------------- 实战·状态条
 STATUS_EXPIRED = "status.expired"
@@ -148,9 +157,9 @@ SHELL_IDS = (
     THEME_TWEAKS, APP_TOAST,
 )
 HOME_IDS = (
-    TRAIN_START, TRAIN_ADVANCED, TRAIN_CHIP_CASH, TRAIN_CHIP_SPAN, TRAIN_CHIP_SHORT,
-    TRAIN_CHIP_HIDE, TRAIN_CHIP_RANDOM, TRAIN_SPAN_313, TRAIN_SPAN_CUSTOM,
-    TRAIN_SPAN_UNLIMITED, TRAIN_SPAN_INPUT, HOME_ARCHIVE_ROW,
+    TRAIN_START, TRAIN_SPAN_CUSTOM, TRAIN_SPAN_UNLIMITED, TRAIN_SPAN_INPUT,
+    TRAIN_CASH_50000, TRAIN_CASH_100000, TRAIN_CASH_500000, TRAIN_CASH_INPUT,
+    HOME_ARCHIVE_ROW, HOME_ARCHIVE_DETAIL,
 )
 LIVE_STATUS_IDS = (STATUS_EXPIRED, STATUS_TOOLS, ACCOUNT_QTY)
 PERIOD_IDS = (
@@ -196,13 +205,18 @@ ALL_IDS: tuple[str, ...] = (
     + DIALOG_IDS + SETTLE_IDS + SETTINGS_IDS + ARCHIVE_IDS + STATE_IDS
 )
 
-# 带参数的两族只给前缀，具体值由 15 项字段名 / 8 个颜色键拼出来
-ID_PATTERNS = (SETTINGS_FIELD_PREFIX, THEME_COLOR_PREFIX)
+# 带参数的两族只给前缀，具体值由 11 个首页字段 / 14 个设置字段 / 8 个颜色键拼出来
+ID_PATTERNS = (SETTINGS_FIELD_PREFIX, THEME_COLOR_PREFIX, TRAIN_FIELD_PREFIX)
 
 
 def settings_field(name: str) -> str:
-    """`settings.field.<name>`，`name` 用 Settings 的 15 个字段名。"""
+    """`settings.field.<name>`，`name` 用 Settings 的 14 个字段名。"""
     return SETTINGS_FIELD_PREFIX + name
+
+
+def train_field(name: str) -> str:
+    """`train.field.<name>`，`name` 用首页参数卡那 11 个字段名（`TRAIN_FIELD_NAMES`）。"""
+    return TRAIN_FIELD_PREFIX + name
 
 
 # ---------------------------------------------------------------- data-test（可读值钩子）

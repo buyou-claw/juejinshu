@@ -252,63 +252,79 @@ def step_start_entry(g: Gate) -> str:
 
 
 def step_start_params(g: Gate) -> str:
-    """§1 开局参数：5 项 chip + 高级设置；改一个资金档看它落进摘要。"""
+    """§1 开局参数：11 项平铺、点一次就改（没有 chip、没有「高级设置」）。
+
+    这一步只走用户的路：点这一格 → 在数字框里打字 → 离开（Tab = change）。
+    改完立刻写进 `cache/config.json`，所以判据看**快照**，不看某个 chip 上的文字。
+    """
     app = g.app
-    app.click("train.chip.cash")
-    expect(app.wait_for("train.cash.500000", 30), "点 train.chip.cash 后资金面板没展开")
-    app.click("train.cash.500000")
-    ok = app.wait_until(lambda: "500,000" in txt(app, "start.cash"), timeout=30)
-    expect(ok, "start.cash：期望含「500,000」，实际 %r" % txt(app, "start.cash"))
-    app.click("train.chip.cash")
-    app.click("train.advanced")
-    adv = app.wait_until(
-        lambda: app.eval_js("document.querySelector('[data-id=\"train.advanced\"]')"
-                            ".getAttribute('aria-expanded')") == "true", timeout=30)
-    expect(adv, "train.advanced：期望展开（aria-expanded=true）")
-    app.click("train.advanced")
-    return "资金 500000 生效；高级设置可展开（5 项 chip 就位）"
+    ids = app.eval_js(
+        "Array.from(document.querySelectorAll('[data-id^=\"train.field.\"]'))"
+        ".map(function (el) { return el.getAttribute('data-id'); })")
+    expect(len(ids) == 11, "首页参数卡期望 11 项 train.field.*，实际 %d 项：%r" % (len(ids), ids))
+    for gone in ("train.chip.cash", "train.advanced", "train.span.313"):
+        expect(not app.exists(gone), "%s 还在 DOM 里（参数卡不该有 chip / 高级设置）" % gone)
+
+    app.click("train.field.initial_cash")      # 点这一格：焦点进数字框
+    app.fill("train.cash.input", "500000")
+    app.press("Tab")                           # 离开这一格 = change = 提交
+    ok = app.wait_until(lambda: app.snapshot()["start"]["cash"] == 500000.0, timeout=30)
+    expect(ok, "start.cash：期望 500000，实际 %r" % app.snapshot()["start"]["cash"])
+    shown = app.value("train.cash.input")
+    expect(shown == "500000", "初始资金框没画成 500000（实际 %r）" % shown)
+    return "11 项直接可改；初始资金 500000 已落到内核（无 chip / 无高级设置）"
 
 
 def step_start_span(g: Gate) -> str:
-    """§1 选择区间：自定义 300–500，落到摘要里的「N 个交易日」。"""
+    """§1 选择区间：自定义 300–500，落到内核的 `span_days`（开局后就是 `session.total`）。"""
     app = g.app
     span = random.Random(g.seed).randint(300, 500)
+    if span == 313:                            # 313 是「默认那一档」，别让它冒充自定义
+        span = 314
     g.ctx["span"] = span
-    app.click("train.chip.span")
-    expect(app.wait_for("train.span.custom", 30), "点 train.chip.span 后跨度面板没展开")
     app.click("train.span.custom")
     app.fill("train.span.input", str(span))
-    ok = app.wait_until(lambda: "%d 个交易日" % span in txt(app, "start.span"), timeout=30)
-    expect(ok, "start.span：期望「%d 个交易日」，实际 %r" % (span, txt(app, "start.span")))
-    app.click("train.chip.span")
-    return "跨度 %d 个交易日（300–500 自定义，≥300 判据成立）" % span
+    app.press("Tab")
+    ok = app.wait_until(lambda: app.snapshot()["start"]["span_days"] == span, timeout=30)
+    expect(ok, "start.span_days：期望 %d，实际 %r"
+           % (span, app.snapshot()["start"]["span_days"]))
+    pressed = app.attr("train.span.custom", "aria-pressed")
+    expect(pressed == "true", "train.span.custom：期望 aria-pressed=true（当前档），实际 %r" % pressed)
+    return "跨度 %d 个交易日（自定义 300–500，≥300 判据成立）" % span
 
 
 def step_start_blind(g: Gate) -> str:
-    """§1 双盲开关：两个独立开关，可分别关掉再打开。"""
+    """§1 双盲开关：两个独立开关各一格，点一下就改；做空也在这里开（四向交易要用）。"""
     app = g.app
-    app.click("train.chip.hide")
-    expect(app.wait_for("train.toggle.hide_date", 30), "点 train.chip.hide 后双盲面板没展开")
-    before = txt(app, "start.hide")
-    app.click("train.toggle.hide_date")
-    off = app.wait_until(lambda: txt(app, "start.hide") != before, timeout=30)
-    expect(off, "start.hide：关掉「隐藏日期」后摘要没变（仍 %r）" % before)
-    after = txt(app, "start.hide")
-    app.click("train.toggle.hide_date")
-    back = app.wait_until(lambda: txt(app, "start.hide") == before, timeout=30)
-    expect(back, "start.hide：重新打开后摘要没回来（%r → 期望 %r）" % (txt(app, "start.hide"), before))
-    app.click("train.chip.hide")
-    # 做空：开着，四向交易要用（docs/00 §6 第 2 条）
-    app.click("train.chip.short")
-    expect(app.wait_for("train.toggle.short", 30), "点 train.chip.short 后做空面板没展开")
-    state = app.attr("train.toggle.short", "aria-pressed")
-    if state != "true":
-        app.click("train.toggle.short")
+    before = bool(app.snapshot()["start"]["hide_date"])
+    app.click("train.field.hide_date")
+    off = app.wait_until(
+        lambda: app.snapshot()["start"]["hide_date"] is (not before), timeout=30)
+    expect(off, "train.field.hide_date：点了之后快照没变（仍 %r）" % before)
+    app.click("train.field.hide_date")
+    back = app.wait_until(
+        lambda: app.snapshot()["start"]["hide_date"] is before, timeout=30)
+    expect(back, "train.field.hide_date：再点一次没回到 %r" % before)
+
+    # 隐藏名称是**另一个**开关：动它不该动到「隐藏日期」
+    app.click("train.field.hide_name")
+    flipped = app.wait_until(
+        lambda: app.snapshot()["settings"]["hide_name"] is False, timeout=30)
+    expect(flipped, "train.field.hide_name：点一下没有变成关")
+    expect(app.snapshot()["settings"]["hide_date"] is before,
+           "两个双盲开关串了：动「隐藏名称」把「隐藏日期」也改了")
+    app.click("train.field.hide_name")
+    expect(app.wait_until(
+        lambda: app.snapshot()["settings"]["hide_name"] is True, timeout=30),
+        "train.field.hide_name：再点一次没回到开")
+
+    # 做空：开着，四向交易要用（`docs/00` §6 第 2 条）
+    if not app.snapshot()["start"]["allow_short"]:
+        app.click("train.field.allow_short")
         expect(app.wait_until(
-            lambda: app.attr("train.toggle.short", "aria-pressed") == "true", timeout=30),
-            "train.toggle.short：期望 aria-pressed=true（四向交易需要它）")
-    app.click("train.chip.short")
-    return "双盲两开关独立可关可开（%r → %r → 回来）；做空已开启" % (before, after)
+            lambda: app.snapshot()["start"]["allow_short"] is True, timeout=30),
+            "train.field.allow_short：期望点了之后开局参数里是 true（四向交易需要它）")
+    return "双盲两开关各自独立、可反复开关；做空已开启"
 
 
 def step_shell_route(g: Gate) -> str:
@@ -1190,22 +1206,15 @@ def _archive_rows(app: uiapp.App) -> int:
         ".length" ) or 0)
 
 
-def _click_archive_row(g: Gate) -> None:
-    """点首页第一行**真存档**（模板行是隐藏的，点它会 0 尺寸）。"""
-    app = g.app
-    ok = app.wait_until(
-        lambda: app.visible('[data-id="home.archive.row"][data-archive-id]:not([data-archive-id=""])'),
-        timeout=30)
-    expect(ok, "home.archive.row：30s 内没有可见的存档行（home.archives=%r）"
-           % [item.get("id") for item in app.snapshot()["home"]["archives"]])
-    app.click('[data-id="home.archive.row"][data-archive-id]:not([data-archive-id=""])')
-
-
 def _open_archive(g: Gate, widget: str, timeout: float = 30.0) -> None:
     """打开存档抽屉并把某条记录选上，直到 `widget` 这个按钮**真能点**（不是只在 DOM 里）。
 
     `wait_for` 只问「元素在不在」，抽屉关着时里面的按钮也在 DOM 里（0 尺寸）——
     拿它判「能点」会假通过，随后的 click 才炸。这里一律用 `visible`，并且重开一次兜底。
+
+    票 01 起**点存档行 = 复盘（`review.open`）**，不再开抽屉，所以兜底不能靠点行：
+    抽屉可能早就开着、选的却是「还没取到存档」的那一拍（按钮全灰）。
+    重开一次（`openArchive(state.archiveId || null)` 会落到 `home.archives[0]`）就点亮了。
     """
     app = g.app
 
@@ -1216,13 +1225,19 @@ def _open_archive(g: Gate, widget: str, timeout: float = 30.0) -> None:
             "(function () { const b = document.querySelector('[data-id=\"%s\"]');"
             " return !!b && b.offsetParent !== null && !b.disabled; })()" % widget))
 
+    def reopen() -> None:
+        if app.visible("archive.detail"):
+            app.click("archive.close")
+            app.wait_until(lambda: not app.visible("archive.detail"), timeout=15)
+        app.click("nav.archive")
+        app.wait_until(lambda: app.visible("archive.detail"), timeout=15)
+
     if not app.visible("archive.detail"):
         app.click("nav.archive")
         app.wait_until(lambda: app.visible("archive.detail"), timeout=15)
     if app.wait_until(enabled, timeout=8):
         return
-    if _archive_rows(app):
-        _click_archive_row(g)
+    reopen()
     if app.wait_until(enabled, timeout=timeout):
         return
     raise StepFail("%s 不可点（抽屉=%r，能点=%r，rows=%d，archiveId=%r，home.archives=%r）" % (
