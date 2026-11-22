@@ -1016,7 +1016,9 @@
     })
       .then(function (res) { return res.json(); })
       .then(function (data) {
-        state.sent.push({ cmd: cmd, ok: !!(data && data.ok) });
+        state.sent.push({ cmd: cmd, ok: !!(data && data.ok),
+          code: (data && data.error && data.error.code) || "",
+          text: (data && data.error && data.error.text) || "" });
         if (state.sent.length > 50) state.sent.shift();
         if (data && data.snapshot) applySnapshot(data.snapshot);
         if ((!data || data.ok !== true) && !quiet) {
