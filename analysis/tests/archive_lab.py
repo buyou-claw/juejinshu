@@ -44,6 +44,29 @@ def make_bars(count: int = 620, base: float = 10.0, step: float = 0.01) -> list[
     return bars
 
 
+#: 一天的 5 分钟时刻表（`docs/04` §4.1：上午 9:35–11:30 与下午 13:05–15:00，各 24 根 = 48 根）
+MINUTE_TIMES: tuple[int, ...] = tuple(
+    (minute // 60) * 100 + minute % 60
+    for start, count in ((9 * 60 + 35, 24), (13 * 60 + 5, 24))
+    for minute in (start + 5 * i for i in range(count))
+)
+
+
+def make_minute_bars(daily: Iterable[Bar]) -> list[Bar]:
+    """把日线摊成 5 分钟：同一交易日 48 根，收盘都给当日收盘（`date`/`time` 是真值）。
+
+    票 08 的周期切换要用它（`DirectoryPack.raw_bars('5m')` 直接读这一层，不做聚合）；
+    判据只关心「哪一天 / 一天几根」，所以价格不另造形态。
+    """
+    out: list[Bar] = []
+    for bar in daily:
+        for hhmm in MINUTE_TIMES:
+            out.append(Bar(date=int(bar.date), time=hhmm, open=bar.open, high=bar.high,
+                           low=bar.low, close=bar.close, volume=bar.volume,
+                           pre_close=0.0, trading_days=1))
+    return out
+
+
 class FakeLib:
     """`blind.pick` / `DirectoryPack` / `ResourceProbe` 三处用到的最小资源库。
 
@@ -70,7 +93,11 @@ class FakeLib:
 
     def minute_bars(self, code: str, day: Any = None, start: Any = None,
                     end: Any = None) -> list[Bar]:
-        return []
+        """5 分钟（票 08 的周期切换要读它）：按日线摊出来，再按 `start`/`end` 裁。"""
+        rows = make_minute_bars(self._bars.get(code, ()))
+        lo = int(str(start).replace("-", "")) if start else 0
+        hi = int(str(end).replace("-", "")) if end else 99999999
+        return [row for row in rows if lo <= row.date <= hi]
 
     def calendar_values(self) -> list[int]:
         return sorted({bar.date for bars in self._bars.values() for bar in bars})

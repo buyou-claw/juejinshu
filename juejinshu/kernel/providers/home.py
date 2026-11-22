@@ -363,15 +363,12 @@ def _clear_confirm(ctx: Any) -> None:
 
 
 def _clear_transients(ctx: Any) -> None:
-    """清掉「上一局带过来」的临时 UI 状态：确认框 / 下单框 / 理由气泡 / 尺子。
+    """清掉「上一局带过来」的临时 UI 状态（确认框 / 下单框 / 理由气泡 / 尺子）。
 
-    这些都在 `ctx` 上、都不进存档（`docs/03` §7 的 `dialogs` 与 `chart.ruler`）：
-    换一档看盘时留着它们，界面就会弹出一个指着别的一局的气泡或确认框。
+    实现只有 `live.clear_transients()` 一份（`_close_idle_session` 也调它）：
+    这里只做转手，免得同一组 attr 在两个 provider 里各清一遍、以后加一项漏一处。
     """
-    _clear_confirm(ctx)
-    setattr(ctx, live_provider.ORDER_ATTR, None)
-    setattr(ctx, live_provider.NOTE_ATTR, None)
-    setattr(ctx, live_provider.RULER_ATTR, None)
+    live_provider.clear_transients(ctx)
 
 
 def _stop_from_detail(detail: dict[str, Any]) -> float | None:

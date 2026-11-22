@@ -1,8 +1,8 @@
 /* screens.review.js · 复盘外壳（票 03）
    ============================================================================
    契约：`docs/02` §7.5（复盘画面：保留什么、移除什么、底部三键）、`docs/03` §6/§7、
-   `adr/0011`（只读可批注）；命令 `review.open` / `review.exit` / `review.stats` /
-   `review.csv`（`docs/03` §5）。
+   `adr/0011`（只读可批注）；命令只有 `review.open` / `review.exit` 两条（`docs/03` §5），
+   底部三个按钮里 `review.stats` / `review.csv` 是**控件编号**（§6），不是命令。
 
    复盘与训练共用一块「实战屏」，换的是**外壳**：
 
@@ -35,7 +35,7 @@
     { id: "review.exit", label: "退出复盘", title: "回首页（存档一个字节都不动）", end: true }
   ];
   var CSV_FALLBACK = "已导出成交明细";
-  var CSV_NOT_READY = "导出功能未就绪";
+  var CSV_NOT_READY = JJS.CSV_NOT_READY;      // 一处定义在 app.js
 
   /* 训练外壳 / 复盘外壳的节点（HTML 里两组成对出现，运行时只留一组） */
   var ROLE = 'data-role';

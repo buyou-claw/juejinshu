@@ -63,6 +63,16 @@ def detail_of(tmp_path: Path, number: int = 1) -> dict[str, Any]:
     return json.loads(path.read_text("utf-8"))
 
 
+def on_disk_annotations(tmp_path: Path, number: int = 1) -> list[tuple[int, str]]:
+    """盘上那一档的标注 → `[(index, text)]`。
+
+    `date` 是**只增**的可选字段（写标注时记下那一根的真日期，读侧按它跨周期映射），
+    所以这里只比下标与文字；`date` 本身由跨周期那条用例单独钉住。
+    """
+    rows = detail_of(tmp_path, number).get("annotations") or []
+    return [(int(row["index"]), str(row["text"])) for row in rows]
+
+
 def trade(ctx: Any, side: str, qty: int, reason: str = "") -> dict[str, Any]:
     return lab.session_of(ctx).submit_order(side, qty, None, reason=reason)
 
@@ -152,19 +162,75 @@ def test_annotations_can_be_added_edited_and_removed_and_all_land(tmp_path):
     ctx = open_review(tmp_path)
 
     bridge.dispatch(ctx, "mark.annotation", {"index": 3, "text": ANNOT_TEXT})
-    assert detail_of(tmp_path)["annotations"] == [{"index": 3, "text": ANNOT_TEXT}]
+    assert on_disk_annotations(tmp_path) == [(3, ANNOT_TEXT)]
     assert lab.snapshot(ctx)["chart"]["annotations"] == [{"index": 3, "text": ANNOT_TEXT}]
 
     bridge.dispatch(ctx, "mark.annotation", {"index": 3, "text": STEP_TEXT})   # 改文本
-    assert detail_of(tmp_path)["annotations"] == [{"index": 3, "text": STEP_TEXT}]
+    assert on_disk_annotations(tmp_path) == [(3, STEP_TEXT)]
     bridge.dispatch(ctx, "mark.annotation", {"index": 7, "text": "第二根"})     # 另一根
     bridge.dispatch(ctx, "mark.annotation", {"index": 3, "text": ""})          # 删掉第一根
-    assert detail_of(tmp_path)["annotations"] == [{"index": 7, "text": "第二根"}], \
-        "删掉之后盘上只剩另一根"
+    assert on_disk_annotations(tmp_path) == [(7, "第二根")], "删掉之后盘上只剩另一根"
 
     _ctx, snap = reopen(tmp_path)
     assert snap["chart"]["annotations"] == [{"index": 7, "text": "第二根"}], \
         "退出重进：标注还在原来那根（index 与文本都相等）"
+
+
+def test_an_annotation_stays_on_its_own_trading_day_across_periods(tmp_path):
+    """判据 2 的跨周期一半：1d 上标的那根，切到 5m 落在**该交易日最后一根**，切回还在原处。
+
+    评审实测的缺陷：`mark.annotation` 把**当前周期**的下标直接写进存档的
+    `annotations[].index`，换周期再读就落到别的根上（超出根数还会被静默滤掉）。
+    修法（只增不改）：写的时候记下这一根的真日期 `date`，读的时候按「当前周期里同一
+    交易日的那一根（取该周期最后一根）」重算下标；`chart.annotations` 的形状不变。
+    """
+    build_archive(tmp_path)
+    ctx = open_review(tmp_path)
+    chart = lab.snapshot(ctx)["chart"]
+    assert chart["period"] == "1d"
+    bars = chart["bars"]
+    # 挑**已揭示段末尾**那一根：5m 窗口只有最近约 10 个交易日（`MINUTE_CONTEXT_BARS`），
+    # 标在左侧 warmup 上的那根按口径就该「图上不摆」（那天不在窗口里）。
+    index = len(bars) - 2
+    day = str(bars[index]["t"])                      # 复盘态解除双盲：`t` 是真日期
+    assert day.count("-") == 2, "1d 的 `t` 要是真日期，实际 %r" % day
+
+    bridge.dispatch(ctx, "mark.annotation", {"index": index, "text": ANNOT_TEXT})
+    saved = detail_of(tmp_path)["annotations"]
+    assert [(row["index"], row["text"]) for row in saved] == [(index, ANNOT_TEXT)]
+    assert str(saved[0].get("date") or "") == day.replace("-", ""), \
+        "写标注时要把这一根的真日期一起落盘，实际 %r" % (saved,)
+
+    # 切 5m：标注出现在该交易日的最后一根上
+    bridge.dispatch(ctx, "chart.period", {"period": "5m"})
+    five = lab.snapshot(ctx)["chart"]
+    assert five["period"] == "5m" and five["bars"], "5m 没取到 K 线"
+    same_day = [pos for pos, bar in enumerate(five["bars"])
+                if str(bar["t"]).startswith(day)]
+    assert same_day, "5m 窗口里没有 %s（%d 根）" % (day, len(five["bars"]))
+    assert str(five["bars"][same_day[-1]]["t"]).endswith(" 15:00"), \
+        "「该交易日最后一根」= 15:00 那根，实际 %r" % five["bars"][same_day[-1]]["t"]
+    assert five["annotations"] == [{"index": same_day[-1], "text": ANNOT_TEXT}], \
+        "5m 上的标注要落在该交易日最后一根（%d），实际 %r" % (
+            same_day[-1], five["annotations"])
+
+    # 切回 1d：回到原来那根
+    bridge.dispatch(ctx, "chart.period", {"period": "1d"})
+    back = lab.snapshot(ctx)["chart"]
+    assert back["period"] == "1d"
+    assert back["annotations"] == [{"index": index, "text": ANNOT_TEXT}], \
+        "切回 1d 要回到原来那根，实际 %r" % (back["annotations"],)
+
+    # 老档（只有 index、没有 date）：读出来不报错，按 index 原样用
+    path = records_of(tmp_path) / "jyRec1.json"
+    raw = json.loads(path.read_text("utf-8"))
+    for row in raw["annotations"]:
+        row.pop("date", None)
+    path.write_text(json.dumps(raw, ensure_ascii=False, indent=1), "utf-8")
+    legacy = lab.snapshot(open_review(tmp_path))["chart"]
+    assert legacy["period"] == "1d"
+    assert legacy["annotations"] == [{"index": index, "text": ANNOT_TEXT}], \
+        "没有 date 的老数据按 index 原样用，实际 %r" % (legacy["annotations"],)
 
 
 def test_an_archive_without_annotations_opens_and_only_gains_that_one_key(tmp_path):
@@ -182,7 +248,7 @@ def test_an_archive_without_annotations_opens_and_only_gains_that_one_key(tmp_pa
 
     bridge.dispatch(ctx, "mark.annotation", {"index": 5, "text": "老档新标"})
     after = json.loads(path.read_text("utf-8"))
-    assert after["annotations"] == [{"index": 5, "text": "老档新标"}]
+    assert on_disk_annotations(tmp_path) == [(5, "老档新标")]
     after.pop("annotations")
     assert after == before, "第一次写标注只增这一个键，原有键一个不动"
 
@@ -245,7 +311,7 @@ def test_a_failed_annotation_write_rolls_back_the_chart_and_keeps_the_archive(tm
 
     blocker.rmdir()
     bridge.dispatch(ctx, "mark.annotation", {"index": 3, "text": STEP_TEXT})
-    assert detail_of(tmp_path)["annotations"] == [{"index": 3, "text": STEP_TEXT}]
+    assert on_disk_annotations(tmp_path) == [(3, STEP_TEXT)]
 
 
 def test_a_detail_turned_into_a_directory_is_a_chinese_failure(tmp_path):
@@ -316,7 +382,8 @@ def test_the_pack_carries_reasons_and_annotations_to_another_directory(tmp_path)
         assert {"manifest.json", "detail.json", "reasons.json"} <= names, names
         packed = json.loads(bundle.read("detail.json").decode("utf-8"))
         packed_reasons = json.loads(bundle.read("reasons.json").decode("utf-8"))
-    assert packed["annotations"] == [{"index": 3, "text": ANNOT_TEXT}], "包里要带标注"
+    assert [(row["index"], row["text"]) for row in packed.get("annotations") or ()] == \
+        [(3, ANNOT_TEXT)], "包里要带标注"
     assert [row["reason"] for row in packed["trades"]][2] == REASON_NEW, "包里要带理由"
     assert any(row["reason"] == REASON_NEW for row in packed_reasons)
 
@@ -386,7 +453,7 @@ def test_the_settle_screen_review_also_writes_back_to_the_archive(tmp_path):
     saved = detail_of(tmp_path)
     assert saved["trades"][1]["reason"] == REASON_NEW, \
         "结算屏改的理由只落在内存里（用户会以为存上了）"
-    assert saved["annotations"] == [{"index": 2, "text": ANNOT_TEXT}], \
+    assert on_disk_annotations(tmp_path) == [(2, ANNOT_TEXT)], \
         "结算屏加的标注没写回存档"
     assert lab.snapshot(ctx)["review"]["active"] is False, "写回不改变「这是结算屏」这件事"
 

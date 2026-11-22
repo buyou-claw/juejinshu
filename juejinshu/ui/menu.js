@@ -40,7 +40,7 @@
   var TOOL_NAMES = ["trade_history", "journal", "orig_detail"];
   var OVERLAY_INDEX = "sh000001";          // `docs/03` §5 定稿：大盘对照用上证指数
   var OVERLAY_HINT = "这一段的指数行情不完整，画不了对照线";
-  var CSV_NOT_READY = "导出功能未就绪";
+  var CSV_NOT_READY = JJS.CSV_NOT_READY;      // 一处定义在 app.js（评审：别三处各写一句）
   var CSV_PREFIX = "已导出：";             // 与内核提示条同一句（票 10）
   var LINE_WIDTHS = [1, 1.5, 2];
   /* 复盘态「止损线」的悬停原因（`docs/02` §7.5 逐字；判据按它断言） */

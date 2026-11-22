@@ -13,6 +13,10 @@
 
   var JJS = (window.JJS = window.JJS || {});
 
+  /* 导出没接上时那一句：右键层 / 结算页 / 复盘页共用一份，别三处各写一句（评审）。
+     app.js 先于各屏脚本加载，所以这里挂上、别处直接用。 */
+  JJS.CSV_NOT_READY = "导出功能未就绪";
+
   var API = { snapshot: "/api/snapshot", command: "/api/command" };
 
   /* 12 键（docs/02 §7.4 / §6「12 键表」）。按钮上印的键位来自这里。 */

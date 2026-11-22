@@ -133,12 +133,14 @@ def ledger(snapshot: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------- 命令存在
 
 def test_review_commands_are_the_only_way_into_an_archive():
-    """存档的唯一读法 = 复盘；续训（`archive.resume`）连命令层一起删（`adr/0010`）。"""
+    """存档的唯一读法 = 复盘；续训（`archive.resume`）连命令层一起删（`adr/0010`）。
+
+    「有没有人手接这条命令」不在这里断言（那要看 `bridge` 的内部表）：下面每一条
+    `review.open` / `review.exit` 的用例走一次真命令，没人接就会以 `NOT_IMPLEMENTED` 红。
+    """
     assert bridge.is_known("review.open")
     assert bridge.is_known("review.exit")
     assert not bridge.is_known("archive.resume"), "续训由票 05 删掉了"
-    for cmd in ("review.open", "review.exit"):
-        assert callable(bridge._HANDLERS.get(cmd)), f"{cmd} 要有人接"
 
 
 # ---------------------------------------------------------------- 进复盘

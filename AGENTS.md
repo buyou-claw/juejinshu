@@ -34,7 +34,7 @@
 
 | 命令 | 干什么 | 多久 |
 |---|---|---|
-| `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
+| `python analysis\accept_v0.py` | **验收门**：40 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
 | `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：故意改坏一条断言，必须变红 | 约 75 秒（等于再跑一遍门） |
 | `python analysis\gate.py --lane <车道>` | **车道入口**（骨架）：选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选车道 | docs 1 s / fast 73 s / e2e 75 s |
 | `python analysis\check_docs.py` | **文档与代码对齐**：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列，对不上就红并指出改哪个文件 | 2 秒 |
