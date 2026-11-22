@@ -28,6 +28,8 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "trade.delete",
     "archive.list", "archive.save", "archive.resume", "archive.delete",
     "archive.export", "archive.import",
+    # 票 02 增补（`docs/03` §5「只增不改」）：存档的唯一读法 = 复盘（ADR 0011）
+    "review.open", "review.exit",
     "csv.export",
     "theme.toggle", "theme.set", "theme.reset", "theme.export", "theme.import",
     "settings.update", "data.import_pack",

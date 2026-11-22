@@ -231,14 +231,17 @@ def test_one_reason_shows_up_in_four_places_and_changing_it_changes_all(tmp_path
 # ---------------------------------------------------------------- 删除成交
 
 def test_delete_trade_removes_the_reason_everywhere(tmp_path):
+    """训练中删一笔：理由与那笔成交一起消失，账本仍然成立。
+
+    复盘态（`reviewing`）下 `trade.delete` 被票 02 的只读守卫拒掉（`adr/0011`：
+    复盘只能改理由与标注），所以「统计同步」这一半改由结算来验：删完再结算，
+    结算右卡（`settlement.markers`，`settlement.build` 现算）只剩一笔。
+    """
     ctx = make_ctx(tmp_path)
     start(ctx)
     buy(ctx)
     sell(ctx)
     bridge.dispatch(ctx, "note.save", {"seq": 2, "text": "要删掉的理由"})
-    snap = settle(ctx)
-    assert any(row["reason"] == "要删掉的理由"
-               for row in snap["settlement"]["markers"])
 
     bridge.dispatch(ctx, "trade.delete", {"seq": 2})      # 删最后一笔（平仓）：账本仍然成立
     got = api.snapshot(ctx)
@@ -249,9 +252,13 @@ def test_delete_trade_removes_the_reason_everywhere(tmp_path):
                for row in got["chart"]["markers"])
     assert all("要删掉的理由" not in str(row.get("reason"))
                for row in got["tools"]["journal"])
-    assert all("要删掉的理由" not in str(row.get("reason"))
-               for row in got["settlement"]["markers"])
-    assert len(got["settlement"]["markers"]) == 1, "结算右卡跟着少一行（重算过）"
+
+    settled = settle(ctx)
+    # 删掉平仓之后还持着 1000 股：结算先强平，所以右卡是「买开 + 强平」两行（现算，不是旧账）
+    markers = settled["settlement"]["markers"]
+    assert len(markers) == 2, markers
+    assert [row["action"] for row in markers] == ["买开仓", "卖平仓"]
+    assert all("要删掉的理由" not in str(row.get("reason")) for row in markers)
 
 
 def test_delete_a_trade_that_later_trades_depend_on_is_refused(tmp_path):

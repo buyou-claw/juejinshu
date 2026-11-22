@@ -44,6 +44,18 @@ class StateMachine:
         self._phase = REVIEWING
         return self._phase
 
+    def review(self) -> str:
+        """读档进复盘（票 02）：`idle → reviewing`。
+
+        复盘态**可以从存档重新进入**，不再只属于「刚结算的那一局」（`adr/0011`）：
+        已经在 `reviewing` 时再读一条档（同一条或另一条）保持不变，所以连开两次是幂等的。
+        训练中不走这条路（先结束或放弃），`training → reviewing` 只有 `finish()` 一条。
+        """
+        if self._phase == TRAINING:
+            raise KernelError("BAD_PHASE", "正在训练中；先结束或放弃这一局，再看存档")
+        self._phase = REVIEWING
+        return self._phase
+
     def back_home(self) -> dict:
         """请求回主界面。
 

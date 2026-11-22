@@ -1,4 +1,4 @@
-"""`data` / `home` / `start` 三个分区 + 存档的六条命令（票 11）。
+"""`data` / `home` / `start` 三个分区 + 存档的六条命令（票 11）+ 复盘的两条（票 02）。
 
 票 03 接「数据就绪部分」：`data` 分区的 `ready/state/error/resource_path/symbols/
 daily_start/daily_end/minute_pack` 全部填真值，探测在**后台线程**里跑（`ResourceProbe`），
@@ -6,6 +6,15 @@ daily_start/daily_end/minute_pack` 全部填真值，探测在**后台线程**�
 
 票 11 接首页存档列表、4 项统计与 `archive.*` 六条命令（`docs/03` §5）：
 `list / save / resume / delete / export / import`。默认值即 `docs/03` §7。
+
+## 复盘（票 02，`adr/0011`）
+
+* `review.open {id}`：读档 → 用 `stock.code`+`period` 重取 bars（存档不落 K 线）→
+  恢复游标/持仓/成交/理由/止损 → `mark_review()` 解除双盲 → `seek(0)` 停在窗口第 1 根
+  → 阶段进 `reviewing`。要不到行情就 `RESOURCE_MISSING` +「只给统计」，**不崩、不改档**。
+* `review.exit`：回 `idle`，**存档一个字节都不动**（关掉的只是内存里这一份）。
+* 复盘态只读：会改账本或游标的命令在 `live.require_writable()` **一处**拦掉
+  （`docs/02` §7.5）；缩放 / 周期 / 理由 / 标注 / 尺子 / 点行跳转 / 导出 CSV 照常。
 
 ## 存档的读写分工
 
@@ -31,7 +40,7 @@ from ...core import config
 from ...core.errors import KernelError
 from ...core.store import append_log
 from ...data import resource
-from ...domain import archive, blind
+from ...domain import archive, blind, settlement
 from ...domain import session as session_mod
 from .. import bridge
 from . import live as live_provider
@@ -309,6 +318,45 @@ def _clear_confirm(ctx: Any) -> None:
     setattr(ctx, live_provider.CONFIRM_ATTR, None)
 
 
+def _clear_transients(ctx: Any) -> None:
+    """清掉「上一局带过来」的临时 UI 状态：确认框 / 下单框 / 理由气泡 / 尺子。
+
+    这些都在 `ctx` 上、都不进存档（`docs/03` §7 的 `dialogs` 与 `chart.ruler`）：
+    换一档看盘时留着它们，界面就会弹出一个指着别的一局的气泡或确认框。
+    """
+    _clear_confirm(ctx)
+    setattr(ctx, live_provider.ORDER_ATTR, None)
+    setattr(ctx, live_provider.NOTE_ATTR, None)
+    setattr(ctx, live_provider.RULER_ATTR, None)
+
+
+def _stop_from_detail(detail: dict[str, Any]) -> float | None:
+    """存档里的止损位：优先 `resume.stop_price`，其次 v1 顶层的 `stop_price`。"""
+    resume = detail.get("resume") if isinstance(detail.get("resume"), dict) else {}
+    stop = resume.get("stop_price")
+    if stop is None:
+        stop = detail.get("stop_price")
+    return None if stop is None else float(stop)
+
+
+def _publish_settlement(ctx: Any, session: Any) -> None:
+    """把**这一档**的统计挂到 `settlement` 分区（复盘里的「看统计」读它）。
+
+    为什么必须重算：`settlement` 分区只在 `reviewing` 给值，而复盘态现在可以从任意
+    一条存档进来 —— 不重算就会把上一局（甚至刚结算那一局）的 14 项摆在另一局的
+    复盘画面上。算的入口仍是 `domain.settlement.build` 一处（票 09 的口径）。
+    """
+    from . import settle as settle_provider           # noqa: PLC0415 — 避免 import 环
+
+    setattr(ctx, settle_provider.SETTLE_ATTR, settlement.build(session))
+
+
+def _clear_settlement(ctx: Any) -> None:
+    from . import settle as settle_provider           # noqa: PLC0415 — 避免 import 环
+
+    setattr(ctx, settle_provider.SETTLE_ATTR, None)
+
+
 # ---------------------------------------------------------------- 本局 ↔ 存档编号
 
 def _origin_stamp(session: Any) -> tuple[str, int, int]:
@@ -424,12 +472,7 @@ def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
     session = live_provider.current_session(ctx)
     archive.restore_session(session, detail, bars, settings=settings, name=name)
     session.pack = pack
-
-    stop = (detail.get("resume") or {}).get("stop_price") \
-        if isinstance(detail.get("resume"), dict) else None
-    if stop is None:
-        stop = detail.get("stop_price")
-    setattr(ctx, live_provider.STOP_ATTR, None if stop is None else float(stop))
+    setattr(ctx, live_provider.STOP_ATTR, _stop_from_detail(detail))
 
     state = getattr(ctx, "state", None)
     if state is not None:
@@ -441,6 +484,88 @@ def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
     drop_cache(ctx)
     append_log(f"[INFO] archive.resume ← {payload['record'].label}"
                f"（cursor={session.cursor}）")
+
+
+# ---------------------------------------------------------------- review.open / review.exit
+
+def _cmd_review_open(ctx: Any, args: dict[str, Any]) -> None:
+    """读档进复盘（`docs/03` §5/§9、`docs/02` §7.5、`adr/0011`）。
+
+    四步与蓝本（`archive.resume`）同源，只是终点不同 —— **进复盘态，不是回训练**：
+
+    1. 读档：`archive.resume_payload`（没有明细的老档在这里就给中文错误）；
+    2. 重取行情：存档不落 bars（`docs/04` §7），用 `stock.code` + `period` 现要；
+       要不到 → `RESOURCE_MISSING` +「只给统计」，**不崩、不静默改档**；
+    3. 恢复：游标 / 两本账 / 成交 / 理由 / 止损（`archive.restore_session`）；
+    4. 进复盘：`mark_review()` 解除双盲 → `seek(0)` 回到窗口第 1 根 → `state.review()`。
+
+    顺手把这一档的统计挂回 `settlement`（看统计）并清掉上一局遗留的临时 UI 状态。
+    盘上的存档一个字节都不写（读档路径）。
+    """
+    phase = _session_state(ctx)
+    if phase == "training":
+        raise KernelError("BAD_PHASE", "正在训练中；先结束或放弃这一局，再看存档")
+    try:
+        payload = archive.resume_payload(records_dir(ctx), args.get("id"))
+    except KernelError:
+        raise
+    except OSError as exc:
+        raise _failed("读不了存档目录", exc) from None
+
+    record = payload["record"]
+    detail = payload["detail"]
+    code, period = payload["code"], payload["period"]
+    settings = config.Settings.from_dict(detail.get("settings") or {})
+    pack = _pack_of(ctx)
+    if pack is None:
+        raise KernelError("RESOURCE_MISSING",
+                          "找不到行情资源库：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁")
+    try:
+        bars = list(pack.bars(code, period))
+    except Exception as exc:                          # noqa: BLE001 — 取数失败一律算「取不到」
+        append_log(f"[WARN] review.open 取 {code} 的 {period} 失败：{exc}")
+        bars = []
+    if not bars:
+        raise KernelError(
+            "RESOURCE_MISSING",
+            f"找不到 {record.label} 的行情（{code}），只给统计与 11 列，不给图")
+
+    name, _market = _name_market(ctx, code)
+    session = live_provider.current_session(ctx)
+    archive.restore_session(session, detail, bars, settings=settings, name=name)
+    session.pack = pack
+    setattr(ctx, live_provider.STOP_ATTR, _stop_from_detail(detail))
+    _publish_settlement(ctx, session)                 # 这一档的 6 项 + 14 项 + 买卖点
+
+    session.mark_review()                             # 双盲解除（真名/真日期），末端钉住
+    session.seek(0)                                   # 窗口第 1 根（不是结算末根）
+    state = getattr(ctx, "state", None)
+    if state is not None:
+        state.review()                                # idle → reviewing（其它阶段抛 BAD_PHASE）
+    _clear_transients(ctx)
+    bind_archive(ctx, record.number, session)
+    drop_cache(ctx)
+    append_log(f"[INFO] review.open ← {record.label}（cursor={session.cursor}，"
+               f"{len(bars)} 根，{len(session.trades)} 笔）")
+
+
+def _cmd_review_exit(ctx: Any, args: dict[str, Any]) -> None:
+    """退出复盘：回首页（`idle`），**存档一个字节都不动**（不 save、不 touch）。
+
+    内存里这一局要关掉（否则首页的「开始训练」会因为「已经在一局里了」被拒）；
+    「关掉」只清内存，盘上的档照旧 —— 判据是存档目录里每个文件的 sha256 不变。
+    """
+    if _session_state(ctx) == "training":
+        raise KernelError("BAD_PHASE", "正在训练中；先结束或放弃这一局")
+    state = getattr(ctx, "state", None)
+    if state is not None:
+        state.reset()
+    session = live_provider.current_session(ctx)
+    if getattr(session, "opened", False):
+        session.close()
+    _clear_transients(ctx)
+    _clear_settlement(ctx)
+    append_log("[INFO] review.exit → idle（不改档）")
 
 
 # ---------------------------------------------------------------- archive.delete
@@ -552,17 +677,21 @@ def _newest_package(directory: Path) -> Path | None:
 # ---------------------------------------------------------------- 注册
 
 COMMANDS = ("archive.list", "archive.save", "archive.resume", "archive.delete",
-            "archive.export", "archive.import")
+            "archive.export", "archive.import",
+            # 票 02：存档的唯一读法 = 复盘（`adr/0011`）
+            "review.open", "review.exit")
 
 
 def install() -> None:
-    """挂上存档的六条命令（幂等；`bridge.register` 后注册的生效）。"""
+    """挂上存档的六条命令 + 复盘的两条（幂等；`bridge.register` 后注册的生效）。"""
     bridge.register("archive.list", _cmd_archive_list)
     bridge.register("archive.save", _cmd_archive_save)
     bridge.register("archive.resume", _cmd_archive_resume)
     bridge.register("archive.delete", _cmd_archive_delete)
     bridge.register("archive.export", _cmd_archive_export)
     bridge.register("archive.import", _cmd_archive_import)
+    bridge.register("review.open", _cmd_review_open)
+    bridge.register("review.exit", _cmd_review_exit)
 
 
 install()
