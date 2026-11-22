@@ -303,7 +303,10 @@ def _seed_one_archive(root: Path) -> None:
 
 
 def test_archive_row_opens_review_and_detail_opens_the_drawer(tmp_path):
-    """整行 → `review.open`（此刻 NOT_IMPLEMENTED，属预期）；「详情」只开抽屉、不重复发。"""
+    """行尾「详情」只开抽屉（不重复发 `review.open`）；整行点击 = 复盘。
+
+    顺序是「先详情、再整行」：进了复盘就换屏了，首页的控件不该再去点。
+    """
     base = tmp_path
     run = base / "run"
     lib = _fake_resource_lib(base)
@@ -315,18 +318,7 @@ def test_archive_row_opens_review_and_detail_opens_the_drawer(tmp_path):
             lambda: _count(app, '[data-id="home.archive.row"]') == 1, timeout=15
         ), "存档行没渲染出来（home.archives 空？）"
 
-        app.click("home.archive.row")
-        assert app.wait_until(
-            lambda: any(item.get("cmd") == "review.open" for item in _sent(app)), timeout=10
-        ), "整行点击没发 review.open：%r" % (_sent(app),)
-        code = [item.get("code") for item in _sent(app)
-                if item.get("cmd") == "review.open"][-1]
-        # 票 02 落地前：内核还没有这条命令（`bridge` 回 UNKNOWN_CMD；若将来先挂
-        # NOT_IMPLEMENTED 的桩，这里也认）。票 05 会把这一整段改写成「进复盘」。
-        assert code in ("NOT_IMPLEMENTED", "UNKNOWN_CMD"), (
-            "此刻 review.open 还没实现，实际回了 %r" % code)
-        sent_before = len([i for i in _sent(app) if i.get("cmd") == "review.open"])
-
+        # 1) 行尾「详情」：开 11 列抽屉，**不**顺手发 review.open
         app.click("home.archive.detail")
         assert app.wait_until(
             lambda: app.eval_js("document.getElementById('archive-drawer').hidden === false"),
@@ -334,8 +326,28 @@ def test_archive_row_opens_review_and_detail_opens_the_drawer(tmp_path):
         ), "点「详情」没打开 11 列抽屉"
         assert app.eval_js(
             "document.querySelectorAll('#dd-columns-body tr').length") >= 1, "抽屉里没有 11 列的值"
-        sent_after = len([i for i in _sent(app) if i.get("cmd") == "review.open"])
-        assert sent_after == sent_before, "点「详情」顺手又发了一次 review.open（整行被一起触发）"
+        assert not [i for i in _sent(app) if i.get("cmd") == "review.open"], (
+            "点「详情」顺手发了 review.open（整行被一起触发了）：%r" % (_sent(app),))
+        app.click("archive.close")
+        assert app.wait_until(
+            lambda: app.eval_js("document.getElementById('archive-drawer').hidden === true"),
+            timeout=10)
+
+        # 2) 整行：发 review.open；命令落地了就进复盘，没落地就要有明确的错误码
+        app.click("home.archive.row")
+        assert app.wait_until(
+            lambda: any(item.get("cmd") == "review.open" for item in _sent(app)), timeout=10
+        ), "整行点击没发 review.open：%r" % (_sent(app),)
+        hit = [item for item in _sent(app) if item.get("cmd") == "review.open"][-1]
+        if hit.get("ok"):
+            assert app.wait_until(
+                lambda: app.snapshot()["phase"] == "reviewing", timeout=15
+            ), "review.open 成功了却没进复盘（phase=%r）" % app.snapshot()["phase"]
+            assert "review.open" in [s.get("cmd") for s in _sent(app)]
+        else:
+            # 票 02 落地之前：内核没有这条命令（`bridge` 回 UNKNOWN_CMD）或挂了桩（NOT_IMPLEMENTED）
+            assert hit.get("code") in ("NOT_IMPLEMENTED", "UNKNOWN_CMD"), (
+                "review.open 还没实现时应当明确报错，实际回了 %r" % hit.get("code"))
 
 
 if __name__ == "__main__":  # pragma: no cover
