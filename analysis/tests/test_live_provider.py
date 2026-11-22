@@ -319,6 +319,27 @@ def test_nav_back_on_the_home_screen_just_goes_idle(ctx):
     assert snap(ctx)["dialogs"]["confirm"] is None
 
 
+def test_nav_back_from_the_settle_screen_leaves_a_clean_home(ctx):
+    """结算屏按「返回」回首页：内存里那一局要关掉，首页「开始训练」能直接开新局。
+
+    回归（票 05）：留着没关的会话，`Session.open()` 会以 `BAD_PHASE`「已经在一局里了」
+    拒绝 —— 续训删掉之后，「结算 → 返回首页 → 再来一局」是唯一的再开一局路径。
+    """
+    open_session(ctx)
+    bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
+    assert snap(ctx)["phase"] == "reviewing"
+
+    bridge.dispatch(ctx, "nav.back", {})
+    got = snap(ctx)
+    assert got["phase"] == "idle"
+    assert got["session"]["symbol_label"] == "股票 A"
+    assert got["chart"]["bars"] == []
+
+    again = open_session(ctx, span_days=300)
+    assert again["phase"] == "training"
+    assert again["session"]["total"] == 300
+
+
 def test_three_choices_all_reach_the_kernel(ctx):
     """三个选项都回得到内核：`continue` 留在训练，`abandon` 回空闲，`settle` 进复盘。
 

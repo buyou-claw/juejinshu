@@ -3,8 +3,8 @@
 
 判据（票面 2、4）：
 * 报告必须有 `ok/version/started_at/duration_ms/seed/resource_lib/git/steps/coverage/artifacts`；
-* `coverage` 必须逐字列出 `docs/03` §14 的 31 个行键 + 7 个流程键，外加 `docs/01` §4
-  的「画线工具不给入口」那一条（共 39）——**缺键即红**；
+* `coverage` 必须逐字列出 `docs/03` §14 的 31 个行键 + 8 个流程键，外加 `docs/01` §4
+  的「画线工具不给入口」那一条（共 40）——**缺键即红**；
 * 每一步都要有 `{key, status, detail, ms}`，`detail` 不许空（判据要能落到「控件编号 + 期望/实际」）；
 * 步骤之间声明的依赖必须都是花名册里的键（写错键名 = 依赖悄悄失效）。
 
@@ -30,25 +30,37 @@ DOC_ROWS = (
     "menu.annotation", "menu.rulers", "menu.stop", "menu.indicator_params",
     "menu.overlay", "menu.chart_settings", "csv.export",
     "tools.trade_history", "settle.summary", "tools.journal", "archive.list",
-    "tools.orig_detail", "archive.resume", "archive.delete", "settings.four",
+    "tools.orig_detail", "review.open", "archive.delete", "settings.four",
     "shell.route",
 )
 #: `docs/00` §6 的流程键（§14 的下半张表）
 DOC_FLOWS = (
     "flow.random_start", "settle.full_stats", "settle.jump",
-    "archive.pack", "theme.daynight", "theme.persist", "ui.tablet_buttons",
+    "archive.snapshot", "archive.pack", "theme.daynight", "theme.persist",
+    "ui.tablet_buttons",
 )
 
 
 def test_roster_is_exactly_the_documented_31_rows_plus_flows():
-    """31 行 + 7 流程 = 38；再加 `docs/01` §4 的「画线」判据 = 39。"""
+    """31 行 + 8 流程 = 39；再加 `docs/01` §4 的「画线」判据 = 40。"""
     assert len(DOC_ROWS) == 31, "docs/01 §1/§2/§3 是 15+7+9=31 行"
-    assert len(DOC_FLOWS) == 7, "§14 的下半张表有 7 个流程键"
+    assert len(DOC_FLOWS) == 8, "§14 的下半张表有 8 个流程键"
     assert accept_v0.COVERAGE_KEYS == DOC_ROWS, "31 个行键必须与 docs/03 §14 逐字一致"
     assert accept_v0.FLOW_KEYS == DOC_FLOWS, "流程键必须与 docs/03 §14 逐字一致"
     assert accept_v0.ALL_KEYS == DOC_ROWS + DOC_FLOWS + ("menu.no_linetool",)
-    assert len(accept_v0.ALL_KEYS) == 39
-    assert len(set(accept_v0.ALL_KEYS)) == 39, "花名册里有重复键"
+    assert len(accept_v0.ALL_KEYS) == 40
+    assert len(set(accept_v0.ALL_KEYS)) == 40, "花名册里有重复键"
+
+
+def test_the_fourth_flow_is_review_not_resume():
+    """第 4 步验的是复盘（`review.open`），续训的键与步骤都不在门里（`adr/0010`）。"""
+    keys = [key for key, _fn, _needs in accept_v0.SEQUENCE]
+    assert "archive.resume" not in keys
+    assert keys.index("archive.snapshot") < keys.index("review.open"), \
+        "快照那一步要在复盘之前（先存快照，再去复盘）"
+    assert keys.index("review.open") < keys.index("archive.pack")
+    assert callable(accept_v0.step_archive_snapshot)
+    assert callable(accept_v0.step_review_open)
 
 
 def test_every_key_has_exactly_one_step_and_no_extra_steps():

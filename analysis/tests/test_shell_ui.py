@@ -108,8 +108,12 @@ def test_home_numbers_come_from_the_snapshot(home):
     """首页显示的是快照里的数（没有真数据时是 0 局/— 而不是瞎编）。"""
     snap = home.snapshot()
     stats = snap["home"]["stats"]
-    assert home.text("home.stat.sessions") == "%d 局" % stats["sessions"]
-    assert home.text("home.stat.winrate") == "%.1f%%" % stats["win_rate"]
+    # 4 Hz 整屏重绘（AGENTS T5）：等 DOM 把这一帧画上去再比 —— 直接读会撞上初始的「—」
+    want = ("%d 局" % stats["sessions"], "%.1f%%" % stats["win_rate"])
+    got = (home.text("home.stat.sessions"), home.text("home.stat.winrate"))
+    assert home.wait_until(
+        lambda: (home.text("home.stat.sessions"), home.text("home.stat.winrate")) == want,
+        timeout=10), "首页统计位没画成快照里的数：期望 %r，实际 %r" % (want, got)
     assert home.text("home.stat.return").endswith("%")
     dd = stats["max_drawdown"]
     shown = home.text("home.stat.drawdown")

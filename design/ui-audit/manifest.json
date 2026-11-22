@@ -444,10 +444,58 @@
     "note": "只换 token：图表线色与涨跌语义不在可调范围"
   },
   {
+    "slug": "home-day",
+    "group": "首页",
+    "title": "首页·日间（无存档，参数卡 11 项平铺）",
+    "note": "品牌 + 统计条（四等分）+ 一张参数卡（常用 6 / 规则 5）+ 最近存档空态；没有 chip、没有高级设置"
+  },
+  {
+    "slug": "home-night",
+    "group": "首页",
+    "title": "首页·夜间",
+    "note": "同一份界面只换 token（`adr/0003`）；红涨绿跌与均线色不在可调范围"
+  },
+  {
     "slug": "home-with-archive",
     "group": "首页",
-    "title": "首页·有存档（最近存档 4 列）",
-    "note": "时间·跨度 / 收益 / 胜率 / 打开回看"
+    "title": "首页·有存档（整行进复盘 / 行尾「详情」）",
+    "note": "最近存档：时间·跨度 / 收益 / 胜率；整行点 = 复盘（`review.open`），行尾详情开 11 列抽屉"
+  },
+  {
+    "slug": "home-field-cash",
+    "group": "首页",
+    "title": "首页·初始资金（三档快捷键 + 数字框）",
+    "note": "点这一格就改：5 万 / 10 万 / 50 万，或直接在数字框里输入；只影响收益率算法，不影响行情"
+  },
+  {
+    "slug": "home-field-span",
+    "group": "首页",
+    "title": "首页·跨度（313 / 自定义 300–500 / 不限）",
+    "note": "点「自定义」出现输入框；这一局走多少交易日，走完就到期、只能平仓"
+  },
+  {
+    "slug": "home-field-short",
+    "group": "首页",
+    "title": "首页·允许做空（默认关）",
+    "note": "开了才有「开空 / 平空」；A 股普通账户不能做空，所以默认关"
+  },
+  {
+    "slug": "home-field-hide",
+    "group": "首页",
+    "title": "首页·隐藏日期 / 隐藏名称（默认都开）",
+    "note": "横轴只显示 T-N，标题只显示 GP 假名；双盲靠这两项，不是靠遮罩"
+  },
+  {
+    "slug": "home-field-random",
+    "group": "首页",
+    "title": "首页·随机选股（默认开）",
+    "note": "从资源库随机抽一只；关掉就用上次那只（选股池「个股 / 全部」在规则段）"
+  },
+  {
+    "slug": "home-field-rules",
+    "group": "首页",
+    "title": "首页·规则 5 项（费率 / T+0 / 涨跌停 / 选股池 / 买入设止损）",
+    "note": "改哪项都只点一次，改完立刻写 `cache/config.json`；设置页读同一份"
   },
   {
     "slug": "archive-list",
@@ -496,54 +544,6 @@
     "group": "存档",
     "title": "首页点存档行 → 详情（11 列 + 三个动作）",
     "note": "继续训练 / 删除 / 导出；删除有二次确认"
-  },
-  {
-    "slug": "home-day",
-    "group": "首页",
-    "title": "首页·日间（默认，无存档）",
-    "note": "品牌 + 统计条（四等分）+ 开始卡（渐变）+ 最近存档空态"
-  },
-  {
-    "slug": "home-night",
-    "group": "首页",
-    "title": "首页·夜间",
-    "note": "同一份界面只换 token"
-  },
-  {
-    "slug": "home-chip-cash",
-    "group": "首页",
-    "title": "首页·初始资金选项展开",
-    "note": "三档快捷键 + 自定义输入"
-  },
-  {
-    "slug": "home-chip-span",
-    "group": "首页",
-    "title": "首页·跨度选项展开",
-    "note": "313 默认 / 300–500 自定义 / 不限"
-  },
-  {
-    "slug": "home-chip-short",
-    "group": "首页",
-    "title": "首页·做空选项展开",
-    "note": "允许做空开关（默认关）"
-  },
-  {
-    "slug": "home-chip-hide",
-    "group": "首页",
-    "title": "首页·隐藏选项展开",
-    "note": "隐藏日期与名称（默认都开）"
-  },
-  {
-    "slug": "home-chip-random",
-    "group": "首页",
-    "title": "首页·随机选股选项展开",
-    "note": "随机 A 股 / 指定"
-  },
-  {
-    "slug": "home-advanced",
-    "group": "首页",
-    "title": "首页·高级设置展开",
-    "note": "费率 / T+0 / 涨跌停 / 选股池 / 保留画线 / 买入设止损"
   },
   {
     "slug": "settle-empty",

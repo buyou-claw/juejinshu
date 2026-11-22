@@ -520,7 +520,7 @@
     return (a.time || "—") + " · " + span;
   }
 
-  /* ── 存档详情抽屉（票 11：11 列 + 继续训练 / 删除 / 导出 / 导入）────── */
+  /* ── 存档详情抽屉（票 11：11 列 + 复盘 / 删除 / 导出 / 导入）────────── */
 
   function archiveList() {
     return (state.snap && state.snap.home && state.snap.home.archives) || [];
@@ -555,7 +555,7 @@
   }
 
   function setArchiveButtons(pick) {
-    var resume = byId("archive.resume");
+    var review = byId("archive.review");
     var del = byId("archive.delete");
     var exp = byId("archive.export");
     var imp = byId("archive.import");
@@ -569,12 +569,13 @@
       if (has) exp.removeAttribute("title");
     }
     if (imp) imp.disabled = false;
-    if (resume) {
-      resume.disabled = !(has && pick.has_detail);
+    if (review) {
+      /* 复盘要读明细（游标 / 持仓 / 成交）：只有索引的老档点不开 */
+      review.disabled = !(has && pick.has_detail);
       if (has && !pick.has_detail) {
-        resume.title = "这条存档没有明细（jyRec" + pick.number + ".json），只能看不能续";
+        review.title = "这条存档没有明细（jyRec" + pick.number + ".json），只能看不能复盘";
       } else {
-        resume.removeAttribute("title");
+        review.removeAttribute("title");
       }
     }
   }
@@ -589,7 +590,7 @@
     if (pick.masked) {
       hint.textContent = "训练中：日期已隐藏（回到主界面后显示真值）";
     } else if (!pick.has_detail) {
-      hint.textContent = "只有索引没有明细：能看 11 列，不能继续训练";
+      hint.textContent = "只有索引没有明细：能看 11 列，不能复盘";
     } else {
       hint.textContent = "";
     }
@@ -603,7 +604,7 @@
   /* 按**当前快照**把抽屉里的 11 列与按钮态摆正（打开时与之后每次快照都走这里）。
      为什么要每次快照都刷：抽屉可能在**首帧快照之前**就被点开了（内核刚起/页面刚刷新），
      那一次 `archives` 还是空列表，按钮会全被置灰；快照一到，列表有了、按钮却还是灰的，
-     「继续训练」就永远点不动（accept_v0 的 archive.resume 实测卡在这里）。 */
+     「复盘」就永远点不动（accept_v0 实测卡在这里）。 */
   function refreshDrawer() {
     if (!drawerOpen()) return;
     var pick = pickedArchive(state.archiveId);
@@ -1082,7 +1083,8 @@
       }
       if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === "s") {
         ev.preventDefault();
-        /* Ctrl+S 存档（`docs/02` §7.4）：训练中存是「续训中」，结算后存是「已完成」 */
+        /* Ctrl+S 存档（`docs/02` §7.4）：训练中存的是「快照」（提示条说「已存快照 B<n>」），
+           结算之后存是「已完成」（`adr/0010`） */
         if (state.phase === "training" || state.phase === "reviewing") {
           send("archive.save", {});
         } else {
@@ -1150,10 +1152,10 @@
     on("tools.close", function () { $("#tools-window").hidden = true; });
     on("archive.close", function () { $("#archive-drawer").hidden = true; });
 
-    /* 存档详情四件事（票 11）：继续训练 / 删除（二次确认）/ 导出 / 导入 */
-    on("archive.resume", function () {
+    /* 存档详情四件事（票 11）：复盘（`review.open`，`adr/0010`）/ 删除（二次确认）/ 导出 / 导入 */
+    on("archive.review", function () {
       if (!state.archiveId) return;
-      send("archive.resume", { id: state.archiveId }).then(function (data) {
+      send("review.open", { id: state.archiveId }).then(function (data) {
         if (data && data.ok) $("#archive-drawer").hidden = true;
       });
     });

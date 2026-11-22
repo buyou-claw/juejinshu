@@ -139,8 +139,9 @@ THEME_COLOR_LINE = "theme.color.line"
 THEME_COLOR_MUTED = "theme.color.muted"
 
 # ---------------------------------------------------------------- 存档
+# 抽屉里只剩 复盘 / 删除 / 导出 / 导入（`adr/0010`：续训连命令层一起删了）
 ARCHIVE_DETAIL = "archive.detail"
-ARCHIVE_RESUME = "archive.resume"
+ARCHIVE_REVIEW = "archive.review"
 ARCHIVE_DELETE = "archive.delete"
 ARCHIVE_EXPORT = "archive.export"
 ARCHIVE_IMPORT = "archive.import"
@@ -195,7 +196,7 @@ SETTINGS_IDS = (
     THEME_IMPORT, SETTINGS_DATA_PACK_IMPORT, SETTINGS_DATA_PACK_EXPORT,
 ) + THEME_COLOR_IDS
 ARCHIVE_IDS = (
-    ARCHIVE_DETAIL, ARCHIVE_RESUME, ARCHIVE_DELETE, ARCHIVE_EXPORT, ARCHIVE_IMPORT,
+    ARCHIVE_DETAIL, ARCHIVE_REVIEW, ARCHIVE_DELETE, ARCHIVE_EXPORT, ARCHIVE_IMPORT,
     ARCHIVE_CLOSE,
 )
 STATE_IDS = (STATE_LOADING, STATE_EMPTY, STATE_ERROR, STATE_ERROR_RETRY)

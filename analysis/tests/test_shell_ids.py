@@ -40,15 +40,9 @@ NOT_IDS = {
 # 文档明说可重复出现的编号（一个存档行一个、一个买卖点一个）。
 REPEATABLE = {"home.archive.row", "chart.marker", "settle.marker.row"}
 
-#: `docs` 先行、代码在后：这些编号属于票 02–04（存档复盘那条线），票 01 还没落地。
-#: 只允许「少」这些，别的一律要红 —— 票 02–04 收齐后这张表应当自然变空（删掉即可）。
-PENDING_TICKET_IDS = {
-    "archive.review",     # 05：抽屉里只剩 复盘 / 删除 / 导出 / 导入
-    "review.exit",        # 02–04：复盘屏顶栏
-    "review.stats",       # 02–04：复盘屏统计
-    "review.csv",         # 02–04：复盘屏导出
-    "review.badge",       # 02–04：复盘态徽标
-}
+#: 票 05 之后这张表**是空的**：文档里的编号必须全部落到 DOM，一条都不许少。
+#: （票 02–04 曾用它挡「文档先行、代码在后」；收票时清空，断言回到严格 0 差异。）
+PENDING_TICKET_IDS: set[str] = set()
 
 
 def _section(text: str, num: int) -> str:
@@ -137,11 +131,22 @@ def test_all_documented_control_ids_are_in_dom():
         pat = _id_pattern(expr)
         if not any(pat.match(h or "") for h in have):
             missing.append(expr)
-    unexpected = [item for item in missing if item not in PENDING_TICKET_IDS]
-    assert not unexpected, (
-        "docs/03 §6 的控件编号没落到 DOM："
-        + ", ".join(unexpected)
-        + "（只有 PENDING_TICKET_IDS 里票 02–04 的编号可以先缺）")
+    assert not missing, (
+        "docs/03 §6 的控件编号没落到 DOM：" + ", ".join(missing))
+
+
+def test_archive_drawer_offers_review_and_not_resume():
+    """存档抽屉只剩 复盘 / 删除 / 导出 / 导入（`adr/0010`：续训没有入口）。"""
+    html = HTML.read_text(encoding="utf-8")
+    assert 'data-id="archive.resume"' not in html, "「继续训练」按钮要删掉"
+    assert 'data-id="archive.review"' in html, "抽屉里要有「复盘」（`review.open`）"
+    start = html.index('id="archive-drawer"')
+    drawer = html[start:html.index("</aside>", start)]
+    ids = set(re.findall(r'data-id="([^"]+)"', drawer))
+    assert ids == {"archive.detail", "archive.close", "archive.review",
+                   "archive.delete", "archive.export", "archive.import"}, ids
+    assert "继续训练" not in drawer, "抽屉里不许再有「继续训练」"
+    assert ">复盘<" in drawer, "抽屉里的按钮文案是「复盘」"
 
 
 def test_all_documented_readout_hooks_are_in_dom():

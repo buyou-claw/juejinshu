@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.errors import KernelError
+from ...domain import archive
 from . import live as live_provider
 
 #: 三个窗口的名字（`docs/03` §5 / §6 定稿，别改名）
@@ -203,7 +204,8 @@ def _archive_row(ctx: Any, number: int, section: dict[str, str]) -> list[str]:
         _fmt_pct(monthly),
         _fmt_pct(yearly),
         _fmt_pct(total_pct),
-        _get(section, STATUS_KEYS) or "已完成",
+        # 读侧归一化：老档里的「续训中」按「快照」摆（`adr/0010`；盘上的字不改）
+        archive.normalize_status(_get(section, STATUS_KEYS)),
     ]
 
 

@@ -4,8 +4,8 @@
 daily_start/daily_end/minute_pack` 全部填真值，探测在**后台线程**里跑（`ResourceProbe`），
 请求线程只读状态 —— 票面判据「读取 < 2 s 且不阻塞界面线程」。
 
-票 11 接首页存档列表、4 项统计与 `archive.*` 六条命令（`docs/03` §5）：
-`list / save / resume / delete / export / import`。默认值即 `docs/03` §7。
+票 11 接首页存档列表、4 项统计与 `archive.*` 五条命令（`docs/03` §5）：
+`list / save / delete / export / import`。默认值即 `docs/03` §7。
 
 ## 复盘（票 02，`adr/0011`）
 
@@ -18,7 +18,7 @@ daily_start/daily_end/minute_pack` 全部填真值，探测在**后台线程**�
 
 ## 存档的读写分工
 
-* **算术与格式**全在 `domain/archive.py`（11 列、`history.ini`、明细、`.zip`、续训）；
+* **算术与格式**全在 `domain/archive.py`（11 列、`history.ini`、明细、`.zip`、读档）；
 * 本文件只做三件事：**目录**（`<JJS_ROOT>\\records`）、**缓存**（4 Hz 轮询不许每帧
   重新解析 N 个 JSON）、**命令胶水**（把 `KernelError`/`OSError` 落成 `ARCHIVE_FAILED`）。
 
@@ -60,7 +60,7 @@ DEFAULT_MINUTE_PACK = {"state": "none", "path": None, "years": FULL_PACK_YEARS}
 #: 存档索引的缓存：`(指纹, [Record])`。指纹 = `records/` 下那几个文件的 mtime+size
 _ARCHIVE_CACHE_ATTR = "_jjs_archive_cache"
 #: 本局写进/读自哪一条存档：`(编号, 股票代码, 起点下标, 跨度)`。
-#: 指纹对得上才复用那一条（续训回来再存不该新开一条；新开一局必须新编号）。
+#: 指纹对得上才复用那一条（同一局再存不该新开一条；新开一局必须新编号）。
 _ARCHIVE_ID_ATTR = "_jjs_archive_id"
 #: 提示条序号（`docs/03` §7 的 `ui.toast`）
 _TOAST_SEQ_ATTR = "_jjs_toast_seq"
@@ -432,15 +432,15 @@ def bound_archive(ctx: Any, session: Any) -> int | None:
 def _cmd_archive_save(ctx: Any, args: dict[str, Any]) -> None:
     """把当前这局写成存档（Ctrl+S 走这条；票 09 结算后也调这条）。
 
-    * 训练中存 → `Status=续训中`；结算后存 → `Status=已完成`；
-    * `id` 给了就更新那一条（续训回来再存不该新开一条）；
+    * 训练中存 → `Status=快照`（只能复盘，`adr/0010`）；结算后存 → `Status=已完成`；
+    * `id` 给了就更新那一条（同一局再存不该新开一条）；
     * 写盘失败 → `ARCHIVE_FAILED`，**这一局一点不动**（会话在内存里、`phase` 不变）。
     """
     session = live_provider.current_session(ctx)
     if not getattr(session, "opened", False):
         raise KernelError("BAD_PHASE", "还没开局，没有可存档的内容")
     phase = _session_state(ctx)
-    status = archive.STATUS_RESUMING if phase == "training" else archive.STATUS_DONE
+    status = archive.STATUS_SNAPSHOT if phase == "training" else archive.STATUS_DONE
 
     ident = args.get("id")
     if ident is not None:
@@ -464,7 +464,9 @@ def _cmd_archive_save(ctx: Any, args: dict[str, Any]) -> None:
     bind_archive(ctx, record.number, session)
     drop_cache(ctx)
     append_log(f"[INFO] archive.save → {directory / archive.HISTORY_INI}（{record.label}）")
-    toast(ctx, f"已存档 {record.label}")
+    # 提示条：训练中存的是**快照**（只能复盘），结算之后才说「已存档」
+    toast(ctx, f"已存快照 {record.label}" if status == archive.STATUS_SNAPSHOT
+          else f"已存档 {record.label}")
 
 
 # ---------------------------------------------------------------- archive.list
@@ -475,59 +477,6 @@ def _cmd_archive_list(ctx: Any, args: dict[str, Any]) -> None:
     ident = args.get("id")
     if ident is not None and archive.find_record(records_dir(ctx), ident) is None:
         raise _failed(f"找不到这条存档：{ident}")
-
-
-# ---------------------------------------------------------------- archive.resume
-
-def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
-    """续训：读档 → 用 `stock.code`+`period` **重新向数据源要 bars** → 恢复游标与账本。
-
-    v1 不落 bars（有意：存档只存「练到哪」，行情永远现取）。双盲假名**重新生成**，
-    真代码只从盘上读、不进快照（`docs/04` §7 末尾）。
-    """
-    phase = _session_state(ctx)
-    if phase == "training":
-        raise KernelError("BAD_PHASE", "正在训练中；先结束或放弃这一局，再继续别的存档")
-    directory = records_dir(ctx)
-    try:
-        payload = archive.resume_payload(directory, args.get("id"))
-    except KernelError:
-        raise
-    except OSError as exc:
-        raise _failed("读不了存档目录", exc) from None
-
-    detail = payload["detail"]
-    settings = config.Settings.from_dict(detail.get("settings") or {})
-    pack = _pack_of(ctx)
-    if pack is None:
-        raise KernelError("RESOURCE_MISSING",
-                          "找不到行情资源库：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁")
-    code, period = payload["code"], payload["period"]
-    try:
-        bars = list(pack.bars(code, period))
-    except KernelError:
-        raise
-    except Exception as exc:                            # noqa: BLE001 — 取数失败统一收口
-        raise _failed(f"取不到 {code} 的行情，续不了这一局", exc) from None
-    if not bars:
-        raise _failed(f"取不到 {code} 的行情（资源库里没有这只票），续不了这一局")
-
-    name, _market = _name_market(ctx, code)
-    session = live_provider.current_session(ctx)
-    archive.restore_session(session, detail, bars, settings=settings, name=name)
-    session.pack = pack
-    setattr(ctx, live_provider.STOP_ATTR, _stop_from_detail(detail))
-
-    state = getattr(ctx, "state", None)
-    if state is not None:
-        if state.phase != "idle":
-            state.reset()
-        state.start()
-    _clear_confirm(ctx)
-    bind_archive(ctx, payload["record"].number, session)
-    drop_cache(ctx)
-    append_log(f"[INFO] archive.resume ← {payload['record'].label}"
-               f"（cursor={session.cursor}）")
 
 
 # ---------------------------------------------------------------- review.open / review.exit
@@ -584,12 +533,12 @@ def _publish_stored_settlement(ctx: Any, detail: dict[str, Any], session: Any) -
 def _cmd_review_open(ctx: Any, args: dict[str, Any]) -> None:
     """读档进复盘（`docs/03` §5/§9、`docs/02` §7.5、`adr/0011`）。
 
-    四步与蓝本（`archive.resume`）同源，只是终点不同 —— **进复盘态，不是回训练**：
+    四步：读档（`archive.review_payload`，没有明细的老档在这里就给中文错误）→
+    重取行情（存档不落 bars，`docs/04` §7）→ 恢复游标/两本账/成交/理由/止损
+    （`archive.restore_session`）→ 进复盘（`mark_review()` 解除双盲 → `seek(0)`
+    回到窗口第 1 根 → `state.review()`）。
 
-    1. 读档：`archive.resume_payload`（没有明细的老档在这里就给中文错误）；
-    2. 重取行情：存档不落 bars（`docs/04` §7），用 `stock.code` + `period` 现要；
-    3. 恢复：游标 / 两本账 / 成交 / 理由 / 止损（`archive.restore_session`）；
-    4. 进复盘：`mark_review()` 解除双盲 → `seek(0)` 回到窗口第 1 根 → `state.review()`。
+    复盘是存档的**唯一**读法（`adr/0010`）：不存在"恢复成训练接着走"这条路。
 
     **取不到行情不再抛错（票 03）**：换成「降级复盘」—— 照进 `reviewing`，`review.error`
     填 `RESOURCE_MISSING` + 中文 title/hint，游标/成交能恢复多少恢复多少（bars 为空就空），
@@ -601,7 +550,7 @@ def _cmd_review_open(ctx: Any, args: dict[str, Any]) -> None:
     if phase == "training":
         raise KernelError("BAD_PHASE", "正在训练中；先结束或放弃这一局，再看存档")
     try:
-        payload = archive.resume_payload(records_dir(ctx), args.get("id"))
+        payload = archive.review_payload(records_dir(ctx), args.get("id"))
     except KernelError:
         raise
     except OSError as exc:
@@ -781,17 +730,16 @@ def _newest_package(directory: Path) -> Path | None:
 
 # ---------------------------------------------------------------- 注册
 
-COMMANDS = ("archive.list", "archive.save", "archive.resume", "archive.delete",
+COMMANDS = ("archive.list", "archive.save", "archive.delete",
             "archive.export", "archive.import",
             # 票 02：存档的唯一读法 = 复盘（`adr/0011`）
             "review.open", "review.exit")
 
 
 def install() -> None:
-    """挂上存档的六条命令 + 复盘的两条（幂等；`bridge.register` 后注册的生效）。"""
+    """挂上存档的五条命令 + 复盘的两条（幂等；`bridge.register` 后注册的生效）。"""
     bridge.register("archive.list", _cmd_archive_list)
     bridge.register("archive.save", _cmd_archive_save)
-    bridge.register("archive.resume", _cmd_archive_resume)
     bridge.register("archive.delete", _cmd_archive_delete)
     bridge.register("archive.export", _cmd_archive_export)
     bridge.register("archive.import", _cmd_archive_import)
