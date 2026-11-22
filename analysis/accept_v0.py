@@ -1137,6 +1137,27 @@ def ensure_clean(g: Gate) -> None:
         app.wait_until(lambda: not app.visible("theme.tweaks"), timeout=10)
 
 
+def _goto_home(g: Gate, timeout: float = 20.0) -> None:
+    """回首页，**等到按钮真能点**再点。
+
+    直接 `click("nav.home")` 会在「上一屏还在切」的瞬间失败（`nav.home` 那一刻 0 尺寸 /
+    不在当前屏）—— 慢机上偶发，重试即可。所以这里先等可见，点完还不算数，得等屏真的换过去。
+    """
+    app = g.app
+    for attempt in range(3):
+        if screen(app) == "home":
+            return
+        if not app.wait_until(lambda: app.visible("nav.home"), timeout=timeout):
+            continue
+        try:
+            app.click("nav.home")
+        except uiapp.AppError:
+            continue
+        if wait_screen(app, "home", timeout=timeout):
+            return
+    raise StepFail("回首页失败（screen=%r）" % screen(app))
+
+
 def _archive_rows(app: uiapp.App) -> int:
     """首页真实存档行数（模板行 `data-archive-id=""` 不算）。"""
     return int(app.eval_js(
@@ -1214,8 +1235,7 @@ def step_archive_list(g: Gate) -> str:
     """§3 存档列表：首页「最近存档」一行 → 详情 11 列（逐字照 `docs/04` §7）。"""
     app = g.app
     ensure_clean(g)
-    app.click("nav.home")
-    expect(wait_screen(app, "home", 30), "回首页失败（screen=%r）" % screen(app))
+    _goto_home(g)
     expect(_archive_rows(app) >= 1,
            "home.archive.row：期望至少 1 行真存档，实际 %d 行" % _archive_rows(app))
     row = txt(app, "home.archive.row")
@@ -1292,9 +1312,7 @@ def step_archive_pack(g: Gate) -> str:
     """流程 5：导出存档包 → 删掉 → 导入 → 统计一致。"""
     app = g.app
     ensure_clean(g)
-    if screen(app) != "home":
-        app.click("nav.home")
-    wait_screen(app, "home", 30)
+    _goto_home(g)
     _open_archive(g, "archive.export")
     records = g.root / "records"
     before = {path.name for path in records.glob("*.zip")}
