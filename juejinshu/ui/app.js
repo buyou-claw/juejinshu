@@ -204,6 +204,8 @@
 
   /* 把当前主题这一套 token 写回内核（`theme.set`，票 12）：重启后调色还在。 */
   var pushTimer = 0;
+  var themeInFlight = false;      /* 有一条 `theme.set` 在路上 */
+  var themeDirty = false;         /* 路上那条发出去之后 token 又变了 */
 
   function schedulePushTheme() {
     clearTimeout(pushTimer);
@@ -215,7 +217,23 @@
     pushTimer = 0;
     var tokens = tokenSet(state.theme);
     if (!Object.keys(tokens).length) return;
-    send("theme.set", { theme: state.theme, tokens: tokens }, { quiet: true });
+    /* 串行发、且只发最新一份（评审复跑时抓到的一次「丢更新」）：
+       `theme.toggle` 之类的写和这里的调色写会并发，两条请求谁先到内核不定 ——
+       先发的旧快照可能后到，把新颜色盖回去（`theme.json[day].accent` 又变回默认）。
+       所以：发的时候若还有一条在路上，就只记一个「待发」标记，等它回来再用**当时最新**的
+       token 发一次；永远不会有两条 `theme.set` 同时在飞。 */
+    if (themeInFlight) {
+      themeDirty = true;
+      return;
+    }
+    themeInFlight = true;
+    themeDirty = false;
+    send("theme.set", { theme: state.theme, tokens: tokens }, { quiet: true })
+      .then(function () {}, function () {})
+      .then(function () {
+        themeInFlight = false;
+        if (themeDirty) pushTheme();
+      });
   }
   JJS.pushTheme = pushTheme;
 
