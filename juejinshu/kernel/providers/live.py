@@ -258,22 +258,36 @@ WRITE_FAILED_TEXT = archive.WRITE_FAILED_TEXT
 
 
 def _review_target(ctx: Any) -> tuple[Path, str, int] | None:
-    """复盘态下这一屏绑着的那条存档：`(records 目录, 档号, 编号)`；不是复盘 → `None`。
+    """看盘态下这一屏绑着的那条存档：`(records 目录, 档号, 编号)`；没有档 → `None`。
 
-    「是不是从存档进的复盘」只认 `review.active` 那一套（`providers/home.py` 的
-    `review_state` + 阶段 `reviewing`）。训练中走 `annotations.json`、刚结算那一局
-    （结算屏，没有档号）仍然只改内存 —— 两条路各自一处判断，不双写。
+    两条入口都算「有档可写」（票 04，lead 2026-11-22 裁决①）：
+
+    * **从存档进的复盘**：`review.active`（`providers/home.py` 的 `review_state`）；
+    * **结算屏「回看 K 线」**（`reviewing` 但没有 `review` 分区）：结算里那条
+      `archive.save` 已经把档号绑在 `ctx` 上，`bound_archive()` 用同一份指纹认档。
+      以前这里只认第一条，于是结算屏改的理由/标注只落在内存里 —— 用户以为存上了，
+      其实就是静默丢改动。
+
+    两条都拿不到（理论上只有「结算写档失败」）才退回内存态；训练中不走这里，
+    仍只写 `annotations.json`（票面判据 2：一处判断、不双写）。
     """
     state = getattr(ctx, "state", None)
     if str(getattr(state, "phase", "")) != "reviewing":
         return None
     from . import home as home_provider                # noqa: PLC0415 — 避免 import 环
 
+    directory = home_provider.records_dir(ctx)
     got = home_provider.review_state(ctx)
-    if not isinstance(got, dict) or got.get("number") is None:
+    if isinstance(got, dict) and got.get("number") is not None:
+        label = str(got.get("label") or f"B{int(got['number'])}")
+        return (directory, label, int(got["number"]))
+    session = current_session(ctx)
+    if not getattr(session, "opened", False):
         return None
-    label = str(got.get("label") or f"B{int(got['number'])}")
-    return (home_provider.records_dir(ctx), label, int(got["number"]))
+    number = home_provider.bound_archive(ctx, session)
+    if number is None:
+        return None
+    return (directory, f"B{int(number)}", int(number))
 
 
 def _write_failed(exc: OSError) -> KernelError:
@@ -375,8 +389,9 @@ def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
 
     落点两条路（票面判据 2，一处判断、不双写）：
 
-    * **从存档进的复盘** → 这一条明细顶层的 `annotations`（改完立刻写回同一条档）；
-    * 训练中（以及刚结算那一局）→ `annotations.json`（票 13 的全局缓存，按代码分）。
+    * **有档可写的看盘态**（从存档进的复盘 + 结算屏「回看 K 线」）→ 这一条明细顶层的
+      `annotations`（改完立刻写回同一条档）；
+    * 训练中（以及结算没写档）→ `annotations.json`（票 13 的全局缓存，按代码分）。
     """
     session = current_session(ctx)
     if not session.opened or not session.code:
@@ -403,7 +418,7 @@ def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
 def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
     """写/删一根 K 线的文字标注（空文本 = 删掉那一条）。
 
-    **复盘态写回这一条存档（票 04）**：先算出写后的列表，一点没变就一个字节都不写；
+    **看盘态写回这一条存档（票 04）**：先算出写后的列表，一点没变就一个字节都不写；
     变了才 `archive.update_detail`（只碰这一个文件），写盘成功之后才换掉内存里那份
     副本 —— 失败时把副本回滚成写盘前的样子，再抛「这次改动没存上：<原因>」。
     训练中没有档号，仍走 `annotations.json`（票 13）。
@@ -850,10 +865,10 @@ def _cmd_note_save(ctx: Any, args: dict[str, Any]) -> None:
 
     `seq` 缺省取当前气泡里那一条；文本去掉两端空白（空串 = 清掉理由）。
 
-    **复盘态走存档（票 04）**：从存档进来的复盘改的是这一条明细的 `trades[].reason`
-    （带 `journal` 就一起更新），写盘成功才动内存 —— 失败时气泡不收起、会话里那句
-    理由还是原来那句（界面下一帧读到的也是原来那句），错误按
-    「这次改动没存上：<原因>」抛给界面。
+    **看盘态走存档（票 04）**：从存档进来的复盘、以及结算屏「回看 K 线」，改的都是
+    这一条明细的 `trades[].reason`（带 `journal` 就一起更新），写盘成功才动内存 ——
+    失败时气泡不收起、会话里那句理由还是原来那句（界面下一帧读到的也是原来那句），
+    错误按「这次改动没存上：<原因>」抛给界面。
     """
     session = _opened_session(ctx)
     dialog = note_dialog(ctx) or {}
