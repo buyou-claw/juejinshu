@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,7 +40,13 @@ def append_log(text: str, path: Path | str | None = None) -> None:
 
 # ---------------------------------------------------------------- 读写
 def write_json_atomic(path: Path | str, data: Any) -> None:
-    """临时文件 + `os.replace` 原子替换；父目录自动创建。"""
+    """临时文件 + `os.replace` 原子替换；父目录自动创建。
+
+    **Windows 上替换会偶发 `WinError 5`（拒绝访问）**：目标文件此刻正被别的读者打开
+    （杀软扫描、索引器、或任何 `open()` 没带 FILE_SHARE_DELETE 的读法）。这不是磁盘坏了，
+    等几十毫秒再换就行 —— 所以这里重试几次（评审复跑时实测到：门每 50 ms 读一次
+    `theme.json`，正好把内核那次 `os.replace` 顶掉，调色看起来「没落盘」）。
+    """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
@@ -48,7 +55,29 @@ def write_json_atomic(path: Path | str, data: Any) -> None:
         fh.write(payload)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, target)
+    _replace_with_retry(tmp, target)
+
+
+#: 「别处正开着这个文件」在 Windows 上的两种码：拒绝访问 / 被另一进程占用
+_REPLACE_BUSY = {5, 32}
+
+
+def _replace_with_retry(tmp: Path, target: Path, tries: int = 6) -> None:
+    """`os.replace` 的忙等重试（退避 20/40/60… ms）；仍然失败就把原异常抛给调用方。"""
+    for attempt in range(tries):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError as exc:                 # WinError 5 走这里
+            if (getattr(exc, "winerror", None) not in _REPLACE_BUSY
+                    and attempt == tries - 1):
+                raise
+            if attempt == tries - 1:
+                raise
+        except OSError as exc:                         # 32 = ERROR_SHARING_VIOLATION
+            if getattr(exc, "winerror", None) not in _REPLACE_BUSY or attempt == tries - 1:
+                raise
+        time.sleep(0.02 * (attempt + 1))
 
 
 def read_json(path: Path | str, default_factory: Callable[[], Any] = dict) -> Any:
