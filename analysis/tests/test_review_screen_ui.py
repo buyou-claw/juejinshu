@@ -311,7 +311,7 @@ def test_review_bottom_bar_has_the_three_buttons(app, archive_id):
 
 @requires_lib
 def test_zoom_buttons_and_wheel_change_the_visible_count_only(app, archive_id):
-    """判据 3：−/+ 与滚轮都改可见根数；不改存档、不改游标。"""
+    """判据 3：−/+、滚轮、↑↓ **三种入口**都改可见根数；不改存档、不改游标。"""
     before_archive = _fingerprint(_records_dir(app))
     got = _open_review(app, archive_id)
     cursor = int(got["session"]["index"])
@@ -331,6 +331,16 @@ def test_zoom_buttons_and_wheel_change_the_visible_count_only(app, archive_id):
     app.click("chart.zoom.out")
     assert app.wait_until(lambda: _zoom_label(app) != after_wheel, timeout=15), \
         "点 − 之后可见根数没变（还是 %r）" % _zoom_label(app)
+    after_out = _zoom_label(app)
+
+    # ↑ 放大（可见根数变少）→ ↓ 缩小（变多）：票面判据写的是三种入口都要有效
+    app.press("ArrowUp")
+    assert app.wait_until(lambda: _zoom_label(app) != after_out, timeout=15), \
+        "按 ↑ 之后可见根数没变（还是 %r）" % _zoom_label(app)
+    after_up = _zoom_label(app)
+    app.press("ArrowDown")
+    assert app.wait_until(lambda: _zoom_label(app) != after_up, timeout=15), \
+        "按 ↓ 之后可见根数没变（还是 %r）" % _zoom_label(app)
 
     snap = app.snapshot()
     assert int(snap["session"]["index"]) == cursor, "缩放不许动游标"
@@ -413,6 +423,11 @@ def test_periods_indicators_and_context_menu_stay_usable(app, archive_id):
     disabled = {ident: app.attr(ident, "disabled") for ident in MENU_USABLE}
     assert not any(value is True or value == "true" for value in disabled.values()), \
         "复盘里右键层这几项该可用：%r" % disabled
+
+    # 右键「指标参数」也要能开（票面判据「29 个指标可切、参数面板可开」）
+    app.click("menu.indicator.params")
+    assert app.wait_until(lambda: app.visible("chart.indicator.params"), timeout=15), \
+        "复盘里右键「指标参数」打不开参数面板"
     app.press("Escape")
 
 

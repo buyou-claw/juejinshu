@@ -8,11 +8,16 @@
 票 13 接 `chart.annotations / ruler / overlay / stop` 与 `mark.*`。
 ## 复盘态只读（票 02，`docs/02` §7.5、`adr/0011`）
 
-`reviewing` 下**交易与推进**一律关掉：`require_writable(ctx, "<cmd>")` 一处判定，订单 /
-推进 / 调速 / 结算 / 删成交 / 止损各自在入口调一次，拒绝文案逐字
+**从存档进的复盘**下**交易与推进**一律关掉：`require_writable(ctx, "<cmd>")` 一处判定，
+订单 / 推进 / 调速 / 结算 / 删成交 / 止损各自在入口调一次，拒绝文案逐字
 `复盘只能看：交易与推进已关闭`。只读的是**账本与游标**，不是整个界面：缩放 / 周期 /
 指标 / 理由 / 标注 / 尺子 / 点行跳转 / 导出 CSV / 存档 / 退出复盘照常可用
 （`chart.zoom` 因此走 `_require_chartable()` 而不是 `_require_training()`）。
+
+**判据是「从存档进的复盘」（`review.active`），不是 `phase == "reviewing"`**：结算屏也停在
+`reviewing`，但那是这一局刚算出来的账本，`docs/02` §5 明写交易记录每行末尾的「删」点了就删
+—— 一刀切会把结算屏的删成交也拒掉（评审实测）。除 `trade.delete` 之外的八条在结算屏
+维持原口径（同一个 `BAD_PHASE` + 同一句文案）。
 
 ## 硬隔离（`docs/03` §10）
 
@@ -41,14 +46,16 @@
 
 | cmd | args | 落点 |
 |---|---|---|
-| `mark.annotation` | `index, text`（空文本 = 删） | `<JJS_ROOT>\annotations.json` → `chart.annotations` |
+| `mark.annotation` | `index, text`（空文本 = 删） | `<JJS_ROOT>\annotations.json` → `chart.annotations`；有档可写时写回明细的 `annotations`（每条可带 `date`） |
 | `mark.ruler` | `index1, price1, index2, price2, metric(wave/measure)` | `chart.ruler`（内存，保留到下一次量度） |
 | `mark.stop` | `price` 或 `null` | `account.stop_price`（内存） |
 | `chart.overlay` | `index` 或 `null` | `chart.overlay`（归一化到同一窗口起点） |
 
-**标注落盘的形状**：`{"version":1,"notes":[{id,code,index,text,source,created}]}` ——
+**标注落盘的形状**：`{"version":1,"notes":[{id,code,index,text,date,source,created}]}` ——
 `code` 只在文件里（内核内部用），快照只给 `{index,text}`；同一只票的同一根再标就
 覆盖（v1 `annotations.py` 的 upsert 直觉），这样「一根 K 线一段标注」不会堆成一屏。
+`date`（可选，`YYYYMMDD`）是那一根的真日期：`index` 只是**写它的那一刻那个周期**的数组
+下标，换周期就对不上，读侧有 `date` 就按它重算当前周期的位置（`_map_annotations`）。
 """
 from __future__ import annotations
 
@@ -257,8 +264,8 @@ REVIEW_ANNOTS_ATTR = "_jjs_review_annots"
 WRITE_FAILED_TEXT = archive.WRITE_FAILED_TEXT
 
 
-def _review_target(ctx: Any) -> tuple[Path, str, int] | None:
-    """看盘态下这一屏绑着的那条存档：`(records 目录, 档号, 编号)`；没有档 → `None`。
+def _review_target(ctx: Any) -> tuple[Path, Any] | None:
+    """看盘态下这一屏绑着的那条存档：`(records 目录, Record)`；没有档 → `None`。
 
     两条入口都算「有档可写」（票 04，lead 2026-11-22 裁决①）：
 
@@ -268,8 +275,11 @@ def _review_target(ctx: Any) -> tuple[Path, str, int] | None:
       以前这里只认第一条，于是结算屏改的理由/标注只落在内存里 —— 用户以为存上了，
       其实就是静默丢改动。
 
-    两条都拿不到（理论上只有「结算写档失败」）才退回内存态；训练中不走这里，
-    仍只写 `annotations.json`（票面判据 2：一处判断、不双写）。
+    返回**认出来的 `Record`**（不是档号字符串）：写回要靠它的 `FileName` 找实际那份明细，
+    交给 `archive` 的公开函数用，别再拼 `"B3"` 让下游解析回来（评审：别做字符串往返）。
+
+    两条都拿不到（理论上只有「结算写档失败」、或者柜子里那条档被删了）才退回内存态；
+    训练中不走这里，仍只写 `annotations.json`（票面判据 2：一处判断、不双写）。
     """
     state = getattr(ctx, "state", None)
     if str(getattr(state, "phase", "")) != "reviewing":
@@ -278,16 +288,20 @@ def _review_target(ctx: Any) -> tuple[Path, str, int] | None:
 
     directory = home_provider.records_dir(ctx)
     got = home_provider.review_state(ctx)
-    if isinstance(got, dict) and got.get("number") is not None:
-        label = str(got.get("label") or f"B{int(got['number'])}")
-        return (directory, label, int(got["number"]))
-    session = current_session(ctx)
-    if not getattr(session, "opened", False):
-        return None
-    number = home_provider.bound_archive(ctx, session)
+    number = got.get("number") if isinstance(got, dict) else None
     if number is None:
+        session = current_session(ctx)
+        if not getattr(session, "opened", False):
+            return None
+        number = home_provider.bound_archive(ctx, session)
+        if number is None:
+            return None
+    record = archive.find_record(directory, number)
+    if record is None:
+        # 读档之后这一条被删掉了（抽屉里删的）：没有可写回的落点，宁退回内存态，
+        # 也不往一个已经不存在的档里写。
         return None
-    return (directory, f"B{int(number)}", int(number))
+    return (directory, record)
 
 
 def _write_failed(exc: OSError) -> KernelError:
@@ -302,32 +316,21 @@ def _set_review_annotations(ctx: Any, number: int,
             {"number": int(number), "rows": [dict(row) for row in rows]})
 
 
-def _review_annotations(ctx: Any, directory: Path, ident: str,
-                        number: int) -> list[dict[str, Any]]:
+def _review_annotations(ctx: Any, directory: Path,
+                        record: Any) -> list[dict[str, Any]]:
     """这一档明细里的标注（按档号缓存；写盘成功之后由调用方刷新这份缓存）。"""
     cache = getattr(ctx, REVIEW_ANNOTS_ATTR, None)
-    if isinstance(cache, dict) and int(cache.get("number") or -1) == int(number):
+    if isinstance(cache, dict) and int(cache.get("number") or -1) == int(record.number):
         return [dict(row) for row in cache.get("rows") or ()]
     rows: list[dict[str, Any]] = []
     try:
-        record = archive.find_record(directory, ident)
-        detail = archive.load_detail(directory, record) if record is not None else None
+        detail = archive.load_detail(directory, record)
         if isinstance(detail, dict):
             rows = archive.detail_annotations(detail)
     except (KernelError, OSError) as exc:               # 读不出来按「没有标注」，不崩
-        append_log(f"[WARN] 读不出 {ident} 的标注：{exc}；当作没有")
-    _set_review_annotations(ctx, number, rows)
+        append_log(f"[WARN] 读不出 {record.label} 的标注：{exc}；当作没有")
+    _set_review_annotations(ctx, record.number, rows)
     return [dict(row) for row in rows]
-
-
-def _upsert_annotation(rows: Sequence[dict[str, Any]], index: int,
-                       text: str) -> list[dict[str, Any]]:
-    """同根覆盖 / 空文本删掉（与 `mark.annotation` 同一个直觉），按 `index` 排好。"""
-    kept = [dict(row) for row in rows if int(row["index"]) != int(index)]
-    if text:
-        kept.append({"index": int(index), "text": text})
-    kept.sort(key=lambda row: row["index"])
-    return kept
 
 
 # ---------------------------------------------------------------- 票 13：标注
@@ -366,14 +369,21 @@ def _notes(ctx: Any) -> dict[str, Any]:
             index = int(row["index"])
         except (TypeError, ValueError):
             continue
-        notes.append({
+        note = {
             "id": str(row.get("id") or ""),
             "code": str(row.get("code") or ""),
             "index": index,
             "text": str(row.get("text") or ""),
             "source": str(row.get("source") or ANNOT_SOURCE),
             "created": str(row.get("created") or ""),
-        })
+        }
+        try:
+            date = int(row.get("date") or 0)          # 可选：那一根的真日期（老数据没有）
+        except (TypeError, ValueError):
+            date = 0
+        if date:
+            note["date"] = date
+        notes.append(note)
     payload = {"version": int(raw.get("version") or ANNOT_SCHEMA), "notes": notes}
     setattr(ctx, NOTES_ATTR, (stamp, payload))
     return payload
@@ -384,7 +394,59 @@ def _save_notes(ctx: Any, payload: dict[str, Any]) -> None:
     setattr(ctx, NOTES_ATTR, None)          # 下一次读重新按 mtime 取
 
 
-def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
+def _chart_index_of_date(date: int, bars: Sequence[Any], period: str) -> int | None:
+    """`date`（`YYYYMMDD`）在**当前周期**的 `chart.bars` 里是第几根（标注按日期映射用）。
+
+    机制与 `_chart_index_of()` 同一套：
+
+    * 分钟级：取该交易日的**最后一根**（一条日线级的标注没有「哪一分钟」可言）；
+    * 日线 / 周 / 月：找第一根 `date >= 标注日` —— 日线上就是那一天自己，周/月线上是
+      含那一天的那一组（聚合根的 `date` = 组内最后一个交易日）；
+    * 那一天不在窗口里（滚出去了 / 换库了）→ `None`，图上不摆。
+    """
+    target = int(date or 0)
+    if not target:
+        return None
+    if periods.is_minute(period):
+        hit = None
+        for position, bar in enumerate(bars):
+            if int(getattr(bar, "date", 0) or 0) == target:
+                hit = position
+        return hit
+    for position, bar in enumerate(bars):
+        if int(getattr(bar, "date", 0) or 0) >= target:
+            return position
+    return None
+
+
+def _map_annotations(rows: Sequence[dict[str, Any]], bars: Sequence[Any],
+                     period: str) -> list[dict[str, Any]]:
+    """`[{index,text,date?}]` → 快照的 `chart.annotations`（`[{index,text}]`）。
+
+    下标口径 = **当前周期** `chart.bars` 的数组下标：
+
+    * 有 `date`：按日期重新映射（`_chart_index_of_date`）—— `index` 是写它的那一刻那个
+      周期的下标，直接拿来用在别的周期上会落到别的根（评审实测：1d 标的那根切到 5m
+      再回 1d 就可能被越界滤掉）；
+    * 没有 `date`（老数据）：`index` 原样用，只按当前周期的根数做越界过滤。
+    """
+    out: list[dict[str, Any]] = []
+    last = len(bars) - 1
+    for row in rows or ():
+        text = str(row.get("text") or "").strip()
+        if not text:
+            continue
+        date = int(row.get("date") or 0)
+        position = (_chart_index_of_date(date, bars, period) if date
+                    else int(row["index"]))
+        if position is None or not 0 <= int(position) <= last:
+            continue
+        out.append({"index": int(position), "text": text})
+    out.sort(key=lambda row: row["index"])
+    return out
+
+
+def _annotations_for(ctx: Any, bars: Sequence[Any], period: str) -> list[dict[str, Any]]:
     """当前会话那只票的标注（`chart.annotations`：只给 `{index,text}`，不给代码）。
 
     落点两条路（票面判据 2，一处判断、不双写）：
@@ -392,27 +454,38 @@ def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
     * **有档可写的看盘态**（从存档进的复盘 + 结算屏「回看 K 线」）→ 这一条明细顶层的
       `annotations`（改完立刻写回同一条档）；
     * 训练中（以及结算没写档）→ `annotations.json`（票 13 的全局缓存，按代码分）。
+
+    两边都过 `_map_annotations()`：有 `date` 的按当前周期重算下标，没有的原样用。
     """
     session = current_session(ctx)
     if not session.opened or not session.code:
         return []
-    last = max(0, len(session.bars) - 1)
     target = _review_target(ctx)
     if target is not None:
-        directory, ident, number = target
-        rows = [{"index": row["index"], "text": row["text"]}
-                for row in _review_annotations(ctx, directory, ident, number)
-                if 0 <= row["index"] <= last]
-        rows.sort(key=lambda row: row["index"])
-        return rows
-    rows = [{"index": note["index"], "text": note["text"]}
+        directory, record = target
+        return _map_annotations(_review_annotations(ctx, directory, record), bars, period)
+    rows = [{"index": note["index"], "text": note["text"], **(
+                 {"date": note["date"]} if note.get("date") else {})}
             for note in _notes(ctx)["notes"]
             if note["code"] == session.code
             and note["source"] == ANNOT_SOURCE
-            and note["text"]
-            and 0 <= note["index"] <= last]
-    rows.sort(key=lambda row: row["index"])
-    return rows
+            and note["text"]]
+    return _map_annotations(rows, bars, period)
+
+
+def _bar_date_at(ctx: Any, index: int) -> int | None:
+    """**当前周期** `chart.bars[index]` 的真日期（`YYYYMMDD`）；取不到 → `None`。
+
+    写标注时把它一起落到 `annotations[].date`：`index` 只在写它的那个周期里有意义，
+    日期才是跨周期能对上的那个。`chart.bars` 里没有日期（还没开局 / 降级复盘的空图）
+    就不写这个键 —— 与老数据同一条读法。
+    """
+    session = current_session(ctx)
+    bars = _chart_bars(ctx, session, chart_state(ctx)["period"])
+    position = int(index)
+    if 0 <= position < len(bars):
+        return int(getattr(bars[position], "date", 0) or 0) or None
+    return None
 
 
 def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
@@ -422,11 +495,15 @@ def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
     变了才 `archive.update_detail`（只碰这一个文件），写盘成功之后才换掉内存里那份
     副本 —— 失败时把副本回滚成写盘前的样子，再抛「这次改动没存上：<原因>」。
     训练中没有档号，仍走 `annotations.json`（票 13）。
+
+    **写的时候顺手记下这一根的真日期**（`date`）：下标只在当前周期里成立，换周期就错位
+    （评审实测）。`index` 的合法范围按**当前周期**的根数算 —— 标注的是眼前这张图上的那根。
     """
     session = current_session(ctx)
     if not session.opened or not session.code:
         raise KernelError("BAD_PHASE", "还没开局：先开始训练")
-    last = max(0, len(session.bars) - 1)
+    bars = _chart_bars(ctx, session, chart_state(ctx)["period"])
+    last = max(0, len(bars) - 1)
     try:
         index = int(args.get("index"))
     except (TypeError, ValueError):
@@ -434,37 +511,45 @@ def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
     if index < 0 or index > last:
         raise KernelError("BAD_ARGS", f"标注位置超出已揭示的 K 线（0~{last}）")
     text = str(args.get("text") or "").strip()
+    date = _bar_date_at(ctx, index)
     target = _review_target(ctx)
     if target is not None:
-        directory, ident, number = target
-        before = _review_annotations(ctx, directory, ident, number)
-        after = _upsert_annotation(before, index, text)
+        directory, record = target
+        before = _review_annotations(ctx, directory, record)
+        # 同根覆盖 / 空文本删 / 排序只有 `archive.set_detail_annotation` 一份实现，
+        # 这里拿它算「写后会变成什么」，没变就一个字节都不写（评审：upsert 不许写两遍）。
+        after = archive.set_detail_annotation(
+            {archive.ANNOTATIONS_KEY: before}, index, text, date)
         if after == before:
             return                                   # 写了等于没写：不碰盘、不动 mtime
         try:
             detail = archive.update_detail(
-                directory, ident,
-                lambda row: archive.set_detail_annotation(row, index, text))
+                directory, record.number,
+                lambda row: archive.set_detail_annotation(row, index, text, date))
         except KernelError:
             raise
         except OSError as exc:
-            _set_review_annotations(ctx, number, before)     # 回滚：图上不留没存上的字
+            _set_review_annotations(ctx, record.number, before)   # 回滚：图上不留没存上的字
             raise _write_failed(exc) from None
-        _set_review_annotations(ctx, number, archive.detail_annotations(detail))
+        _set_review_annotations(ctx, record.number, archive.detail_annotations(detail))
         return
     payload = _notes(ctx)
     kept = [note for note in payload["notes"]
             if not (note["code"] == session.code and note["source"] == ANNOT_SOURCE
-                    and note["index"] == index)]
+                    and (int(note["date"]) == int(date) if date and note.get("date")
+                         else note["index"] == index))]
     if text:
-        kept.append({
+        note = {
             "id": uuid.uuid4().hex[:12],
             "code": session.code,
             "index": index,
             "text": text,
             "source": ANNOT_SOURCE,
             "created": datetime.datetime.now().isoformat(timespec="seconds"),
-        })
+        }
+        if date:
+            note["date"] = int(date)
+        kept.append(note)
     _save_notes(ctx, {"version": payload["version"], "notes": kept})
 
 
@@ -810,18 +895,23 @@ def _refresh_settlement(ctx: Any) -> None:
     没结算过就什么都不做；重算失败只记日志 —— 界面下一次轮询读到的还是旧的那份，
     不该因为一次重算把训练/复盘状态搞坏。
 
-    **复盘态（票 04）只换买卖点那几行**：14 项是「这一档结束时」的数，与视口无关；
+    **从存档进的复盘只换买卖点那几行**：14 项是「这一档结束时」的数，与视口无关；
     复盘里 `session.seek(0)` 把视口挪到窗口第 1 根，整份重算会让 `market_value`
     跟着视口一起变（实测 2296 → 2266），而票面判据是「改写前后 14 项逐值相等」。
+    结算屏（`review.active == false`）不走这条：那一屏的账本就是这一局刚算出来的，
+    删成交之后 14 项必须跟着重算（`docs/02` §5）。
     """
     from ...domain import settlement as settlement_mod   # noqa: PLC0415 — 避免 import 环
     from . import settle as settle_provider            # noqa: PLC0415 — 避免 import 环
 
     try:
         payload = settle_provider.payload_of(ctx)
-        if payload is not None and _review_target(ctx) is not None:
+        if payload is not None and _is_archive_review(ctx):
             session = current_session(ctx)
             fresh = dict(payload)
+            # 为什么只换 markers（不整份重算）：复盘把视口 `seek(0)` 到窗口第 1 根，
+            # 整份重算会让 `market_value` 跟着视口走（实测 2296 → 2266）；14 项是「这一档
+            # 结束时」的数，要按存档游标算，不能跟着视口漂（票 04 判据「改写前后 14 项逐值相等」）。
             fresh["markers"] = settlement_mod.markers_of(
                 getattr(session, "trades", ()) or (),
                 start_index=int(getattr(session, "start_index", 0) or 0))
@@ -879,10 +969,10 @@ def _cmd_note_save(ctx: Any, args: dict[str, Any]) -> None:
     text = str(args.get("text") or "").strip()
     target = _review_target(ctx)
     if target is not None:
-        directory, ident, _number = target
+        directory, record = target
         try:
             archive.update_detail(
-                directory, ident,
+                directory, record.number,
                 lambda detail: archive.set_detail_reason(detail, seq, text))
         except KernelError:
             raise
@@ -894,8 +984,12 @@ def _cmd_note_save(ctx: Any, args: dict[str, Any]) -> None:
 
 
 def _cmd_trade_delete(ctx: Any, args: dict[str, Any]) -> None:
-    """删掉一笔成交（只增不改的新命令）：理由跟着一起消失，账本按剩下的成交重放。"""
-    require_writable(ctx, "trade.delete")          # 票 02：复盘态只读（改的是账本）
+    """删掉一笔成交（只增不改的新命令）：理由跟着一起消失，账本按剩下的成交重放。
+
+    **结算屏可删**（`docs/02` §5：交易记录每行末尾的「删」点了就删），删完统计重算
+    （`_refresh_settlement`）；从存档进的复盘里被只读守卫拒掉（`adr/0011`）。
+    """
+    require_writable(ctx, "trade.delete")          # 票 02：结算屏可删，存档复盘拒
     session = _opened_session(ctx)
     result = session.delete_trade(args.get("seq"))
     dialog = note_dialog(ctx)
@@ -1066,7 +1160,7 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "overlay": _overlay_payload(ctx),
         # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
         "markers": _markers(ctx, session, bars, period),
-        "annotations": _annotations_for(ctx),
+        "annotations": _annotations_for(ctx, bars, period),
         "ruler": _ruler_payload(ctx),
     }
 
@@ -1286,6 +1380,19 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
 
 # ---------------------------------------------------------------- nav.back / finish
 
+def clear_transients(ctx: Any) -> None:
+    """清掉「上一局 / 上一档带过来」的临时 UI 状态：确认框 / 下单框 / 理由气泡 / 尺子。
+
+    这些都在 `ctx` 上、都不进存档（`docs/03` §7 的 `dialogs` 与 `chart.ruler`）：
+    换一档看盘或回首页时留着它们，界面就会弹出一个指着别的一局的框。
+    **只有这一份实现**：`_close_idle_session` 与 `review.open` 都调它（评审：别写两处）。
+    """
+    _set_confirm(ctx, None)
+    setattr(ctx, ORDER_ATTR, None)
+    setattr(ctx, NOTE_ATTR, None)
+    setattr(ctx, RULER_ATTR, None)
+
+
 def _close_idle_session(ctx: Any) -> None:
     """回 idle 的收摊：把内存里那一局关掉，顺手清掉只属于它那一屏的临时状态。
 
@@ -1299,10 +1406,7 @@ def _close_idle_session(ctx: Any) -> None:
     session = current_session(ctx)
     if getattr(session, "opened", False):
         session.close()
-    _set_confirm(ctx, None)
-    setattr(ctx, ORDER_ATTR, None)
-    setattr(ctx, NOTE_ATTR, None)
-    setattr(ctx, RULER_ATTR, None)
+    clear_transients(ctx)
     from . import home as home_provider                  # noqa: PLC0415 — 避免 import 环
     from . import settle as settle_provider              # noqa: PLC0415
 
@@ -1393,8 +1497,25 @@ READ_ONLY_BLOCKED = frozenset({
     "replay.next", "replay.play", "replay.speed",
     "train.finish", "trade.delete", "mark.stop",
 })
+#: 只在**从存档进的复盘**里拒、在结算屏照常放行的命令。
+#: 结算屏（`reviewing` 但 `review.active == false`）删的是这一局刚算出来的账本，
+#: `docs/02` §5 明写「交易记录每行末尾有『删』，点了就删」——票 02 的一刀切误伤了它（评审实测）。
+SETTLE_SCREEN_ALLOWED = frozenset({"trade.delete"})
 #: 复盘态的拒绝文案（逐字；判据按这个串断言，别在调用点另写一句）
 READ_ONLY_TEXT = "复盘只能看：交易与推进已关闭"
+
+
+def _is_archive_review(ctx: Any) -> bool:
+    """这一屏是不是**从存档进的复盘**（`review.active`，即 `providers/home.py` 的 `review` 分区）。
+
+    与 `_review_target()` 的区别：那个问「有没有档可写回」（结算屏也算，靠 `bound_archive`
+    认档），这里问「是不是读档进来的那一屏」（结算屏不算）。只读守卫与「统计要不要重算」
+    都按这一条判。
+    """
+    from . import home as home_provider                # noqa: PLC0415 — 避免 import 环
+
+    got = home_provider.review_state(ctx)
+    return isinstance(got, dict) and got.get("number") is not None
 
 
 def require_writable(ctx: Any, action: str, args: dict[str, Any] | None = None) -> None:
@@ -1405,7 +1526,9 @@ def require_writable(ctx: Any, action: str, args: dict[str, Any] | None = None) 
     * `train.finish` 只放行「放弃」：结算屏的「再来一局」走的就是
       `train.finish {choice:"abandon"}`（`ui/screens.settle.js`），它不碰账本与游标、
       只是收摊回首页；`settle` / `continue` 在复盘态没有意义（`settle` 还会把读进来的
-      那一档按当前账本重算并重写存档 —— 复盘是只读的）。
+      那一档按当前账本重算并重写存档 —— 复盘是只读的）；
+    * `trade.delete` 在**结算屏**放行（`SETTLE_SCREEN_ALLOWED`）：那一屏的账本是这一局
+      刚算出来的，`docs/02` §5 的「删」在那里可用；从存档进的复盘里照样拒。
     """
     if action not in READ_ONLY_BLOCKED:
         return
@@ -1413,6 +1536,8 @@ def require_writable(ctx: Any, action: str, args: dict[str, Any] | None = None) 
     if str(getattr(state, "phase", "")) != "reviewing":
         return
     if action == "train.finish" and str((args or {}).get("choice") or "") == "abandon":
+        return
+    if action in SETTLE_SCREEN_ALLOWED and not _is_archive_review(ctx):
         return
     raise KernelError("BAD_PHASE", READ_ONLY_TEXT)
 

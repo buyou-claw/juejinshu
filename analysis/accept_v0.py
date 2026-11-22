@@ -46,6 +46,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from analysis import uiapp  # noqa: E402
+from juejinshu.domain import archive  # noqa: E402 — 明细文件名只认它（`FileName` 回落）
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
 TABLET_WINDOW = (1200, 800)          # `docs/02` §2 平板最小窗口
@@ -1326,8 +1327,15 @@ def _date_text(value: int) -> str:
 
 
 def _detail_on_disk(g: Gate, number: int) -> dict[str, Any]:
-    """读盘上那一档的明细（判据要落到文件，不是只信快照）。"""
-    path = Path(str(g.root)) / "records" / ("jyRec%d.json" % int(number))
+    """读盘上那一档的明细（判据要落到文件，不是只信快照）。
+
+    文件名走 `archive.detail_file()`：v1 的 `FileName` 可以不是 `jyRec<N>.ini`，
+    硬编 `jyRec%d.json` 会把一份合法存档判红。
+    """
+    directory = Path(str(g.root)) / "records"
+    record = archive.find_record(directory, number)
+    expect(record is not None, "盘上找不到第 %d 条存档（history.ini 里没有）" % number)
+    path = archive.detail_file(directory, record)
     expect(path.is_file(), "盘上没有这一档的明细：%s" % path.name)
     return json.loads(path.read_text("utf-8"))
 

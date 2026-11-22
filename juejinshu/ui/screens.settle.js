@@ -40,7 +40,7 @@
   ];
   /* 开仓侧（收益率列留空：v1 的开仓行「盈亏情况/盈亏比率」就是空串，`docs/04` §9.1） */
   var OPENING_ACTIONS = { "买开仓": true, "卖开仓": true };
-  var CSV_NOT_READY = "导出功能未就绪";
+  var CSV_NOT_READY = JJS.CSV_NOT_READY;      // 一处定义在 app.js
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $$(sel, root) {

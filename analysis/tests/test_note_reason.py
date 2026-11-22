@@ -35,6 +35,8 @@ CODE = "sh600000"
 NAME = "浦发银行"
 PRICE = 10.0
 QTY = 1000
+#: 从存档进的复盘里的拒绝文案（`docs/02` §7.5；逐字）
+READ_ONLY_TEXT = "复盘只能看：交易与推进已关闭"
 
 
 def _dates(n: int, first: int = 20240102) -> list[int]:
@@ -231,17 +233,25 @@ def test_one_reason_shows_up_in_four_places_and_changing_it_changes_all(tmp_path
 # ---------------------------------------------------------------- 删除成交
 
 def test_delete_trade_removes_the_reason_everywhere(tmp_path):
-    """训练中删一笔：理由与那笔成交一起消失，账本仍然成立。
+    """结算屏删一笔：理由与那笔成交一起消失，账本与 14 项统计跟着重算。
 
-    复盘态（`reviewing`）下 `trade.delete` 被票 02 的只读守卫拒掉（`adr/0011`：
-    复盘只能改理由与标注），所以「统计同步」这一半改由结算来验：删完再结算，
-    结算右卡（`settlement.markers`，`settlement.build` 现算）只剩一笔。
+    `docs/02` §5：结算页交易记录每行末尾的「删」，点了就删（没有二次确认）。
+    只读守卫只在**从存档进的复盘**里拦 `trade.delete`（`review.active`），结算屏
+    （`reviewing` 但 `review.active == false`）照删 —— 删完 `_refresh_settlement`
+    按剩下的成交重算，14 项随之变化。
     """
     ctx = make_ctx(tmp_path)
     start(ctx)
     buy(ctx)
     sell(ctx)
     bridge.dispatch(ctx, "note.save", {"seq": 2, "text": "要删掉的理由"})
+    snap = settle(ctx)
+    assert any(row["reason"] == "要删掉的理由"
+               for row in snap["settlement"]["markers"])
+    assert snap["review"]["active"] is False, "这是结算屏，不是从存档进的复盘（判据要有意义）"
+    before = dict(snap["settlement"]["full"])
+    assert len(before) == 14
+    assert before["trades"] == 2 and before["market_value"] == pytest.approx(0.0)
 
     bridge.dispatch(ctx, "trade.delete", {"seq": 2})      # 删最后一笔（平仓）：账本仍然成立
     got = api.snapshot(ctx)
@@ -252,13 +262,51 @@ def test_delete_trade_removes_the_reason_everywhere(tmp_path):
                for row in got["chart"]["markers"])
     assert all("要删掉的理由" not in str(row.get("reason"))
                for row in got["tools"]["journal"])
+    assert all("要删掉的理由" not in str(row.get("reason"))
+               for row in got["settlement"]["markers"])
+    assert len(got["settlement"]["markers"]) == 1, "结算右卡跟着少一行（重算过）"
 
-    settled = settle(ctx)
-    # 删掉平仓之后还持着 1000 股：结算先强平，所以右卡是「买开 + 强平」两行（现算，不是旧账）
-    markers = settled["settlement"]["markers"]
-    assert len(markers) == 2, markers
-    assert [row["action"] for row in markers] == ["买开仓", "卖平仓"]
-    assert all("要删掉的理由" not in str(row.get("reason")) for row in markers)
+    # 14 项要跟着重算（不是停在删之前那一份）：删掉卖平之后还持着 1000 股——
+    # 横盘 10.00、费率 0.003：买开 cash = 100000 − 10000 − 30 = 89970、
+    # 持仓市值 = 1000 × 10.00 = 10000、总资产 = 99970、帐户盈亏 = −30、交易次数 = 1。
+    after = got["settlement"]["full"]
+    assert set(after) == set(before), "14 项的键要一模一样"
+    assert after != before, "结算屏删成交之后 14 项必须重算"
+    assert after["cash"] == pytest.approx(89970.0)
+    assert after["market_value"] == pytest.approx(10000.0)
+    assert after["equity"] == pytest.approx(99970.0)
+    assert after["account_pnl"] == pytest.approx(-30.0)
+    assert after["trades"] == 1
+    assert got["account"]["long"]["qty"] == QTY, "账本按剩下的成交重放"
+
+
+def test_trade_delete_is_still_refused_in_an_archive_review(tmp_path):
+    """从存档进的复盘（`review.active`）里删成交仍被拒：`BAD_PHASE` + 逐字文案。
+
+    只读的是「一篇已经结束的历史」——删成交会改账本（`adr/0011`、`docs/02` §7.5）。
+    """
+    ctx = make_ctx(tmp_path)
+    start(ctx)
+    buy(ctx)
+    sell(ctx)
+    bridge.dispatch(ctx, "archive.save", {})
+    bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
+
+    again = make_ctx(tmp_path)                            # 关内核重开：只剩盘上的档
+    bridge.dispatch(again, "review.open", {"id": "B1"})
+    before = api.snapshot(again)
+    assert before["review"]["active"] is True, "判据要有意义：这是从存档进的复盘"
+    assert before["session"]["index"] == 0
+
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(again, "trade.delete", {"seq": 2})
+    assert exc.value.code == "BAD_PHASE"
+    assert exc.value.text == READ_ONLY_TEXT, "拒绝文案逐字（docs/02 §7.5）"
+
+    after = api.snapshot(again)
+    assert after["trades"] == before["trades"], "被拒时账本一个字都不动"
+    assert after["account"] == before["account"]
+    assert after["settlement"]["full"] == before["settlement"]["full"]
 
 
 def test_delete_a_trade_that_later_trades_depend_on_is_refused(tmp_path):

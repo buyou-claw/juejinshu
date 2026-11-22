@@ -416,7 +416,9 @@ def load_detail(records_dir: Path | str, record: Record) -> dict[str, Any] | Non
 
 # ---------------------------------------------------------------- 明细：外科手术式更新（票 04）
 
-#: 明细顶层的新键：这一档的文字标注（`[{index,text}]`，下标口径 = `chart.annotations[].index`）
+#: 明细顶层的新键：这一档的文字标注
+#: （`[{index,text,date?}]`；`index` = 写它的那一刻 `chart.annotations[].index`，
+#: `date` 是那一根的真日期 —— 读侧按它跨周期重算下标，见 `detail_annotations`）
 ANNOTATIONS_KEY = "annotations"
 #: 复盘里写盘失败的那半句中文（`docs/02` §7.5 逐字；判据按它断言）
 WRITE_FAILED_TEXT = "这次改动没存上"
@@ -468,7 +470,11 @@ def _drop_tmp(path: Path) -> None:
 
 
 def detail_annotations(detail: dict[str, Any]) -> list[dict[str, Any]]:
-    """明细里的 `annotations` → `[{index,text}]`（没有 / 坏行都按「没有标注」跳过）。"""
+    """明细里的 `annotations` → `[{index,text,date?}]`（没有 / 坏行都按「没有标注」跳过）。
+
+    `date`（`YYYYMMDD`）是**只增**的可选字段：写标注时从当根 K 线取真日期，复盘切周期
+    之后按它重新映射下标（`live._annotations_for`）。老数据没有这个键，读侧按 `index` 原样用。
+    """
     raw = detail.get(ANNOTATIONS_KEY) if isinstance(detail, dict) else None
     rows: list[dict[str, Any]] = []
     for row in raw if isinstance(raw, list) else ():
@@ -481,23 +487,44 @@ def detail_annotations(detail: dict[str, Any]) -> list[dict[str, Any]]:
         text = str(row.get("text") or "").strip()
         if not text:
             continue
-        rows.append({"index": index, "text": text})
+        item: dict[str, Any] = {"index": index, "text": text}
+        date = _as_int(row.get("date"), 0)
+        if date:
+            item["date"] = date
+        rows.append(item)
     rows.sort(key=lambda row: row["index"])
     return rows
 
 
+def _same_bar(row: dict[str, Any], index: int, date: int | None) -> bool:
+    """这条标注是不是「同一根 K 线」：两边都有真日期就按**日期**比，否则按数组下标。
+
+    为什么不能一律按下标：`index` 只在写它的那个周期里有意义（1d 的第 3 根与 5m 的第 3 根
+    不是同一根）。有日期的按日期认，才不会跨周期误覆盖/误删。
+    """
+    if date and row.get("date"):
+        return int(row["date"]) == int(date)
+    return int(row["index"]) == int(index)
+
+
 def set_detail_annotation(detail: dict[str, Any], index: Any,
-                          text: Any) -> list[dict[str, Any]]:
+                          text: Any, date: Any = None) -> list[dict[str, Any]]:
     """写/改/删一根 K 线的标注（空文本 = 删掉那一条），返回写后的列表。
 
     同一根再标就覆盖（与 `mark.annotation` 同一个直觉：一根一段文字，不堆一屏）。
-    **只动 `annotations` 这一个键**，别的键原地不动。
+    `date` 是这一根的真日期（`YYYYMMDD`，调用方从当前周期的 `chart.bars` 取；拿不到就不传）：
+    落盘时一起写进这一条，读侧据此跨周期映射下标。**只动 `annotations` 这一个键**，
+    别的键原地不动。
     """
     wanted = int(index)
     body = str(text or "").strip()
-    rows = [row for row in detail_annotations(detail) if int(row["index"]) != wanted]
+    day = _as_int(date, 0) or None
+    rows = [row for row in detail_annotations(detail) if not _same_bar(row, wanted, day)]
     if body:
-        rows.append({"index": wanted, "text": body})
+        item: dict[str, Any] = {"index": wanted, "text": body}
+        if day:
+            item["date"] = int(day)
+        rows.append(item)
     rows.sort(key=lambda row: row["index"])
     detail[ANNOTATIONS_KEY] = rows
     return rows

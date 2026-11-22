@@ -64,6 +64,15 @@ SHOTS_SPEC: tuple[tuple[str, str, str], ...] = (
      "改哪项都只点一次，改完立刻写 `cache/config.json`；设置页读同一份"),
 )
 
+#: 删续训（票 05、`adr/0010`）之后**变了样**的两帧抽屉图：编号沿用 `manifest.json` 里的老编号，
+#: 只换图与说明 —— 抽屉里现在只有 复盘 / 删除 / 导出 / 导入，留着旧图会与说明对不上。
+EXTRA_SPEC: tuple[tuple[str, int, str, str], ...] = (
+    ("archive-detail", 85, "存档详情（11 列 + 复盘 / 删除 / 导出 / 导入）",
+     "抽屉只剩复盘 / 删除 / 导出 / 导入；「复盘」= 读档回看（`review.open`），续训已删（`adr/0010`）"),
+    ("archive-detail-from-home", 91, "首页点行尾「详情」→ 抽屉（11 列 + 四个动作）",
+     "整行点进复盘、行尾「详情」开抽屉，两件事互不抢；抽屉里没有「继续训练」"),
+)
+
 
 # ---------------------------------------------------------------- 小工具
 
@@ -205,6 +214,40 @@ def stage(app: App, slug: str) -> None:
     raise SystemExit("没登记这一张：%s" % slug)
 
 
+def stage_drawer(app: App, slug: str) -> None:
+    """抽屉那两帧：首页有真存档 → 点行尾「详情」→ 抽屉打开。"""
+    to_idle(app)
+    set_theme(app, "day")
+    if len(app.snapshot()["home"]["archives"]) < 1:
+        make_archive(app)
+    scroll(app, '[data-id="home.archive.row"]')
+    click(app, "home.archive.detail")
+    wait(app, lambda: app.eval_js(
+        "document.getElementById('archive-drawer').hidden === false"), "抽屉打开")
+    scroll(app, '[data-id="home.archive.row"]')
+    time.sleep(0.35)
+
+
+def close_drawer(app: App) -> None:
+    if app.eval_js("document.getElementById('archive-drawer').hidden === false"):
+        click(app, "archive.close")
+        wait(app, lambda: app.eval_js(
+            "document.getElementById('archive-drawer').hidden === true"), "抽屉关掉")
+
+
+def copy_extras() -> None:
+    """按 `manifest.json` 里的**老编号**落盘（不重排后面的组，编号一乱全库都对不上）。"""
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    for slug, number, _title, _note in EXTRA_SPEC:
+        source = RAW / ("%s.png" % slug)
+        if not source.is_file():
+            print("  [WARN] 缺图：%s" % source.name)
+            continue
+        name = "%02d-%s.png" % (number, slug)
+        shutil.copyfile(source, SHOTS / name)
+        print("  [shot] %-28s %s" % (slug, name))
+
+
 # ---------------------------------------------------------------- 索引
 
 def home_pages() -> list[dict]:
@@ -223,6 +266,12 @@ def patch_manifest() -> None:
     fresh = [{"slug": slug, "group": "首页", "title": title, "note": note}
              for slug, title, note in SHOTS_SPEC]
     merged = keep[:at] + fresh + keep[at:]
+    # 抽屉那两帧：只改说明（图换了、编号不变）
+    extra = {slug: (title, note) for slug, _number, title, note in EXTRA_SPEC}
+    for item in merged:
+        hit = extra.get(item.get("slug"))
+        if hit is not None:
+            item["title"], item["note"] = hit
     # 缩进照 `manifest.json` 的现状（2 空格）：换 1 空格会把整份文件都标成改动
     MANIFEST.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n",
                         encoding="utf-8")
@@ -240,6 +289,12 @@ def patch_index() -> None:
     groups = [group for group in data["groups"] if group.get("name") != "首页"]
     data["groups"] = [{"name": "首页", "count": len(SHOTS_SPEC),
                        "from": 1, "to": len(SHOTS_SPEC)}] + groups
+    # 抽屉那两帧：只改说明，编号与文件名都不动
+    extra = {slug: (title, note) for slug, _number, title, note in EXTRA_SPEC}
+    for page in data["pages"]:
+        hit = extra.get(page.get("slug"))
+        if hit is not None:
+            page["title"], page["note"] = hit
     INDEX.write_text(html[:start] + json.dumps(data, ensure_ascii=False, indent=1)
                      + html[end:], encoding="utf-8")
     print("  [index] 首页 %d 张已刷新（共 %d 张 · %d 组）"
@@ -294,11 +349,18 @@ def main(argv: list[str] | None = None) -> int:
             print("== %s（%s）" % (title, slug))
             stage(app, slug)
             shot(app, slug)
+        for slug, _number, title, _note in EXTRA_SPEC:
+            print("== %s（%s）" % (title, slug))
+            stage_drawer(app, slug)
+            shot(app, slug)
+            close_drawer(app)
 
     copy_shots()
+    copy_extras()
     patch_manifest()
     patch_index()
-    print("[shoot_home] 完成：%d 张（%s）" % (len(SHOTS_SPEC), SHOTS))
+    print("[shoot_home] 完成：首页 %d 张 + 抽屉 %d 张（%s）"
+          % (len(SHOTS_SPEC), len(EXTRA_SPEC), SHOTS))
     return 0
 
 

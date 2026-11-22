@@ -298,8 +298,9 @@ def test_annotation_added_from_the_menu_is_still_on_the_chart_after_reentry(app,
                     for row in app.snapshot()["chart"]["annotations"]), timeout=15), \
         "标注没进快照：" + json.dumps(app.snapshot()["chart"]["annotations"])
     assert app.wait_until(lambda: ANNOT in _svg_text(app), timeout=15), "图上没画出标注"
-    assert _detail(app, number)["annotations"] == [{"index": ANNOT_INDEX, "text": ANNOT}], \
-        "标注没写回这一条存档"
+    assert [(int(row["index"]), str(row["text"]))
+            for row in _detail(app, number).get("annotations") or ()] == \
+        [(ANNOT_INDEX, ANNOT)], "标注没写回这一条存档"
 
     _leave_review(app)
     _open_review(app, archive_id)
