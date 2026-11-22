@@ -160,7 +160,7 @@ $ python analysis\accept_v0.py --selfcheck
 
 ```
 $ python analysis\run_tests.py -q
-990 passed, 1 skipped
+992 passed, 1 skipped
 ```
 
 （1 条 skip 是「没有资源库时跳过真库用例」；本机有库，其余全跑。跑批在负载下偶发单条 UI 超时，单跑全绿，
