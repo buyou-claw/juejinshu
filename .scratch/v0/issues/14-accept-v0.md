@@ -206,3 +206,29 @@ python analysis\accept_v0.py --selfcheck → 退出码 1，失败 1 步：chart.
 
 **结论**：门在冻结的 HEAD 上可复现地绿；`exit 2` 把「浏览器掉线」单独分出来，所以「绿」不再被环境噪声污染。
 
+
+### 4 真正的根因（后来抓到的）
+
+`theme.persist` 反复红，最后一版诊断把错误码记下来了：
+
+```
+{"cmd": "theme.set", "ok": false, "code": "INTERNAL",
+ "text": "命令 theme.set 执行失败：[WinError 5] 拒绝访问。
+         '...\theme.json.tmp' -> '...\theme.json'"}
+```
+
+不是界面没发、也不是内核没算 —— 是 **Windows 上 `os.replace` 撞上「目标文件正被别人开着」**。
+门每 50 ms 读一次 `theme.json` 判落盘，而 `open()` 在 Windows 上不带 FILE_SHARE_DELETE，
+正好把那一次替换顶掉；真实用户那边同样的事由杀软扫描/索引器造成。
+
+修在产品侧：`core/store.write_json_atomic` 对 `os.replace` 做忙等重试（20/40/60… ms，最多 6 次），
+仍失败才抛；配套两条用例（重试两次后成功 / 一直拒绝要抛）。**修完连续四次全绿**：
+
+```
+run1 exit=0｜全绿 39/39｜115496 ms｜seed=956690522
+run2 exit=0｜全绿 39/39｜112500 ms｜seed=949018032
+run3 exit=0｜全绿 39/39｜ 86751 ms｜seed=754899041
+run4 exit=0｜全绿 39/39｜ 73344 ms｜seed=371256895      （HEAD=754fbe7）
+```
+
+`python analysis\run_tests.py -q` → **994 passed, 1 skipped**（HEAD `754fbe7`）。

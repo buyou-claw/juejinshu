@@ -1,148 +1,148 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "2.0.0",
-  "started_at": "2026-11-22T09:37:28+08:00",
-  "duration_ms": 97541,
-  "seed": 575392934,
+  "started_at": "2026-11-22T09:45:12+08:00",
+  "duration_ms": 73344,
+  "seed": 371256895,
   "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib",
   "git": {
     "branch": "v0-integration",
-    "head": "d0af781",
-    "dirty": "0",
-    "head_after": "d0af781"
+    "head": "754fbe7",
+    "dirty": "1",
+    "head_after": "754fbe7"
   },
   "steps": [
     {
       "key": "start.entry",
       "status": "pass",
       "detail": "首页就绪，唯一入口 train.start 可点（资源库就绪 · 正在读取行情清单…）",
-      "ms": 365
+      "ms": 380
     },
     {
       "key": "start.params",
       "status": "pass",
       "detail": "资金 500000 生效；高级设置可展开（5 项 chip 就位）",
-      "ms": 94
+      "ms": 74
     },
     {
       "key": "start.span",
       "status": "pass",
-      "detail": "跨度 407 个交易日（300–500 自定义，≥300 判据成立）",
-      "ms": 66
+      "detail": "跨度 421 个交易日（300–500 自定义，≥300 判据成立）",
+      "ms": 135
     },
     {
       "key": "start.blind",
       "status": "pass",
       "detail": "双盲两开关独立可关可开（'日期 · 名称' → '名称' → 回来）；做空已开启",
-      "ms": 133
+      "ms": 214
     },
     {
       "key": "shell.route",
       "status": "pass",
       "detail": "四屏路由：home→settings→home / archive / tools（首页收起 nav.home，设置屏出现）",
-      "ms": 237
+      "ms": 135
     },
     {
       "key": "flow.random_start",
       "status": "pass",
-      "detail": "随机开局 270 ms：跨度 407 交易日、假名 GP39768624、正文无日期/代码",
-      "ms": 363
+      "detail": "随机开局 125 ms：跨度 421 交易日、假名 GP31046007、正文无日期/代码",
+      "ms": 234
     },
     {
       "key": "chart.daily",
       "status": "pass",
-      "detail": "日｜MA+MACD｜418 根｜蜡烛 420 根",
-      "ms": 22
+      "detail": "日｜MA+MACD｜643 根｜蜡烛 645 根",
+      "ms": 31
     },
     {
       "key": "chart.periods",
       "status": "pass",
       "detail": "8 个周期都切过：5分/15分/30分/60分/120分/日/周/月",
-      "ms": 1161
+      "ms": 1166
     },
     {
       "key": "chart.indicators",
       "status": "pass",
       "detail": "29/29 个指标各点开一次（主图 6 + 副图 23）",
-      "ms": 1633
+      "ms": 1823
     },
     {
       "key": "chart.zoom",
       "status": "pass",
-      "detail": "缩放：418→滚轮 348→↑ 290→↓ 348→恢复 418（pct=total/visible）",
-      "ms": 381
+      "detail": "缩放：643→滚轮 535→↑ 445→↓ 534→恢复 643（pct=total/visible）",
+      "ms": 388
     },
     {
       "key": "replay.play",
       "status": "pass",
       "detail": "N 逐根 + A 播放（4×，推到第 4 根）+ 暂停后 0 增长",
-      "ms": 1247
+      "ms": 1333
     },
     {
       "key": "trade.four_way",
       "status": "pass",
       "detail": "四向齐全：买开仓 → 卖平仓 → 卖开仓 → 买平仓（各 200 股，含费用）",
-      "ms": 874
+      "ms": 862
     },
     {
       "key": "live.position",
       "status": "pass",
-      "detail": "持仓面板随账本：买开后 200 股（成本 9.43、冻结 200）→ 平完 0 股",
-      "ms": 5
+      "detail": "持仓面板随账本：买开后 200 股（成本 31.34、冻结 200）→ 平完 0 股",
+      "ms": 2
     },
     {
       "key": "nav.back",
       "status": "pass",
       "detail": "二次确认三选一就位；「继续训练」留在第 6 根",
-      "ms": 422
+      "ms": 435
     },
     {
       "key": "note.reason",
       "status": "pass",
-      "detail": "折叠→展开（「添加理由」）→收起→双击编辑→ seq=4 存 '跌破均线减仓' → 图上圆点出现",
-      "ms": 452
+      "detail": "折叠→展开（「添加理由」）→收起→双击编辑→ seq=3 存 '跌破均线减仓' → 图上圆点出现",
+      "ms": 514
     },
     {
       "key": "menu.annotation",
       "status": "pass",
       "detail": "文字标注落盘（chart.annotations 1 条）",
-      "ms": 141
+      "ms": 192
     },
     {
       "key": "menu.rulers",
       "status": "pass",
-      "detail": "两种尺都量过：时间=时间 112 个交易日（≈22.4 周）  起 34.21 → 终 ；幅度=起 34.21 → 终 25.88  幅度 -24.35%  112",
-      "ms": 778
+      "detail": "两种尺都量过：时间=时间 171 个交易日（≈34.2 周）  起 35.82 → 终 ；幅度=起 35.82 → 终 27.14  幅度 -24.23%  171",
+      "ms": 772
     },
     {
       "key": "menu.stop",
       "status": "pass",
-      "detail": "止损线 set 34.21 → clear（chart.stop 跟着画/擦）",
-      "ms": 135
+      "detail": "止损线 set 35.82 → clear（chart.stop 跟着画/擦）",
+      "ms": 156
     },
     {
       "key": "menu.indicator_params",
       "status": "pass",
       "detail": "右键「指标参数」直达面板；SAR.N：4 → 7",
-      "ms": 90
+      "ms": 215
     },
     {
       "key": "menu.overlay",
       "status": "pass",
       "detail": "大盘对照 {'index': 'sh000001', 'label': '上证指数', 'covered': False, 'base_index': 0, 'ratios': [], 'pct': [], 'first': None, 'last': None, 'note': '这一段的指数行情不完整，暂时画不了对照线'}：图例「大盘对照 · 无覆盖」→ 关掉",
-      "ms": 132
+      "ms": 206
     },
     {
       "key": "menu.chart_settings",
       "status": "pass",
       "detail": "图表设置可开可改可关（主图 60% · VOL 13% · MACD 27%；线宽 1.5）",
-      "ms": 85
+      "ms": 77
     },
     {
       "key": "menu.no_linetool",
       "status": "pass",
       "detail": "菜单 8 项、无 menu.line*、正文无「画线」",
-      "ms": 21
+      "ms": 22
     },
     {
       "key": "tools.trade_history",
@@ -154,97 +154,97 @@
       "key": "tools.journal",
       "status": "pass",
       "detail": "交易日志 1 行（与 trades[].reason 同源）",
-      "ms": 27
+      "ms": 41
     },
     {
       "key": "csv.export",
       "status": "pass",
-      "detail": "交易记录-20261122-093738.csv：5 行 × 15 列（序号…交易理由）",
-      "ms": 128
+      "detail": "交易记录-20261122-094523.csv：5 行 × 15 列（序号…交易理由）",
+      "ms": 132
     },
     {
       "key": "session.expiry",
       "status": "pass",
-      "detail": "第 407/407 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）",
-      "ms": 50832
+      "detail": "第 421/421 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）",
+      "ms": 52799
     },
     {
       "key": "session.finish",
       "status": "pass",
-      "detail": "三选一 → 结算，phase=reviewing（游标锁在 406）",
-      "ms": 251
+      "detail": "三选一 → 结算，phase=reviewing（游标锁在 420）",
+      "ms": 327
     },
     {
       "key": "settle.summary",
       "status": "pass",
-      "detail": "-0.01%｜跨度 407 天 · 持仓 3 天 · 4 笔｜6 项 ['0.00%', '0.000', '-0.01%', '4', '407 天', '404']｜结算页导出 交易记录-20261122-093830.csv",
-      "ms": 103
+      "detail": "-0.02%｜跨度 421 天 · 持仓 3 天 · 4 笔｜6 项 ['50.00%', '0.285', '-0.03%', '4', '421 天', '418']｜结算页导出 交易记录-20261122-094616.csv",
+      "ms": 152
     },
     {
       "key": "settle.full_stats",
       "status": "pass",
-      "detail": "14 项展开：¥499,971.33 / ¥0.00 / ¥499,971.33 / -¥28.67 / -0.01% / -0.01%",
-      "ms": 40
+      "detail": "14 项展开：¥499,893.95 / ¥0.00 / ¥499,893.95 / -¥106.05 / -0.02% / -0.02%",
+      "ms": 56
     },
     {
       "key": "settle.jump",
       "status": "pass",
       "detail": "点第 2 行 → 第 5 根（session.index 与 markers[].index 同套）",
-      "ms": 107
+      "ms": 145
     },
     {
       "key": "tools.orig_detail",
       "status": "pass",
       "detail": "原版明细 1 行 × 11 列（只读 · C:\\Users\\Administra）",
-      "ms": 55
+      "ms": 88
     },
     {
       "key": "archive.list",
       "status": "pass",
-      "detail": "首页 1 行存档（'2026-11-22 · 407 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…",
-      "ms": 54
+      "detail": "首页 1 行存档（'2026-11-22 · 421 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…",
+      "ms": 104
     },
     {
       "key": "archive.resume",
       "status": "pass",
-      "detail": "重起 403 ms → 续训接上第 406 根 → 放弃回 idle",
-      "ms": 1125
+      "detail": "重起 839 ms → 续训接上第 420 根 → 放弃回 idle",
+      "ms": 1671
     },
     {
       "key": "archive.pack",
       "status": "pass",
-      "detail": "包 B1.zip（3 项）→ 删 → 导入：收益率 -0.0058 一致",
-      "ms": 667
+      "detail": "包 B1.zip（3 项）→ 删 → 导入：收益率 -0.0212 一致",
+      "ms": 705
     },
     {
       "key": "archive.delete",
       "status": "pass",
       "detail": "取消不动、确认才删（1 → 0）",
-      "ms": 299
+      "ms": 306
     },
     {
       "key": "settings.four",
       "status": "pass",
       "detail": "四段都切过：appearance/training/data/about；费率 0.003 → 0.004",
-      "ms": 185
+      "ms": 164
     },
     {
       "key": "theme.daynight",
       "status": "pass",
       "detail": "日 rgb(243, 245, 249) → 夜 rgb(11, 18, 32) → 日（只换颜色，屏不变）",
-      "ms": 39
+      "ms": 58
     },
     {
       "key": "theme.persist",
-      "status": "fail",
-      "detail": "theme.json[day].accent：期望 #123456，实际 '#e8467c'；现场 {\"theme\": \"day\", \"accentCss\": \"#123456\", \"sent\": [\"archive.delete\", \"settings.update\", \"theme.toggle\", \"theme.toggle\", \"theme.set\", \"theme.set\"], \"sentRes\": [{\"cmd\": \"theme.toggle\", \"ok\": true, \"code\": \"\", \"text\": \"\"}, {\"cmd\": \"theme.set\", \"ok\": true, \"code\": \"\", \"text\": \"\"}, {\"cmd\": \"theme.set\", \"ok\": false, \"code\": \"INTERNAL\", \"text\": \"命令 theme.set 执行失败：[WinError 5] 拒绝访问。: 'C:\\\\\\\\Users\\\\\\\\Administrator\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\jjs-accept-pcqfade8\\\\\\\\theme.json.tmp' -> 'C:\\\\\\\\Users\\\\\\\\Administrator\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\jjs-accept-pcqfade8\\\\\\\\theme.json'\"}], \"tokens\": {\"day\": {\"bg\": \"#f3f5f9\", \"panel\": \"#ffffff\", \"fg\": \"#0e1726\", \"accent\": \"#123456\", \"up\": \"#ea3b3b\", \"down\": \"#18a05a\", \"line\": \"#e3e8f0\", \"muted\": \"#69747f\", \"radius\": 14, \"fontScale\": 1}, \"night\": {\"bg\": \"#0b1220\", \"panel\": \"#111a2b\", \"fg\": \"#e9eef7\", \"accent\": \"#ff5c8a\", \"up\": \"#ff5a5a\", \"down\": \"#2fbf74\", \"line\": \"#1e2a40\", \"muted\": \"#8b97ad\", \"radius\": 14, \"fontScale\": 1}}, \"kernelTokensKey\": \"{\\\"day\\\":{\\\"bg\\\":\\\"#f3f5f9\\\",\\\"panel\\\":\\\"#ffffff\\\",\\\"fg\\\":\\\"#0e1726\\\",\\\"accent\\\":\\\"#e8467c\\\",\\\"up\\\":\\\"#ea3b3b\\\",\\\"down\\\":\\\"#18a05a\\\",\\\"line\\\":\\\"#e3e8f0\\\",\\\"muted\\\":\\\"#69747f\\\",\\\"radius\\\":14,\\\"fontScale\\\":1},\\\"night\\\":{\\\"bg\\\":\\\"#0b1220\\\",\\\"panel\\\":\\\"#111a2b\\\",\\\"fg\\\":\\\"#e9eef7\\\",\\\"accent\\\":\\\"#ff5c8a\\\",\\\"up\\\":\\\"#ff5a5a\\\",\\\"down\\\":\\\"#2fbf74\\\",\\\"line\\\":\\\"#1e2a40\\\",\\\"muted\\\":\\\"#8b97ad\\\",\\\"radius\\\":14,\\\"fontScale\\\":1}}\", \"snapTheme\": {\"theme\": \"day\", \"tokens\": {\"day\": {\"bg\": \"#f3f5f9\", \"panel\": \"#ffffff\", \"fg\": \"#0e1726\", \"accent\": \"#e8467c\", \"up\": \"#ea3b3b\", \"down\": \"#18a05a\", \"line\": \"#e3e8f0\", \"muted\": \"#69747f\", \"radius\": 14, \"fontScale\": 1}, \"night\": {\"bg\": \"#0b1220\", \"panel\": \"#111a2b\", \"fg\": \"#e9eef7\", \"accent\": \"#ff5c8a\", \"up\": \"#ff5a5a\", \"down\": \"#2fbf74\", \"line\": \"#1e2a40\", \"muted\": \"#8b97ad\", \"radius\": 14, \"fontScale\": 1}}}}；盘上 {\"schema\": 1, \"theme\": \"day\", \"day\": {\"bg\": \"#f3f5f9\", \"panel\": \"#ffffff\", \"fg\": \"#0e1726\", \"accent\": \"#e8467c\", \"up\": \"#ea3b3b\", \"down\": \"#18a05a\", \"line\": \"#e3e8f0\", \"muted\": \"#69747f\", \"radius\": 14, \"fontScale\": 1.0}, \"night\": {\"bg\": \"#0b1220\", \"panel\": \"#111a2b\", \"fg\": \"#e9eef7\", \"accent\": \"#ff5c8a\", \"up\": \"#ff5a5a\", \"down\": \"#2fbf74\", \"line\": \"#1e2a40\", \"muted\": \"#8b97ad\", \"radius\": 14, \"font",
-      "ms": 30107
+      "status": "pass",
+      "detail": "调色 accent #e8467c → #123456：落 theme.json、重起后仍在",
+      "ms": 1023
     },
     {
       "key": "ui.tablet_buttons",
       "status": "pass",
       "detail": "12 个按钮：最小高 68 / 最小宽 104（规格高 68 / 宽 104；docs/00 §6 的下限 64dp）",
-      "ms": 2563
+      "ms": 3659
     }
   ],
   "coverage": {
@@ -285,32 +285,31 @@
       "settle.jump",
       "archive.pack",
       "theme.daynight",
+      "theme.persist",
       "ui.tablet_buttons",
       "menu.no_linetool"
     ],
-    "missing": [
-      "theme.persist"
-    ]
+    "missing": []
   },
   "artifacts": [
     {
       "kind": "screenshot",
-      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-pcqfade8\\screenshots\\01-live-start.png"
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-j3f91s3v\\screenshots\\01-live-start.png"
     },
     {
       "kind": "screenshot",
-      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-pcqfade8\\screenshots\\05-note.png"
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-j3f91s3v\\screenshots\\05-note.png"
     },
     {
       "kind": "screenshot",
-      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-pcqfade8\\screenshots\\02-expired.png"
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-j3f91s3v\\screenshots\\02-expired.png"
     },
     {
       "kind": "screenshot",
-      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-pcqfade8\\screenshots\\03-settle.png"
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-j3f91s3v\\screenshots\\03-settle.png"
     }
   ],
   "artifacts_failed": 0,
   "total_keys": 39,
-  "verdict": "red"
+  "verdict": "green"
 }
