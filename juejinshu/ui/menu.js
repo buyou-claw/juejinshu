@@ -43,6 +43,8 @@
   var CSV_NOT_READY = "导出功能未就绪";
   var CSV_PREFIX = "已导出：";             // 与内核提示条同一句（票 10）
   var LINE_WIDTHS = [1, 1.5, 2];
+  /* 复盘态「止损线」的悬停原因（`docs/02` §7.5 逐字；判据按它断言） */
+  var STOP_REVIEW_TITLE = "复盘不改交易状态";
   var HINTS = {
     annotation: "点一根 K 线，写下这一根的标注",
     rulerWave: "先点起点，再点终点：量这一段的价格差 / 涨跌幅 / 根数",
@@ -114,11 +116,23 @@
     return !!(el && !el.hidden);
   }
 
-  /* 8 项全部可点（index.html 里本来写死 disabled，这里兜一次底） */
+  /* 8 项全部可点（index.html 里本来写死 disabled，这里兜一次底）。
+     例外：复盘态（`phase === "reviewing"`）的「止损线」—— 它改的是交易状态，
+     `docs/02` §7.5 要求置灰并给一句原因（逐字），点了不改止损价（内核也拒）。 */
+  function reviewingNow() {
+    return String((snapshot() || {}).phase || "") === "reviewing";
+  }
+
   function enableItems() {
+    var reviewing = reviewingNow();
     MENU_ITEMS.forEach(function (id) {
       var btn = byId(id);
       if (!btn) return;
+      if (id === "menu.stop" && reviewing) {
+        btn.disabled = true;
+        btn.title = STOP_REVIEW_TITLE;
+        return;
+      }
       btn.disabled = false;
       if (btn.getAttribute("title")) btn.removeAttribute("title");
     });

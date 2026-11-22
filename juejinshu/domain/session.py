@@ -917,7 +917,13 @@ class Session:
                 "volume": 0.0, "prev_close": 0.0, "change": 0.0, "change_pct": 0.0}
 
     def _bar_payload(self, hide_date: bool) -> dict[str, Any]:
-        """状态条要的 9 个值；真实收盘/涨跌由上一根收盘算（`docs/04` §2.5）。"""
+        """状态条要的 9 个值；真实收盘/涨跌由上一根收盘算（`docs/04` §2.5）。
+
+        复盘降级（票 03：存档指向的票在当前资源库里找不到）时一根 K 线都没有 ——
+        给空形状，不要索引空列表。
+        """
+        if not self._bars:
+            return self._empty_bar()
         bar = self._bars[self._cursor]
         prev_close = self._prev_close()
         change = float(bar.close) - prev_close
@@ -936,6 +942,8 @@ class Session:
 
     def _prev_close(self) -> float:
         cursor = self._cursor
+        if not self._bars:
+            return 0.0
         if cursor >= 1:
             return float(self._bars[cursor - 1].close)
         return float(self._bars[cursor].pre_close or self._bars[cursor].close)

@@ -328,9 +328,16 @@
 
   /* ── 屏幕路由（四屏 + phase）────────────────────────────────────────── */
 
-  function screenForPhase(phase) {
+  /* 屏幕路由（四屏 + phase）。
+     `reviewing` 有两种来路（`docs/02` §7.5）：刚结算那一局停在 settle 屏；从存档读进来的
+     复盘（`review.active`）进实战屏、但换的是**复盘外壳**（徽标 + 无交易按钮 + 底部三键，
+     见 `screens.review.js`）。判据只有内核给的 `review.active`，界面不自己猜。 */
+  function screenForPhase(phase, snap) {
     if (phase === "training") return "live";
-    if (phase === "reviewing") return "settle";
+    if (phase === "reviewing") {
+      var review = snap && snap.review;
+      return (review && review.active) ? "live" : "settle";
+    }
     return "home";
   }
 
@@ -349,10 +356,10 @@
 
   function goBack() {
     var prev = navStack.pop();
-    var target = prev || screenForPhase(state.phase);
-    if (target === state.screen) target = screenForPhase(state.phase);
+    var target = prev || screenForPhase(state.phase, state.snap);
+    if (target === state.screen) target = screenForPhase(state.phase, state.snap);
     setScreen(target, { pin: false });
-    state.pinned = target === screenForPhase(state.phase) ? null : target;
+    state.pinned = target === screenForPhase(state.phase, state.snap) ? null : target;
   }
 
   /* ── 四态（docs/03 §11 / docs/02 §8）────────────────────────────────── */
@@ -447,6 +454,7 @@
     renderDataSummary(snap);
     renderArchives(snap);
     renderStartGate(snap);
+    refreshDrawer();                  // 抽屉开着：11 列与按钮态跟着最新快照刷新
   }
 
   function renderDataSummary(snap) {
@@ -593,11 +601,18 @@
     }
   }
 
-  function openArchive(id) {
+  function drawerOpen() {
     var drawer = $("#archive-drawer");
-    if (!drawer) return;
-    renderArchives(state.snap);
-    var pick = pickedArchive(id);
+    return !!(drawer && !drawer.hidden);
+  }
+
+  /* 按**当前快照**把抽屉里的 11 列与按钮态摆正（打开时与之后每次快照都走这里）。
+     为什么要每次快照都刷：抽屉可能在**首帧快照之前**就被点开了（内核刚起/页面刚刷新），
+     那一次 `archives` 还是空列表，按钮会全被置灰；快照一到，列表有了、按钮却还是灰的，
+     「继续训练」就永远点不动（accept_v0 的 archive.resume 实测卡在这里）。 */
+  function refreshDrawer() {
+    if (!drawerOpen()) return;
+    var pick = pickedArchive(state.archiveId);
     var set = function (sel, v) { setText(sel, v == null ? "—" : String(v)); };
     if (pick) {
       state.archiveId = pick.id;
@@ -617,7 +632,14 @@
     renderArchiveColumns(pick);
     setArchiveButtons(pick);
     renderArchiveHint(pick);
+  }
+
+  function openArchive(id) {
+    var drawer = $("#archive-drawer");
+    if (!drawer) return;
+    if (id != null) state.archiveId = id;
     drawer.hidden = false;
+    refreshDrawer();                 // 打开时摆一次；之后每次快照由 `renderHome` 接着刷
   }
 
   /* 删除确认：内核把「问什么」放在 `dialogs.confirm`（kind=archive_delete）。
@@ -980,7 +1002,7 @@
     renderSettings(snap);
     renderAdvanced();
     if (changed) state.pinned = null;
-    if (!state.pinned) setScreen(screenForPhase(phase), { pin: false });
+    if (!state.pinned) setScreen(screenForPhase(phase, snap), { pin: false });
     layoutState();
     // 各屏自己的渲染（04 起的票只往这里挂，不改上面那套壳）
     if (typeof JJS.afterRender === "function") {
@@ -1117,7 +1139,11 @@
       if (el.disabled) return;
       var id = el.getAttribute("data-id");
       if (id === "home.archive.row") {
-        openArchive(el.getAttribute("data-archive-id"));
+        /* 票 03 / `docs/02` §7.5：整行点击 = **进复盘**（不是开抽屉、不是开新局）。
+           先把 pin 清掉：连着读第二条档时 phase 不变，换屏只能靠 `phase + review.active`
+           重新选（`screenForPhase`）。行尾的「详情」按钮走 `home.archive.detail`。 */
+        state.pinned = null;
+        send("review.open", { id: el.getAttribute("data-archive-id") });
         return;
       }
       dispatch(id, el, ev);
@@ -1188,7 +1214,12 @@
       if (ev.key === "Enter") {
         ev.preventDefault();
         if (state.screen === "home") dispatch("train.start", byId("train.start"), ev);
-        else if (state.screen === "live") dispatch("session.finish", byId("session.finish"), ev);
+        else if (state.screen === "live") {
+          /* 复盘态没有「结束并结算」这个按钮（整条移除，不是置灰）：按 Enter 不能
+             顺手发一条 `train.finish` 换一条拒绝提示回来。 */
+          var finish = byId("session.finish");
+          if (finish) dispatch("session.finish", finish, ev);
+        }
         return;
       }
       if (ev.key === "Escape") {

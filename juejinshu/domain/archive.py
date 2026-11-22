@@ -705,13 +705,18 @@ def resume_payload(records_dir: Path | str, ident: Any) -> dict[str, Any]:
 
 def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *,
                     settings: Any, alias: str | None = None,
-                    name: str = "") -> Any:
+                    name: str = "", allow_empty_bars: bool = False) -> Any:
     """把明细搬回一个**已经构造好**的 `Session`（`domain/session.py` 是别的票的地盘）。
 
     为什么要摸私有属性：`Session` 对外只有 `open()`（随机选段），没有「定位到某根」的
     入口。存档续训恰恰要「精确回到某一根 + 两本账 + 成交」，所以这里按 v1
     `TrainingSession.from_dict()` 的顺序逐项搬：窗口 → 游标 → 现金 → 两条腿 → 成交
     → 权益曲线。**幂等**：同一份明细搬两次结果一样。
+
+    `allow_empty_bars=True` 是**降级复盘**（票 03）的通道：存档指向的票在当前资源库里
+    找不到时，一根 K 线也没有；这时按存档里记的 `start_index/stop_index` 摆窗口、账本与
+    成交照搬，图留空、原因由 `review.error` 说清 —— 而不是抛错把整条读档路堵死
+    （`docs/02` §7.5「取数失败：只给统计与 11 列」）。
     """
     from . import session as session_mod  # noqa: PLC0415 — 只取默认周期常量
 
@@ -720,16 +725,21 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
                 else {}).get("code") or "")
     span = int(getattr(settings, "span_days", 0) or 0)
     others = list(bars or ())
-    if not others:
+    if not others and not allow_empty_bars:
         raise KernelError("ARCHIVE_FAILED", "取不到这只票的行情，续不了这一局")
 
-    start = max(0, min(int(detail.get("start_index") or 0), len(others) - 1))
-    stop = blind.window_stop_index(others, start, span)
-    raw_cursor = int(detail.get("cursor") or start)
-    # 越界存档（旧版本写的 cursor 超出本窗口终点）钳回；落在后面的那一截不丢（v1 同口径）
-    if stop < raw_cursor <= len(others) - 1:
-        stop = raw_cursor
-    cursor = max(start, min(raw_cursor, stop))
+    if others:
+        start = max(0, min(int(detail.get("start_index") or 0), len(others) - 1))
+        stop = blind.window_stop_index(others, start, span)
+        raw_cursor = int(detail.get("cursor") or start)
+        # 越界存档（旧版本写的 cursor 超出本窗口终点）钳回；落在后面的那一截不丢（v1 同口径）
+        if stop < raw_cursor <= len(others) - 1:
+            stop = raw_cursor
+        cursor = max(start, min(raw_cursor, stop))
+    else:
+        start = max(0, int(detail.get("start_index") or 0))
+        stop = max(start, int(detail.get("stop_index") or 0))
+        cursor = max(start, min(int(detail.get("cursor") or start), stop))
 
     session.settings = settings
     session.pack = pack
