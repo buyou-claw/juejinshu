@@ -22,6 +22,9 @@
 * `force_close()` 给票 09 的「结束并结算」用：`force=True` 绕过 T+1（`docs/04` §2.4）。
 * `mark_finished()`（票 09）：结算之后双盲解除 —— 真代码与真日期放开（`docs/04` §8：
   `hidden_name = hide_name and not finished`），回看 K 线才有日期。
+* `mark_review()`（票 02）：读档进复盘之后**同一个位**解除双盲（`adr/0011`），另把
+  「已揭示末端」钉在读档时的游标上 —— 复盘一次给出整段 K 线，而快照档不剧透按下
+  `Ctrl+S` 之后的任何一根；账本、`expired` 锁存位、游标一个都不动。
 
 ## 结算要的两本日记（票 09，`docs/04` §6.3）
 
@@ -135,6 +138,10 @@ class Session:
         self._zoom: int | None = None
         #: 结算过了没有（`docs/04` §8：结算后真名/真日期放开）
         self._finished = False
+        #: 复盘态的「已揭示末端」（绝对下标）；`None` = 训练中，末端就是游标。
+        #: 只有 `mark_review()` 会把它钉住：之后 `seek(0)` 回到窗口第 1 根，
+        #: 整段 K 线仍然在图上（`adr/0011`），游标本身不越到未来。
+        self._reveal: int | None = None
         #: 第几局（每 `open()` 一次 +1；界面靠它认「这是新的一局」，
         #: 比如到期原因「一局只弹一次」要在新局重新算 —— 票 09）
         self.game_id = 0
@@ -193,10 +200,24 @@ class Session:
 
     @property
     def bars(self) -> list[Bar]:
-        """**已揭示**的 bars（含左侧上下文）；双盲的裁剪点就在这里。"""
+        """**已揭示**的 bars（含左侧上下文）；双盲的裁剪点就在这里。
+
+        复盘态（`mark_review()`）把末端钉在读档时的那一根上：游标可以回到窗口第 1 根，
+        整段 K 线仍在图上（`adr/0011` 的「一次给出已揭示的整段 K 线」），而快照档
+        只到按下 `Ctrl+S` 那一刻 —— 后面的不出现也不剧透（`docs/02` §7.5）。
+        """
         if not self._opened:
             return []
-        return list(self._bars[: self._cursor + 1])
+        return list(self._bars[: self.reveal_end() + 1])
+
+    def reveal_end(self) -> int:
+        """已揭示的最后一根（绝对下标）：训练中 = 游标，复盘态 = 读档时的游标。"""
+        if not self._bars:
+            return 0
+        last = self._cursor
+        if self._reveal is not None:
+            last = max(last, int(self._reveal))
+        return max(0, min(last, len(self._bars) - 1))
 
     @property
     def all_bars(self) -> list[Bar]:
@@ -209,10 +230,10 @@ class Session:
         return self._bars[self._cursor]
 
     def revealed_count(self) -> int:
-        """已揭示根数（含左侧上下文）；未开局 = 0。"""
-        if not self._opened:
+        """已揭示根数（含左侧上下文）；未开局 = 0。复盘态按整段算（`reveal_end()`）。"""
+        if not self._opened or not self._bars:
             return 0
-        return self._cursor + 1
+        return self.reveal_end() + 1
 
     # -- 开局 ---------------------------------------------------------
     def open(self, settings: Any = None, pack: Any = None,
@@ -251,6 +272,7 @@ class Session:
         self._opened = True
         self._expired = self._cursor >= self._stop
         self._finished = False
+        self._reveal = None
         self.game_id += 1
         self.playing = False
         self.speed = 1
@@ -283,6 +305,7 @@ class Session:
         self._opened = False
         self._expired = False
         self._finished = False
+        self._reveal = None
         self.playing = False
         self.speed = 1
         self._zoom = None
@@ -295,6 +318,23 @@ class Session:
         只放宽**展示**：账本、成交、游标一个都不动 —— 结算屏与「回看 K 线」都还要用
         它们（点行跳转靠 `seek()`）。
         """
+        self._lift_blind()
+
+    def mark_review(self) -> None:
+        """读档进复盘（票 02）：解除双盲，并把「已揭示末端」钉在**读档时的那一根**上。
+
+        与 `mark_finished()` 用的是同一个位（`docs/04` §8 的
+        `hidden_name = hide_name and not finished`）：真代码、真日期、真名一起放开，
+        与结算页同口径。末端钉住之后 `seek(0)` 把游标放回窗口第 1 根，整段 K 线
+        仍然在图上；**训练中存的快照档**只到按下 `Ctrl+S` 那一刻（`docs/02` §7.5）。
+
+        **不动**账本、成交、权益曲线、`expired` 锁存位与游标本身（票面判据）。
+        """
+        self._lift_blind()
+        self._reveal = int(self._cursor)
+
+    def _lift_blind(self) -> None:
+        """双盲解除的唯一落点（结算与读档复盘共用）：只改展示，不碰账本与游标。"""
         self._finished = True
         self.playing = False
         name = self._symbol_meta()[0]

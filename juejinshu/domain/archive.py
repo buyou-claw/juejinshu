@@ -744,6 +744,9 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
     session.speed = 1
     session._zoom = None
     session._meta = None
+    # 复盘态的「已揭示末端」（票 02 的 `mark_review()`）是**一次看盘**的状态，不跨档：
+    # 不清掉的话，读完 A 档再读 B 档会把 A 的全览末端带过来（训练中 = 剧透未来 K 线）。
+    session._reveal = None
     session.cash = _as_float(detail.get("cash"), float(
         getattr(settings, "initial_cash", 0.0)))
     session.long = _leg(detail.get("long"))

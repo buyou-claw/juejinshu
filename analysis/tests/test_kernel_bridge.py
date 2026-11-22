@@ -25,6 +25,8 @@ COMMANDS = [
     "archive.import", "csv.export", "theme.toggle", "theme.set", "theme.reset",
     "theme.export", "theme.import", "settings.update", "data.import_pack",
     "tools.open", "tools.close", "nav.back", "ui.dismiss",
+    # 票 02 增补：存档的唯一读法 = 复盘（`adr/0011`；`docs/03` §5 只增不改）
+    "review.open", "review.exit",
 ]
 
 

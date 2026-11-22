@@ -6,6 +6,14 @@
 `train.finish`；票 05 接播放与 zoom，票 06 接 account，票 07 接 dialogs + trades，
 **票 08 接周期与指标**（`chart.period` / `chart.indicator`），票 10 接 markers，
 票 13 接 `chart.annotations / ruler / overlay / stop` 与 `mark.*`。
+## 复盘态只读（票 02，`docs/02` §7.5、`adr/0011`）
+
+`reviewing` 下**交易与推进**一律关掉：`require_writable(ctx, "<cmd>")` 一处判定，订单 /
+推进 / 调速 / 结算 / 删成交 / 止损各自在入口调一次，拒绝文案逐字
+`复盘只能看：交易与推进已关闭`。只读的是**账本与游标**，不是整个界面：缩放 / 周期 /
+指标 / 理由 / 标注 / 尺子 / 点行跳转 / 导出 CSV / 存档 / 退出复盘照常可用
+（`chart.zoom` 因此走 `_require_chartable()` 而不是 `_require_training()`）。
+
 ## 硬隔离（`docs/03` §10）
 
 * `chart.bars` **只给已揭示部分**（`Session.bars` 是唯一裁剪点），末根 = 当前根；
@@ -415,6 +423,7 @@ def _ruler_payload(ctx: Any) -> dict[str, Any] | None:
 # ---------------------------------------------------------------- 票 13：止损
 def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
     """设/清止损位（`price=null` 或 `<=0` 的清除走 null；非法值报错不静默）。"""
+    require_writable(ctx, "mark.stop")             # 票 02：复盘不改交易状态
     raw = args.get("price")
     if raw is None or raw == "":
         setattr(ctx, STOP_ATTR, None)
@@ -596,6 +605,7 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
     框里（`dialogs.order.error` = 错误码 + 中文文案，`docs/03` §11），命令本身仍失败 ——
     界面按 `error.text` 说话，账与成交一动不动。
     """
+    require_writable(ctx, "order.open")            # 票 02：复盘态只读
     session = _require_training(ctx)
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
@@ -618,6 +628,7 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     参数缺省取框里的值（`order.submit {}` 等于「照框里填的提交」）；`price` 缺省 =
     当前 close（`docs/04` §2.1）。
     """
+    require_writable(ctx, "order.submit")          # 票 02：复盘态只读
     session = _require_training(ctx)
     dialog = getattr(ctx, ORDER_ATTR, None) or {}
     side = str(args.get("side") or dialog.get("side") or "").strip()
@@ -643,6 +654,7 @@ def _cmd_order_cancel(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_order_hold(ctx: Any, args: dict[str, Any]) -> None:
     """观望（H）：记一次决策，不成交、不动资金（`docs/03` §5）。"""
+    require_writable(ctx, "order.hold")            # 票 02：复盘态只读
     _require_training(ctx).hold()
 
 
@@ -730,6 +742,7 @@ def _cmd_note_save(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_trade_delete(ctx: Any, args: dict[str, Any]) -> None:
     """删掉一笔成交（只增不改的新命令）：理由跟着一起消失，账本按剩下的成交重放。"""
+    require_writable(ctx, "trade.delete")          # 票 02：复盘态只读（改的是账本）
     session = _opened_session(ctx)
     result = session.delete_trade(args.get("seq"))
     dialog = note_dialog(ctx)
@@ -1135,6 +1148,7 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
     同一组三选一，`train.finish {}` 就是「我要结束，先问我」—— 内核回一个
     `dialogs.confirm`，界面照快照弹框（`docs/03` §5 的 `confirm.*`）。
     """
+    require_writable(ctx, "train.finish", args)    # 票 02：复盘态只放行「放弃」
     choice = str(args.get("choice") or "").strip()
     state = getattr(ctx, "state", None)
     if not choice:
@@ -1168,23 +1182,73 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
     settle_provider.settle_session(ctx)
 
 
-# ---------------------------------------------------------------- replay.* 与 zoom
+# ---------------------------------------------------------------- 票 02：只读态守卫
+
+#: 复盘态下会改账本或游标的命令（`docs/02` §7.5 的「移除」那一条、`adr/0011`）。
+#: **允许名单不在这里写**：不在这个集合里的命令一律放行 —— 复盘只关掉「交易与推进」，
+#: 缩放 / 周期 / 指标 / 理由 / 标注 / 尺子 / 点行跳转 / 导出 CSV / 存档 / 退出复盘 / 主题 /
+#: 设置都还要能用（`chart.zoom` 在复盘态下的入口见 `_require_chartable`）。
+READ_ONLY_BLOCKED = frozenset({
+    "order.open", "order.submit", "order.hold",
+    "replay.next", "replay.play", "replay.speed",
+    "train.finish", "trade.delete", "mark.stop",
+})
+#: 复盘态的拒绝文案（逐字；判据按这个串断言，别在调用点另写一句）
+READ_ONLY_TEXT = "复盘只能看：交易与推进已关闭"
+
+
+def require_writable(ctx: Any, action: str, args: dict[str, Any] | None = None) -> None:
+    """只读态守卫：**一处判定**，所有会改账本或游标的命令共用。
+
+    * `reviewing` 之外（idle / training）一律放行 —— 训练中的这些命令各有自己的守卫
+      （`_require_training` / `EXPIRED` / `T+1`），别在这里抢它们的错误码；
+    * `train.finish` 只放行「放弃」：结算屏的「再来一局」走的就是
+      `train.finish {choice:"abandon"}`（`ui/screens.settle.js`），它不碰账本与游标、
+      只是收摊回首页；`settle` / `continue` 在复盘态没有意义（`settle` 还会把读进来的
+      那一档按当前账本重算并重写存档 —— 复盘是只读的）。
+    """
+    if action not in READ_ONLY_BLOCKED:
+        return
+    state = getattr(ctx, "state", None)
+    if str(getattr(state, "phase", "")) != "reviewing":
+        return
+    if action == "train.finish" and str((args or {}).get("choice") or "") == "abandon":
+        return
+    raise KernelError("BAD_PHASE", READ_ONLY_TEXT)
+
+
+def _require_chartable(ctx: Any) -> session_mod.Session:
+    """图上的只读动作（缩放）：训练中与复盘态都成立，未开局 → `BAD_PHASE`。
+
+    `chart.zoom` 只改可见根数（`docs/02` §7.1），复盘里也要能缩放
+    （`adr/0011`：保留缩放），所以它不走 `_require_training`。
+    """
+    state = getattr(ctx, "state", None)
+    if state is not None and state.phase == "idle":
+        raise KernelError("BAD_PHASE", "还没开局：先开始训练")
+    return current_session(ctx)
+
 
 def _require_training(ctx: Any) -> session_mod.Session:
-    """推进/播放/缩放都只在训练中成立（未开局 → `BAD_PHASE`）。"""
+    """推进/播放只在训练中成立（未开局 → `BAD_PHASE`）。"""
     state = getattr(ctx, "state", None)
     if state is not None and state.phase != "training":
         raise KernelError("BAD_PHASE", "还没开局：先开始训练")
     return current_session(ctx)
 
 
+# ---------------------------------------------------------------- replay.* 与 zoom
+
+
 def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
     """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。"""
+    require_writable(ctx, "replay.next")           # 票 02：复盘态只读
     _require_training(ctx).next_bar()
 
 
 def _cmd_replay_play(ctx: Any, args: dict[str, Any]) -> None:
     """开始播放：**界面**按 `session.speed` 定时发 `replay.next`（内核不自己起线程）。"""
+    require_writable(ctx, "replay.play")           # 票 02：复盘态只读
     _require_training(ctx).play()
 
 
@@ -1194,6 +1258,7 @@ def _cmd_replay_pause(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_replay_speed(ctx: Any, args: dict[str, Any]) -> None:
     """速度 1/2/4；坏值 → `BAD_CHOICE`（界面按 `error.text` 提示，不崩屏）。"""
+    require_writable(ctx, "replay.speed")          # 票 02：复盘态只读
     _require_training(ctx).set_speed(args.get("speed"))
 
 
@@ -1203,7 +1268,7 @@ def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:
     `total` 取**当前周期**的 bars 根数（票 08 的聚合）：切到 5m 时「全部已揭示」
     是 480 根而不是日线已揭示根数，否则百分比被日线根数夹住、回不去 100%。
     """
-    session = _require_training(ctx)
+    session = _require_chartable(ctx)              # 票 02：复盘态也要能缩放
     total = len(_chart_bars(ctx, session, chart_state(ctx)["period"]))
     if args.get("visible") is not None:
         session.set_visible(args.get("visible"), total)
