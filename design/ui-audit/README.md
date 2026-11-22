@@ -1,11 +1,15 @@
-# v0 界面审核图库
+# 界面审核图库
 
-第一阶段（v0）代码跑起来之后的**全部界面状态**，用来逐页过一遍，再提改动需求。
+第一阶段（v0）代码跑起来之后的**全部界面状态**，加上 v0.1 改动过的那几屏重拍，
+用来逐页过一遍，再提改动需求。
 
 - **入口**：`design/ui-audit/index.html`（双击用 Edge 打开即可，离线、无依赖）。
 - **翻页**：`←` `→`；`G` 切总览；左侧 13 个分组可直接跳。
-- **图**：`shots/NN-slug.png`，1414×807（1440×900 窗口下的实际视口）。
-- **清单**：`LIST.md`（同内容，便于在编辑器里读）。
+- **图**：`shots/NN-slug.png`，1414×807（1440×900 窗口下的实际视口）。**`shots/` 不进库**。
+- **清单**：`LIST.md` —— 由 `index.html` 的 `DATA` 生成，别手改（见下）。
+
+> **`shots/` 是 gitignore 的**：只在**会留下来的**工作区里跑拍摄脚本。
+> 2026-11-22 踩过：在临时 worktree 里拍完 11 张，`/implement-spec` 收工把 worktree 删了，图跟着没了。
 
 ## 这一批是怎么拍出来的
 
@@ -20,11 +24,19 @@ analysis/uiapp.py 的 App          # 截图 / 快照 / 滚轮 / 右键 / 双击 
 所以每张图都是**真实运行态**：真实行情库（3803 只证券、日线 2000-01-04 ~ 2026-02-27）、
 真实内核返回的 K 线、真实点击后的弹层。种子固定 `20261122`，同一张图可复现。
 
-**首页图由 `shoot_home.py` 生成**（首页改成「一张参数卡 11 项平铺」之后重拍的那 9 张）：
+**首页图由 `shoot_home.py` 生成**（首页改成「一张参数卡 11 项平铺」之后重拍的那 9 张，
+外加删续训后变样的 3 帧：存档抽屉 2 张、设置·训练 1 张）：
 
 ```
-python design\ui-audit\shoot_home.py            # 只拍首页这一组，顺手刷新 manifest.json / index.html 的首页条目
+python design\ui-audit\shoot_home.py            # 拍首页 9 张 + 3 帧补拍，顺手刷新 DATA 与两份派生件
 python design\ui-audit\shoot_home.py --root D:\tmp\uia   # 换跑场（临时根，不进库）
+```
+
+**清单与 manifest 是派生件**，唯一真源是 `index.html` 里的 `const DATA`：
+
+```
+python design\ui-audit\gallery_docs.py           # 从 DATA 重写 LIST.md + manifest.json 并自检
+python design\ui-audit\gallery_docs.py --check    # 只自检（不一致退出码 1）
 ```
 
 ## 13 组
@@ -48,6 +60,8 @@ python design\ui-audit\shoot_home.py --root D:\tmp\uia   # 换跑场（临时根
 ## 我看着不对的地方（只列现象，不动手）
 
 > 等你定：哪些算 bug 要先修，哪些是想要的样子，哪些是缺功能要开新票。
+> **v0.1 之后的现状**：3 已修（统计条上移）；5 只修了一半（提示条不再抢点击，视觉上仍盖住）；
+> 14 已作废（chip 展开区没了）；其余照旧，等票。
 
 ### 像 bug
 

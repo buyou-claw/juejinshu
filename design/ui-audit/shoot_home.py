@@ -27,11 +27,15 @@ import shutil
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import gallery_docs                                    # noqa: E402 — 同目录：派生物的唯一出口
 from analysis.accept_v0 import resolve_resource_lib      # noqa: E402 — 四跳探测只留一份
 from analysis.uiapp import App                          # noqa: E402
 
@@ -64,13 +68,17 @@ SHOTS_SPEC: tuple[tuple[str, str, str], ...] = (
      "改哪项都只点一次，改完立刻写 `cache/config.json`；设置页读同一份"),
 )
 
-#: 删续训（票 05、`adr/0010`）之后**变了样**的两帧抽屉图：编号沿用 `manifest.json` 里的老编号，
-#: 只换图与说明 —— 抽屉里现在只有 复盘 / 删除 / 导出 / 导入，留着旧图会与说明对不上。
+#: 删续训（票 05、`adr/0010`）之后**变了样**的两帧抽屉图：编号取自 `index.html` 的 `DATA`
+#: （`archive-detail` = 87、`archive-detail-from-home` = 88），只换图与说明 ——
+#: 抽屉里现在只有 复盘 / 删除 / 导出 / 导入，留着旧图会与说明对不上。
 EXTRA_SPEC: tuple[tuple[str, int, str, str], ...] = (
-    ("archive-detail", 85, "存档详情（11 列 + 复盘 / 删除 / 导出 / 导入）",
+    ("archive-detail", 87, "存档详情（11 列 + 复盘 / 删除 / 导出 / 导入）",
      "抽屉只剩复盘 / 删除 / 导出 / 导入；「复盘」= 读档回看（`review.open`），续训已删（`adr/0010`）"),
-    ("archive-detail-from-home", 91, "首页点行尾「详情」→ 抽屉（11 列 + 四个动作）",
+    ("archive-detail-from-home", 88, "首页点行尾「详情」→ 抽屉（11 列 + 四个动作）",
      "整行点进复盘、行尾「详情」开抽屉，两件事互不抢；抽屉里没有「继续训练」"),
+    ("settings-training", 81, "设置·训练（8 项，与首页参数卡同一份数据）",
+     "初始资金 / 跨度 / 费率 / 做空 / T+0 / 涨跌停 / 选股池 / 买入设止损；"
+     "`keep_lines`（保留画线）已从设置里删掉（`adr/0010`）"),
 )
 
 
@@ -142,6 +150,54 @@ def fill(app: App, data_id: str, value: str) -> None:
     time.sleep(0.45)
 
 
+#: 参数卡 11 项的默认值（`docs/02` §3）。每次拍照前先回到这一组：
+#: 拍图脚本必须**幂等** —— 参数是持久化的，第二次跑时「点一下就翻面」的写法会拍到反面
+#: （实测：上一轮留下 `allow_short=True`，这一轮点一下变 False，等 True 等到超时）。
+DEFAULTS: dict[str, Any] = {
+    "initial_cash": 100000, "span_days": 313, "allow_short": False,
+    "hide_date": True, "hide_name": True, "random_stock": True,
+    "fee_rate": 0.003, "allow_t0": False, "price_limit": True,
+    "pool_filter": "stock", "set_stop_on_buy": False,
+}
+
+#: `start` 分区里的同义键（先读它，读不到再读 `settings`）
+START_KEY = {"random_stock": "random_pick"}
+
+
+def read_field(app: App, name: str) -> Any:
+    snap = app.snapshot()
+    key = START_KEY.get(name, name)
+    start = snap.get("start") or {}
+    if key in start:
+        return start[key]
+    return (snap.get("settings") or {}).get(key)
+
+
+def set_bool(app: App, name: str, want: bool) -> None:
+    """把开关摆成 `want`：已经对就一次都不点（幂等），不对才点一次。"""
+    if bool(read_field(app, name)) != want:
+        click(app, "train.field." + name)
+    wait(app, lambda: bool(read_field(app, name)) is want, "%s = %r" % (name, want))
+
+
+def set_pool(app: App, want: str) -> None:
+    if str(app.attr("train.field.pool_filter", "data-value") or "stock") != want:
+        click(app, "train.field.pool_filter")
+    wait(app, lambda: str(app.attr("train.field.pool_filter", "data-value")) == want,
+         "选股池 = %s" % want)
+
+
+def reset_params(app: App) -> None:
+    """回到参数卡默认值（只动这个跑场里的 `cache/config.json`，不碰仓库）。"""
+    to_idle(app)
+    for name, value in DEFAULTS.items():
+        if read_field(app, name) != value:
+            app.command("settings.update", {"section": "training", "values": {name: value}})
+    for name, value in DEFAULTS.items():
+        wait(app, lambda: read_field(app, name) == value, "回到默认 %s=%r" % (name, value))
+    time.sleep(0.3)
+
+
 # ---------------------------------------------------------------- 九张
 
 def stage(app: App, slug: str) -> None:
@@ -163,14 +219,14 @@ def stage(app: App, slug: str) -> None:
         scroll(app, None)
         return
     if slug == "home-field-cash":
-        to_idle(app)
+        reset_params(app)
         set_theme(app, "day")
         click(app, "train.cash.500000")
         wait(app, lambda: app.snapshot()["start"]["cash"] == 500000.0, "初始资金 50 万")
         scroll(app, '[data-id="train.field.initial_cash"]')
         return
     if slug == "home-field-span":
-        to_idle(app)
+        reset_params(app)
         set_theme(app, "day")
         click(app, "train.span.custom")
         fill(app, "train.span.input", "360")
@@ -178,35 +234,31 @@ def stage(app: App, slug: str) -> None:
         scroll(app, '[data-id="train.field.span_days"]')
         return
     if slug == "home-field-short":
-        to_idle(app)
+        reset_params(app)
         set_theme(app, "day")
-        click(app, "train.field.allow_short")
-        wait(app, lambda: app.snapshot()["start"]["allow_short"] is True, "允许做空打开")
+        set_bool(app, "allow_short", True)
         scroll(app, '[data-id="train.field.allow_short"]')
         return
     if slug == "home-field-hide":
-        to_idle(app)
+        reset_params(app)
         set_theme(app, "day")
-        click(app, "train.field.hide_date")
-        click(app, "train.field.hide_name")
-        wait(app, lambda: app.snapshot()["start"]["hide_date"] is False, "隐藏日期关")
-        wait(app, lambda: app.snapshot()["start"]["hide_name"] is False, "隐藏名称关")
+        set_bool(app, "hide_date", False)
+        set_bool(app, "hide_name", False)
         scroll(app, '[data-id="train.field.hide_date"]')
         return
     if slug == "home-field-random":
-        to_idle(app)
+        reset_params(app)
         set_theme(app, "day")
-        click(app, "train.field.random_stock")
-        wait(app, lambda: app.snapshot()["start"]["random_pick"] is False, "随机选股关")
+        set_bool(app, "random_stock", False)
         scroll(app, '[data-id="train.field.random_stock"]')
         return
     if slug == "home-field-rules":
-        to_idle(app)
+        reset_params(app)
         set_theme(app, "day")
         fill(app, "train.field.fee_rate", "0.0045")
-        click(app, "train.field.allow_t0")
-        click(app, "train.field.pool_filter")
-        click(app, "train.field.set_stop_on_buy")
+        set_bool(app, "allow_t0", True)
+        set_pool(app, "all")
+        set_bool(app, "set_stop_on_buy", True)
         wait(app, lambda: abs(app.snapshot()["settings"]["fee_rate"] - 0.0045) < 1e-9,
              "费率 0.0045")
         scroll(app, '[data-id="train.field.fee_rate"]')
@@ -215,8 +267,11 @@ def stage(app: App, slug: str) -> None:
 
 
 def stage_drawer(app: App, slug: str) -> None:
-    """抽屉那两帧：首页有真存档 → 点行尾「详情」→ 抽屉打开。"""
-    to_idle(app)
+    """抽屉那两帧：首页有真存档 → 点行尾「详情」→ 抽屉打开。
+
+    拍之前把参数卡摆回默认值：抽屉后面那张首页不该带着上一轮留下的非默认参数。
+    """
+    reset_params(app)
     set_theme(app, "day")
     if len(app.snapshot()["home"]["archives"]) < 1:
         make_archive(app)
@@ -226,6 +281,22 @@ def stage_drawer(app: App, slug: str) -> None:
         "document.getElementById('archive-drawer').hidden === false"), "抽屉打开")
     scroll(app, '[data-id="home.archive.row"]')
     time.sleep(0.35)
+
+
+def stage_settings(app: App, slug: str) -> None:
+    """设置·训练那一帧：`keep_lines` 删掉之后，旧图还画着「保留画线」开关。"""
+    reset_params(app)
+    set_theme(app, "day")
+    click(app, "nav.settings")
+    click(app, "settings.tab.training")
+    scroll(app, '[data-id="settings.field.initial_cash"]')
+    time.sleep(0.35)
+
+
+def leave_settings(app: App) -> None:
+    """从设置屏回首页（`nav.home` 只换屏，不动内核状态）。"""
+    click(app, "nav.home")
+    wait(app, lambda: app.visible("train.start"), "回到首页")
 
 
 def close_drawer(app: App) -> None:
@@ -259,23 +330,12 @@ def home_pages() -> list[dict]:
 
 
 def patch_manifest() -> None:
-    pages = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    keep = [item for item in pages if item.get("group") != "首页"]
-    at = next((index for index, item in enumerate(pages) if item.get("group") == "首页"),
-              len(pages))
-    fresh = [{"slug": slug, "group": "首页", "title": title, "note": note}
-             for slug, title, note in SHOTS_SPEC]
-    merged = keep[:at] + fresh + keep[at:]
-    # 抽屉那两帧：只改说明（图换了、编号不变）
-    extra = {slug: (title, note) for slug, _number, title, note in EXTRA_SPEC}
-    for item in merged:
-        hit = extra.get(item.get("slug"))
-        if hit is not None:
-            item["title"], item["note"] = hit
-    # 缩进照 `manifest.json` 的现状（2 空格）：换 1 空格会把整份文件都标成改动
-    MANIFEST.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8")
-    print("  [manifest] 首页 %d 张已刷新（共 %d 张）" % (len(fresh), len(merged)))
+    """删掉：`manifest.json` 与 `LIST.md` 现在由 `gallery_docs.py` 从 `DATA` 派生。
+
+    两份拷贝各写一遍就是分叉的来源（2026-11-22 踩过：抽屉两帧按 manifest 的下标落盘，
+    落到了 85/91，真正该覆盖的是 87/88）。保留这个函数名只为提醒后来人别再补回来。
+    """
+    raise AssertionError("manifest 由 gallery_docs.py 从 DATA 派生，别在这里手写")
 
 
 def patch_index() -> None:
@@ -351,14 +411,22 @@ def main(argv: list[str] | None = None) -> int:
             shot(app, slug)
         for slug, _number, title, _note in EXTRA_SPEC:
             print("== %s（%s）" % (title, slug))
-            stage_drawer(app, slug)
+            if slug == "settings-training":
+                stage_settings(app, slug)
+            else:
+                stage_drawer(app, slug)
             shot(app, slug)
-            close_drawer(app)
+            if slug == "settings-training":
+                leave_settings(app)
+            else:
+                close_drawer(app)
 
     copy_shots()
     copy_extras()
-    patch_manifest()
-    patch_index()
+    patch_index()                     # 写 `DATA`（图库页的渲染源）
+    left = gallery_docs.sync_all()    # 从 `DATA` 派生 `manifest.json` + `LIST.md` 并自检
+    if left:
+        raise SystemExit("派生物没对齐：%r" % (left,))
     print("[shoot_home] 完成：首页 %d 张 + 抽屉 %d 张（%s）"
           % (len(SHOTS_SPEC), len(EXTRA_SPEC), SHOTS))
     return 0

@@ -10,7 +10,7 @@ from juejinshu.core import config
 
 # 独立抄一遍 v1 `engine.Settings` 的字段名与默认值，不从实现里算。
 # 唯一差别：v0.1 删了 `keep_lines`（「保留画线」，画线工具 v1 已删，开关不起作用；
-# `.scratch/v0.1/spec.md` 的「删字段」、`docs/03` §6「keep_lines 已删」）。
+# `docs/00` D03、`docs/03` §6「keep_lines 已删」、`adr/0010`）。
 V1_DEFAULTS = {
     "initial_cash": 100000.0,
     "fee_rate": 0.003,

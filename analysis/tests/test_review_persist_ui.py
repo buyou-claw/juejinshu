@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """票 04 · 复盘批注写回的**界面一条**（真内核 + 真 headless Edge + 真资源库）。
 
-判据（`.scratch/v0.1/issues/04-review-persist.md`）：
+判据（`docs/02` §7.5「能改什么」、`docs/03` §9、`adr/0011`）：
 
 * 进复盘 → 双击买卖点写理由 → `review.exit` → 再点开同一条 → 气泡里有那段文字；
 * 右键加一条标注（`menu.annotation` → `mark.editor` → `mark.save`）→ 退出重进 →

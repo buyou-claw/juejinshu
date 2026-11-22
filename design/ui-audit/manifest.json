@@ -1,5 +1,59 @@
 [
   {
+    "slug": "home-day",
+    "group": "首页",
+    "title": "首页·日间（无存档，参数卡 11 项平铺）",
+    "note": "品牌 + 统计条（四等分）+ 一张参数卡（常用 6 / 规则 5）+ 最近存档空态；没有 chip、没有高级设置"
+  },
+  {
+    "slug": "home-night",
+    "group": "首页",
+    "title": "首页·夜间",
+    "note": "同一份界面只换 token（`adr/0003`）；红涨绿跌与均线色不在可调范围"
+  },
+  {
+    "slug": "home-with-archive",
+    "group": "首页",
+    "title": "首页·有存档（整行进复盘 / 行尾「详情」）",
+    "note": "最近存档：时间·跨度 / 收益 / 胜率；整行点 = 复盘（`review.open`），行尾详情开 11 列抽屉"
+  },
+  {
+    "slug": "home-field-cash",
+    "group": "首页",
+    "title": "首页·初始资金（三档快捷键 + 数字框）",
+    "note": "点这一格就改：5 万 / 10 万 / 50 万，或直接在数字框里输入；只影响收益率算法，不影响行情"
+  },
+  {
+    "slug": "home-field-span",
+    "group": "首页",
+    "title": "首页·跨度（313 / 自定义 300–500 / 不限）",
+    "note": "点「自定义」出现输入框；这一局走多少交易日，走完就到期、只能平仓"
+  },
+  {
+    "slug": "home-field-short",
+    "group": "首页",
+    "title": "首页·允许做空（默认关）",
+    "note": "开了才有「开空 / 平空」；A 股普通账户不能做空，所以默认关"
+  },
+  {
+    "slug": "home-field-hide",
+    "group": "首页",
+    "title": "首页·隐藏日期 / 隐藏名称（默认都开）",
+    "note": "横轴只显示 T-N，标题只显示 GP 假名；双盲靠这两项，不是靠遮罩"
+  },
+  {
+    "slug": "home-field-random",
+    "group": "首页",
+    "title": "首页·随机选股（默认开）",
+    "note": "从资源库随机抽一只；关掉就用上次那只（选股池「个股 / 全部」在规则段）"
+  },
+  {
+    "slug": "home-field-rules",
+    "group": "首页",
+    "title": "首页·规则 5 项（费率 / T+0 / 涨跌停 / 选股池 / 买入设止损）",
+    "note": "改哪项都只点一次，改完立刻写 `cache/config.json`；设置页读同一份"
+  },
+  {
     "slug": "live-day-daily",
     "group": "实战",
     "title": "实战·日线（默认 MA + VOL + MACD）",
@@ -10,6 +64,12 @@
     "group": "实战",
     "title": "实战·夜间日线",
     "note": "K 线红涨绿跌语义不随主题变"
+  },
+  {
+    "slug": "live-crosshair",
+    "group": "实战",
+    "title": "十字光标（双击图表进入，Esc 退出）",
+    "note": "显示 OHLC / 涨幅 / 成交量"
   },
   {
     "slug": "live-period-5m",
@@ -222,6 +282,12 @@
     "note": "副图 23 选 1"
   },
   {
+    "slug": "indicator-params",
+    "group": "指标",
+    "title": "指标参数面板（MA N/N2… / MACD SHORT LONG M）",
+    "note": "改完即时重算"
+  },
+  {
     "slug": "live-zoom-min",
     "group": "缩放",
     "title": "缩放·放大到最小可见（约 30 根）",
@@ -232,12 +298,6 @@
     "group": "缩放",
     "title": "缩放·100%（全部已揭示根数）",
     "note": "百分比 = 全部已揭示根数 / 当前可见根数"
-  },
-  {
-    "slug": "live-crosshair",
-    "group": "实战",
-    "title": "十字光标（双击图表进入，Esc 退出）",
-    "note": "显示 OHLC / 涨幅 / 成交量"
   },
   {
     "slug": "order-buy",
@@ -270,106 +330,106 @@
     "note": "底部状态条显示现金、持仓、浮动盈亏"
   },
   {
+    "slug": "order-stop-hint",
+    "group": "交易",
+    "title": "买入后的止损提示条（设置里「买入设止损」开）",
+    "note": "提示可一键把止损设成现价附近"
+  },
+  {
     "slug": "note-bubble-empty",
-    "group": "理由",
+    "group": "买卖点理由",
     "title": "买卖点·展开（空理由显示「添加理由」）",
     "note": "气泡宽 188、锚在标记上方 18px"
   },
   {
     "slug": "note-editor",
-    "group": "理由",
+    "group": "买卖点理由",
     "title": "买卖点·编辑态（输入框 + 保存/取消）",
     "note": "PC 双击进入，平板长按 600ms"
   },
   {
     "slug": "note-bubble-filled",
-    "group": "理由",
+    "group": "买卖点理由",
     "title": "买卖点·有理由后的标记（三角 + 小圆点）",
     "note": "理由写进该笔成交的 reason，CSV 同步"
   },
   {
     "slug": "ctx-menu",
-    "group": "右键",
+    "group": "右键与画图工具",
     "title": "右键菜单（8 项）",
     "note": "文字标注 / 波段尺 / 量度尺 / 止损线 / 指标参数 / 大盘对照 / 图表设置 / 导出 CSV；没有画线工具"
   },
   {
     "slug": "mark-mode",
-    "group": "标注",
+    "group": "右键与画图工具",
     "title": "文字标注·进入模式（图上有提示条）",
     "note": "提示：点一根 K 线，写下这一根的标注"
   },
   {
     "slug": "mark-editor",
-    "group": "标注",
+    "group": "右键与画图工具",
     "title": "文字标注·编辑器",
     "note": "输入文字 → 保存"
   },
   {
     "slug": "mark-done",
-    "group": "标注",
+    "group": "右键与画图工具",
     "title": "文字标注·已落在图上",
     "note": "标注挂在那一根 K 线上，随缩放一起动"
+  },
+  {
+    "slug": "ruler-wave-1",
+    "group": "右键与画图工具",
+    "title": "波段尺·第一步（提示点起点）",
+    "note": "先点起点，再点终点"
+  },
+  {
+    "slug": "ruler-wave-2",
+    "group": "右键与画图工具",
+    "title": "波段尺·量完（价格差 / 涨跌幅 / 根数）",
+    "note": "两点之间的区段高亮 + 结果标签"
+  },
+  {
+    "slug": "ruler-measure-2",
+    "group": "右键与画图工具",
+    "title": "量度尺·量完（价差 / 幅度）",
+    "note": "与波段尺的区别：只量几何幅度"
+  },
+  {
+    "slug": "stop-mode",
+    "group": "右键与画图工具",
+    "title": "止损线·进入模式（提示点价位）",
+    "note": "点图上的价位设为止损线"
+  },
+  {
+    "slug": "stop-line",
+    "group": "右键与画图工具",
+    "title": "止损线·已画到图上",
+    "note": "触发时按该价成交（口径照 v1）"
+  },
+  {
+    "slug": "overlay",
+    "group": "右键与画图工具",
+    "title": "大盘对照（上证指数叠加）",
+    "note": "F3 同一入口；这一段数据不全时给中文提示"
+  },
+  {
+    "slug": "chart-settings",
+    "group": "右键与画图工具",
+    "title": "图表设置面板（线宽 1 / 1.5 / 2）",
+    "note": "只影响这张图的线宽"
+  },
+  {
+    "slug": "csv-toast",
+    "group": "右键与画图工具",
+    "title": "导出 CSV（结果提示）",
+    "note": "底部提示条给出导出路径"
   },
   {
     "slug": "tools-trade",
     "group": "工具窗",
     "title": "工具窗·交易记录",
     "note": "每行末尾有「删」，删了账本重放"
-  },
-  {
-    "slug": "ruler-wave-1",
-    "group": "尺子",
-    "title": "波段尺·第一步（提示点起点）",
-    "note": "先点起点，再点终点"
-  },
-  {
-    "slug": "ruler-wave-2",
-    "group": "尺子",
-    "title": "波段尺·量完（价格差 / 涨跌幅 / 根数）",
-    "note": "两点之间的区段高亮 + 结果标签"
-  },
-  {
-    "slug": "ruler-measure-2",
-    "group": "尺子",
-    "title": "量度尺·量完（价差 / 幅度）",
-    "note": "与波段尺的区别：只量几何幅度"
-  },
-  {
-    "slug": "stop-mode",
-    "group": "止损",
-    "title": "止损线·进入模式（提示点价位）",
-    "note": "点图上的价位设为止损线"
-  },
-  {
-    "slug": "stop-line",
-    "group": "止损",
-    "title": "止损线·已画到图上",
-    "note": "触发时按该价成交（口径照 v1）"
-  },
-  {
-    "slug": "overlay",
-    "group": "大盘对照",
-    "title": "大盘对照（上证指数叠加）",
-    "note": "F3 同一入口；这一段数据不全时给中文提示"
-  },
-  {
-    "slug": "chart-settings",
-    "group": "图表设置",
-    "title": "图表设置面板（线宽 1 / 1.5 / 2）",
-    "note": "只影响这张图的线宽"
-  },
-  {
-    "slug": "indicator-params",
-    "group": "指标",
-    "title": "指标参数面板（MA N/N2… / MACD SHORT LONG M）",
-    "note": "改完即时重算"
-  },
-  {
-    "slug": "csv-toast",
-    "group": "导出",
-    "title": "导出 CSV（结果提示）",
-    "note": "底部提示条给出导出路径"
   },
   {
     "slug": "tools-journal",
@@ -408,6 +468,12 @@
     "note": "同一份界面只换 token"
   },
   {
+    "slug": "settle-empty",
+    "group": "结算",
+    "title": "结算页·无成交（0 笔）",
+    "note": "空态文案 + 买卖点区空态"
+  },
+  {
     "slug": "settings-appearance",
     "group": "设置",
     "title": "设置·外观",
@@ -416,8 +482,8 @@
   {
     "slug": "settings-training",
     "group": "设置",
-    "title": "设置·训练",
-    "note": "初始资金 / 跨度 / 费率 / 做空 / T+0 / 涨跌停 / 选股池 / 保留画线 / 买入设止损"
+    "title": "设置·训练（8 项，与首页参数卡同一份数据）",
+    "note": "初始资金 / 跨度 / 费率 / 做空 / T+0 / 涨跌停 / 选股池 / 买入设止损；`keep_lines`（保留画线）已从设置里删掉（`adr/0010`）"
   },
   {
     "slug": "settings-data",
@@ -444,60 +510,6 @@
     "note": "只换 token：图表线色与涨跌语义不在可调范围"
   },
   {
-    "slug": "home-day",
-    "group": "首页",
-    "title": "首页·日间（无存档，参数卡 11 项平铺）",
-    "note": "品牌 + 统计条（四等分）+ 一张参数卡（常用 6 / 规则 5）+ 最近存档空态；没有 chip、没有高级设置"
-  },
-  {
-    "slug": "home-night",
-    "group": "首页",
-    "title": "首页·夜间",
-    "note": "同一份界面只换 token（`adr/0003`）；红涨绿跌与均线色不在可调范围"
-  },
-  {
-    "slug": "home-with-archive",
-    "group": "首页",
-    "title": "首页·有存档（整行进复盘 / 行尾「详情」）",
-    "note": "最近存档：时间·跨度 / 收益 / 胜率；整行点 = 复盘（`review.open`），行尾详情开 11 列抽屉"
-  },
-  {
-    "slug": "home-field-cash",
-    "group": "首页",
-    "title": "首页·初始资金（三档快捷键 + 数字框）",
-    "note": "点这一格就改：5 万 / 10 万 / 50 万，或直接在数字框里输入；只影响收益率算法，不影响行情"
-  },
-  {
-    "slug": "home-field-span",
-    "group": "首页",
-    "title": "首页·跨度（313 / 自定义 300–500 / 不限）",
-    "note": "点「自定义」出现输入框；这一局走多少交易日，走完就到期、只能平仓"
-  },
-  {
-    "slug": "home-field-short",
-    "group": "首页",
-    "title": "首页·允许做空（默认关）",
-    "note": "开了才有「开空 / 平空」；A 股普通账户不能做空，所以默认关"
-  },
-  {
-    "slug": "home-field-hide",
-    "group": "首页",
-    "title": "首页·隐藏日期 / 隐藏名称（默认都开）",
-    "note": "横轴只显示 T-N，标题只显示 GP 假名；双盲靠这两项，不是靠遮罩"
-  },
-  {
-    "slug": "home-field-random",
-    "group": "首页",
-    "title": "首页·随机选股（默认开）",
-    "note": "从资源库随机抽一只；关掉就用上次那只（选股池「个股 / 全部」在规则段）"
-  },
-  {
-    "slug": "home-field-rules",
-    "group": "首页",
-    "title": "首页·规则 5 项（费率 / T+0 / 涨跌停 / 选股池 / 买入设止损）",
-    "note": "改哪项都只点一次，改完立刻写 `cache/config.json`；设置页读同一份"
-  },
-  {
     "slug": "archive-list",
     "group": "存档",
     "title": "存档列表（11 列）",
@@ -510,10 +522,22 @@
     "note": "抽屉只剩复盘 / 删除 / 导出 / 导入；「复盘」= 读档回看（`review.open`），续训已删（`adr/0010`）"
   },
   {
+    "slug": "archive-detail-from-home",
+    "group": "存档",
+    "title": "首页点行尾「详情」→ 抽屉（11 列 + 四个动作）",
+    "note": "整行点进复盘、行尾「详情」开抽屉，两件事互不抢；抽屉里没有「继续训练」"
+  },
+  {
     "slug": "archive-delete-confirm",
     "group": "存档",
     "title": "删除存档的二次确认",
     "note": "存档的删除有确认条（交易记录的「删」没有）"
+  },
+  {
+    "slug": "state-error",
+    "group": "四态",
+    "title": "资源库缺失（error 态）",
+    "note": "给路径与两种解法：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
   },
   {
     "slug": "state-short-off",
@@ -532,29 +556,5 @@
     "group": "四态",
     "title": "到期后点买入：一次原因提示",
     "note": "同一局只提示一次，不弹第二次"
-  },
-  {
-    "slug": "state-error",
-    "group": "四态",
-    "title": "资源库缺失（error 态）",
-    "note": "给路径与两种解法：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
-  },
-  {
-    "slug": "archive-detail-from-home",
-    "group": "存档",
-    "title": "首页点行尾「详情」→ 抽屉（11 列 + 四个动作）",
-    "note": "整行点进复盘、行尾「详情」开抽屉，两件事互不抢；抽屉里没有「继续训练」"
-  },
-  {
-    "slug": "settle-empty",
-    "group": "结算",
-    "title": "结算页·无成交（0 笔）",
-    "note": "空态文案 + 买卖点区空态"
-  },
-  {
-    "slug": "order-stop-hint",
-    "group": "交易",
-    "title": "买入后的止损提示条（设置里「买入设止损」开）",
-    "note": "提示可一键把止损设成现价附近"
   }
 ]

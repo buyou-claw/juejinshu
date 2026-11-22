@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """票 03 · 复盘界面（真内核 + 真 headless Edge + 真资源库）。
 
-判据（`.scratch/v0.1/issues/03-review-screen.md` 10 条 + `docs/02` §7.5、`adr/0011`）：
+判据（`docs/02` §7.5、`docs/03` §6 的 `review.*` 编号、`adr/0011`）：
 
 * 首页存档行**整行点击**直接进复盘：`live` 屏、徽标 `复盘 · B<n>`、`session.index == 0`；
 * 训练外壳**不在 DOM 里**（逐个 id 查 `querySelectorAll(...).length === 0`，不是看截图）；
