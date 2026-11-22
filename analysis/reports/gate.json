@@ -1,0 +1,58 @@
+{
+ "version": "1.0",
+ "lane": "显式 --lane",
+ "ok": false,
+ "exit": 1,
+ "verdict": "red",
+ "started_at": "2026-11-22T12:19:09+08:00",
+ "finished_at": "2026-11-22T12:19:10+08:00",
+ "duration_ms": 642,
+ "git": {
+  "branch": "v0-integration",
+  "head": "2a57f33",
+  "dirty": "1",
+  "head_after": "2a57f33"
+ },
+ "stale": false,
+ "seed": null,
+ "repeat": 3,
+ "timeout_s": 120,
+ "filters": {
+  "lane_spec": "docs",
+  "markers": [],
+  "files": [],
+  "keys": [],
+  "changed": [],
+  "forced": null,
+  "reason": "显式 --lane"
+ },
+ "lanes": [
+  {
+   "name": "docs",
+   "kind": "docs",
+   "ok": false,
+   "exit": 1,
+   "duration_ms": 508,
+   "passed": 0,
+   "failed": 1,
+   "skipped": 0,
+   "errors": 0,
+   "retries": null,
+   "instances": null,
+   "selector": "docs",
+   "report": null,
+   "env_reason": null,
+   "output_tail": "文档与代码对不上 16 条：\n  [NO] 命令 archive.resume 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §5 的命令表里加一行 `archive.resume`\n  [NO] 控件 archive.resume 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `archive.resume`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.advanced 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.advanced`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.chip.cash 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.chip.cash`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.chip.hide 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.chip.hide`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.chip.random 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.chip.random`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.chip.short 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.chip.short`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.chip.span 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.chip.span`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.span.313 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.span.313`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.toggle.hide_date 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.toggle.hide_date`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.toggle.hide_name 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.toggle.hide_name`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.toggle.random 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.toggle.random`（成族的话登记 `前缀.*`）\n  [NO] 控件 train.toggle.short 在 docs/03 有登记 → 修法：在 docs/03-实现架构与接口契约.md §6/§6.1 登记 `train.toggle.short`（成族的话登记 `前缀.*`）\n  [NO] 步骤键 archive.resume 在 docs/03 §14 有行 → 修法：在 docs/03-实现架构与接口契约.md §14 的映射表里加一行（否则门报了这个键、文档里查不到）\n  [NO] docs/03 §14 的 archive.snapshot 在门里存在 → 修法：从 docs/03-实现架构与接口契约.md §14 删掉 `archive.snapshot`，或在 analysis/accept_v0.py 的 SEQUENCE 里补上\n  [NO] docs/03 §14 的 review.open 在门里存在 → 修法：从 docs/03-实现架构与接口契约.md §14 删掉 `review.open`，或在 analysis/accept_v0.py 的 SEQUENCE 里补上\n"
+  }
+ ],
+ "failures": [],
+ "artifacts_failed": 0,
+ "notes": [
+  "显式 --lane"
+ ],
+ "host": {
+  "python": "3.14.7",
+  "os": "win32",
+  "lane_env": "显式 --lane"
+ }
+}

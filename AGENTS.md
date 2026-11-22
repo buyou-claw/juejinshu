@@ -1,4 +1,4 @@
-﻿# AGENTS.md
+# AGENTS.md
 
 > 跨仓库起点：`E:\ai_project\home\AGENTS.md`（其它仓库路径、门禁清单、skill 落位规则都在那）。本文件只写本仓库的规矩。
 >
@@ -13,6 +13,7 @@
 3. `docs/01-功能对照表.md` — v1 的每个功能在 v2 的落位。**这是唯一清单**。
 4. `docs/02-界面规格.md` — 四屏字段、尺寸、状态、日间/夜间 token、交互。
 5. `GLOSSARY.md` — 术语。写文档或代码时用表里的词。
+6. `docs/05-测试框架.md` — 车道、入口、判决口径、失败诊断包。改 `analysis/**`、动断言、加测试文件前必读。
 
 ## 硬规矩
 
@@ -34,13 +35,19 @@
 | 命令 | 干什么 | 多久 |
 |---|---|---|
 | `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
-| `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：故意改坏一条断言，必须变红 | 20 秒 |
+| `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：故意改坏一条断言，必须变红 | 约 75 秒（等于再跑一遍门） |
+| `python analysis\gate.py --lane <车道>` | **车道入口**（骨架）：选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选车道 | docs 1 s / fast 73 s / e2e 75 s |
 | `python analysis\check_docs.py` | **文档与代码对齐**：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列，对不上就红并指出改哪个文件 | 2 秒 |
 | `python analysis\run_tests.py` | 全量用例 | 5–7 分钟 |
-| `python analysis\run_tests.py --fast` | 跳过界面层（`*_ui.py`）与门本体 | 1 分钟 |
+| `python analysis\run_tests.py --fast` | 跳过全部真起 Edge 的用例（16 个 `*_ui.py`）与门本体/selfcheck；**另有 4 个起 Edge 的文件漏网**（见 `docs/05` §4） | 实测 69 s（896 passed） |
 
-提交时 `.githooks/pre-commit` 自动跑 `check_docs.py` + `--fast`；装钩子：
-`git config core.hooksPath .githooks`（本机已装）。`commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
+提交时 `.githooks/pre-commit` 自动跑 `check_docs.py` + `--fast`（**现状约 70 s**；再慢就会有人
+`--no-verify`）；装钩子：`git config core.hooksPath .githooks`（本机已装）。
+`commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
+
+车道、入口、判决口径与失败诊断包见 `docs/05-测试框架.md`（`analysis/gate.py` 骨架已落：`docs` / `fast` /
+`ui` / `e2e` / `teeth` / `full` / `soak` 可用；marker 化之前 `fast` / `ui` 按文件 glob 降级；
+`pre-commit` 仍是 `check_docs.py` + `run_tests.py --fast`，等 2d 换成 `gate.py --lane docs,fast`）。
 
 判据口径见 `docs/00` §6；门的步骤键与 `docs/01` 每一行的对应见 `docs/03` §14（两边必须逐个相等，
 `check_docs.py` 会拦）。

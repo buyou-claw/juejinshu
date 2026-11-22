@@ -10,3 +10,6 @@ venv/
 .tmp/
 # 评测/调试留下的截图（报告 JSON 保留入库当证据）
 analysis/reports/*.png
+# 界面审核图库的中间件（design/ui-audit/shots/*.png 是成品，raw 可重跑）
+design/ui-audit/shots/raw/
+design/ui-audit/shots/

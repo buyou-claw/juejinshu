@@ -1,0 +1,955 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>掘金鼠双盲测试 · v0 界面审核</title>
+<style>
+:root{--bg:#f3f5f9;--panel:#fff;--fg:#0e1726;--muted:#69747f;--line:#e3e8f0;--accent:#e8467c;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;
+  padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+header b{font-size:16px}
+header .dim{color:var(--muted);font-size:13px}
+header .sp{flex:1}
+button{font:inherit;padding:6px 12px;border:1px solid var(--line);background:var(--panel);
+  color:var(--fg);border-radius:8px;cursor:pointer}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+main{display:grid;grid-template-columns:220px 1fr;min-height:calc(100vh - 56px)}
+nav{padding:14px 10px;border-right:1px solid var(--line);background:var(--panel)}
+nav a{display:flex;justify-content:space-between;padding:8px 10px;border-radius:8px;
+  color:var(--fg);text-decoration:none;font-size:13px}
+nav a:hover{background:var(--bg)}
+nav a.on{background:var(--accent);color:#fff}
+nav a span{color:var(--muted)}
+nav a.on span{color:#fff}
+section{padding:18px 22px 90px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+#stage{display:flex;flex-direction:column;align-items:center;gap:10px}
+#shot{max-width:100%;max-height:calc(100vh - 210px);border-radius:10px;border:1px solid var(--line);
+  background:#fff}
+.meta{width:100%;display:flex;align-items:flex-start;gap:12px}
+.meta h2{margin:0;font-size:17px}
+.meta p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.meta .no{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.bar{display:flex;align-items:center;gap:10px;justify-content:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.thumb{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+  cursor:pointer;display:flex;flex-direction:column}
+.thumb img{width:100%;height:150px;object-fit:cover;object-position:top;display:block;background:#fff}
+.thumb div{padding:8px 10px}
+.thumb b{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thumb small{color:var(--muted);font-size:12px}
+.gtitle{margin:20px 0 8px;font-size:13px;color:var(--muted);letter-spacing:.06em}
+kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;font-size:12px}
+.hide{display:none}
+</style></head><body>
+<header><b>掘金鼠双盲测试 · v0 界面审核</b>
+  <span class="dim" id="count"></span><span class="sp"></span>
+  <button id="btn-page" class="on">逐页</button>
+  <button id="btn-grid">总览</button>
+</header>
+<main>
+  <nav id="nav"></nav>
+  <section>
+    <div id="single" class="card" style="background:transparent;border:0;padding:0">
+      <div id="stage">
+        <img id="shot" alt="">
+        <div class="meta">
+          <div><h2 id="title"></h2><p id="note"></p></div>
+          <div class="no" id="no"></div>
+        </div>
+        <div class="bar">
+          <button id="prev">← 上一张</button>
+          <span class="dim" id="pos"></span>
+          <button id="next">下一张 →</button>
+        </div>
+        <p class="dim" style="font-size:12px;margin:4px 0 0">
+          键盘 <kbd>←</kbd> <kbd>→</kbd> 翻页 · <kbd>G</kbd> 切换总览 · 点左侧分组跳转
+        </p>
+      </div>
+    </div>
+    <div id="grid" class="hide"></div>
+  </section>
+</main>
+<script>
+const DATA = {
+ "groups": [
+  {
+   "name": "首页",
+   "count": 9,
+   "from": 1,
+   "to": 9
+  },
+  {
+   "name": "实战",
+   "count": 3,
+   "from": 10,
+   "to": 12
+  },
+  {
+   "name": "周期",
+   "count": 7,
+   "from": 13,
+   "to": 19
+  },
+  {
+   "name": "指标",
+   "count": 29,
+   "from": 20,
+   "to": 48
+  },
+  {
+   "name": "缩放",
+   "count": 2,
+   "from": 49,
+   "to": 50
+  },
+  {
+   "name": "交易",
+   "count": 6,
+   "from": 51,
+   "to": 56
+  },
+  {
+   "name": "买卖点理由",
+   "count": 3,
+   "from": 57,
+   "to": 59
+  },
+  {
+   "name": "右键与画图工具",
+   "count": 12,
+   "from": 60,
+   "to": 71
+  },
+  {
+   "name": "工具窗",
+   "count": 3,
+   "from": 72,
+   "to": 74
+  },
+  {
+   "name": "结算",
+   "count": 5,
+   "from": 75,
+   "to": 79
+  },
+  {
+   "name": "设置",
+   "count": 6,
+   "from": 80,
+   "to": 85
+  },
+  {
+   "name": "存档",
+   "count": 4,
+   "from": 86,
+   "to": 89
+  },
+  {
+   "name": "四态",
+   "count": 4,
+   "from": 90,
+   "to": 93
+  }
+ ],
+ "pages": [
+  {
+   "no": 1,
+   "file": "shots/01-home-day.png",
+   "slug": "home-day",
+   "group": "首页",
+   "title": "首页·日间（默认，无存档）",
+   "note": "品牌 + 统计条（四等分）+ 开始卡（渐变）+ 最近存档空态"
+  },
+  {
+   "no": 2,
+   "file": "shots/02-home-night.png",
+   "slug": "home-night",
+   "group": "首页",
+   "title": "首页·夜间",
+   "note": "同一份界面只换 token"
+  },
+  {
+   "no": 3,
+   "file": "shots/03-home-chip-cash.png",
+   "slug": "home-chip-cash",
+   "group": "首页",
+   "title": "首页·初始资金选项展开",
+   "note": "三档快捷键 + 自定义输入"
+  },
+  {
+   "no": 4,
+   "file": "shots/04-home-chip-span.png",
+   "slug": "home-chip-span",
+   "group": "首页",
+   "title": "首页·跨度选项展开",
+   "note": "313 默认 / 300–500 自定义 / 不限"
+  },
+  {
+   "no": 5,
+   "file": "shots/05-home-chip-short.png",
+   "slug": "home-chip-short",
+   "group": "首页",
+   "title": "首页·做空选项展开",
+   "note": "允许做空开关（默认关）"
+  },
+  {
+   "no": 6,
+   "file": "shots/06-home-chip-hide.png",
+   "slug": "home-chip-hide",
+   "group": "首页",
+   "title": "首页·隐藏选项展开",
+   "note": "隐藏日期与名称（默认都开）"
+  },
+  {
+   "no": 7,
+   "file": "shots/07-home-chip-random.png",
+   "slug": "home-chip-random",
+   "group": "首页",
+   "title": "首页·随机选股选项展开",
+   "note": "随机 A 股 / 指定"
+  },
+  {
+   "no": 8,
+   "file": "shots/08-home-advanced.png",
+   "slug": "home-advanced",
+   "group": "首页",
+   "title": "首页·高级设置展开",
+   "note": "费率 / T+0 / 涨跌停 / 选股池 / 保留画线 / 买入设止损"
+  },
+  {
+   "no": 9,
+   "file": "shots/09-home-with-archive.png",
+   "slug": "home-with-archive",
+   "group": "首页",
+   "title": "首页·有存档（最近存档 4 列）",
+   "note": "时间·跨度 / 收益 / 胜率 / 打开回看"
+  },
+  {
+   "no": 10,
+   "file": "shots/10-live-day-daily.png",
+   "slug": "live-day-daily",
+   "group": "实战",
+   "title": "实战·日线（默认 MA + VOL + MACD）",
+   "note": "顶部状态条 / 周期工具条 / 主图 60% + VOL 13% + MACD 27% / 底部操作条"
+  },
+  {
+   "no": 11,
+   "file": "shots/11-live-night-daily.png",
+   "slug": "live-night-daily",
+   "group": "实战",
+   "title": "实战·夜间日线",
+   "note": "K 线红涨绿跌语义不随主题变"
+  },
+  {
+   "no": 12,
+   "file": "shots/12-live-crosshair.png",
+   "slug": "live-crosshair",
+   "group": "实战",
+   "title": "十字光标（双击图表进入，Esc 退出）",
+   "note": "显示 OHLC / 涨幅 / 成交量"
+  },
+  {
+   "no": 13,
+   "file": "shots/13-live-period-5m.png",
+   "slug": "live-period-5m",
+   "group": "周期",
+   "title": "实战·5分线",
+   "note": "当前 480 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 14,
+   "file": "shots/14-live-period-15m.png",
+   "slug": "live-period-15m",
+   "group": "周期",
+   "title": "实战·15分线",
+   "note": "当前 480 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 15,
+   "file": "shots/15-live-period-30m.png",
+   "slug": "live-period-30m",
+   "group": "周期",
+   "title": "实战·30分线",
+   "note": "当前 480 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 16,
+   "file": "shots/16-live-period-60m.png",
+   "slug": "live-period-60m",
+   "group": "周期",
+   "title": "实战·60分线",
+   "note": "当前 480 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 17,
+   "file": "shots/17-live-period-120m.png",
+   "slug": "live-period-120m",
+   "group": "周期",
+   "title": "实战·120分线",
+   "note": "当前 480 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 18,
+   "file": "shots/18-live-period-1w.png",
+   "slug": "live-period-1w",
+   "group": "周期",
+   "title": "实战·周线",
+   "note": "当前 352 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 19,
+   "file": "shots/19-live-period-1M.png",
+   "slug": "live-period-1M",
+   "group": "周期",
+   "title": "实战·月线",
+   "note": "当前 83 根；窗口内切级别不重置游标"
+  },
+  {
+   "no": 20,
+   "file": "shots/20-indic-menu.png",
+   "slug": "indic-menu",
+   "group": "指标",
+   "title": "指标菜单（主图 6 + 副图 23）",
+   "note": "指标 ▾ 打开后主/副图各一组，点名字即切"
+  },
+  {
+   "no": 21,
+   "file": "shots/21-indic-main-boll.png",
+   "slug": "indic-main-boll",
+   "group": "指标",
+   "title": "主图指标·BOLL（布林带）",
+   "note": "主图 6 选 1：MA / BOLL / BBI / KTN / EXPMA / SAR"
+  },
+  {
+   "no": 22,
+   "file": "shots/22-indic-main-bbi.png",
+   "slug": "indic-main-bbi",
+   "group": "指标",
+   "title": "主图指标·BBI（多空指标）",
+   "note": "主图 6 选 1：MA / BOLL / BBI / KTN / EXPMA / SAR"
+  },
+  {
+   "no": 23,
+   "file": "shots/23-indic-main-ktn.png",
+   "slug": "indic-main-ktn",
+   "group": "指标",
+   "title": "主图指标·KTN（肯特纳通道）",
+   "note": "主图 6 选 1：MA / BOLL / BBI / KTN / EXPMA / SAR"
+  },
+  {
+   "no": 24,
+   "file": "shots/24-indic-main-expma.png",
+   "slug": "indic-main-expma",
+   "group": "指标",
+   "title": "主图指标·EXPMA（指数平均）",
+   "note": "主图 6 选 1：MA / BOLL / BBI / KTN / EXPMA / SAR"
+  },
+  {
+   "no": 25,
+   "file": "shots/25-indic-main-sar.png",
+   "slug": "indic-main-sar",
+   "group": "指标",
+   "title": "主图指标·SAR（抛物线转向）",
+   "note": "主图 6 选 1：MA / BOLL / BBI / KTN / EXPMA / SAR"
+  },
+  {
+   "no": 26,
+   "file": "shots/26-indic-sub-kdj.png",
+   "slug": "indic-sub-kdj",
+   "group": "指标",
+   "title": "副图指标·KDJ",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 27,
+   "file": "shots/27-indic-sub-rsi.png",
+   "slug": "indic-sub-rsi",
+   "group": "指标",
+   "title": "副图指标·RSI",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 28,
+   "file": "shots/28-indic-sub-bias.png",
+   "slug": "indic-sub-bias",
+   "group": "指标",
+   "title": "副图指标·BIAS",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 29,
+   "file": "shots/29-indic-sub-obv.png",
+   "slug": "indic-sub-obv",
+   "group": "指标",
+   "title": "副图指标·OBV",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 30,
+   "file": "shots/30-indic-sub-wr.png",
+   "slug": "indic-sub-wr",
+   "group": "指标",
+   "title": "副图指标·WR",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 31,
+   "file": "shots/31-indic-sub-cci.png",
+   "slug": "indic-sub-cci",
+   "group": "指标",
+   "title": "副图指标·CCI",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 32,
+   "file": "shots/32-indic-sub-psy.png",
+   "slug": "indic-sub-psy",
+   "group": "指标",
+   "title": "副图指标·PSY",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 33,
+   "file": "shots/33-indic-sub-roc.png",
+   "slug": "indic-sub-roc",
+   "group": "指标",
+   "title": "副图指标·ROC",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 34,
+   "file": "shots/34-indic-sub-mtm.png",
+   "slug": "indic-sub-mtm",
+   "group": "指标",
+   "title": "副图指标·MTM",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 35,
+   "file": "shots/35-indic-sub-dpo.png",
+   "slug": "indic-sub-dpo",
+   "group": "指标",
+   "title": "副图指标·DPO",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 36,
+   "file": "shots/36-indic-sub-atr.png",
+   "slug": "indic-sub-atr",
+   "group": "指标",
+   "title": "副图指标·ATR",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 37,
+   "file": "shots/37-indic-sub-dma.png",
+   "slug": "indic-sub-dma",
+   "group": "指标",
+   "title": "副图指标·DMA",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 38,
+   "file": "shots/38-indic-sub-trix.png",
+   "slug": "indic-sub-trix",
+   "group": "指标",
+   "title": "副图指标·TRIX",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 39,
+   "file": "shots/39-indic-sub-vr.png",
+   "slug": "indic-sub-vr",
+   "group": "指标",
+   "title": "副图指标·VR",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 40,
+   "file": "shots/40-indic-sub-emv.png",
+   "slug": "indic-sub-emv",
+   "group": "指标",
+   "title": "副图指标·EMV",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 41,
+   "file": "shots/41-indic-sub-mfi.png",
+   "slug": "indic-sub-mfi",
+   "group": "指标",
+   "title": "副图指标·MFI",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 42,
+   "file": "shots/42-indic-sub-cr.png",
+   "slug": "indic-sub-cr",
+   "group": "指标",
+   "title": "副图指标·CR",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 43,
+   "file": "shots/43-indic-sub-mass.png",
+   "slug": "indic-sub-mass",
+   "group": "指标",
+   "title": "副图指标·MASS",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 44,
+   "file": "shots/44-indic-sub-brar.png",
+   "slug": "indic-sub-brar",
+   "group": "指标",
+   "title": "副图指标·BRAR",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 45,
+   "file": "shots/45-indic-sub-dmi.png",
+   "slug": "indic-sub-dmi",
+   "group": "指标",
+   "title": "副图指标·DMI",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 46,
+   "file": "shots/46-indic-sub-asi.png",
+   "slug": "indic-sub-asi",
+   "group": "指标",
+   "title": "副图指标·ASI",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 47,
+   "file": "shots/47-indic-sub-vol.png",
+   "slug": "indic-sub-vol",
+   "group": "指标",
+   "title": "副图指标·VOL",
+   "note": "副图 23 选 1"
+  },
+  {
+   "no": 48,
+   "file": "shots/48-indicator-params.png",
+   "slug": "indicator-params",
+   "group": "指标",
+   "title": "指标参数面板（MA N/N2… / MACD SHORT LONG M）",
+   "note": "改完即时重算"
+  },
+  {
+   "no": 49,
+   "file": "shots/49-live-zoom-min.png",
+   "slug": "live-zoom-min",
+   "group": "缩放",
+   "title": "缩放·放大到最小可见（约 30 根）",
+   "note": "当前可见 558 根 / 共 1673 根；滚轮、↑↓、工具条 −+ 同一口径"
+  },
+  {
+   "no": 50,
+   "file": "shots/50-live-zoom-max.png",
+   "slug": "live-zoom-max",
+   "group": "缩放",
+   "title": "缩放·100%（全部已揭示根数）",
+   "note": "百分比 = 全部已揭示根数 / 当前可见根数"
+  },
+  {
+   "no": 51,
+   "file": "shots/51-order-buy.png",
+   "slug": "order-buy",
+   "group": "交易",
+   "title": "下单框·买入",
+   "note": "数量 + 价格，可改；显示「最多可买」"
+  },
+  {
+   "no": 52,
+   "file": "shots/52-order-sell.png",
+   "slug": "order-sell",
+   "group": "交易",
+   "title": "下单框·卖出",
+   "note": "无持仓时按钮提示「没有可卖的持仓」"
+  },
+  {
+   "no": 53,
+   "file": "shots/53-order-short.png",
+   "slug": "order-short",
+   "group": "交易",
+   "title": "下单框·开空",
+   "note": "允许做空时可用"
+  },
+  {
+   "no": 54,
+   "file": "shots/54-order-cover.png",
+   "slug": "order-cover",
+   "group": "交易",
+   "title": "下单框·平空",
+   "note": "无空头时提示"
+  },
+  {
+   "no": 55,
+   "file": "shots/55-live-position.png",
+   "slug": "live-position",
+   "group": "交易",
+   "title": "成交后：持仓 / 资金 / 操作条状态",
+   "note": "底部状态条显示现金、持仓、浮动盈亏"
+  },
+  {
+   "no": 56,
+   "file": "shots/56-order-stop-hint.png",
+   "slug": "order-stop-hint",
+   "group": "交易",
+   "title": "买入后的止损提示条（设置里「买入设止损」开）",
+   "note": "提示可一键把止损设成现价附近"
+  },
+  {
+   "no": 57,
+   "file": "shots/57-note-bubble-empty.png",
+   "slug": "note-bubble-empty",
+   "group": "买卖点理由",
+   "title": "买卖点·展开（空理由显示「添加理由」）",
+   "note": "气泡宽 188、锚在标记上方 18px"
+  },
+  {
+   "no": 58,
+   "file": "shots/58-note-editor.png",
+   "slug": "note-editor",
+   "group": "买卖点理由",
+   "title": "买卖点·编辑态（输入框 + 保存/取消）",
+   "note": "PC 双击进入，平板长按 600ms"
+  },
+  {
+   "no": 59,
+   "file": "shots/59-note-bubble-filled.png",
+   "slug": "note-bubble-filled",
+   "group": "买卖点理由",
+   "title": "买卖点·有理由后的标记（三角 + 小圆点）",
+   "note": "理由写进该笔成交的 reason，CSV 同步"
+  },
+  {
+   "no": 60,
+   "file": "shots/60-ctx-menu.png",
+   "slug": "ctx-menu",
+   "group": "右键与画图工具",
+   "title": "右键菜单（8 项）",
+   "note": "文字标注 / 波段尺 / 量度尺 / 止损线 / 指标参数 / 大盘对照 / 图表设置 / 导出 CSV；没有画线工具"
+  },
+  {
+   "no": 61,
+   "file": "shots/61-mark-mode.png",
+   "slug": "mark-mode",
+   "group": "右键与画图工具",
+   "title": "文字标注·进入模式（图上有提示条）",
+   "note": "提示：点一根 K 线，写下这一根的标注"
+  },
+  {
+   "no": 62,
+   "file": "shots/62-mark-editor.png",
+   "slug": "mark-editor",
+   "group": "右键与画图工具",
+   "title": "文字标注·编辑器",
+   "note": "输入文字 → 保存"
+  },
+  {
+   "no": 63,
+   "file": "shots/63-mark-done.png",
+   "slug": "mark-done",
+   "group": "右键与画图工具",
+   "title": "文字标注·已落在图上",
+   "note": "标注挂在那一根 K 线上，随缩放一起动"
+  },
+  {
+   "no": 64,
+   "file": "shots/64-ruler-wave-1.png",
+   "slug": "ruler-wave-1",
+   "group": "右键与画图工具",
+   "title": "波段尺·第一步（提示点起点）",
+   "note": "先点起点，再点终点"
+  },
+  {
+   "no": 65,
+   "file": "shots/65-ruler-wave-2.png",
+   "slug": "ruler-wave-2",
+   "group": "右键与画图工具",
+   "title": "波段尺·量完（价格差 / 涨跌幅 / 根数）",
+   "note": "两点之间的区段高亮 + 结果标签"
+  },
+  {
+   "no": 66,
+   "file": "shots/66-ruler-measure-2.png",
+   "slug": "ruler-measure-2",
+   "group": "右键与画图工具",
+   "title": "量度尺·量完（价差 / 幅度）",
+   "note": "与波段尺的区别：只量几何幅度"
+  },
+  {
+   "no": 67,
+   "file": "shots/67-stop-mode.png",
+   "slug": "stop-mode",
+   "group": "右键与画图工具",
+   "title": "止损线·进入模式（提示点价位）",
+   "note": "点图上的价位设为止损线"
+  },
+  {
+   "no": 68,
+   "file": "shots/68-stop-line.png",
+   "slug": "stop-line",
+   "group": "右键与画图工具",
+   "title": "止损线·已画到图上",
+   "note": "触发时按该价成交（口径照 v1）"
+  },
+  {
+   "no": 69,
+   "file": "shots/69-overlay.png",
+   "slug": "overlay",
+   "group": "右键与画图工具",
+   "title": "大盘对照（上证指数叠加）",
+   "note": "F3 同一入口；这一段数据不全时给中文提示"
+  },
+  {
+   "no": 70,
+   "file": "shots/70-chart-settings.png",
+   "slug": "chart-settings",
+   "group": "右键与画图工具",
+   "title": "图表设置面板（线宽 1 / 1.5 / 2）",
+   "note": "只影响这张图的线宽"
+  },
+  {
+   "no": 71,
+   "file": "shots/71-csv-toast.png",
+   "slug": "csv-toast",
+   "group": "右键与画图工具",
+   "title": "导出 CSV（结果提示）",
+   "note": "底部提示条给出导出路径"
+  },
+  {
+   "no": 72,
+   "file": "shots/72-tools-trade.png",
+   "slug": "tools-trade",
+   "group": "工具窗",
+   "title": "工具窗·交易记录",
+   "note": "每行末尾有「删」，删了账本重放"
+  },
+  {
+   "no": 73,
+   "file": "shots/73-tools-journal.png",
+   "slug": "tools-journal",
+   "group": "工具窗",
+   "title": "工具窗·日志",
+   "note": "本局的决策流水"
+  },
+  {
+   "no": 74,
+   "file": "shots/74-tools-orig_detail.png",
+   "slug": "tools-orig_detail",
+   "group": "工具窗",
+   "title": "工具窗·原版明细",
+   "note": "v1 存档索引 history.ini 的 11 列（只读）"
+  },
+  {
+   "no": 75,
+   "file": "shots/75-settle-confirm.png",
+   "slug": "settle-confirm",
+   "group": "结算",
+   "title": "「结束并结算」的二次确认框",
+   "note": "结算 / 放弃 / 继续训练 三选一（Esc 也走这里）"
+  },
+  {
+   "no": 76,
+   "file": "shots/76-settle-day.png",
+   "slug": "settle-day",
+   "group": "结算",
+   "title": "结算页（有成交·日间）",
+   "note": "左卡：收益 + 摘要 + 6 项指标 + 完整统计入口；右卡：买卖点与理由"
+  },
+  {
+   "no": 77,
+   "file": "shots/77-settle-stats.png",
+   "slug": "settle-stats",
+   "group": "结算",
+   "title": "结算页·完整统计（14 项）展开",
+   "note": "资金余额 / 持仓市值 / 总资产 / 帐户盈亏 / 盈亏比率 / 收益率 / 月均 / 年均 / 最大回撤 / 交易次数 / 胜率 / 盈亏比 / 平均盈亏 / 训练历时"
+  },
+  {
+   "no": 78,
+   "file": "shots/78-settle-night.png",
+   "slug": "settle-night",
+   "group": "结算",
+   "title": "结算页（夜间）",
+   "note": "同一份界面只换 token"
+  },
+  {
+   "no": 79,
+   "file": "shots/79-settle-empty.png",
+   "slug": "settle-empty",
+   "group": "结算",
+   "title": "结算页·无成交（0 笔）",
+   "note": "空态文案 + 买卖点区空态"
+  },
+  {
+   "no": 80,
+   "file": "shots/80-settings-appearance.png",
+   "slug": "settings-appearance",
+   "group": "设置",
+   "title": "设置·外观",
+   "note": "主题 / 字号 / 调色面板 / 重置 / 导出导入主题"
+  },
+  {
+   "no": 81,
+   "file": "shots/81-settings-training.png",
+   "slug": "settings-training",
+   "group": "设置",
+   "title": "设置·训练",
+   "note": "初始资金 / 跨度 / 费率 / 做空 / T+0 / 涨跌停 / 选股池 / 保留画线 / 买入设止损"
+  },
+  {
+   "no": 82,
+   "file": "shots/82-settings-data.png",
+   "slug": "settings-data",
+   "group": "设置",
+   "title": "设置·数据",
+   "note": "资源库路径 / 分钟数据包 / 存档目录 / 导入数据包 / 导出存档包"
+  },
+  {
+   "no": 83,
+   "file": "shots/83-settings-about.png",
+   "slug": "settings-about",
+   "group": "设置",
+   "title": "设置·关于",
+   "note": "版本 / 数据来源 / 键位表 / 许可"
+  },
+  {
+   "no": 84,
+   "file": "shots/84-settings-appearance-night.png",
+   "slug": "settings-appearance-night",
+   "group": "设置",
+   "title": "设置·外观（夜间）",
+   "note": "主题切换即时生效"
+  },
+  {
+   "no": 85,
+   "file": "shots/85-settings-tweaks.png",
+   "slug": "settings-tweaks",
+   "group": "设置",
+   "title": "调色面板（9 个色 + 圆角 + 字号，可导出 token）",
+   "note": "只换 token：图表线色与涨跌语义不在可调范围"
+  },
+  {
+   "no": 86,
+   "file": "shots/86-archive-list.png",
+   "slug": "archive-list",
+   "group": "存档",
+   "title": "存档列表（11 列）",
+   "note": "点一行看详情；删除要二次确认"
+  },
+  {
+   "no": 87,
+   "file": "shots/87-archive-detail.png",
+   "slug": "archive-detail",
+   "group": "存档",
+   "title": "存档详情（11 列 + 继续训练 / 删除 / 导出）",
+   "note": "列口径照 v1 的 history.ini"
+  },
+  {
+   "no": 88,
+   "file": "shots/88-archive-detail-from-home.png",
+   "slug": "archive-detail-from-home",
+   "group": "存档",
+   "title": "首页点存档行 → 详情（11 列 + 三个动作）",
+   "note": "继续训练 / 删除 / 导出；删除有二次确认"
+  },
+  {
+   "no": 89,
+   "file": "shots/89-archive-delete-confirm.png",
+   "slug": "archive-delete-confirm",
+   "group": "存档",
+   "title": "删除存档的二次确认",
+   "note": "存档的删除有确认条（交易记录的「删」没有）"
+  },
+  {
+   "no": 90,
+   "file": "shots/90-state-error.png",
+   "slug": "state-error",
+   "group": "四态",
+   "title": "资源库缺失（error 态）",
+   "note": "给路径与两种解法：设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
+  },
+  {
+   "no": 91,
+   "file": "shots/91-state-short-off.png",
+   "slug": "state-short-off",
+   "group": "四态",
+   "title": "做空未开：开空/平空置灰（不隐藏）",
+   "note": "悬停提示「开局未勾选允许做空」；允许做空时两者外观应不同"
+  },
+  {
+   "no": 92,
+   "file": "shots/92-state-expired.png",
+   "slug": "state-expired",
+   "group": "四态",
+   "title": "到期：状态条「已到期 · 只可平仓」",
+   "note": "到期只拦开仓，不拦平仓；再点买/开空弹一次原因"
+  },
+  {
+   "no": 93,
+   "file": "shots/93-state-expired-blocked.png",
+   "slug": "state-expired-blocked",
+   "group": "四态",
+   "title": "到期后点买入：一次原因提示",
+   "note": "同一局只提示一次，不弹第二次"
+  }
+ ]
+};
+const pages = DATA.pages;
+let cur = Math.max(0, Number(location.hash.slice(1)) - 1 || 0);
+const $ = id => document.getElementById(id);
+$("count").textContent = pages.length + " 张 · " + DATA.groups.length + " 组";
+
+function nav(){
+  $("nav").innerHTML = DATA.groups.map(g =>
+    `<a href="#${g.from}" data-from="${g.from}">${g.name}<span>${g.from}–${g.to}</span></a>`).join("");
+  $("nav").querySelectorAll("a").forEach(a => a.onclick = e => { e.preventDefault(); go(Number(a.dataset.from)-1); });
+}
+function render(){
+  const p = pages[cur];
+  $("shot").src = p.file;
+  $("title").textContent = p.title;
+  $("note").textContent = p.note;
+  $("no").textContent = `第 ${p.no} / ${pages.length} 张 · ${p.group}`;
+  $("pos").textContent = `${p.no} / ${pages.length}`;
+  $("nav").querySelectorAll("a").forEach(a => a.classList.toggle("on", a.textContent.startsWith(p.group)));
+  location.replace("#" + p.no);
+}
+function go(i){ cur = Math.max(0, Math.min(pages.length-1, i)); render(); }
+function grid(){
+  $("grid").innerHTML = DATA.groups.map(g => {
+    const items = pages.filter(p => p.group === g.name);
+    return `<div class="gtitle">${g.name} · ${items.length} 张</div><div class="grid">` +
+      items.map(p => `<div class="thumb" data-no="${p.no}">
+        <img loading="lazy" src="${p.file}" alt="">
+        <div><b>${p.no}. ${p.title}</b><small>${p.note}</small></div></div>`).join("") + `</div>`;
+  }).join("");
+  $("grid").querySelectorAll(".thumb").forEach(el => el.onclick = () => {
+    go(Number(el.dataset.no)-1); mode("page");
+  });
+}
+function mode(m){
+  const isPage = m === "page";
+  $("single").classList.toggle("hide", !isPage);
+  $("grid").classList.toggle("hide", isPage);
+  $("btn-page").classList.toggle("on", isPage);
+  $("btn-grid").classList.toggle("on", !isPage);
+  if (!isPage && !$("grid").innerHTML) grid();
+}
+$("prev").onclick = () => go(cur-1);
+$("next").onclick = () => go(cur+1);
+$("btn-page").onclick = () => mode("page");
+$("btn-grid").onclick = () => mode("grid");
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowLeft") go(cur-1);
+  else if (e.key === "ArrowRight") go(cur+1);
+  else if (e.key === "g" || e.key === "G") mode($("grid").classList.contains("hide") ? "grid" : "page");
+});
+nav(); render();
+if (location.search.indexOf("grid=1") >= 0) mode("grid");
+</script></body></html>
