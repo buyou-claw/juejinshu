@@ -165,3 +165,44 @@ dda0b29 14: 门宿主加真实输入能力（键盘/滚轮/右键/取色滑杆/�
    `menu.chart_settings` 的关闭就是这么假红过一次）。
 4. **`_open_archive`**：抽屉里的按钮一律以 `visible` 为准（`wait_for` 只问「在不在」，抽屉关着时按钮也在 DOM 里）。
 
+## 收票后追加：门稳定性（2026-11-22 上午，评审 B2 的收口）
+
+评审 B2 说「全绿没钉在 SHA 上、稳定树实测到一次红」。这一轮把它当 blocker 修，结论如下。
+
+### 1 门自己修了什么（都在 `analysis/`，不动产品判据）
+
+| 改动 | 为什么 |
+|---|---|
+| 报告记 `git.head` + `git.head_after` + `dirty`；两者不同标 `stale: true` | 「这次绿是哪份代码的绿」要能回答；跑中被改写就不算数 |
+| 汇总行打 `HEAD=<sha>`，`stale` 时追加提示 | 人看尾行就知道被验的是哪份代码 |
+| 浏览器掉线（CDP WebSocket 关闭）标 `status: env`、报告 `env_failed`、退出码 **2** | 环境失败与产品红分开：0=全绿 / 1=产品红 / 2=环境（重跑），不再把掉线算成产品错 |
+| `cdp.click`：派发期间按住页面重绘（`JJS.holdRender`）+ 目标查不到时重试（3 次，间隔递增） | 4 Hz 整屏重绘会在「读到坐标」与「按下」之间挪走目标（评审实测的那条竞态） |
+| 存档抽屉只认**能点的**按钮（`visible && !disabled`），选中态为空就先点一行 | 抽屉重开时 `archiveId` 是 null，按钮可见但灰 —— 之前判「可见」就点了，续训停在 idle |
+| 回首页统一走 `_goto_home`：等 `nav.home` 真能点再点、点完等屏切过去，最多 3 次 | 切屏瞬间 `nav.home` 会有一秒不可见，`archive.*` 连挂三步 |
+| 双击进编辑、调色提交：没到位就再来一次（各最多 3 次） | 慢机上第一次双击只落到「展开气泡」中间态 |
+
+### 2 顺带修掉的**产品缺陷**（都是这次跑门暴露的，各带回归用例）
+
+| 缺陷 | 现象 | 修法 |
+|---|---|---|
+| 调色丢更新 | 界面 `--accent` 已变，`theme.json` 仍是旧值，`state.sent` 里连 `theme.set` 都没有 | `pushTheme` 加闹钟（2 s）+ 失败重发；`fetch` 卡住时不再永久占住 `themeInFlight` |
+| 日/夜与内核拉齐用了 `theme.toggle` | 两边本就不同步时会翻到第三个状态，`theme.json.theme` 与界面对不上（界面 day、盘上 night） | 改成幂等的 `theme.set {theme}`（重复发无害） |
+| 并发写主题 | `theme.set` 并发时旧快照可能后到，把新颜色盖回去 | `theme.set` 串行化，且在飞时只记「待发」，回来后用最新 token 再发一次 |
+
+### 3 稳定性实测（同一 HEAD `d5f87b1`，空闲机器，连续跑）
+
+```
+run1 exit=0｜全绿 39/39｜ 81477 ms｜seed=56528758
+run2 exit=0｜全绿 39/39｜128961 ms｜seed=1825034411
+run3 exit=0｜全绿 39/39｜105377 ms｜seed=717851428
+```
+
+连带的两道门：
+
+```
+python analysis\run_tests.py -q      → 992 passed, 1 skipped（HEAD d5f87b1）
+python analysis\accept_v0.py --selfcheck → 退出码 1，失败 1 步：chart.daily；✓ 门有牙齿
+```
+
+**结论**：门在冻结的 HEAD 上可复现地绿；`exit 2` 把「浏览器掉线」单独分出来，所以「绿」不再被环境噪声污染。
+
