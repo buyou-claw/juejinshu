@@ -1465,8 +1465,9 @@ def step_theme_persist(g: Gate) -> str:
     before = app.value("theme.color.accent")
     target = "#123456" if str(before).lower() != "#123456" else "#654321"
     def committed() -> bool:
-        return str(app.eval_js(
-            "getComputedStyle(document.body).getPropertyValue('--accent').trim())).lower() == target
+        shown = app.eval_js(
+            "getComputedStyle(document.body).getPropertyValue('--accent').trim()")
+        return str(shown).lower() == target
 
     for attempt in range(3):
         app.commit_value("theme.color.accent", target)
