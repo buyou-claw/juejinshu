@@ -181,6 +181,9 @@
 
   /* ── 选点态（标注 / 尺子 / 止损共用）────────────────────────────────── */
 
+  /* 票 04：标注编辑框上一次弹在哪（写盘失败要原位置放回去） */
+  var editorPos = null;
+
   function arm(next, hintText) {
     mode = next;
     pending = null;
@@ -201,11 +204,12 @@
 
   function modeOpen() { return !!mode; }
 
-  function openEditor(clientX, clientY, index) {
+  function openEditor(clientX, clientY, index, value) {
     var panel = $(EDITOR);
     var wrap = $(WRAP);
     if (!panel || !wrap) return;
     editIndex = index;
+    editorPos = { x: Number(clientX) || 0, y: Number(clientY) || 0 };
     var box = wrap.getBoundingClientRect();
     panel.hidden = false;
     var left = Math.max(8, Math.min((Number(clientX) || 0) - box.left - 90, box.width - 260));
@@ -214,8 +218,11 @@
     panel.style.top = top + "px";
     var input = byId("mark.editor");
     if (input) {
-      input.value = "";
+      input.value = value == null ? "" : String(value);
       input.focus();
+      if (input.setSelectionRange) {
+        try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* 忽略 */ }
+      }
     }
   }
 
@@ -230,10 +237,15 @@
     var index = editIndex;
     if (index == null) { closeEditor(); return; }
     var text = input ? String(input.value || "").trim() : "";
+    if (!text) { closeEditor(); disarm(); toast("标注内容不能为空"); return; }
+    var pos = editorPos;
     closeEditor();
     disarm();
-    if (!text) { toast("标注内容不能为空"); return; }
-    send("mark.annotation", { index: index, text: text });
+    /* 票 04：复盘里写盘失败要把刚敲的字放回编辑器（原因由提示条说），别让用户重打 */
+    send("mark.annotation", { index: index, text: text }).then(function (res) {
+      if (!res || res.ok === true) return;
+      openEditor(pos ? pos.x : 0, pos ? pos.y : 0, index, text);
+    });
   }
 
   /* 图表上的点击：按当前模式取点 */
@@ -446,7 +458,8 @@
     if (!payload) return Promise.resolve(null);
     var input = byId("note.editor");
     var text = input ? String(input.value == null ? "" : input.value) : "";
-    return send("note.save", { seq: payload.seq, text: text }, { quiet: true });
+    /* 不 quiet：写盘失败要把内核那句「这次改动没存上：<原因>」送到提示条（票 04） */
+    return send("note.save", { seq: payload.seq, text: text });
   }
 
   /** 取消编辑 = 回到「看」的那一态（气泡留着，理由一个字都没改）。 */

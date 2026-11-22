@@ -63,6 +63,7 @@ from ...core import config, paths, store
 from ...core.errors import KernelError
 from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT
 from ...core.store import append_log, read_json, write_json_atomic
+from ...domain import archive
 from ...domain import blind, csvio, indicators, periods, session as session_mod, trading
 from .. import bridge
 
@@ -248,6 +249,73 @@ def stop_price(ctx: Any) -> float | None:
     return value if value > 0 else None
 
 
+# ---------------------------------------------------------------- 票 04：复盘写回的落点
+#: 复盘态下这一屏绑着的那条存档的标注副本：`{"number": n, "rows": [{index,text}]}`。
+#: 内存里留一份（写盘成功才更新、失败回滚）：4 Hz 轮询不该每帧重读明细 JSON。
+REVIEW_ANNOTS_ATTR = "_jjs_review_annots"
+#: 写盘失败的那半句中文（`docs/02` §7.5「自动写回失败时给一条中文提示」逐字）
+WRITE_FAILED_TEXT = archive.WRITE_FAILED_TEXT
+
+
+def _review_target(ctx: Any) -> tuple[Path, str, int] | None:
+    """复盘态下这一屏绑着的那条存档：`(records 目录, 档号, 编号)`；不是复盘 → `None`。
+
+    「是不是从存档进的复盘」只认 `review.active` 那一套（`providers/home.py` 的
+    `review_state` + 阶段 `reviewing`）。训练中走 `annotations.json`、刚结算那一局
+    （结算屏，没有档号）仍然只改内存 —— 两条路各自一处判断，不双写。
+    """
+    state = getattr(ctx, "state", None)
+    if str(getattr(state, "phase", "")) != "reviewing":
+        return None
+    from . import home as home_provider                # noqa: PLC0415 — 避免 import 环
+
+    got = home_provider.review_state(ctx)
+    if not isinstance(got, dict) or got.get("number") is None:
+        return None
+    label = str(got.get("label") or f"B{int(got['number'])}")
+    return (home_provider.records_dir(ctx), label, int(got["number"]))
+
+
+def _write_failed(exc: OSError) -> KernelError:
+    """复盘写盘失败的统一出口：`ARCHIVE_FAILED` + 「这次改动没存上：<原因>」。"""
+    append_log(f"[ERROR] 复盘写回失败：{exc}")
+    return KernelError("ARCHIVE_FAILED", f"{WRITE_FAILED_TEXT}：{exc}")
+
+
+def _set_review_annotations(ctx: Any, number: int,
+                           rows: Sequence[dict[str, Any]]) -> None:
+    setattr(ctx, REVIEW_ANNOTS_ATTR,
+            {"number": int(number), "rows": [dict(row) for row in rows]})
+
+
+def _review_annotations(ctx: Any, directory: Path, ident: str,
+                        number: int) -> list[dict[str, Any]]:
+    """这一档明细里的标注（按档号缓存；写盘成功之后由调用方刷新这份缓存）。"""
+    cache = getattr(ctx, REVIEW_ANNOTS_ATTR, None)
+    if isinstance(cache, dict) and int(cache.get("number") or -1) == int(number):
+        return [dict(row) for row in cache.get("rows") or ()]
+    rows: list[dict[str, Any]] = []
+    try:
+        record = archive.find_record(directory, ident)
+        detail = archive.load_detail(directory, record) if record is not None else None
+        if isinstance(detail, dict):
+            rows = archive.detail_annotations(detail)
+    except (KernelError, OSError) as exc:               # 读不出来按「没有标注」，不崩
+        append_log(f"[WARN] 读不出 {ident} 的标注：{exc}；当作没有")
+    _set_review_annotations(ctx, number, rows)
+    return [dict(row) for row in rows]
+
+
+def _upsert_annotation(rows: Sequence[dict[str, Any]], index: int,
+                       text: str) -> list[dict[str, Any]]:
+    """同根覆盖 / 空文本删掉（与 `mark.annotation` 同一个直觉），按 `index` 排好。"""
+    kept = [dict(row) for row in rows if int(row["index"]) != int(index)]
+    if text:
+        kept.append({"index": int(index), "text": text})
+    kept.sort(key=lambda row: row["index"])
+    return kept
+
+
 # ---------------------------------------------------------------- 票 13：标注
 ANNOT_FILE = "annotations.json"
 ANNOT_SCHEMA = 1
@@ -303,11 +371,25 @@ def _save_notes(ctx: Any, payload: dict[str, Any]) -> None:
 
 
 def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
-    """当前会话那只票的标注（`chart.annotations`：只给 `{index,text}`，不给代码）。"""
+    """当前会话那只票的标注（`chart.annotations`：只给 `{index,text}`，不给代码）。
+
+    落点两条路（票面判据 2，一处判断、不双写）：
+
+    * **从存档进的复盘** → 这一条明细顶层的 `annotations`（改完立刻写回同一条档）；
+    * 训练中（以及刚结算那一局）→ `annotations.json`（票 13 的全局缓存，按代码分）。
+    """
     session = current_session(ctx)
     if not session.opened or not session.code:
         return []
     last = max(0, len(session.bars) - 1)
+    target = _review_target(ctx)
+    if target is not None:
+        directory, ident, number = target
+        rows = [{"index": row["index"], "text": row["text"]}
+                for row in _review_annotations(ctx, directory, ident, number)
+                if 0 <= row["index"] <= last]
+        rows.sort(key=lambda row: row["index"])
+        return rows
     rows = [{"index": note["index"], "text": note["text"]}
             for note in _notes(ctx)["notes"]
             if note["code"] == session.code
@@ -319,7 +401,13 @@ def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
 
 
 def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
-    """写/删一根 K 线的文字标注（空文本 = 删掉那一条）。"""
+    """写/删一根 K 线的文字标注（空文本 = 删掉那一条）。
+
+    **复盘态写回这一条存档（票 04）**：先算出写后的列表，一点没变就一个字节都不写；
+    变了才 `archive.update_detail`（只碰这一个文件），写盘成功之后才换掉内存里那份
+    副本 —— 失败时把副本回滚成写盘前的样子，再抛「这次改动没存上：<原因>」。
+    训练中没有档号，仍走 `annotations.json`（票 13）。
+    """
     session = current_session(ctx)
     if not session.opened or not session.code:
         raise KernelError("BAD_PHASE", "还没开局：先开始训练")
@@ -331,6 +419,24 @@ def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
     if index < 0 or index > last:
         raise KernelError("BAD_ARGS", f"标注位置超出已揭示的 K 线（0~{last}）")
     text = str(args.get("text") or "").strip()
+    target = _review_target(ctx)
+    if target is not None:
+        directory, ident, number = target
+        before = _review_annotations(ctx, directory, ident, number)
+        after = _upsert_annotation(before, index, text)
+        if after == before:
+            return                                   # 写了等于没写：不碰盘、不动 mtime
+        try:
+            detail = archive.update_detail(
+                directory, ident,
+                lambda row: archive.set_detail_annotation(row, index, text))
+        except KernelError:
+            raise
+        except OSError as exc:
+            _set_review_annotations(ctx, number, before)     # 回滚：图上不留没存上的字
+            raise _write_failed(exc) from None
+        _set_review_annotations(ctx, number, archive.detail_annotations(detail))
+        return
     payload = _notes(ctx)
     kept = [note for note in payload["notes"]
             if not (note["code"] == session.code and note["source"] == ANNOT_SOURCE
@@ -688,10 +794,24 @@ def _refresh_settlement(ctx: Any) -> None:
 
     没结算过就什么都不做；重算失败只记日志 —— 界面下一次轮询读到的还是旧的那份，
     不该因为一次重算把训练/复盘状态搞坏。
+
+    **复盘态（票 04）只换买卖点那几行**：14 项是「这一档结束时」的数，与视口无关；
+    复盘里 `session.seek(0)` 把视口挪到窗口第 1 根，整份重算会让 `market_value`
+    跟着视口一起变（实测 2296 → 2266），而票面判据是「改写前后 14 项逐值相等」。
     """
+    from ...domain import settlement as settlement_mod   # noqa: PLC0415 — 避免 import 环
     from . import settle as settle_provider            # noqa: PLC0415 — 避免 import 环
 
     try:
+        payload = settle_provider.payload_of(ctx)
+        if payload is not None and _review_target(ctx) is not None:
+            session = current_session(ctx)
+            fresh = dict(payload)
+            fresh["markers"] = settlement_mod.markers_of(
+                getattr(session, "trades", ()) or (),
+                start_index=int(getattr(session, "start_index", 0) or 0))
+            setattr(ctx, settle_provider.SETTLE_ATTR, fresh)
+            return
         settle_provider.rebuild(ctx)
     except Exception as exc:                          # noqa: BLE001 — 重算不是主路径
         append_log(f"[WARN] 重算结算视图失败（{type(exc).__name__}：{exc}）")
@@ -729,13 +849,31 @@ def _cmd_note_save(ctx: Any, args: dict[str, Any]) -> None:
     """保存理由：写进**那笔成交的 `reason`**（`adr/0005` 单源），然后收起来。
 
     `seq` 缺省取当前气泡里那一条；文本去掉两端空白（空串 = 清掉理由）。
+
+    **复盘态走存档（票 04）**：从存档进来的复盘改的是这一条明细的 `trades[].reason`
+    （带 `journal` 就一起更新），写盘成功才动内存 —— 失败时气泡不收起、会话里那句
+    理由还是原来那句（界面下一帧读到的也是原来那句），错误按
+    「这次改动没存上：<原因>」抛给界面。
     """
     session = _opened_session(ctx)
     dialog = note_dialog(ctx) or {}
     seq = args.get("seq", dialog.get("seq"))
     if seq is None:
         raise KernelError("BAD_ARGS", "要保存哪一笔成交的理由？先点开一个气泡")
-    session.set_reason(seq, args.get("text"))
+    session.find_trade(seq)                          # 不存在 → BAD_ARGS，盘与内存都不动
+    text = str(args.get("text") or "").strip()
+    target = _review_target(ctx)
+    if target is not None:
+        directory, ident, _number = target
+        try:
+            archive.update_detail(
+                directory, ident,
+                lambda detail: archive.set_detail_reason(detail, seq, text))
+        except KernelError:
+            raise
+        except OSError as exc:
+            raise _write_failed(exc) from None
+    session.set_reason(seq, text)
     _set_note(ctx, None)
     _refresh_settlement(ctx)
 
