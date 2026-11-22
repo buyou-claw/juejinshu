@@ -251,7 +251,8 @@ def test_fallback_ignores_are_expanded_to_real_paths():
     expanded = gate._expand(gate.FAST_FALLBACK)
     assert "analysis/tests/test_live_ui.py" in expanded
     assert "analysis/tests/test_accept_v0.py" in expanded
-    assert len(expanded) == 14, "12 个 `*_ui.py`（票 01 加了 test_home_card_ui）+ 门本体两个文件"
+    assert len(expanded) == 15, ("13 个 `*_ui.py`（票 01 加了 test_home_card_ui、"
+                                 "票 04 加了 test_review_persist_ui）+ 门本体两个文件")
     assert all("*" not in path for path in expanded)
 
     ui_files = gate._expand(["analysis/tests/test_*_ui.py"])

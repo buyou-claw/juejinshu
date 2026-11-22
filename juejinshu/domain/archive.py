@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from ..core.errors import KernelError
-from ..core.store import append_log, read_json
+from ..core.store import append_log, read_json, write_json_atomic
 from . import blind, trading
 
 # ---------------------------------------------------------------- 常量（逐字）
@@ -375,16 +375,151 @@ def detail_path(records_dir: Path | str, record: Record) -> Path:
     return Path(records_dir) / f"{stem}.json"
 
 
+def detail_file(records_dir: Path | str, record: Record) -> Path:
+    """这条明细**实际**在哪个文件：`FileName` 那份在就用它，否则退回 `jyRec<number>.json`。
+
+    `load_detail()` 一直有这条回落；写盘必须落到**读出来的那一份**上，否则「改这一条」
+    会变成在它旁边另开一个文件（票面判据「只写回这一条」）。
+    """
+    path = detail_path(records_dir, record)
+    if path.is_file():
+        return path
+    fallback = Path(records_dir) / DETAIL_TEMPLATE.format(number=record.number)
+    return fallback if fallback.is_file() else path
+
+
 def load_detail(records_dir: Path | str, record: Record) -> dict[str, Any] | None:
     """读一条明细；文件不在 / 坏 JSON / 顶层不是对象 → `None`（列表照常显示）。"""
-    path = detail_path(records_dir, record)
+    path = detail_file(records_dir, record)
     if not path.is_file():
-        fallback = Path(records_dir) / DETAIL_TEMPLATE.format(number=record.number)
-        if not fallback.is_file():
-            return None
-        path = fallback
+        return None
     data = read_json(path, dict)
-    return data if isinstance(data, dict) else None
+    return data if isinstance(data, dict) and data else None
+
+
+# ---------------------------------------------------------------- 明细：外科手术式更新（票 04）
+
+#: 明细顶层的新键：这一档的文字标注（`[{index,text}]`，下标口径 = `chart.annotations[].index`）
+ANNOTATIONS_KEY = "annotations"
+#: 复盘里写盘失败的那半句中文（`docs/02` §7.5 逐字；判据按它断言）
+WRITE_FAILED_TEXT = "这次改动没存上"
+
+
+def update_detail(records_dir: Path | str, ident: Any,
+                  mutate: Any) -> dict[str, Any]:
+    """对**这一条**明细做外科手术：读出来 → `mutate(detail)` → 原子写回。
+
+    为什么不走 `save_record()`：那条路是「整档重写」（训练与结算用，按会话重建
+    全部键）。复盘里改的是一个理由 / 一条标注，重建等于把所有键都过一遍手 ——
+    老档里本版不认识的键、`journal`、`summary` 都可能被悄悄改掉。这里只做三件事：
+
+    1. `find_record` 认档（认不出 → `ARCHIVE_FAILED`，不猜）；
+    2. 读**实际那一份**明细（`detail_file`：`FileName` 那份优先，退回 `jyRec<k>.json`）；
+    3. `json.dumps(…, indent=1)` + `store.write_json_atomic`（忙等重试，AGENTS T6）
+       写回同一个文件 —— **不写 `history.ini`、不碰别的档、不新增记录**。
+
+    写盘失败抛 `OSError`（上层包 `ARCHIVE_FAILED` + 中文）；失败时盘上原档不变
+    （原子替换），临时文件顺手清掉。
+    """
+    directory = Path(records_dir)
+    record = find_record(directory, ident)
+    if record is None:
+        raise KernelError("ARCHIVE_FAILED", f"找不到这条存档：{ident}")
+    path = detail_file(directory, record)
+    detail = load_detail(directory, record)
+    if not isinstance(detail, dict) or not detail:
+        raise KernelError("ARCHIVE_FAILED",
+                          f"{WRITE_FAILED_TEXT}：{record.label} 的明细读不出来"
+                          f"（{path.name}）")
+    mutate(detail)
+    try:
+        write_json_atomic(path, detail)
+    except OSError:
+        _drop_tmp(path)
+        raise
+    return detail
+
+
+def _drop_tmp(path: Path) -> None:
+    """写失败后清掉临时文件（目录被顶成同名文件 / 被占住时 `unlink` 也会失败，忽略）。"""
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        if tmp.is_file():
+            tmp.unlink()
+    except OSError:
+        pass
+
+
+def detail_annotations(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """明细里的 `annotations` → `[{index,text}]`（没有 / 坏行都按「没有标注」跳过）。"""
+    raw = detail.get(ANNOTATIONS_KEY) if isinstance(detail, dict) else None
+    rows: list[dict[str, Any]] = []
+    for row in raw if isinstance(raw, list) else ():
+        if not isinstance(row, dict) or "index" not in row:
+            continue
+        try:
+            index = int(row["index"])
+        except (TypeError, ValueError):
+            continue
+        text = str(row.get("text") or "").strip()
+        if not text:
+            continue
+        rows.append({"index": index, "text": text})
+    rows.sort(key=lambda row: row["index"])
+    return rows
+
+
+def set_detail_annotation(detail: dict[str, Any], index: Any,
+                          text: Any) -> list[dict[str, Any]]:
+    """写/改/删一根 K 线的标注（空文本 = 删掉那一条），返回写后的列表。
+
+    同一根再标就覆盖（与 `mark.annotation` 同一个直觉：一根一段文字，不堆一屏）。
+    **只动 `annotations` 这一个键**，别的键原地不动。
+    """
+    wanted = int(index)
+    body = str(text or "").strip()
+    rows = [row for row in detail_annotations(detail) if int(row["index"]) != wanted]
+    if body:
+        rows.append({"index": wanted, "text": body})
+    rows.sort(key=lambda row: row["index"])
+    detail[ANNOTATIONS_KEY] = rows
+    return rows
+
+
+def set_detail_reason(detail: dict[str, Any], seq: Any, text: Any) -> dict[str, Any]:
+    """把理由写进**这一条**明细的 `trades[].reason`（`adr/0005` 单源）。
+
+    明细里若带着 `journal`（「有理由的成交」副本，`archive.save` 写的），同一次写盘里
+    一起更新：改了字的跟着改，理由清空的从副本里去掉，新写理由的那一笔补进副本 ——
+    否则盘上就有两份对不上的理由。返回被改的那笔成交。
+    """
+    wanted = _as_int(seq, -1)
+    body = str(text or "").strip()
+    trades = detail.get("trades")
+    hit: dict[str, Any] | None = None
+    for row in trades if isinstance(trades, list) else ():
+        if isinstance(row, dict) and _as_int(row.get("seq"), -2) == wanted:
+            hit = row
+            break
+    if hit is None:
+        raise KernelError("BAD_ARGS", f"存档里没有这一笔成交：{wanted}")
+    hit["reason"] = body
+    rows = detail.get("journal")
+    if isinstance(rows, list):
+        kept: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if _as_int(row.get("seq"), -2) == wanted:
+                if not body:
+                    continue                      # 理由没了：这一笔不再属于「有理由的成交」
+                kept.append(dict(row, reason=body))
+                continue
+            kept.append(row)
+        if body and not any(_as_int(row.get("seq"), -2) == wanted for row in kept):
+            kept.append(dict(hit))
+        detail["journal"] = kept
+    return hit
 
 
 def _curve_days(curve: Iterable[Any], start: int, end: int) -> int:
