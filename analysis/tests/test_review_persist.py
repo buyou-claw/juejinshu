@@ -88,6 +88,18 @@ def open_review(tmp_path: Path, ident: str = "B1") -> Any:
     return ctx
 
 
+def build_settled(tmp_path: Path, *, steps: int = 4) -> Any:
+    """开一局 → 结算（结算里自动存成 B1）→ 停在**结算屏**：`reviewing` 但没有 `review` 分区。"""
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx, span_days=20, hide_date=True, hide_name=True)
+    lab.advance(ctx, steps)
+    trade(ctx, "buy", 500, "开一笔")
+    lab.advance(ctx, 1)
+    trade(ctx, "sell", 500, "平一笔")
+    bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
+    return ctx
+
+
 def reopen(tmp_path: Path, ident: str = "B1") -> tuple[Any, dict[str, Any]]:
     """退出复盘 → 内核重开 → 再进（判据「重进还在」必须真的走这条路）。"""
     bridge.dispatch(lab.make_ctx(tmp_path), "review.exit", {})
@@ -349,6 +361,60 @@ def test_each_edit_touches_only_this_record(tmp_path):
     assert [row.number for row in records] == [2, 1] and record_num == 2
     assert detail_of(tmp_path, 2) == json.loads(
         (records_of(tmp_path) / "jyRec2.json").read_text("utf-8")), "B2 还在"
+
+
+# ---------------------------------------------------------------- 7 结算屏「回看 K 线」
+
+def test_the_settle_screen_review_also_writes_back_to_the_archive(tmp_path):
+    """判据 1/2 的另一条入口：结算屏改理由/标注也要落回**刚存的那条档**（不许静默丢）。
+
+    结算屏是 `reviewing` 但 `review.active=false`（没有 `review` 分区）：它靠结算里那次
+    `archive.save` 绑在 `ctx` 上的档号认档（`bound_archive`）。14 项照旧不许变。
+    """
+    ctx = build_settled(tmp_path)
+    snap = lab.snapshot(ctx)
+    assert snap["phase"] == "reviewing"
+    assert snap["review"]["active"] is False, "结算屏不是「从存档进的复盘」（判据要有意义）"
+    assert [row["id"] for row in snap["home"]["archives"]] == ["B1"], "结算已经存了一条档"
+    before = dict(snap["settlement"]["full"])
+    assert len(before) == 14
+
+    bridge.dispatch(ctx, "settle.jump", {})          # 「回看 K 线」按下的那一下
+    bridge.dispatch(ctx, "note.save", {"seq": 2, "text": REASON_NEW})
+    bridge.dispatch(ctx, "mark.annotation", {"index": 2, "text": ANNOT_TEXT})
+
+    saved = detail_of(tmp_path)
+    assert saved["trades"][1]["reason"] == REASON_NEW, \
+        "结算屏改的理由只落在内存里（用户会以为存上了）"
+    assert saved["annotations"] == [{"index": 2, "text": ANNOT_TEXT}], \
+        "结算屏加的标注没写回存档"
+    assert lab.snapshot(ctx)["review"]["active"] is False, "写回不改变「这是结算屏」这件事"
+
+    after = lab.snapshot(ctx)["settlement"]["full"]
+    for key, value in before.items():
+        assert after[key] == pytest.approx(value, abs=1e-9), key
+
+    bridge.dispatch(ctx, "review.exit", {})
+    got = lab.snapshot(open_review(tmp_path))
+    assert reasons(got)[1] == REASON_NEW, "退出再从存档进来，理由是新值"
+    assert got["chart"]["annotations"] == [{"index": 2, "text": ANNOT_TEXT}]
+
+
+def test_a_failed_write_on_the_settle_screen_rolls_back_too(tmp_path):
+    """同一套 `_write_failed`：结算屏写失败也是中文提示 + 原档不变 + 内存不回退。"""
+    ctx = build_settled(tmp_path)
+    before = files_of(records_of(tmp_path))
+    blocked = _block_write(tmp_path)
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(ctx, "note.save", {"seq": 2, "text": REASON_NEW})
+    assert exc.value.code == "ARCHIVE_FAILED"
+    assert FAIL_PREFIX in exc.value.text, exc.value.text
+    assert files_of(records_of(tmp_path)) == before
+    assert reasons(lab.snapshot(ctx))[1] == "平一笔", "内存里那条理由不许改成没存上的那句"
+
+    blocked.rmdir()
+    bridge.dispatch(ctx, "note.save", {"seq": 2, "text": REASON_NEW})
+    assert detail_of(tmp_path)["trades"][1]["reason"] == REASON_NEW
 
 
 if __name__ == "__main__":  # pragma: no cover
