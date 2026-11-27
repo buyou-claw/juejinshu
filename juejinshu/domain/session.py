@@ -44,6 +44,16 @@
   可见窗口由**渲染层**按 `chart.zoom.visible` 截取（`ui/chart.js`），内核照旧给全量已揭示
   —— 两边都裁会出现「图上一半」的双重截断。
 
+## 视图游标与交易游标（票 06，`adr/0012`、`docs/08` §5）
+
+两条游标，别混：
+
+* **交易游标**（`_cursor`，按交易日）决定 T+1、到期、结算、统计、存档 —— 本文件一条都没改口径；
+* **视图游标**（`_view_index`，当日内第几根）决定图上画到哪一根，只对分钟周期有意义。
+
+`step_view()` 是分钟周期的「下一根」：日内 +1；当日走完才调一次 `next_bar()`（交易游标 +1、
+记权益、清 T+1、判到期）。日/周/月仍走 `next_bar()`，此时 `chart.view.index` 就是交易游标本身。
+
 ## 双盲（`docs/03` §10）
 
 快照里不出现未来时间戳、不出现真代码与真名：
@@ -133,6 +143,8 @@ class Session:
         self.speed = 1
         #: 可见根数；`None` = 跟随全部已揭示（用户一放大就变成具体根数）
         self._zoom: int | None = None
+        #: 视图游标：当日已揭示到第几根（0 基；只对分钟周期有意义，票 06 / `adr/0012`）
+        self._view_index = 0
         #: 结算过了没有（`docs/04` §8：结算后真名/真日期放开）
         self._finished = False
         #: 第几局（每 `open()` 一次 +1；界面靠它认「这是新的一局」，
@@ -255,6 +267,7 @@ class Session:
         self.playing = False
         self.speed = 1
         self._zoom = None
+        self._view_index = 0
         self._meta = None
         self._reset_book()
         self._snapshot_equity()
@@ -286,6 +299,7 @@ class Session:
         self.playing = False
         self.speed = 1
         self._zoom = None
+        self._view_index = 0
         self._meta = None
         self._reset_book()
 
@@ -527,6 +541,7 @@ class Session:
         if self._cursor < self._stop:
             previous = self._bars[self._cursor]
             self._cursor += 1
+            self._view_index = 0          # 新的一天：视图游标回到当日起点（票 06）
             if self._bars[self._cursor].date != previous.date:
                 self.long.today = 0
                 self.short.today = 0
@@ -535,6 +550,89 @@ class Session:
             self.playing = False          # 到期即停：播放不许推过终点
         self._snapshot_equity()
         return self.snapshot()
+
+    # -- 视图游标（票 06：分钟周期一根一根推，`adr/0012`、`docs/08` §5）----
+    def reset_view(self, index: Any = 0) -> None:
+        """视图游标回到当日起点（开局 / 换周期 / `seek()` 都走这里）。
+
+        日线周期下它恒为 0：那时 `chart.view.index` 由交易游标算，两条游标不会各走各的。
+        """
+        try:
+            self._view_index = max(0, int(index or 0))
+        except (TypeError, ValueError):
+            self._view_index = 0
+
+    def _day(self) -> int:
+        """交易游标所在的那一天（`chart.view.day` 的来源）。"""
+        if not self._opened or not self._bars:
+            return 0
+        return int(self._bars[self._cursor].date)
+
+    def minute_frame(self, window: Sequence[Bar]) -> tuple[list[Bar], int]:
+        """分钟窗口 → `(按视图游标裁好的 bars, 当日总根数)`。
+
+        **视图游标的唯一裁剪点**（`docs/03` §10 的单点裁剪）：
+        「哪几天已揭示」由 `Session.bars` 决定（调用方拿它的日期去取分钟），这里只管
+        「当日已揭示到第几根」—— 当日只给到 `view_index` 那根，更早的日子给全量。
+        窗口里 `date > 当日` 的根一律丢掉（防御：取数区间写错也不许漏未来）。
+        """
+        if not self._opened:
+            return [], 0
+        day = self._day()
+        before: list[Bar] = []
+        today: list[Bar] = []
+        for bar in window:
+            if bar.date < day:
+                before.append(bar)
+            elif bar.date == day:
+                today.append(bar)
+        return before + today[: self._view_index + 1], len(today)
+
+    def view_payload(self, period: str, bars_in_day: Any = 0) -> dict[str, Any]:
+        """`chart.view`（`docs/08` §5 的 5 个字段，一个不多一个不少）。
+
+        * 日 / 周 / 月：一根就是一天，`index` = 交易游标（= `session.index`），`bars_in_day` = 1；
+        * 分钟：`index` = 当日内第几根，`bars_in_day` = 当日这根周期的总根数（半天市照实算），
+          `at_day_end` = 已到当日末根（再推一次就换日）；
+        * 隐藏日期时 `day` 给 0 —— 与 `session.bar.time` / `chart.bars[].t` 同一口径
+          （`docs/03` §10：同一根 K 线的日期字段不能一个有值一个没有）。
+        """
+        if not self._opened:
+            return {"period": period, "index": 0, "day": 0,
+                    "bars_in_day": 0, "at_day_end": False}
+        day = self._day()
+        hide = bool(getattr(self.settings, "hide_date", True)) and not self._finished
+        if not periods.is_minute(period):
+            return {"period": period, "index": max(0, self._cursor - self._start),
+                    "day": 0 if hide else day, "bars_in_day": 1, "at_day_end": True}
+        try:
+            count = max(0, int(bars_in_day))
+        except (TypeError, ValueError):
+            count = 0
+        index = min(self._view_index, count - 1) if count else 0
+        return {"period": period, "index": index, "day": 0 if hide else day,
+                "bars_in_day": count, "at_day_end": bool(count) and index >= count - 1}
+
+    def step_view(self, bars_in_day: Any) -> bool:
+        """分钟周期的「下一根」：视图游标 +1；当日走完就推一个交易日并归零。
+
+        返回 True = 这一下**真的换了一天**（`next_bar()` 同一套：清 T+1、记权益、判到期）。
+        已在窗口终点时交易游标推不动，视图停在当日末根（不回到当日第一根，否则像倒带）。
+        `bars_in_day == 0`（这天没有分钟数据）时没有日内可推的根，直接按换日处理。
+        """
+        self._require_open()
+        try:
+            limit = max(1, int(bars_in_day))
+        except (TypeError, ValueError):
+            limit = 1
+        if self._view_index + 1 < limit:
+            self._view_index += 1
+            return False
+        if self._cursor < self._stop:
+            self.next_bar()                   # 交易游标 +1；`next_bar` 里已把视图归零
+            return True
+        self._view_index = limit - 1          # 窗口终点：停在末根
+        return False
 
     # -- 下单（票 06：撮合与持仓；下单框的渲染归票 07）------------------
     def submit_order(self, side: str, qty: Any, price: Any = None, *,
@@ -822,6 +920,7 @@ class Session:
         except (TypeError, ValueError):
             raise KernelError("BAD_REQUEST", "要定位到哪一根？给一个下标") from None
         self._cursor = max(self._start, min(self._stop, self._start + wanted))
+        self.reset_view()          # 跳到别的日子：视图游标回到那天的起点（票 06）
         return self.snapshot()
 
     # -- 快照 ---------------------------------------------------------

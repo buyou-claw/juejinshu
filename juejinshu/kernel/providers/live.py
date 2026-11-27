@@ -8,9 +8,11 @@
 票 13 接 `chart.annotations / ruler / overlay / stop` 与 `mark.*`。
 ## 硬隔离（`docs/03` §10）
 
-* `chart.bars` **只给已揭示部分**（`Session.bars` 是唯一裁剪点），末根 = 当前根；
+* `chart.bars` **只给已揭示部分**，末根 = 当前视图根。裁剪点只有两处、各管一个维度：
+  `Session.bars` 管「哪几天已揭示」，`Session.minute_frame` 管「当日已揭示到第几根」
+  （票 06 的视图游标，`adr/0012`）—— 别在这里或渲染层再裁第三刀；
 * 周/月/分钟周期都在这个裁剪结果上再做聚合 —— 训练中切到周/月时，最后一根只用到
-  游标日为止的日线（`docs/04` §4.2 的双盲泄漏点，见 `_chart_bars()`）；
+  游标日为止的日线（`docs/04` §4.2 的双盲泄漏点，见 `_chart_view()`）；
 * 指标只喂**图表上那一段 bars**（同样不含未来），所以 `MACD` 的末值恒等于
   「只喂已揭示 bars」现算的结果；
 * 隐藏日期时 `chart.bars[].t` 与 `session.bar.time` 都置 `""`；
@@ -880,7 +882,7 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
     state = chart_state(ctx)
     period = state["period"]
     hide_date = bool(session.snapshot().get("hide_date", True))
-    bars = _chart_bars(ctx, session, period)
+    bars, view = _chart_view(ctx, session, period)
     rows = [_bar_row(bar, period, hide_date) for bar in bars]
     total = len(rows)
     return {
@@ -891,6 +893,11 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "zoom": session.zoom_view(total),
         "indicators": _indicator_section(bars, state),
         "bars": rows,
+        # 票 06：视图游标（`adr/0012`、`docs/08` §5）—— 分钟周期推的是当日下一根，
+        # 交易游标只在跨日那一下 +1；界面每 250 ms 读一帧，所以它必须随帧更新。
+        "view": view,
+        # 票 06：这票的分钟覆盖（有缺口才给文字，无缺口 null）。缺口文案的细化归票 07。
+        "minute_note": _minute_note(ctx, session),
         "overlay": _overlay_payload(ctx),
         # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
         "markers": _markers(ctx, session, bars, period),
@@ -911,23 +918,32 @@ def _fmt_minute(date: int, time: int) -> str:
 
 # ---------------------------------------------------------------- 周期
 
-def _chart_bars(ctx: Any, session: Any, period: str) -> list[Any]:
-    """当前周期的图表 bars（**全部来自已揭示的日线**）。
+def _chart_view(ctx: Any, session: Any,
+                period: str) -> tuple[list[Any], dict[str, Any]]:
+    """当前周期的图表 bars（已按视图游标裁）+ `chart.view`（`docs/08` §5）。
 
-    * `1d`：`Session.bars`（唯一裁剪点，已按游标裁过）；
+    * `1d`：`Session.bars`（唯一裁剪点，已按交易游标裁过）；
     * `1w` / `1M`：把**已裁过的日线**再聚合 —— 未完成的周/月自然只到游标日
       （`date` = 组内最后一个交易日 = 游标日，`close` = 当日日线 close）；
     * `5m/15m/30m/60m/120m`：向数据源要「最近若干天」的 5 分钟，聚合成该周期后
-      取尾部 `MINUTE_CONTEXT_BARS` 根（游标日之后一分钟都不读：`end` = 游标日）。
+      **按视图游标裁到当日第 `view.index` 根**（票 06）：先由 `Session.bars` 决定哪几天
+      已揭示（游标日之后一分钟都不读：`end` = 游标日），再由 `Session.minute_frame`
+      在当日里裁 —— 裁剪只有这两处，各管一个维度，渲染层不再裁。
     """
     if not getattr(session, "opened", False):
-        return []
-    revealed = session.bars
+        return [], session.view_payload(period, 0)
     if period == "1d":
-        return revealed
+        return session.bars, session.view_payload(period, 1)
     if period in periods.DAILY_PERIODS:
-        return periods.aggregate(revealed, period)
-    return _minute_window(ctx, session, period)
+        return (periods.aggregate(session.bars, period),
+                session.view_payload(period, 1))
+    bars, bars_in_day = session.minute_frame(_minute_window(ctx, session, period))
+    return bars, session.view_payload(period, bars_in_day)
+
+
+def _chart_bars(ctx: Any, session: Any, period: str) -> list[Any]:
+    """`_chart_view` 的 bars 那半边（缩放/指标/标记只关心根数）。"""
+    return _chart_view(ctx, session, period)[0]
 
 
 def _context_days(period: str) -> int:
@@ -976,6 +992,42 @@ def _minute_window(ctx: Any, session: Any, period: str) -> list[Any]:
         cache.pop(next(iter(cache)))
     cache[key] = got
     return got
+
+
+def _minute_note(ctx: Any, session: Any) -> str | None:
+    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住训练窗口时照实说一句。
+
+    数据源是资源库能报出的「这只票的分钟起止」（`ResourceLibrary.minute_range` →
+    `(first, last)`）。报不出来（假库 / 平板包 / 未开局）→ `None`，不给假话。
+    覆盖住整段**已揭示**窗口 → `None`（没有缺口就没有提示）。
+    缺口文案与懒加载本身归票 07，这里只保证字段与口径在位。
+    """
+    if not getattr(session, "opened", False) or not getattr(session, "code", None):
+        return None
+    lib = getattr(getattr(session, "pack", None), "lib", None)
+    if lib is None:
+        lib = getattr(ctx, "resource", None)
+    getter = getattr(lib, "minute_range", None)
+    if not callable(getter):
+        return None
+    try:
+        got = getter(session.code)
+    except (KernelError, OSError, ValueError):
+        return None
+    if not got:
+        return None
+    try:
+        first, last = int(got[0]), int(got[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not first or not last:
+        return None
+    window = session.window()
+    if not window:
+        return None
+    if first <= int(window[0].date) and last >= int(window[-1].date):
+        return None
+    return f"该票分钟数据 {_fmt(first)} ~ {_fmt(last)}"
 
 
 def _bar_row(bar: Any, period: str, hide_date: bool) -> dict[str, Any]:
@@ -1179,8 +1231,22 @@ def _require_training(ctx: Any) -> session_mod.Session:
 
 
 def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
-    """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。"""
-    _require_training(ctx).next_bar()
+    """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。
+
+    两条游标（`adr/0012`、`docs/08` §5）：
+
+    * 日 / 周 / 月：交易游标 +1（`session.index` 走一格，视图游标跟着它）；
+    * 分钟周期：**视图游标 +1** —— 推的是当前周期的下一根（15 分就是下一根 15 分），
+      越过当日末根才把交易游标 +1 并归零。日内推一百根，T+1 / 到期 / 结算口径一厘米不动。
+      界面只发这一条命令，游标一律由内核算（JS 里不许自己推）。
+    """
+    session = _require_training(ctx)
+    period = chart_state(ctx)["period"]
+    if not periods.is_minute(period):
+        session.next_bar()
+        return
+    _, view = _chart_view(ctx, session, period)
+    session.step_view(view["bars_in_day"])
 
 
 def _cmd_replay_play(ctx: Any, args: dict[str, Any]) -> None:
@@ -1217,7 +1283,11 @@ def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- chart.period / chart.indicator
 
 def _cmd_chart_period(ctx: Any, args: dict[str, Any]) -> None:
-    """切周期：只换「图上看哪一级」，**不动**会话游标/持仓/成交（票面判据 4）。"""
+    """切周期：只换「图上看哪一级」，**不动**交易游标/持仓/成交（票面判据 4）。
+
+    票 06：视图游标跟着回到**当日起点** —— 否则切到分钟周期后的第一次「下一根」又会
+    跳整天（那正是用户反馈 2）；切回日线时 `chart.view.index` 由交易游标算，天然重合。
+    """
     period = str(args.get("period") or "")
     if period not in periods.PERIODS:
         raise KernelError("BAD_REQUEST",
@@ -1225,6 +1295,7 @@ def _cmd_chart_period(ctx: Any, args: dict[str, Any]) -> None:
                           + " / ".join(periods.PERIODS))
     state = chart_state(ctx)
     state["period"] = period
+    current_session(ctx).reset_view()
     _persist_chart_state(ctx, state)
 
 

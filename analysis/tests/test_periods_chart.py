@@ -154,19 +154,32 @@ def test_every_period_can_be_switched_and_renders_bars(ctx, period):
     assert all(c > 0 for c in closes), period
     # 末根就是游标那根（周期不同、时点相同）
     session = live.current_session(ctx)
-    assert closes[-1] == pytest.approx(session.bar().close, rel=1e-9), period
+    if periods.is_minute(period):
+        # 票 06：分钟周期画到**视图游标**那根 —— 切进来停在当日起点（当日常开那根），
+        # 所以末根不再是当日收盘（末根 = 当日第一根，`test_bar_counts...` 那边钉日期）。
+        assert got["chart"]["view"]["index"] == 0, period
+        assert got["chart"]["view"]["bars_in_day"] == BARS_PER_DAY[period], period
+    else:
+        assert closes[-1] == pytest.approx(session.bar().close, rel=1e-9), period
 
 
 def test_bar_counts_follow_the_aggregation_rule(ctx):
-    """根数规则独立算一遍：分钟级按「每天桶数 × 窗口天数」，周/月按 ISO 周 / 月份分组数。"""
+    """根数规则独立算一遍：分钟级按「每天桶数 × 窗口天数」，周/月按 ISO 周 / 月份分组数。
+
+    票 06 起，分钟周期的末段是**当日起点**（视图游标 index=0）：根数 = 每天桶数 × 前几天
+    + `view.index` + 1 —— 当日剩下的根还没揭示，一根都不许算进来。
+    """
     open_session(ctx, hide_date=False)
     session = live.current_session(ctx)
     revealed = session.bars
     assert len(switch(ctx, "1d")["chart"]["bars"]) == len(revealed)
     for period, per_day in BARS_PER_DAY.items():
-        bars = switch(ctx, period)["chart"]["bars"]
+        got = switch(ctx, period)
+        bars, view = got["chart"]["bars"], got["chart"]["view"]
         days = len({_bar_date(bar) for bar in bars})
-        assert len(bars) == per_day * days, period
+        assert view["index"] == 0, period
+        assert view["bars_in_day"] == per_day, period
+        assert len(bars) == per_day * (days - 1) + view["index"] + 1, period
         assert len(bars) <= live.MINUTE_CONTEXT_BARS, f"{period} 超出窗口预算"
         assert _bar_date(bars[-1]) == session.bar().date, f"{period} 末根不是游标日"
     weeks = len({_iso_week(bar.date) for bar in revealed})
@@ -191,7 +204,12 @@ def test_minute_bars_carry_hhmm_and_respect_the_blind_mask(ctx):
     got = switch(ctx, "15m")
     last = got["chart"]["bars"][-1]
     assert len(last["t"]) == 16 and last["t"][4] == "-" and last["t"][10] == " ", last["t"]
-    assert last["t"].endswith("15:00"), "末根是当日收盘那根"
+    # 票 06：切进来视图游标在当日起点，末根是当日第一根 15 分钟（09:45 那根）
+    assert last["t"].endswith("09:45"), "切进 15 分停在当日起点"
+    for _ in range(15):                     # 推到当日末根
+        bridge.dispatch(ctx, "replay.next", {})
+    last = snap(ctx)["chart"]["bars"][-1]
+    assert last["t"].endswith("15:00"), "当日末根是收盘那根"
     open_session_after_abandon(ctx)
     got = switch(ctx, "15m")
     assert all(bar["t"] == "" for bar in got["chart"]["bars"])
