@@ -21,6 +21,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "juejinshu" / "ui"
 PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
@@ -118,9 +120,17 @@ def test_period_buttons_switch_the_chart_and_the_label(app):
     assert ok
     bars = app.snapshot()["chart"]["bars"]
     assert len(bars) >= 241, "5 分钟左侧上下文不够 240 根"
-    assert app.eval_js("document.querySelector('svg.chart-svg').getAttribute('data-period')") == "5m"
-    assert app.eval_js("Number(document.querySelector('svg.chart-svg')"
-                       ".getAttribute('data-count'))") == len(bars)
+    # 快照换了、SVG 还在上一帧（4 Hz 重绘，T5）：等它画出 5m 再比，别拿上一拍的元素断言
+    drawn_period = app.expect(
+        lambda: app.eval_js(
+            "document.querySelector('svg.chart-svg').getAttribute('data-period')"),
+        lambda got: got == "5m", what="图上画成 5 分钟")
+    assert drawn_period == "5m"
+    drawn_count = app.expect(
+        lambda: app.eval_js(
+            "Number(document.querySelector('svg.chart-svg').getAttribute('data-count'))"),
+        lambda got: got == len(bars), what="图上根数跟上快照")
+    assert drawn_count == len(bars)
     print(f"[08] 切周期到周线 {weekly_ms:.0f} ms / 5 分钟 {minute_ms:.0f} ms（{len(bars)} 根）",
           flush=True)
     app.click("chart.period.1d")

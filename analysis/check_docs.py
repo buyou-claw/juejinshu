@@ -10,19 +10,26 @@
 python analysis\\check_docs.py          # 全绿退出 0；任何一条对不上退出 1，并给出改哪个文件
 ```
 
-检查的六件事：
+检查的八件事：
 1. 命令清单：`bridge.KNOWN_COMMANDS` 每条在 `docs/03` 有登记，`docs/03` 里登记的也都在代码里；
 2. 控件编号：`ui/*.html` 的每个 `data-id` 在 `docs/03` 里能查到（字面量或已登记的 `前缀.*` 模式）；
 3. 覆盖映射：`docs/03` §14 的步骤键 = `accept_v0.ALL_KEYS`（门的覆盖率判据靠它）；
 4. 存档索引：`archive.INI_KEYS` 的 8 个键在 `docs/04` §7 逐字出现，且文档说「8 个」；
 5. CSV：`csvio.CSV_COLUMNS` 的 15 列在 `docs/04` §9 逐字出现，且列表头对齐；
-6. 存档 11 列：`archive.ARCHIVE_NAMES` 在 `docs/04` §7 逐字出现。
+6. 存档 11 列：`archive.ARCHIVE_NAMES` 在 `docs/04` §7 逐字出现；
+7. **层的声明与行为一致**（`docs/05` §4）：碰浏览器的测试文件必须带 `pytest.mark.ui`，
+   每个测试文件的模块级 `pytestmark` 必须声明一个层，引用 `requires_lib`/`requires_v1`
+   就必须真的用上（整文件或逐条装饰器），`pytest.ini` 必须注册七个 mark；
+8. 结算 14 项：`settlement.FULL_KEYS` 仍是 14 项（口径照 v1，`docs/04` §6）。
 
 另加两条卫生检查：T1（会打印的脚本必须把 stdout 设成 utf-8）、仓库卫生（`.tmp/` `cache/`
 `__pycache__` 不进库）。
+第 11 条（`docs/05` §4）：调真门的测试必须带 `slow`，防「快车道悄悄变慢」。
+第 12 条（39 个覆盖键每个都得有非 gate 用例）随 2c 的 `--key` 一起落，排在第 11 条之后。
 """
 from __future__ import annotations
 
+import ast
 import io
 import re
 import subprocess
@@ -75,6 +82,165 @@ def section(text: str, head: str) -> str:
     rest = text[found.end():]
     nxt = re.search(r"^##+ ", rest, re.M)
     return rest[:nxt.start()] if nxt else rest
+
+
+#: 一句话就能判「这个测试文件真起浏览器」的六个抓手。前四条是 `docs/05` §4 的原话，
+#: 后两条（`cdp.CDP(` / `import cdp`）补上第 5 个漏网文件 `test_cdp_smoke.py` —— 它绕过
+#: `uiapp` 直连 CDP，只按 `docs/05` 的字面判据会漏掉 7 条真起 Edge 的用例。
+BROWSER_HINTS = ("uiapp.App(", "from analysis import uiapp", "import uiapp",
+                 "cdp.CDP(", "from analysis import cdp", "import cdp")
+#: 层标记与 `pytest.ini` 必须注册的七个 mark（`docs/05` §4 + 第 3 步的 `isolate`）
+LAYER_MARKS = ("domain", "kernel", "ui", "gate")
+MARKERS = ("domain", "kernel", "ui", "gate", "slow", "key", "isolate")
+#: 模块级 skipif：整文件按「有没有资源库 / v1 仓库」跳过
+SKIP_MARKS = ("requires_lib", "requires_v1")
+#: 真门的两个慢入口（`docs/05` §4 第 11 条）：一条进了快车道就是两分钟起步
+GATE_CALLS = ("run_gate", "selfcheck")
+
+
+def module_marks(text: str) -> set[str]:
+    """模块级 `pytestmark` 声明的标记名（`pytest.mark.ui` → `ui`，直接引用的 → 它的名字）。"""
+    found: set[str] = set()
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "pytestmark"
+                for target in node.targets):
+            for sub in ast.walk(node.value):
+                if isinstance(sub, ast.Name):
+                    found.add(sub.id)
+                elif (isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Attribute)
+                      and sub.value.attr == "mark"):
+                    found.add(sub.attr)
+    return found
+
+
+def applied_anywhere(text: str, name: str) -> bool:
+    """`requires_lib` / `requires_v1` 是否真的落在用例上。
+
+    三种合法写法都算：整文件 `pytestmark = requires_lib`（或写进那个列表）、逐条
+    `@requires_lib`、函数体里的 `if not requires_lib: pytest.skip(...)`。
+    只 import 不用 = 跳过开关丢了：没资源库的机器上那些用例会跑并在产品上炸。
+    """
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Name) and node.id == name:
+            return True
+    return False
+
+
+# --------------------------------------------------------------------------- 第 11 条：慢标记
+#
+# 检查对象是「调真门的测试有没有带 slow」。用 `ast` 而不是正则：注释与字符串里出现
+# `run_gate(` / `selfcheck(` 的地方不止一处（`test_accept_v0.py` 就写着 `"def selfcheck(" in
+# source`），按文本扫会红在根本不会跑的地方，然后这条检查就被人关掉了。
+
+
+def mark_names(expr: ast.AST) -> set[str]:
+    """表达式里出现的 `pytest.mark.<name>`（列表、元组、`pytest.mark.slow()` 都吃）。"""
+    found: set[str] = set()
+    for sub in ast.walk(expr):
+        if (isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Attribute)
+                and sub.value.attr == "mark"
+                and isinstance(sub.value.value, ast.Name) and sub.value.value.id == "pytest"):
+            found.add(sub.attr)
+    return found
+
+
+def _assign_values(tree: ast.Module, name: str) -> list[ast.AST]:
+    """模块级 `name = ...` 的右值（`pytestmark` 允许写好几处）。"""
+    values: list[ast.AST] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == name for target in node.targets):
+            values.append(node.value)
+    return values
+
+
+def _slow_bound(tree: ast.Module) -> set[str]:
+    """模块级绑到 `pytest.mark.slow` 的名字（`SLOW = pytest.mark.slow` 这种别名）。
+
+    主写法是 `@pytest.mark.slow`；认别名只是为了不冤枉人。
+    """
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and "slow" in mark_names(node.value):
+            names |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+    return names
+
+
+def _gate_handles(tree: ast.Module) -> tuple[set[str], set[str], set[str]]:
+    """`accept_v0` 的别名、`analysis` 的别名、直接 import 进来的慢入口。
+
+    三种写法都要认：`from analysis import accept_v0 [as av]`、`import analysis.accept_v0 [as av]`
+    （不带 `as` 时绑的名字是 `analysis`，调用长成 `analysis.accept_v0.run_gate(...)`）、
+    `from analysis.accept_v0 import run_gate [as g]`。
+    """
+    modules: set[str] = set()
+    packages: set[str] = set()
+    direct: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.module == "analysis.accept_v0":
+                direct |= {alias.asname or alias.name for alias in node.names
+                           if alias.name in GATE_CALLS}
+            elif node.module == "analysis":
+                modules |= {alias.asname or alias.name for alias in node.names
+                            if alias.name == "accept_v0"}
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "analysis.accept_v0":
+                    if alias.asname:
+                        modules.add(alias.asname)
+                    else:
+                        packages.add("analysis")
+                elif alias.name == "analysis":
+                    packages.add(alias.asname or "analysis")
+    return modules, packages, direct
+
+
+def _is_gate_call(func: ast.AST, modules: set[str], packages: set[str], direct: set[str]) -> bool:
+    if isinstance(func, ast.Name):
+        return func.id in direct
+    if not isinstance(func, ast.Attribute) or func.attr not in GATE_CALLS:
+        return False
+    owner = func.value
+    if isinstance(owner, ast.Name):
+        return owner.id in modules
+    return (isinstance(owner, ast.Attribute) and owner.attr == "accept_v0"
+            and isinstance(owner.value, ast.Name) and owner.value.id in packages)
+
+
+def scan_gate_calls(text: str) -> tuple[list[str], list[str]]:
+    """（调了真门的测试函数, 其中没带 `slow` 的那几个），按源码顺序。
+
+    只认**真的 import 进来再调**的那种写法，注释、字符串、`getattr` 拼出来的名字都不算。
+    只认直接调用：把 `run_gate` 藏进 helper 再间接调，这里看不见（今天三条都是直接调）。
+    """
+    tree = ast.parse(text)
+    modules, packages, direct = _gate_handles(tree)
+    aliases = _slow_bound(tree)
+    module_slow = any("slow" in mark_names(value) or
+                      any(isinstance(sub, ast.Name) and sub.id in aliases
+                          for sub in ast.walk(value))
+                      for value in _assign_values(tree, "pytestmark"))
+
+    called: list[tuple[int, str]] = []
+    unslow: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not node.name.startswith("test"):
+            continue
+        if not any(isinstance(sub, ast.Call) and _is_gate_call(sub.func, modules, packages, direct)
+                   for sub in ast.walk(node)):
+            continue
+        called.append((node.lineno, node.name))
+        marked = module_slow or any(
+            "slow" in mark_names(dec) or (isinstance(dec, ast.Name) and dec.id in aliases)
+            for dec in node.decorator_list)
+        if not marked:
+            unslow.append((node.lineno, node.name))
+    return ([name for _line, name in sorted(called)],
+            [name for _line, name in sorted(unslow)])
 
 
 def main() -> int:
@@ -133,11 +299,34 @@ def main() -> int:
     check("存档是 11 列", len(archive.ARCHIVE_NAMES) == 11,
           "archive.ARCHIVE_COLUMNS 被改过？口径照 v1，改要写 ADR")
 
-    # ---- 7 结算 14 项 -----------------------------------------------------
+    # ---- 7 层的声明与行为一致（docs/05 §4）---------------------------------
+    for path in sorted((ROOT / "analysis" / "tests").glob("test_*.py")):
+        text = path.read_text(encoding="utf-8-sig")
+        marks = module_marks(text)
+        issues: list[str] = []          # 别叫 problems：那会遮住模块级的累积列表，main 永远返回 0
+        touches = [hint for hint in BROWSER_HINTS if hint in text]
+        if touches and "ui" not in marks:
+            issues.append(f"碰浏览器（`{touches[0]}`）却没声明 ui 层")
+        if not (marks & set(LAYER_MARKS)):
+            issues.append("模块级 `pytestmark` 没声明层（domain/kernel/ui/gate 选一个）")
+        for skip in SKIP_MARKS:
+            if re.search(r"\b%s\b" % skip, text) and not applied_anywhere(text, skip):
+                issues.append(f"引用了 `{skip}` 却没用上（整文件 `pytestmark`、`@{skip}`、"
+                              f"或函数体里的 `if not {skip}` 都算）")
+        check(f"第7条 {path.name} 的层声明与行为一致", not issues,
+              "；".join(issues) + f" → 改 {path.relative_to(ROOT)} 顶部那一行 "
+              f"`pytestmark = pytest.mark.<层>`（docs/05 §4）")
+    ini_text = read("pytest.ini") if (ROOT / "pytest.ini").is_file() else ""
+    for name in MARKERS:
+        check(f"第7条 pytest.ini 注册了 mark `{name}`",
+              bool(re.search(r"^\s{4}%s\s*:" % re.escape(name), ini_text, re.M)),
+              f"在 pytest.ini 的 markers 段注册 `{name}`（--strict-markers 会拦下没注册的 mark）")
+
+    # ---- 8 结算 14 项 -----------------------------------------------------
     check("结算 full 是 14 项", len(settlement.FULL_KEYS) == 14,
           "settlement.FULL_KEYS 被改过？口径照 v1 (docs/04 §6)")
 
-    # ---- 8 T1：会打印的脚本必须设 utf-8 ------------------------------------
+    # ---- 9 T1：会打印的脚本必须设 utf-8 ------------------------------------
     for path in sorted((ROOT / "analysis").glob("*.py")):
         text = path.read_text(encoding="utf-8")
         if "print(" not in text:
@@ -146,7 +335,7 @@ def main() -> int:
               f"在 {path.relative_to(ROOT)} 顶部加 `sys.stdout.reconfigure(encoding=\"utf-8\")`"
               "（本机控制台是 GBK，T1）")
 
-    # ---- 9 仓库卫生 -------------------------------------------------------
+    # ---- 10 仓库卫生 ------------------------------------------------------
     try:
         tracked = subprocess.run(["git", "ls-files"], cwd=str(ROOT), capture_output=True,
                                  text=True, timeout=20).stdout.splitlines()
@@ -156,6 +345,24 @@ def main() -> int:
                          ("__pycache__/", "字节码不进库"), (".pyc", "字节码不进库")):
         hits = [name for name in tracked if pattern in name]
         check(f"仓库里没有 {pattern}", not hits, f"{why}：git rm --cached {' '.join(hits[:3])}")
+
+    # ---- 11 调真门的用例必须带 slow（docs/05 §4）---------------------------
+    # 防「快车道悄悄变慢」：`fast` 的表达式只看 `slow`，一条漏标的 `run_gate` 就能把 42 s
+    # 顶到两分钟，而所有红绿灯全绿 —— 涨速却没有任何信号，比红了更难查。
+    called: list[str] = []
+    unslow: list[str] = []
+    for path in sorted((ROOT / "analysis" / "tests").glob("test_*.py")):
+        hits, missing = scan_gate_calls(path.read_text(encoding="utf-8-sig"))
+        called += ["analysis/tests/%s::%s" % (path.name, name) for name in hits]
+        unslow += ["analysis/tests/%s::%s" % (path.name, name) for name in missing]
+    if called:
+        fix = ("；".join(unslow) + " 调了 `run_gate`/`selfcheck` 却没带 `@pytest.mark.slow`"
+               " → 给这些用例加 `@pytest.mark.slow`（`fast` 的 `-m \"not ui and not slow\"`"
+               " 会排掉它们，docs/05 §4）")
+    else:
+        fix = ("一条 `run_gate`/`selfcheck` 调用都没扫到，这道防线已经空转（入口改名了？）"
+               " → 先确认 accept_v0 的入口名，再回来看 scan_gate_calls")
+    check("第11条 调真门的 %d 条用例都带 slow" % len(called), bool(called) and not unslow, fix)
 
     # ---- 结果 -------------------------------------------------------------
     if problems:

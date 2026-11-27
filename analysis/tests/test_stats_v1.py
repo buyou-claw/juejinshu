@@ -35,6 +35,8 @@ from juejinshu.domain import periods, session as session_mod, statistics
 from sample_bars import daily
 from v1_golden import V1_ROOT, requires_v1
 
+pytestmark = pytest.mark.domain
+
 TOL = 1e-9
 CODE = "sh600000"
 NAME = "测试股"

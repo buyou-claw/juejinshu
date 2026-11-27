@@ -20,6 +20,8 @@ from juejinshu.kernel import api, server
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 
 def _fake_lib(tmp_path, *, stocks=1, coverage=True, broken=False):
     """一个「能探测成功」的小库：stocks.json + calendar.json（+ 可选假 coverage.db）。"""

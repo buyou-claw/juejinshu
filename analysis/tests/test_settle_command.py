@@ -26,6 +26,8 @@ from juejinshu.kernel.providers import live, settle as settle_provider
 
 from settle_helpers import FakeLib, flat_bars
 
+pytestmark = pytest.mark.kernel
+
 _SAVED = dict(bridge._HANDLERS)
 
 START_ARGS = {"cash": 100000, "span_days": 8, "allow_short": True,

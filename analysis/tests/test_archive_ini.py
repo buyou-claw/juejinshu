@@ -22,6 +22,8 @@ from juejinshu.domain import archive
 
 from v1_golden import V1_ROOT
 
+pytestmark = pytest.mark.domain
+
 #: 一份手写的 `history.ini`（`docs/04` §7 的样例形状 + 票 13 已有的同一份，独立来源）
 HISTORY_INI = """[System]
 RecordNum=2

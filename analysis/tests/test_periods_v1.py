@@ -22,6 +22,8 @@ from juejinshu.kernel.providers import live
 from v1_golden import (LIB_PATH, requires_lib, requires_v1, v1_daily, v1_merge_minutes,
                        v1_month, v1_week)
 
+pytestmark = pytest.mark.kernel
+
 CODE = "sh600000"
 
 

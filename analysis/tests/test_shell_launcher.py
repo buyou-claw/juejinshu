@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 from juejinshu import launcher  # noqa: E402
 
+pytestmark = pytest.mark.kernel
+
 
 def _env() -> dict[str, str]:
     env = dict(os.environ)

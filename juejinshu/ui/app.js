@@ -668,6 +668,27 @@
 
   /* ── 渲染：实战（本票只填空值，行为归 04/05/08）────────────────────── */
 
+  /* 状态条右上角「统计」：当前盈亏。
+     浮盈 = 多头 (现价−成本)×数量 + 空头 (成本−现价)×数量；`cost` 是**含费均价**
+     （`trading.py` 的 `leg.cost` 口径），所以这里不再扣一次费。 */
+  function renderStats(acc, bar) {
+    var price = bar ? Number(bar.close) || 0 : 0;
+    var longLeg = (acc && acc.long) || { qty: 0, cost: 0 };
+    var shortLeg = (acc && acc.short) || { qty: 0, cost: 0 };
+    var longQty = longLeg.qty | 0;
+    var shortQty = shortLeg.qty | 0;
+    var hasPos = longQty + shortQty > 0;
+    var pnl = longQty * (price - Number(longLeg.cost || 0))
+            + shortQty * (Number(shortLeg.cost || 0) - price);
+    setText('[data-test="stats.float_pnl"]',
+      hasPos ? (pnl >= 0 ? "+" : "-") + money(Math.abs(pnl)) : "—");
+    setText('[data-test="stats.qty"]', String(longQty - shortQty));
+    setText('[data-test="stats.price"]',
+      hasPos ? Number(longQty ? longLeg.cost : shortLeg.cost).toFixed(2)
+        + " / " + Number(price).toFixed(2) : "—");
+    setText('[data-test="stats.cash"]', acc ? money(acc.cash) : "—");
+  }
+
   function renderLive(snap) {
     var s = snap && snap.session;
     var bar = s && s.bar;
@@ -696,6 +717,7 @@
     setText('[data-test="account.qty"]', acc && acc.long ? String(acc.long.qty | 0) : "0");
     setText('[data-test="account.cost"]', acc && acc.long && acc.long.cost ? Number(acc.long.cost).toFixed(2) : "—");
     setText('[data-test="account.t1"]', acc && acc.long ? String(acc.long.frozen | 0) : "—");
+    renderStats(acc, bar);
 
     var chart = snap && snap.chart;
     setText('[data-test="chart.period_label"]', chart ? periodLabel(chart.period) : "日");
@@ -966,8 +988,26 @@
     }
   }
 
-  function applySnapshot(snap) {
+  /* 快照的「新旧」：每发一次请求领一个号，画上去的时候只认更大的号。
+     为什么需要：`GET /api/snapshot` 的响应和 `POST /api/command` 的响应是两条独立的
+     连接，先发的不一定先回。开局那一下最典型 —— `train.start` 的响应已经把界面带到
+     实战屏了，紧跟着一条**开局之前**发出去的轮询结果返回 `phase=idle`，界面就被拽回
+     首页（`applySnapshot` 按相位选屏）。用户看到的是「刚点开始就被弹回首页」。
+     2026-11-23 的门在这里抓到过：`chart.canvas` 读到 0x0、`screen live:hidden`。 */
+  var snapSeq = 0;
+  var appliedSeq = 0;
+
+  function nextSnapSeq() {
+    snapSeq += 1;
+    return snapSeq;
+  }
+
+  function applySnapshot(snap, seq) {
     if (!snap || typeof snap !== "object") return;
+    if (seq !== undefined && seq !== null) {
+      if (seq < appliedSeq) return;      /* 比已经画上去的那份还旧：丢掉 */
+      appliedSeq = seq;
+    }
     state.snap = snap;
     var phase = snap.phase || "idle";
     var changed = phase !== state.phase;
@@ -1008,6 +1048,7 @@
 
   function send(cmd, args, opts) {
     var quiet = !!(opts && opts.quiet);
+    var seq = nextSnapSeq();
     return fetch(API.command, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1020,7 +1061,7 @@
           code: (data && data.error && data.error.code) || "",
           text: (data && data.error && data.error.text) || "" });
         if (state.sent.length > 50) state.sent.shift();
-        if (data && data.snapshot) applySnapshot(data.snapshot);
+        if (data && data.snapshot) applySnapshot(data.snapshot, seq);
         if ((!data || data.ok !== true) && !quiet) {
           var err = (data && data.error) || {};
           toast(err.text || "命令没有生效：" + cmd);
@@ -1040,15 +1081,16 @@
     if (on) state.hold += 1;
     else state.hold = Math.max(0, state.hold - 1);
     if (state.hold === 0 && state.pendingSnap) {
-      var snap = state.pendingSnap;
+      var pending = state.pendingSnap;
       state.pendingSnap = null;
-      applySnapshot(snap);
+      applySnapshot(pending.snap, pending.seq);
     }
     return state.hold;
   };
 
   function poll() {
     pollTimer = 0;
+    var seq = nextSnapSeq();
     var ctrl = typeof AbortController === "function" ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 1500) : 0;
     fetch(API.snapshot, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
@@ -1059,10 +1101,10 @@
       .then(function (snap) {
         state.failures = 0;
         if (state.hold > 0) {          /* 有人按住了重绘：先把快照存着，松手再画一次 */
-          state.pendingSnap = snap;
+          state.pendingSnap = { snap: snap, seq: seq };
           return;
         }
-        applySnapshot(snap);
+        applySnapshot(snap, seq);
       })
       .catch(function () {
         state.failures += 1;
@@ -1321,6 +1363,12 @@
       var full = $("#settle-full");
       full.hidden = !full.hidden;
       el.setAttribute("aria-expanded", String(!full.hidden));
+    });
+    on("status.tools", function (el) {
+      var panel = byId("stats.panel");
+      if (!panel) return;
+      panel.hidden = !panel.hidden;
+      el.setAttribute("aria-expanded", String(!panel.hidden));
     });
 
     /* 命令转发：界面这一半就位，内核那一半归 04/05/06/07/09（docs/03 §5）。

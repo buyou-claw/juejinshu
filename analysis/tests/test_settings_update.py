@@ -24,6 +24,8 @@ from juejinshu.core import config
 from juejinshu.core.errors import KernelError
 from juejinshu.kernel import api, bridge
 
+pytestmark = pytest.mark.kernel
+
 DOC03 = Path(__file__).resolve().parents[2] / "docs" / "03-实现架构与接口契约.md"
 
 # 独立抄 `docs/04` §1 的 15 项（训练段只露 9 项，但命令认全 15 个名字）

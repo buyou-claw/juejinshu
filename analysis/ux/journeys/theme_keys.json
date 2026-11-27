@@ -1,0 +1,19 @@
+{
+  "name": "theme_keys",
+  "title": "换主题 + 键盘开局：不点鼠标也能走到训练屏",
+  "why": "双主题与键位是这一版的两条卖点。主题只换 token，键位要能把人送进训练。",
+  "budget": {"clicks": 2, "seconds": 90},
+  "steps": [
+    {"op": "wait_screen", "screen": "home", "ms": 30000},
+    {"op": "expect_eval", "js": "document.body.dataset.theme", "equals": "day"},
+    {"op": "shot", "name": "01-home-day"},
+    {"op": "click", "id": "theme.toggle", "until": {"eval": "document.body.dataset.theme === 'night'"}, "ms": 8000},
+    {"op": "expect_eval", "js": "document.body.dataset.theme", "equals": "night"},
+    {"op": "expect_eval", "js": "(getComputedStyle(document.body).getPropertyValue('--bg')||'').trim()", "equals": "#0b1220"},
+    {"op": "shot", "name": "02-home-night"},
+    {"op": "press", "key": "Enter", "until": {"screen": "live"}, "ms": 20000},
+    {"op": "expect_eval", "js": "document.body.dataset.theme", "equals": "night"},
+    {"op": "shot", "name": "03-live-night"},
+    {"op": "probe", "name": "final"}
+  ]
+}

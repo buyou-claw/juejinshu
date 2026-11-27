@@ -22,6 +22,8 @@ from juejinshu.core.errors import KernelError
 from juejinshu.data.pack import Bar
 from juejinshu.domain import periods, session as session_mod, trading
 
+pytestmark = pytest.mark.domain
+
 
 # ---------------------------------------------------------------- 假资源库（价格可控）
 

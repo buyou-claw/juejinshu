@@ -27,6 +27,8 @@ from juejinshu.kernel.providers import live
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.kernel
+
 #: 一份手写的 `history.ini`（GBK + CRLF，照 `docs/04` §7 的样例形状）。
 #: 值都是死数：断言的是格式化口径，不是算出来的数（避免自证）。
 HISTORY_INI = """[System]

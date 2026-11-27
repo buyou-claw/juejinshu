@@ -27,6 +27,8 @@ from juejinshu.data.pack import Bar
 from juejinshu.domain import periods
 from juejinshu.kernel import api, bridge
 
+pytestmark = pytest.mark.kernel
+
 
 # ---------------------------------------------------------------- 假资源库（价格可控）
 

@@ -8,6 +8,8 @@ import pytest
 
 from juejinshu.core import config
 
+pytestmark = pytest.mark.domain
+
 # 独立抄一遍 v1 `engine.Settings` 的字段名与默认值，不从实现里算
 V1_DEFAULTS = {
     "initial_cash": 100000.0,

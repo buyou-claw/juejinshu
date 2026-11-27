@@ -10,6 +10,8 @@ import pathlib
 
 import pytest
 
+pytestmark = pytest.mark.domain
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PKG = ROOT / "juejinshu"
 

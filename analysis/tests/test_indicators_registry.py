@@ -22,6 +22,8 @@ from juejinshu.domain import indicators
 
 from sample_bars import daily
 
+pytestmark = pytest.mark.domain
+
 
 # v1 `indicators.py:241-827` 的线条名（逐字），独立的规格表：算错/改名这里就红
 LINES = {

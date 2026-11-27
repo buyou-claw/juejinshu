@@ -24,6 +24,8 @@ from juejinshu.kernel.providers import live
 
 from test_periods_chart import FakeLib, open_session, snap, switch
 
+pytestmark = pytest.mark.kernel
+
 
 @pytest.fixture()
 def root(tmp_path):

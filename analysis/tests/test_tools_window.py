@@ -19,6 +19,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 SEED = 20260101
 HISTORY_INI = """[System]
 RecordNum=2

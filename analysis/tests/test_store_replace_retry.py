@@ -15,6 +15,8 @@ import pytest
 
 from juejinshu.core import store
 
+pytestmark = pytest.mark.kernel
+
 sys.stdout.reconfigure(encoding="utf-8")
 
 

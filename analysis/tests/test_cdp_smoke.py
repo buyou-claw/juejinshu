@@ -9,6 +9,8 @@ import pytest
 
 from analysis import cdp
 
+pytestmark = pytest.mark.ui
+
 PAGE = """<!doctype html>
 <meta charset="utf-8">
 <title>cdp smoke</title>

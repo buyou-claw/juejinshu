@@ -7,6 +7,8 @@ import pytest
 
 from juejinshu.kernel import api
 
+pytestmark = pytest.mark.kernel
+
 TOP_KEYS = {
     "version", "phase", "capabilities", "data", "home", "start", "session", "account",
     "chart", "trades", "settlement", "theme", "settings", "dialogs", "tools", "ui",

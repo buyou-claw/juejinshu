@@ -29,6 +29,8 @@ from juejinshu.kernel.providers import live
 from sample_bars import _minutes_of_session, daily
 from juejinshu.data.pack import Bar
 
+pytestmark = pytest.mark.kernel
+
 sys.stdout.reconfigure(encoding="utf-8")
 
 CODE = "sh600000"

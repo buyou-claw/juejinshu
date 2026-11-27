@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import pathlib
 
+import pytest
+
 from juejinshu.core import paths
+
+pytestmark = pytest.mark.domain
 
 
 def test_repo_root_is_this_worktree():

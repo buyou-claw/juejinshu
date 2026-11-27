@@ -25,7 +25,7 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
-pytestmark = requires_lib
+pytestmark = [requires_lib, pytest.mark.ui]
 
 #: 键 → (code, windowsVirtualKeyCode)
 KEYS = {
@@ -192,11 +192,28 @@ def test_play_button_switches_between_the_two_states(app):
     assert app.wait_until(lambda: app.text("replay.play_label") == "播放", timeout=4)
 
 
+#: 每轮量到「又推进了这么多根**且**秒表走过 `MIN_WINDOW_S`」才停（不再死等 3 秒）。
+#: 只按根数停会被机器的一次卡顿带偏：4× 那档 4 根只要 0.5 秒，卡 0.2 秒就是 40% 的误差，
+#: 2026-11-22 的 soak 就量到过 4×/1× = 5.51（容差 30%）。加一条**最短窗口**，让每一档
+#: 至少盖住一次以上的卡顿量级；三档各取三轮的中位数，把单次卡顿挡在外面。
+BARS_PER_ROUND = 4
+MIN_WINDOW_S = 1.2
+ROUNDS = 3
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
 def test_speeds_really_scale_the_number_of_bars_advanced(app):
     """1× / 2× / 4× 同一段时间内推进的根数比 ≈ 1:2:4（容差 30%），暂停后 0 增长。
 
-    每档量两轮取平均：这台机器上同时有别的票在跑测试，单轮 3 秒的量化噪声能到 ±1 根，
-    两轮平均把噪声压下去（数字照原样打印，不挑好的那轮）。
+    每档量三轮取中位数：这台机器上同时有别的票在跑测试，单轮的量化噪声能到 ±1 根，
+    中位数把单次卡顿挡在外面（数字照原样打印，不挑好的那轮）。
+
+    量的是「推进 4 根（且不短于 1.2 秒）用多久」，不是「3 秒能推进几根」：速度比仍是
+    同一份 `advanced / elapsed`（秒表按真在播的那段掐）。
     """
     _start(app)
     rates = {}
@@ -205,31 +222,39 @@ def test_speeds_really_scale_the_number_of_bars_advanced(app):
         assert app.wait_until(
             lambda: app.snapshot()["session"]["speed"] == speed, timeout=6), speed
         rounds = []
-        for round_no in (1, 2):
+        for round_no in range(1, ROUNDS + 1):
             app.click("replay.play")
             assert app.wait_until(
                 lambda: app.snapshot()["session"]["playing"] is True, timeout=6)
             # 只量**真在播**的那段：点击与等待的几十毫秒不算进速度
             start_bars = read_bars(app)
             t0 = time.perf_counter()
-            time.sleep(3.0)
+            assert app.wait_until(
+                lambda: read_bars(app) - start_bars >= BARS_PER_ROUND
+                and time.perf_counter() - t0 >= MIN_WINDOW_S, timeout=20), \
+                "{}× 第 {} 轮 20s 内没量够（{} 根 / {:.1f}s）".format(
+                    speed, round_no, BARS_PER_ROUND, MIN_WINDOW_S)
             advanced = read_bars(app) - start_bars
             elapsed = time.perf_counter() - t0
             app.click("replay.play")
             assert app.wait_until(
                 lambda: app.snapshot()["session"]["playing"] is False, timeout=6)
-            # 暂停后 1 秒内一根都不许再涨（暂停要等还在飞的那一发落地，见 screens.live.js）
+            # 暂停后一根都不许再涨（暂停要等还在飞的那一发落地，见 screens.live.js）。
+            # 连取 2 次、间隔 100 ms 都不变才算落地：`playing is False` 已经确认过，
+            # 这 200 ms 只兜「在飞的那一发」，而 4× 的一个 tick 就是 125 ms。
+            # （原来死等 1 秒 × 六轮，白扔 5.4 秒。）
             frozen = read_bars(app)
-            time.sleep(1.0)
-            assert read_bars(app) == frozen, \
-                "暂停后还在推进：{} → {}".format(frozen, read_bars(app))
+            for _ in range(2):
+                time.sleep(0.1)
+                assert read_bars(app) == frozen, \
+                    "暂停后还在推进：{} → {}".format(frozen, read_bars(app))
             assert advanced >= 3, \
                 "{}× 第 {} 轮在 {:.1f}s 里只推进了 {} 根（机器太忙，量不准）".format(
                     speed, round_no, elapsed, advanced)
             rounds.append(advanced / elapsed)
             print("[replay] {}× 第 {} 轮 {:.0f} ms 推进 {} 根 → {:.2f} 根/秒".format(
                 speed, round_no, elapsed * 1000, advanced, rounds[-1]), file=sys.stderr)
-        rates[speed] = sum(rounds) / len(rounds)
+        rates[speed] = _median(rounds)
 
     assert rates[1] > 0.5, "1× 几乎没有推进：{}".format(rates)
     for speed in (2, 4):
@@ -246,7 +271,8 @@ def test_zoom_changes_only_the_window_and_the_label(app):
     got = _start(app)
     revealed = len(got["chart"]["bars"])
     index = got["session"]["index"]
-    assert pct_label(app) == "100%"
+    first = app.expect(lambda: pct_label(app), lambda text: text == "100%", what="缩放百分比")
+    assert first == "100%"
     assert drawn(app) == revealed
 
     for _ in range(3):
@@ -257,7 +283,10 @@ def test_zoom_changes_only_the_window_and_the_label(app):
     zoom = zoom_state(app)
     assert zoom["total"] == revealed, "已揭示全量不变"
     assert zoom["visible"] < revealed
-    assert pct_label(app) == "{:.0f}%".format(round(revealed / zoom["visible"] * 100))
+    shown = app.expect(lambda: pct_label(app),
+                       lambda text: text == "{:.0f}%".format(round(revealed / zoom["visible"] * 100)),
+                       what="缩放百分比跟着窗口走")
+    assert shown == "{:.0f}%".format(round(revealed / zoom["visible"] * 100))
     assert drawn(app) == zoom["visible"], "图上只画可见窗口"
     after = app.snapshot()
     assert after["session"]["index"] == index, "缩放不改游标"
@@ -280,12 +309,18 @@ def test_zoom_floor_is_thirty_bars_and_the_pct_button_restores_all(app):
             break
         app.click("chart.zoom.in")
     assert app.wait_until(lambda: zoom_state(app)["visible"] == 30, timeout=10)
-    assert pct_label(app) == "{:.0f}%".format(round(revealed / 30 * 100))
+    floored = app.expect(
+        lambda: pct_label(app),
+        lambda text: text == "{:.0f}%".format(round(revealed / 30 * 100)),
+        what="缩放百分比（30 根地板）")
+    assert floored == "{:.0f}%".format(round(revealed / 30 * 100))
     assert drawn(app) == 30, "放大到顶只画 30 根"
 
     app.click("chart.zoom.pct")
     assert app.wait_until(lambda: zoom_state(app)["visible"] == revealed, timeout=15)
-    assert pct_label(app) == "100%"
+    restored = app.expect(lambda: pct_label(app), lambda text: text == "100%",
+                          what="缩放百分比恢复到 100%")
+    assert restored == "100%"
     assert drawn(app) == revealed
 
 

@@ -17,6 +17,10 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.domain
+
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "03-实现架构与接口契约.md"
 DOC02 = ROOT / "docs" / "02-界面规格.md"

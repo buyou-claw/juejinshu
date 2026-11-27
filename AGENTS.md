@@ -35,19 +35,23 @@
 | 命令 | 干什么 | 多久 |
 |---|---|---|
 | `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
-| `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：故意改坏一条断言，必须变红 | 约 75 秒（等于再跑一遍门） |
-| `python analysis\gate.py --lane <车道>` | **车道入口**（骨架）：选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选车道 | docs 1 s / fast 73 s / e2e 75 s |
-| `python analysis\check_docs.py` | **文档与代码对齐**：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列，对不上就红并指出改哪个文件 | 2 秒 |
-| `python analysis\run_tests.py` | 全量用例 | 5–7 分钟 |
-| `python analysis\run_tests.py --fast` | 跳过全部真起 Edge 的用例（16 个 `*_ui.py`）与门本体/selfcheck；**另有 4 个起 Edge 的文件漏网**（见 `docs/05` §4） | 实测 69 s（896 passed） |
+| `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：跑到 `chart.daily` 故意改坏一条断言，必须变红 | **4–5 秒**（`only_until` 只跑到第 6 步；`--lane teeth` 就是它） |
+| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（920 条） | docs 1.4 s / fast 43–60 s / ui 170–180 s / e2e 75 s |
+| `python analysis\gate.py --lane teeth` | **证明门有牙齿**：`accept_v0 --selfcheck` —— 跑到 `chart.daily` 改坏一条断言，门必须红；把 selfcheck 的改坏动作弄失效则必须退 1（双向都实测过）；另跑 `-m "gate and not slow"` 那 13 条轻用例 | **5.4 s**（selfcheck 3.5 + pytest 1.3） |
+| `python analysis\gate.py --lane journey` | **体验旅程**：4 条真人路径（首跑闭环 / 缺库降级 / 换主题+键盘 / **300 根长训**：8 周期 + 指标 + 画图 + 大盘对照）+ 体验探针；判红只看 `high`，`medium` 记账不翻红；口径见 `docs/07` | **22.1 s**（127 步 / 351 次点击，2026-11-24 终跑 `high 0`） |
+| `python analysis\gate.py --lane soak --repeat 3 --seed 42` | **稳定性**：同一 seed 连跑三次 `ui` 车道，比 passed/failed/skipped 与失败集合是否逐条相同 | 3 × 170–203 s |
+| `python analysis\check_docs.py` | **文档与代码对齐**（328 条）：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列 + 车道声明（第 7 条）+ 调真门的用例必须带 `slow`（第 11 条），对不上就红并指出改哪个文件 | 1 秒 |
+| `python analysis\run_tests.py` | 全量用例（`--fast` 已删：旧按钮已无入口，撞上来会指回 `gate.py --lane fast`） | 5–7 分钟 |
+| `python tools\exp.py --check --all` | **体验自检**（不是验收门）：7 个场景各起一次内核 → `/api/snapshot` → 需要开局的再发 `train.start`，退出码 0/1/2；不开窗口 | **4 秒**（实测 4.1–4.3 s，7/7） |
+| `start.cmd` / `python tools\exp.py <场景>` | **体验启动**：定位资源库（含 v1 主 clone 那一跳）+ 场景预设 + 开 Edge 应用窗；场景与排障见 `docs/06` | 起窗即用 |
 
-提交时 `.githooks/pre-commit` 自动跑 `check_docs.py` + `--fast`（**现状约 70 s**；再慢就会有人
-`--no-verify`）；装钩子：`git config core.hooksPath .githooks`（本机已装）。
+提交时 `.githooks/pre-commit` 只跑 `python analysis\gate.py --lane docs`（**1.7–2.8 s**）；装钩子：
+`git config core.hooksPath .githooks`（本机已装）。2d-2 的 `--lane docs,fast` 写在钩子注释里，等 fast
+转绿再开（fast 塞进钩子的下场是每次提交被拒，然后 `--no-verify` 绕过，钩子等于没有）。
 `commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
 
-车道、入口、判决口径与失败诊断包见 `docs/05-测试框架.md`（`analysis/gate.py` 骨架已落：`docs` / `fast` /
-`ui` / `e2e` / `teeth` / `full` / `soak` 可用；marker 化之前 `fast` / `ui` 按文件 glob 降级；
-`pre-commit` 仍是 `check_docs.py` + `run_tests.py --fast`，等 2d 换成 `gate.py --lane docs,fast`）。
+车道、入口、判决口径与失败诊断包见 `docs/05-测试框架.md`（第 1 步 marker 化已落：76 个文件声明层、
+车道守卫、`check_docs` 第 7 条与第 11 条；`run_tests.py --fast` 已删，选车道只有 `gate.py` 一份真值）。
 
 判据口径见 `docs/00` §6；门的步骤键与 `docs/01` 每一行的对应见 `docs/03` §14（两边必须逐个相等，
 `check_docs.py` 会拦）。
@@ -63,6 +67,9 @@
 
 `resource_lib/` 7.0 GB 只在 v1 主 clone 里。解析顺序 `$env:YF_RESOURCE_LIB` → `<data_root>\resource_lib` →
 `<本仓库>\resource_lib`；只有环境变量这一跳对门禁和被测窗口同时生效。
+**产品的四跳里没有 v1 主 clone**，所以 `python -m juejinshu` 直接跑的首屏是「找不到行情资源库」。
+要做体验验证用 `python tools\exp.py <场景>`（第五跳自动找 `E:\ai_project\trader-pratice\resource_lib`，
+`--lib` 可指别处），说明见 `docs/06`。
 
 ### T3 不要从 v1 的未合并 worktree 抄代码
 
@@ -84,6 +91,13 @@ v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交�
 
 `os.replace` 撞上「目标文件正被读」会给 `WinError 5 拒绝访问`（杀软、索引器、门的读文件都会）。
 `core/store.write_json_atomic` 已经带忙等重试；自己新写落盘路径时照它的做法，别把一次共享冲突当成永久失败。
+
+### T7 两个容器抢一个 Edge profile 会把窗口顶掉
+
+`--app=` 启动的进程如果撞上同 `--user-data-dir` 的已有实例，会把 URL 递过去后自己秒退；
+外层看到「窗口马上关了」，就会把内核收掉，剩下一个白屏窗口。产品容器用
+`<JJS_ROOT>\container\edge-profile`，体验启动器特意用 `edge-profile-exp` —— 两个可以同时开，
+新写容器时别复用别人的 profile。
 
 ## Agent skills
 

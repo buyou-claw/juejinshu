@@ -18,6 +18,8 @@ import os
 import pathlib
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -40,3 +42,129 @@ def _bridge_resource_lib() -> str | None:
 _BRIDGED = _bridge_resource_lib()
 if _BRIDGED:
     os.environ["YF_RESOURCE_LIB"] = _BRIDGED
+
+
+# --------------------------------------------------------------------------- 车道守卫
+#
+# `docs/05` §4：`docs` 与 `fast` 两条车道不许起浏览器。`gate.py` 用 `JJS_LANE` 告诉子进程
+# 它属于哪条车道；没有这个环境变量（直接 `pytest`）时守卫不装 —— 那时人已经在手动选车道了。
+#
+# 为什么不拦子进程：`docs/05` §4 的原话是「任何子进程启动直接抛」，但 L2（`test_kernel_*`、
+# `test_shell_launcher`）本来就要起 `python -m juejinshu serve` 与启动器，拦了会把半条快车道
+# 打成红。守卫拦的是**浏览器**，那才是「快车道被悄悄拖慢」的唯一来源。
+
+LANE = os.environ.get("JJS_LANE", "").strip()
+GUARDED_LANES = ("docs", "fast")
+
+
+def _calling_test_file() -> str:
+    """报错要点名是哪个测试文件干的（不然只有一句「不许起浏览器」）。
+
+    跳过本文件自己的帧：`_calling_test_file` 是被 `_refuse` 叫的，第一帧永远是 conftest。
+    """
+    frame = sys._getframe(1)
+    fallback = "?"
+    while frame is not None:
+        name = frame.f_code.co_filename.replace("\\", "/")
+        base = name.rsplit("/", 1)[-1]
+        if "/analysis/tests/" in name and base != "conftest.py":
+            if base.startswith("test_"):
+                return base
+            fallback = fallback if fallback != "?" else base
+        frame = frame.f_back
+    return fallback
+
+
+def _doomed(what: str):
+    def _refuse(self, *args: object, **kwargs: object) -> None:
+        raise RuntimeError(
+            "%s 被调用了，但这是 %s 车道：该车道不许起浏览器（docs/05-测试框架.md §4 车道守卫）。"
+            "出事的文件是 %s —— 碰浏览器的文件必须带 `pytest.mark.ui`（由 `-m ui` 收走），"
+            "或者把这条用例挪出快车道。"
+            % (what, LANE, _calling_test_file()))
+
+    return _refuse
+
+
+def _install_lane_guard() -> bool:
+    if LANE not in GUARDED_LANES:
+        return False
+    from analysis import cdp, uiapp             # 迟到导入：别的车道不必碰这两个模块
+    uiapp.App.__init__ = _doomed("uiapp.App()")
+    cdp.CDP.launch = _doomed("cdp.CDP.launch()")
+    return True
+
+
+_GUARDED = _install_lane_guard()
+
+
+def pytest_report_header(config: object) -> str:      # noqa: ARG001 - pytest 的签名
+    return "[lane] JJS_LANE=%s 浏览器守卫=%s 诊断包=%s" % (
+        LANE or "（未设）", "开" if _GUARDED else "关", BUNDLE_DIR or "（不落）")
+
+
+# --------------------------------------------------------------------------- 失败诊断包
+#
+# `docs/05` §6：失败即落 `analysis/reports/fail/<lane>-<stamp>/NN-<slug>/`。
+# gate 定 run 目录（`JJS_BUNDLE_DIR`），这里定用例子目录并写 `step.txt`；
+# 四件现场由 `uiapp.diagnostics()` 落，`pytest.txt` 由 gate 事后补。
+# **绿的一步一个目录都不建**：目录只在失败那一刻 mkdir。
+
+BUNDLE_DIR = os.environ.get("JJS_BUNDLE_DIR", "").strip()
+
+
+def current_app() -> object | None:
+    """最近一个还活着的宿主（注册表在 `analysis.uiapp` 里：conftest 与测试文件是同名的
+    两个模块对象，注册表放这里会分家）。"""
+    from analysis import uiapp                       # 迟到导入：纯逻辑车道不必碰浏览器宿主
+    return uiapp.current_app()
+
+
+def _step_text(item: object, report: object) -> str:
+    """`step.txt`：控件编号 + 期望/实际（断言原文）+ 该步耗时 + last_action 尾部。"""
+    app = current_app()
+    actions = list(getattr(app, "last_action", []) or [])[-6:]
+    widget = actions[-1].get("id") if actions else "（这一条没动过控件）"
+    lines = [
+        "test: %s" % getattr(item, "nodeid", "?"),
+        "控件编号: %s" % widget,
+        "该步耗时: %d ms" % int(getattr(report, "duration", 0.0) * 1000),
+        "期望/实际（断言原文，尾部 40 行）:",
+    ]
+    body = str(getattr(report, "longrepr", "") or "").splitlines()[-40:]
+    lines += ["  " + line for line in body]
+    alerts = list(getattr(app, "dom_read_alerts", []) or [])[-3:]
+    lines.append("读早了 %d 次（发完动作不足 50 ms 就读 DOM，docs/05 §6）" %
+                 len(getattr(app, "dom_read_alerts", []) or []))
+    for alert in alerts:
+        lines.append("  %s(%s) gap=%sms" % (alert.get("read"), alert.get("id"),
+                                            alert.get("gap_ms")))
+    lines.append("last_action（最后 6 条）:")
+    for index, action in enumerate(actions, start=1):
+        lines.append("  %d. %s %s ts=%s" % (index, action.get("verb"), action.get("id"),
+                                            action.get("ts")))
+    return "\n".join(lines) + "\n"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if not BUNDLE_DIR or report.outcome != "failed" or report.when != "call":
+        return report
+    app = current_app()
+    if app is None:
+        # 没有浏览器现场可抓（纯逻辑用例）：不建目录、不留空壳 —— `fail/` 只收有现场的失败
+        return report
+    from analysis import bundles                     # 与 gate 共用同一份命名规则
+
+    session = item.session
+    index = int(getattr(session, "_jjs_bundle_seq", 0)) + 1
+    session._jjs_bundle_seq = index
+    case = bundles.case_dir(BUNDLE_DIR, index, item.nodeid)
+    try:
+        case.mkdir(parents=True, exist_ok=True)
+        app.diagnostics(case)                        # 四件；单件失败它自己吞
+        (case / "step.txt").write_text(_step_text(item, report), encoding="utf-8")
+    except Exception as exc:                         # noqa: BLE001 — 证据写不动也不许改判决
+        print("[bundle] 写诊断包失败（%s）：%s" % (case, exc), flush=True)
+    return report

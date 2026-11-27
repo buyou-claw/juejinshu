@@ -29,6 +29,8 @@ from juejinshu.kernel.providers import live
 
 from v1_golden import LIB_PATH, requires_lib, v1_daily
 
+pytestmark = pytest.mark.kernel
+
 SEED = 20260101          # 票 04 的门用的种子：同一只票、同一段窗口
 SPAN = 313
 START_ARGS = {"cash": 100000, "span_days": SPAN, "allow_short": False,

@@ -20,6 +20,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 EXPIRED_TEXT = "训练跨度已走完，只能平仓；点「结束并结算」出结果"
 
@@ -81,6 +83,29 @@ def _notice(app: uiapp.App) -> dict:
     return app.eval_js("JJS.screens.live.expiryNotice()")
 
 
+def _order_open(app: uiapp.App) -> bool:
+    """下单框开没开 —— 读**内核真值**，不读 DOM（DOM 可能还没把它画出来）。"""
+    return (app.snapshot().get("dialogs") or {}).get("order") is not None
+
+
+def _close_order(app: uiapp.App) -> None:
+    """关掉下单框。
+
+    点过条上的「买」，下单框就浮起来**盖住整条操作条** —— 不关它，下一次点
+    `order.buy` 打在框上（门会点名「点在别的东西上」，这才是那几次点击的真下场）。
+
+    判「开着」用内核真值：刚点完的那一下，框可能还在路上，DOM 里还是 hidden，
+    照 DOM 判就会漏掉这一关，几十毫秒后它照样盖上来（2026-11-22 soak 抓到的）。
+    """
+    if not _order_open(app):
+        return
+    app.click("order.cancel")
+    assert app.wait_until(
+        lambda: app.eval_js(
+            "document.querySelector('[data-id=\"order.dialog\"]').hidden") is True,
+        timeout=4), "下单框关不掉"
+
+
 @requires_lib
 def test_expired_badge_says_only_close_is_allowed(app):
     _expired_game(app)
@@ -99,7 +124,8 @@ def test_buy_at_expiry_is_rejected_once_with_the_documented_reason(app):
     _hide_toast(app)
     app.click("order.buy")
     assert app.wait_until(lambda: _toast_visible(app), timeout=6), "到期点买没弹原因"
-    assert app.text("toast.text") == EXPIRED_TEXT
+    assert app.expect(lambda: app.text("toast.text"),
+                      lambda got: got == EXPIRED_TEXT, what="提示文案") == EXPIRED_TEXT
     first = _notice(app)
     assert first["count"] == 1 and first["text"] == EXPIRED_TEXT
     # 内核仍是判据：这一下真的被拒过（静默发出去的那条在 state.sent 里）
@@ -112,6 +138,7 @@ def test_buy_at_expiry_is_rejected_once_with_the_documented_reason(app):
 
     # 第二次：提示不再弹（藏起来之后仍是 hidden），计数也不涨
     _hide_toast(app)
+    _close_order(app)
     app.click("order.buy")
     assert app.wait_until(lambda: app.eval_js(
         "document.querySelector('[data-id=\"app.toast\"]').hidden") is True, timeout=2) or True
@@ -120,6 +147,7 @@ def test_buy_at_expiry_is_rejected_once_with_the_documented_reason(app):
     # 游玩中再点（推到下一根后再点）也一样：这一局已经说过了
     assert app.snapshot()["trades"] == before["trades"]
     _hide_toast(app)
+    _close_order(app)
     app.click("order.short")
     assert _toast_visible(app) is False, "开空也一样：文案只弹一次"
     assert _notice(app)["count"] == 1
@@ -132,6 +160,7 @@ def test_closing_side_is_not_blocked_at_expiry(app):
     assert _notice(app)["count"] == 0
     for button in ("order.sell", "order.cover"):
         _hide_toast(app)
+        _close_order(app)
         app.click(button)
         # 给一次轮询的时间，让可能的提示显出来
         app.wait_until(lambda: False, timeout=0.4)
@@ -160,7 +189,8 @@ def test_the_expiry_notice_resets_for_a_new_game(app):
     _hide_toast(app)
     app.click("order.buy")
     assert app.wait_until(lambda: _toast_visible(app), timeout=6)
-    assert app.text("toast.text") == EXPIRED_TEXT
+    assert app.expect(lambda: app.text("toast.text"),
+                      lambda got: got == EXPIRED_TEXT, what="提示文案") == EXPIRED_TEXT
     assert _notice(app)["count"] == 1
 
 

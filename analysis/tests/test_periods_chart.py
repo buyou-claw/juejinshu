@@ -26,6 +26,8 @@ from juejinshu.kernel.providers import live
 
 from sample_bars import _minutes_of_session, daily
 
+pytestmark = pytest.mark.kernel
+
 BARS_PER_DAY = {"5m": 48, "15m": 16, "30m": 8, "60m": 4, "120m": 2}
 MINUTE_CONTEXT = live.MINUTE_CONTEXT_BARS
 

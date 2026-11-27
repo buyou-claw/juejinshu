@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from juejinshu.core import ids
+
+pytestmark = pytest.mark.domain
 
 
 def test_representative_ids_match_contract():

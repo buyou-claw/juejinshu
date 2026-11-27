@@ -28,7 +28,7 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
-pytestmark = requires_lib
+pytestmark = [requires_lib, pytest.mark.ui]
 
 SEED = 20260101
 #: 键 → (code, windowsVirtualKeyCode)

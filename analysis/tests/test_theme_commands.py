@@ -22,6 +22,8 @@ from juejinshu.core import theme as theme_mod
 from juejinshu.core.errors import KernelError
 from juejinshu.kernel import api, bridge
 
+pytestmark = pytest.mark.kernel
+
 DOC02 = Path(__file__).resolve().parents[2] / "docs" / "02-界面规格.md"
 
 

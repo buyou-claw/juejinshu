@@ -31,6 +31,8 @@ from juejinshu.core.errors import KernelError
 from juejinshu.data.pack import Bar
 from juejinshu.kernel import api, bridge
 
+pytestmark = pytest.mark.kernel
+
 CODE = "sh600000"
 NAME = "浦发银行"
 PRICE = 10.0

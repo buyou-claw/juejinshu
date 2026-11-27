@@ -11,6 +11,8 @@ from juejinshu.data import calendar as cal_mod
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.domain
+
 
 def _write(path, days):
     path.mkdir(parents=True, exist_ok=True)

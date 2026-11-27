@@ -178,7 +178,14 @@
           <span class="acct-cell"><i>持仓</i><b class="num" data-id="account.qty" data-test="account.qty">0</b></span>
           <span class="acct-cell"><i>成本</i><b class="num" data-test="account.cost">—</b></span>
           <span class="acct-cell"><i>T+1</i><b class="num" data-test="account.t1">—</b></span>
-          <button class="ghost" data-id="status.tools" title="训练统计（13 号票接入）">统计</button>
+          <button class="ghost" data-id="status.tools" aria-expanded="false" title="当前盈亏">统计</button>
+          <div class="stat-pop" data-id="stats.panel" hidden>
+            <div class="sp-head">当前盈亏</div>
+            <div class="sp-row"><span>浮动盈亏</span><b class="num" data-test="stats.float_pnl">—</b></div>
+            <div class="sp-row"><span>持仓</span><b class="num" data-test="stats.qty">—</b></div>
+            <div class="sp-row"><span>成本 · 现价</span><b class="num" data-test="stats.price">—</b></div>
+            <div class="sp-row"><span>可用资金</span><b class="num" data-test="stats.cash">—</b></div>
+          </div>
         </div>
       </div>
 

@@ -9,6 +9,8 @@ import pytest
 
 from juejinshu.kernel import api, server
 
+pytestmark = pytest.mark.kernel
+
 
 def _get(port, path):
     url = f"http://127.0.0.1:{port}{path}"

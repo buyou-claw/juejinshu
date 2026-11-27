@@ -24,6 +24,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 CSV_NOT_READY = "导出功能未就绪"
 

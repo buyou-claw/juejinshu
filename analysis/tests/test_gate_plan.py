@@ -18,6 +18,8 @@ import pytest
 
 from analysis import gate
 
+pytestmark = pytest.mark.domain
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -46,8 +48,9 @@ def test_unknown_key_is_a_usage_error():
 
 def test_every_doc_key_is_accepted():
     """39 个键全部可解析（唯一来源 accept_v0.ALL_KEYS，不抄第二份）。"""
-    sel = gate.selection_of("fast", keys=list(gate.ALL_KEYS))
-    assert len(sel.keys) == 39 == len(set(gate.ALL_KEYS))
+    from analysis.accept_v0 import ALL_KEYS        # 唯一来源；gate 里是迟到导入（钩子不为它付 0.43 s）
+    sel = gate.selection_of("fast", keys=list(ALL_KEYS))
+    assert len(sel.keys) == 39 == len(set(ALL_KEYS))
 
 
 # --------------------------------------------------------------------------- 选：--changed（八条映射）
@@ -119,7 +122,6 @@ def test_plan_fast_is_one_pytest_step_with_the_lane_expression():
     steps = gate.plan(gate.selection_of("fast")).steps
     assert [step.kind for step in steps] == ["pytest"]
     assert steps[0].expr == gate.FAST_EXPR
-    assert steps[0].fallback == "fast_ignores"
 
 
 def test_plan_fast_narrows_by_markers_from_changed():
@@ -131,7 +133,8 @@ def test_plan_fast_narrows_by_markers_from_changed():
 
 def test_plan_full_expands_to_docs_all_tests_and_gate():
     steps = gate.plan(gate.selection_of("full")).steps
-    assert [step.kind for step in steps] == ["docs", "pytest", "accept"]
+    assert [step.kind for step in steps] == ["docs", "pytest", "accept", "journey"], (
+        "full 收工前还要过体验旅程（docs/07）：功能在不在问 accept，顺不顺手问 journey")
     assert steps[1].expr == "", "full 的 pytest 步不许带 -m（1000 条一条不少）"
 
 
@@ -148,9 +151,11 @@ def test_plan_docs_only():
 
 
 def test_plan_accept_and_teeth_argv():
-    accept, teeth = gate.plan(gate.selection_of("e2e,teeth")).steps
+    accept, selfcheck, gate_layer = gate.plan(gate.selection_of("e2e,teeth")).steps
     assert gate._step_argv(accept) == (sys.executable, gate.GATE)
-    assert gate._step_argv(teeth) == (sys.executable, gate.GATE, "--selfcheck")
+    assert gate._step_argv(selfcheck) == (sys.executable, gate.GATE, "--selfcheck")
+    assert gate_layer.kind == "pytest" and gate_layer.expr == "gate and not slow", (
+        "牙齿还跑门那一层的轻用例；真起窗口的那两条带 slow，不在这里陪跑")
 
 
 # --------------------------------------------------------------------------- 判
@@ -223,7 +228,7 @@ def test_nonzero_docs_step_counts_as_product_red(monkeypatch):
     step = gate.PlannedStep("docs", "docs", 30)
     monkeypatch.setattr(gate, "_step_argv",
                         lambda _step: (sys.executable, "-c", "raise SystemExit(1)"))
-    result = gate._run_step(step, dict(os.environ), markers_ready=True)
+    result = gate._run_step(step, dict(os.environ))
     assert result["exit"] == 1
     assert result["failed"] == 1, "docs 红必须记成产品红"
     assert gate.verdict([result])[:2] == (False, 1)
@@ -240,20 +245,58 @@ def test_main_rejects_unknown_lane(capsys):
     assert "用法错误" in capsys.readouterr().out
 
 
-def test_marker_lane_is_not_landed_yet():
-    """守卫生效的前提：第 1 步 marker 化之前 `-m ui` 必须命中 0 条。"""
-    assert gate.marker_count("ui") == 0
+def test_marker_lane_holds_exactly_the_browser_files():
+    """`-m ui` 收进来的文件必须**正好**是碰浏览器的那些。
+
+    不钉数字（126/130 每加一条 ui 用例就变一次，钉了只会被改数字绕过），钉两边的集合相等：
+    `check_docs` 第 7 条的判据（`BROWSER_HINTS`）扫出来的文件，与 `-m ui` 真收到的文件，
+    互不缺失。少了 = 有文件漏标（快车道偷偷起浏览器），多了 = 不碰浏览器的文件被标成 ui。
+
+    一个文件都不少的前提：11 个 `*_ui.py` + `uiapp_smoke` / `data_home_section` /
+    `tools_window` / `accept_host` / `cdp_smoke`（直连 `cdp.CDP`，绕过 `uiapp`）。
+    """
+    from analysis.check_docs import BROWSER_HINTS        # 判据只有一份，别抄第二份
+
+    tests_dir = gate.ROOT / "analysis" / "tests"
+    browser = {path.name for path in sorted(tests_dir.glob("test_*.py"))
+               if any(hint in path.read_text(encoding="utf-8-sig") for hint in BROWSER_HINTS)}
+
+    done = subprocess.run([gate.PY, "-m", "pytest", gate.TESTS,
+                           "--collect-only", "-q", "-m", "ui"],
+                          cwd=str(gate.ROOT), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=180)
+    collected = {line.split("::")[0].rsplit("/", 1)[-1]
+                 for line in done.stdout.splitlines() if "::" in line}
+
+    assert collected == browser, ("漏标 ui：%s；多标 ui：%s"
+                                  % (sorted(browser - collected), sorted(collected - browser)))
 
 
-def test_fallback_ignores_are_expanded_to_real_paths():
-    """回归：`--ignore` 不吃通配符。直接传 `test_*_ui.py` 会静默不忽略，
-    `--lane fast` 就变成 1031 条 / 258 s（实测过一次）。"""
-    expanded = gate._expand(gate.FAST_FALLBACK)
-    assert "analysis/tests/test_live_ui.py" in expanded
-    assert "analysis/tests/test_accept_v0.py" in expanded
-    assert len(expanded) == 13, "11 个 `*_ui.py` + 门本体两个文件"
-    assert all("*" not in path for path in expanded)
+def test_step_env_carries_the_lane_name(monkeypatch):
+    """回归：`JJS_LANE` 曾被写成一句人话理由（`selection.reason`），conftest 的车道守卫
+    认不出来，于是 `--lane fast` 照旧起浏览器。"""
+    seen: dict[str, str] = {}
 
-    ui_files = gate._expand(["analysis/tests/test_*_ui.py"])
-    assert "analysis/tests/test_menu_ui.py" in ui_files
-    assert "analysis/tests/test_core_state.py" not in ui_files
+    def fake_run(argv, **kwargs):
+        seen.update(kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, "1 passed in 0.01s", "")
+
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    gate._run_step(gate.PlannedStep("pytest", "fast", 30, expr="ui"),
+                   {"JJS_LANE": "显式 --lane"})
+    assert seen["JJS_LANE"] == "fast", "子进程拿到的车道名必须是 `fast`，不是一句理由"
+
+
+def test_gate_selects_by_marker_only():
+    """降级路径删掉之后（设计 3a-1），gate 只剩 `-m` 一套选择口径。
+
+    钉三件事：`PlannedStep` 没有 `fallback`/`ignores` 字段；`_step_argv` 不产出 `--ignore`；
+    `--lane fast` 的命令行以 `-m <表达式>` 收尾（`-k` 只是在它后面追一条过滤）。"""
+    assert set(gate.PlannedStep.__dataclass_fields__) == {"kind", "lane", "timeout_s",
+                                                          "expr", "files", "k"}
+    argv = gate._step_argv(gate.plan(gate.selection_of("fast")).steps[0])
+    assert "--ignore" not in argv, "还有第二套选择口径：%r" % (argv,)
+    assert argv[-2:] == ("-m", gate.FAST_EXPR), "fast 车道该以 `-m <表达式>` 收尾"
+
+    narrowed = gate._step_argv(gate.plan(gate.selection_of("fast", k="bundle")).steps[0])
+    assert narrowed[-4:] == ("-m", gate.FAST_EXPR, "-k", "bundle"), "--k 只追一条 -k"

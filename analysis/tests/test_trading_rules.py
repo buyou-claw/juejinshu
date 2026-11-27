@@ -21,6 +21,8 @@ import pytest
 
 from juejinshu.domain import trading
 
+pytestmark = pytest.mark.domain
+
 
 # ---------------------------------------------------------------- 费用（§2.1）
 

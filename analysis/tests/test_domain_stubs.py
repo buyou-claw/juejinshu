@@ -19,6 +19,8 @@ from juejinshu.domain import (
     statistics,
 )
 
+pytestmark = pytest.mark.domain
+
 
 def _raises_not_implemented(fn, *args, **kwargs):
     with pytest.raises(KernelError) as exc:

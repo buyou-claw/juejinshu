@@ -20,6 +20,8 @@ import pytest
 
 from analysis import uiapp
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "juejinshu" / "ui"
 REPORTS = ROOT / "analysis" / "reports"
@@ -107,8 +109,15 @@ def test_home_numbers_come_from_the_snapshot(home):
     """首页显示的是快照里的数（没有真数据时是 0 局/— 而不是瞎编）。"""
     snap = home.snapshot()
     stats = snap["home"]["stats"]
-    assert home.text("home.stat.sessions") == "%d 局" % stats["sessions"]
-    assert home.text("home.stat.winrate") == "%.1f%%" % stats["win_rate"]
+    # 首页第一拍画的是占位（「—」），数字要等第一条快照回来：先等再比，判据不变
+    sessions = home.expect(lambda: home.text("home.stat.sessions"),
+                           lambda got: got == "%d 局" % stats["sessions"],
+                           what="首页局数")
+    assert sessions == "%d 局" % stats["sessions"]
+    winrate = home.expect(lambda: home.text("home.stat.winrate"),
+                          lambda got: got == "%.1f%%" % stats["win_rate"],
+                          what="首页胜率")
+    assert winrate == "%.1f%%" % stats["win_rate"]
     assert home.text("home.stat.return").endswith("%")
     dd = stats["max_drawdown"]
     shown = home.text("home.stat.drawdown")
@@ -140,7 +149,8 @@ def test_chip_opens_options_without_leaving_page(home):
         "document.querySelector('[data-id=\"train.span.input\"]').disabled"
     ) is False
     home.click("train.span.unlimited")
-    assert "不限" in home.text("start.span")
+    assert "不限" in home.expect(lambda: home.text("start.span"),
+                                       lambda got: "不限" in got, what="跨度标签")
     for theme in ("day", "night"):
         home.eval_js("JJS.applyThemeName('%s')" % theme)
         fg = home.eval_js(

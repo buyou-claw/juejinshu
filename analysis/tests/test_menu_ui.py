@@ -27,6 +27,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 SEED = 20260101
 MENU = '[data-id="chart.menu"]'
 EIGHT = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure", "menu.stop",
@@ -133,10 +135,14 @@ def app(tmp_path_factory):
         yield instance
 
 
-def booted(app: uiapp.App) -> None:
-    """等界面真的起来（`app.js` 是 defer：DOM 里有按钮 ≠ 事件已经装上）。"""
+def booted(app: uiapp.App, timeout: float = 40.0) -> None:
+    """等界面真的起来（`app.js` 是 defer：DOM 里有按钮 ≠ 事件已经装上）。
+
+    预算给 40 秒：`restart_kernel()` 之后页面要重新加载，机器同时跑别的票时
+    （2026-11-23 的 soak 里一趟到 270 s）20 秒会不够 —— 这是等，不是断言放宽。
+    """
     assert wait(app, lambda: bool(app.eval_js(
-        "!!(window.JJS && JJS.state && JJS.state.snap)")), 20), "界面没起来（没有快照）"
+        "!!(window.JJS && JJS.state && JJS.state.snap)")), timeout), "界面没起来（没有快照）"
 
 
 def start(app: uiapp.App) -> dict:
@@ -304,7 +310,8 @@ def test_wave_and_measure_rulers_draw_and_report_numbers(app):
     assert ruler["bar1"] == i1 and ruler["bar2"] == i2
     assert ruler["bars"] == i2 - i1
     assert ruler["pct"] == pytest.approx(pct, abs=0.05)
-    shown = text_of(app, "chart.ruler")
+    shown = app.expect(lambda: text_of(app, "chart.ruler"),
+                       lambda text: text == ruler["label"], what="波段尺图例")
     assert "幅度" in shown and "个交易日" in shown, shown
     assert shown == ruler["label"], (shown, ruler["label"])
     assert wait(app, lambda: app.eval_js(
@@ -324,7 +331,9 @@ def test_wave_and_measure_rulers_draw_and_report_numbers(app):
     assert "价差" not in measure["label"] or True          # label 见下：起/终/幅度/根数
     assert measure["diff"] == pytest.approx(p2 - p1, abs=0.05)
     assert measure["label"].startswith("起 ")
-    assert text_of(app, "chart.ruler") == measure["label"]
+    swapped = app.expect(lambda: text_of(app, "chart.ruler"),
+                         lambda text: text == measure["label"], what="量度尺图例换口径")
+    assert swapped == measure["label"]
 
 
 # ---------------------------------------------------------------- 4. 止损线
@@ -350,8 +359,11 @@ def test_stop_line_can_be_set_and_cleared_from_the_menu(app):
     assert wait(app, lambda: app.eval_js(
         "document.querySelectorAll('svg.chart-svg [data-role=\"stop\"]').length") == 1, 6), \
         "图上没画止损线"
-    assert text_of(app, "chart.stop").startswith("止损 ")
-    assert str(got) in text_of(app, "chart.stop") or ("%.2f" % got) in text_of(app, "chart.stop")
+    stop = app.expect(lambda: text_of(app, "chart.stop"),
+                      lambda text: text.startswith("止损 ") and (
+                          str(got) in text or ("%.2f" % got) in text), what="止损图例")
+    assert stop.startswith("止损 ")
+    assert str(got) in stop or ("%.2f" % got) in stop
 
     # 菜单标签随状态变（有止损 → 「清除止损线」）
     right_click_chart(app)
@@ -397,6 +409,10 @@ def test_buy_warns_about_the_stop_only_when_the_setting_is_on(tmp_path):
         app.command("mark.stop", {"price": None})
         assert wait(app, lambda: app.snapshot()["account"]["stop_price"] is None, 6)
         assert wait(app, lambda: app.eval_js("JJS.state.snap.account.stop_price") is None, 6)
+        # 下单框从上面那一次点击起就开着：先关掉再点，否则这一下点在框本身上
+        # （门现在会点名「点在别的东西上」—— 那次点击一直是空转）
+        app.click("order.cancel")
+        assert wait(app, lambda: not visible(app, "order.dialog"), 4), "下单框关不掉"
         app.click("order.buy")
         time.sleep(0.6)
         assert not visible(app, "order.stop_hint"), "没有止损位时不该提示"

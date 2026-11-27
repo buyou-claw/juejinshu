@@ -28,6 +28,8 @@ from juejinshu.domain import archive
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import settings as provider
 
+pytestmark = pytest.mark.kernel
+
 MAGIC = b"JJSDPACK"
 
 

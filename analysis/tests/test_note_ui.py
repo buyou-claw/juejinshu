@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 10 · 买卖点理由的**四态**（真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1，`docs/02` §7.2）：
@@ -25,6 +25,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 EMPTY_LABEL = "添加理由"
 PLACEHOLDER = "写一句为什么"
 REASON = "回踩 20 日线支撑，量能缩到位"
@@ -43,6 +45,11 @@ def _note(app: uiapp.App):
     return (app.snapshot().get("dialogs") or {}).get("note")
 
 
+def _ui_knows(app: uiapp.App) -> None:
+    """等界面手里那份快照也到同一态（`Esc` 与「再点一次收起」都读它）。"""
+    app.sync_page("dialogs.note")
+
+
 def _start(app: uiapp.App, span: int = 20) -> None:
     if app.snapshot()["phase"] != "idle":
         app.command("train.finish", {"choice": "abandon"})
@@ -54,6 +61,9 @@ def _start(app: uiapp.App, span: int = 20) -> None:
                        ).get("ok") is True
     assert app.wait_until(
         lambda: app.eval_js("document.body.dataset.screen") == "live", timeout=10)
+    # 界面照它手里那份快照决定「点标记是开还是收」（`menu.js` 的 `toggleNote`）：
+    # 新一局开始后必须等它追上内核，否则点下去收的是上一局的气泡（`note.close`）。
+    app.sync_page("dialogs.note")
 
 
 def _buy(app: uiapp.App) -> None:
@@ -135,7 +145,8 @@ def test_marker_starts_folded_without_a_dot(app):
     assert marker["collapsed"] == "1", "默认折叠"
     assert marker["hasReason"] == "0" and marker["dotShown"] is False, "没理由就没有圆点"
     assert marker["box"] is True, "标记要真的画在图上（命中区 24px）"
-    assert _bubble(app)["hidden"] is True, "默认不显示气泡"
+    bubble = app.expect(lambda: _bubble(app), lambda got: got["hidden"], what="默认不显示气泡")
+    assert bubble["hidden"] is True, "默认不显示气泡"
     assert _note(app) is None
 
 
@@ -149,14 +160,14 @@ def test_single_click_opens_the_bubble_with_the_add_reason_label(app):
     assert app.wait_until(lambda: _note(app) is not None, timeout=8), "单击没开出气泡"
     note = _note(app)
     assert note == {"seq": 1, "text": "", "editing": False}, "单击只展开，不进编辑"
-    assert app.wait_until(lambda: _bubble(app)["hidden"] is False, timeout=8)
-    bubble = _bubble(app)
+    bubble = app.expect(lambda: _bubble(app), lambda got: not got["hidden"], what="气泡画出来")
     assert bubble["text"] == EMPTY_LABEL, "空理由点开显示「添加理由」"
     assert bubble["editing"] == "0"
     assert bubble["textHidden"] is False and bubble["inputHidden"] is True
     assert bubble["saveShown"] is False, "看的那一态不显示保存/取消"
     assert bubble["width"] == 188, "气泡宽 188（docs/02 §4）"
-    assert _marker(app)["collapsed"] == "0", "开着的那一条是展开态"
+    opened = app.expect(lambda: _marker(app), lambda got: got["collapsed"] == "0", what="标记变展开态")
+    assert opened["collapsed"] == "0", "开着的那一条是展开态"
 
 
 @requires_lib
@@ -165,10 +176,17 @@ def test_clicking_the_same_marker_again_folds_it(app):
     _buy(app)
     app.click("chart.marker")
     assert app.wait_until(lambda: _note(app) is not None, timeout=8)
+    # 界面照它手里那份快照决定「这一下是开还是收」（`menu.js` 的 `toggleNote`）：
+    # 内核已经是「开着」，但那条响应可能还没走到界面 —— 不等齐就再点一下，界面会
+    # 再发一次 `note.open`（看着像「点了没反应」）。
+    _ui_knows(app)
     app.click("chart.marker")
     assert app.wait_until(lambda: _note(app) is None, timeout=8), "再点一次没收起"
-    assert _bubble(app)["hidden"] is True
-    assert _marker(app)["collapsed"] == "1"
+    # 快照先清、DOM 后到（4 Hz 重绘，T5）：等气泡真的收起来，别拿上一拍的元素断言
+    folded = app.expect(lambda: _bubble(app), lambda got: got["hidden"], what="气泡真的收起来")
+    assert folded["hidden"] is True, "气泡还开着：%r" % (folded,)
+    marker = app.expect(lambda: _marker(app), lambda got: got["collapsed"] == "1", what="标记回折叠")
+    assert marker["collapsed"] == "1"
 
 
 @requires_lib
@@ -177,9 +195,11 @@ def test_clicking_blank_chart_folds_the_bubble(app):
     _buy(app)
     app.click("chart.marker")
     assert app.wait_until(lambda: _note(app) is not None, timeout=8)
+    _ui_knows(app)          # 点空白走的也是界面那份缓存：它不认识这条气泡就不会发 note.close
     _click_blank_chart(app)
     assert app.wait_until(lambda: _note(app) is None, timeout=8), "点空白没收起"
-    assert _bubble(app)["hidden"] is True
+    folded = app.expect(lambda: _bubble(app), lambda got: got["hidden"], what="点空白后气泡收起")
+    assert folded["hidden"] is True
 
 
 # ---------------------------------------------------------------- 编辑（双击）
@@ -213,7 +233,7 @@ def test_saving_from_the_bubble_writes_the_marker_dot_and_folds(app):
     assert app.wait_until(
         lambda: app.snapshot()["trades"][0]["reason"] == REASON, timeout=8), \
         "理由要写进那笔成交"
-    marker = _marker(app)
+    marker = app.expect(lambda: _marker(app), lambda got: got["hasReason"] == "1", what="有理由的标记")
     assert marker["hasReason"] == "1" and marker["dotShown"] is True, "有理由 → 5px 圆点"
     assert marker["collapsed"] == "1"
     # 再点开：气泡里是刚写的那句（不是「添加理由」）
@@ -237,7 +257,8 @@ def test_cancel_editing_keeps_the_old_reason(app):
     assert app.wait_until(
         lambda: (_note(app) or {}).get("editing") is False, timeout=8), "取消回到看的那一态"
     assert app.snapshot()["trades"][0]["reason"] == "原来那句", "取消不改理由"
-    assert _bubble(app)["text"] == "原来那句"
+    shown = app.expect(lambda: _bubble(app), lambda got: got["text"] == "原来那句", what="气泡回到旧理由")
+    assert shown["text"] == "原来那句"
 
 
 @requires_lib
@@ -247,7 +268,8 @@ def test_escape_folds_the_bubble_instead_of_leaving_the_screen(app):
     app.click("chart.marker")
     assert app.wait_until(lambda: _note(app) is not None, timeout=8)
     # 等界面真的把这条快照画出来（Esc 的处理读的是界面手里那份快照）：
-    assert app.wait_until(lambda: _bubble(app)["hidden"] is False, timeout=8)
+    app.expect(lambda: _bubble(app), lambda got: not got["hidden"], what="气泡画出来（Esc 才有的收）")
+    _ui_knows(app)
     app.eval_js(
         "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape',"
         " bubbles: true, cancelable: true}))")
@@ -295,7 +317,8 @@ def test_a_real_double_click_ends_in_editing_not_in_folded(app):
     assert app.wait_until(
         lambda: (_note(app) or {}).get("editing") is True, timeout=8), \
         "双击要停在编辑态（不能被第二下 click 的「收起」吃掉）"
-    assert _bubble(app)["inputDisabled"] is False
+    editing = app.expect(lambda: _bubble(app), lambda got: got["inputDisabled"] is False, what="输入框可用")
+    assert editing["inputDisabled"] is False
 
 
 @requires_lib

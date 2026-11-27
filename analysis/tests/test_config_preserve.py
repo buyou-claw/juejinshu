@@ -8,9 +8,13 @@ from __future__ import annotations
 import json
 import sys
 
+import pytest
+
 sys.stdout.reconfigure(encoding="utf-8")
 
 from juejinshu.core import config as core_config  # noqa: E402
+
+pytestmark = pytest.mark.domain
 
 
 def test_save_preserves_unknown_sections(tmp_path):

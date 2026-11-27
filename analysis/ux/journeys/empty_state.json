@@ -1,0 +1,19 @@
+{
+  "name": "empty_state",
+  "title": "没有资源库时：说人话、不崩、能重试",
+  "why": "缺数据是最常见的「第一次打开」现场。死路、白屏、静默无反应都不许出现。",
+  "budget": {"clicks": 3, "seconds": 60},
+  "lib": "none",
+  "steps": [
+    {"op": "wait_screen", "screen": "home", "ms": 30000},
+    {"op": "expect_text", "test": "data.summary", "contains": "未就绪", "ms": 15000},
+    {"op": "expect_visible", "id": "state.error"},
+    {"op": "expect_text", "test": "start.cash", "contains": "100,000"},
+    {"op": "expect_disabled", "id": "train.start"},
+    {"op": "shot", "name": "01-empty"},
+    {"op": "click", "id": "state.error.retry", "until": {"screen": "home"}, "ms": 12000},
+    {"op": "wait_screen", "screen": "home", "ms": 8000},
+    {"op": "expect_text", "test": "data.summary", "contains": "未就绪", "ms": 8000},
+    {"op": "probe", "name": "final"}
+  ]
+}

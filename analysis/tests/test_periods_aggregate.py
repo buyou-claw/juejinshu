@@ -19,6 +19,8 @@ from juejinshu.core.errors import KernelError
 from juejinshu.data.pack import Bar
 from juejinshu.domain import periods
 
+pytestmark = pytest.mark.domain
+
 
 # ---------------------------------------------------------------- 造数据
 

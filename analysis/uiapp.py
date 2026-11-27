@@ -30,6 +30,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import warnings
 from pathlib import Path
 from typing import Any, Callable
 
@@ -69,6 +70,16 @@ class App:
         self.cdp: cdp.CDP | None = None
         self._proc: subprocess.Popen | None = None
         self._log_handles: list[Any] = []
+        #: 诊断用：最近 50 个真实动作（`{"verb","id","ts"}`），`docs/05` §6 的 `step.txt` 靠它
+        self.last_action: list[dict[str, Any]] = []
+        #: 「输入没送达」的重试次数（`docs/05` §8：同一处持续重试 = 疑似产品竞态）
+        self.retries = 0
+        #: 最近一次「发出去的东西」（命令或真实输入）的时刻：`docs/05` §6 的读早了告警用它
+        self._last_action_at: float | None = None
+        #: 是否正处在 `wait_until` / `expect` 的多拍轮询里（那时读 DOM 本来就是等）
+        self._in_wait = False
+        #: 刚刚发完东西就去读 DOM 的次数（`docs/05` §6；告警之外还计数，好让诊断包带上）
+        self.dom_read_alerts: list[dict[str, Any]] = []
 
     # -- 生命周期 ---------------------------------------------------
     def __enter__(self) -> "App":
@@ -81,6 +92,9 @@ class App:
         except BaseException:
             self.close()
             raise
+        # 注册进活体名单：失败时诊断包（`docs/05` §6）只能问它要现场。
+        # 放在生命周期里而不是每个 fixture 里 —— 15 个 ui 文件、24 处构造，漏一处就没现场。
+        register_app(self)
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -140,7 +154,7 @@ class App:
 
     def _start_browser(self) -> None:
         self.cdp = cdp.CDP(headless=self.headless, window_size=self.window_size,
-                           timeout=self.timeout)
+                           timeout=self.timeout, allowed_ports=[self.port])
         self.cdp.launch()
         self.cdp.navigate(self._page_url())
 
@@ -152,6 +166,7 @@ class App:
         return Path(self.page).resolve().as_uri()
 
     def close(self) -> None:
+        unregister_app(self)                 # 先从诊断注册表摘下来，再收进程
         if self.cdp is not None:
             self.cdp.close()
             self.cdp = None
@@ -237,6 +252,7 @@ class App:
         return self._get_json("/api/health")
 
     def command(self, cmd: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._last_action_at = time.monotonic()
         payload = json.dumps({"cmd": cmd, "args": args or {}}).encode("utf-8")
         request = urllib.request.Request(
             self.url + "api/command", data=payload, method="POST",
@@ -248,16 +264,65 @@ class App:
             return json.loads(exc.read() or b"{}")
 
     # -- 界面动作 ---------------------------------------------------
-    def click(self, data_id: str) -> None:
-        self._need_cdp().click(_pick(data_id))
+    # -- 界面动作 ---------------------------------------------------
+    #: 发完东西不到这么久就读 DOM = 「读早了」的形状（一次 4 Hz 轮询往返的量级）
+    READ_TOO_SOON = 0.05
+
+    def _guard_dom_read(self, verb: str, ident: str) -> None:
+        """刚发完命令/输入不足 50 ms 就读 DOM：记一笔并告警（`docs/05` §6 的便宜守卫）。
+
+        一次告警不等于这次一定错（同步改内核的命令，DOM 可能已经对），但它是三条 flake
+        的共同形状。所以只告警 + 计数：判红交给断言，这里提示调用点改用 `expect()`。
+
+        两类不告警：① 桩页面（`page=` 传了静态 HTML，没有 4 Hz 轮询，读完就是真值）；
+        ② 正在 `wait_until` / `expect` 的多拍轮询里（那本来就是等）。
+        """
+        if self.page is not None or self._in_wait or self._last_action_at is None:
+            return
+        gap = time.monotonic() - self._last_action_at
+        if gap >= self.READ_TOO_SOON:
+            return
+        self.dom_read_alerts.append({"read": verb, "id": ident,
+                                     "gap_ms": round(gap * 1000, 1)})
+        warnings.warn("发完动作 %.0f ms 就读 %s(%s)：改用 expect() 等终态（docs/05 §6）"
+                      % (gap * 1000, verb, ident), UserWarning, stacklevel=3)
+
+    def _note(self, verb: str, ident: str) -> None:
+        """记一笔真实动作。只留尾部 50 条，够诊断包说清「最后动的是谁」。"""
+        self.last_action.append({"verb": verb, "id": ident, "ts": round(time.time(), 3)})
+        del self.last_action[:-50]
+        self._last_action_at = time.monotonic()
+
+    def _overlay_retry(self, action: Callable[[], None]) -> None:
+        """跑一次真实输入；被浮层盖住就先收掉那一层，再跑一次（用户也是这么做的）。
+
+        不这么做，那一下会打在浮层上，看着像「点了没反应」：2026-11-22 的
+        `settle.again`（提示条）与 `chart.canvas`（右键被提示条吞掉）都是这一条。
+        收哪一层由 `cdp.last_hit` 说了算，收法只有 `_OVERLAY_CLOSER` 一份。
+        """
+        try:
+            action()
+        except cdp.CDPError:
+            closer = _OVERLAY_CLOSER.get(getattr(self.cdp, "last_hit", ""))
+            if closer is None:
+                raise
+            self.retries += 1
+            self._safe_click(closer[1], verb=closer[0])
+            action()
+
+    def click(self, data_id: str, timeout: float = 5.0) -> None:
+        self._note("click", data_id)
+        self._overlay_retry(lambda: self._need_cdp().click(_pick(data_id), timeout=timeout))
 
     def text(self, test_key: str) -> str:
+        self._guard_dom_read("text", test_key)
         return self._need_cdp().text(_test_sel(test_key))
 
     def bounding_box(self, data_id: str) -> dict[str, float] | None:
         return self._need_cdp().bounding_box(_pick(data_id))
 
     def type_text(self, data_id: str, text: str) -> None:
+        self._note("type", data_id)
         self._need_cdp().type_text(_pick(data_id), text)
 
     def wait_for(self, data_id: str, timeout: float = 10.0) -> bool:
@@ -266,18 +331,170 @@ class App:
     def wait_until(self, pred: Callable[[], bool], timeout: float = 10.0,
                    interval: float = 0.05) -> bool:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                if pred():
-                    return True
-            except Exception:
-                pass
-            time.sleep(interval)
-        return False
+        previous, self._in_wait = self._in_wait, True
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    if pred():
+                        return True
+                except Exception:
+                    pass
+                time.sleep(interval)
+            return False
+        finally:
+            self._in_wait = previous
 
     def shot(self, name: str) -> Path:
         target = self._root / "screenshots" / f"{name}.png"
         return self._need_cdp().screenshot(target)
+
+    # -- 等终态再读（`docs/05` §6：读 DOM / 照界面缓存动手之前的唯一入口）--------
+    def expect(self, read: Callable[[], Any], pred: Callable[[Any], bool] | None = None,
+               *, timeout: float = 8.0, what: str = "") -> Any:
+        """反复调 `read()` 直到 `pred(值)` 成真，返回那个值；超时抛 `AppError` 带期望与实得。
+
+        为什么要有这一层：界面每 250 ms 才轮询一次内核（T5），而界面自己也是**照它手里
+        那份快照做决定**的（`menu.js` 的 `toggleNote` 看 `dialogs.note`）。所以「内核已经
+        是某一态」离「界面画出来 / 界面知道」还差一次往返：
+
+        * 读早一拍 → 读到上一局的文字（`chart.ruler` 的图例）；
+        * 动手早一拍 → 把上一局的气泡收起来（`note.close`），而不是开出这一局的。
+
+        2026-11-22 soak 的三条 flake 都是这一条（`docs/05` §10）。原来各用例自己写
+        `sleep` / 自己的重试循环；现在读数与谓词由调用方给，等待只有这一份。
+        """
+        label = what or getattr(read, "__name__", "read")
+        check = pred or bool
+        deadline = time.monotonic() + timeout
+        last: Any = None
+        previous, self._in_wait = self._in_wait, True
+        try:
+            while True:
+                try:
+                    last = read()
+                except Exception as exc:                     # noqa: BLE001
+                    last = "%s: %s" % (type(exc).__name__, exc)   # 读不到 = 还没到终态
+                else:
+                    if check(last):
+                        return last
+                if time.monotonic() >= deadline:
+                    raise AppError("%s：%.1fs 内没到终态，实得 %r" % (label, timeout, last))
+                time.sleep(0.05)
+        finally:
+            self._in_wait = previous
+
+    def page_snap(self, path: str) -> Any:
+        """界面**手里那份快照**的一个字段（`JJS.state.snap`，点分路径，一次 eval 取回）。
+
+        与 `snapshot()` 的分工：`snapshot()` 是内核真值（HTTP），这个是界面缓存 ——
+        最多落后一次轮询、加上界面自己那条命令的一次往返。用户点下去时界面照的是缓存，
+        所以门要能动它、就得两边一致再动。
+        """
+        keys = str(path).split(".")
+        script = ("(function(){ var cur = (window.JJS && JJS.state && JJS.state.snap) || {};"
+                  " var keys = %s;" % json.dumps(keys) +
+                  " for (var i = 0; i < keys.length; i += 1) {"
+                  "   if (cur == null) return null; cur = cur[keys[i]]; }"
+                  " return cur === undefined ? null : cur; })()")
+        return self.eval_js(script)
+
+    def sync_page(self, *paths: str, timeout: float = 8.0) -> tuple[Any, ...]:
+        """等界面缓存追上内核（按 `paths` 逐字段比），返回追上那一刻的界面值。
+
+        用在「刚换了局 / 刚换了一屏，马上要按界面缓存动手」的地方：`dialogs.note` 没追平
+        就点标记，会收掉上一局的气泡。
+        """
+        kernel = self.snapshot()
+        want = tuple(_dig(kernel, path) for path in paths)
+        return self.expect(lambda: tuple(self.page_snap(path) for path in paths),
+                           lambda got: got == want, timeout=timeout,
+                           what="界面缓存 vs 内核 %s" % (list(paths),))
+
+    def diagnostics(self, where: str | Path, *, shot: str = "failure") -> list[Path]:
+        """落一个诊断包的前四件，返回**真写成**的文件（`docs/05` §6）。
+
+        | 文件 | 内容 |
+        |---|---|
+        | `snapshot.json` | 失败瞬间的 `GET /api/snapshot`（内核真值，不是页面缓存） |
+        | `state.sent` | 界面发过的命令尾部（`JJS.state.sent`，最多 50 条） |
+        | `kernel.log.tail` | `<JJS_ROOT>/logs/app.log` 尾部 200 行，缺了退 `kernel.err.log` |
+        | `shot-<shot>.png` | 当前窗口 |
+        | `dom.json` | 界面这一侧的状态：屏 / 浮层 / 关键宿主元素的节点数与盒子 |
+
+        `dom.json` 是 2026-11-23 加的：`chart.canvas` 那次「`visible` 刚成真、下一次读
+        就说找不到」—— 没有界面侧的现场，只能猜是重绘还是屏换了。现在失败瞬间
+        节点数、盒子、`hold` 计数、pin 全在里头。
+
+        单件失败不抛也不判红：诊断包是证据，不是判据（`docs/05` §6）。
+        """
+        target = Path(where)
+        target.mkdir(parents=True, exist_ok=True)
+        written: list[Path] = []
+
+        def put(path: Path, text: str) -> None:
+            path.write_text(text, encoding="utf-8")
+            written.append(path)
+
+        try:
+            put(target / "snapshot.json",
+                json.dumps(self.snapshot(), ensure_ascii=False, indent=2) + "\n")
+        except Exception:                                        # noqa: BLE001
+            pass
+        try:
+            sent = self.eval_js("JSON.stringify((window.JJS && JJS.state"
+                                " && JJS.state.sent) || [])")
+            put(target / "state.sent", str(sent or "[]") + "\n")
+        except Exception:                                        # noqa: BLE001
+            pass
+        try:
+            put(target / "kernel.log.tail", self._log_tail())
+        except Exception:                                        # noqa: BLE001
+            pass
+        try:
+            put(target / "dom.json",
+                json.dumps(self._dom_state(), ensure_ascii=False, indent=2) + "\n")
+        except Exception:                                        # noqa: BLE001
+            pass
+        try:
+            written.append(self._need_cdp().screenshot(target / ("shot-%s.png" % shot)))
+        except Exception:                                        # noqa: BLE001
+            pass
+        return written
+
+    #: `dom.json` 里逐个报的宿主元素：画布 / 右键菜单 / 气泡 / 下单框 / 提示条
+    _DOM_PROBES = ("chart.canvas", "chart.menu", "note.bubble", "order.dialog", "app.toast")
+
+    def _dom_state(self) -> dict[str, Any]:
+        """界面这一侧的状态（一次 eval 拿全；`diagnostics` 的 `dom.json` 用它）。"""
+        script = ("(function(){ var ids = %s; var out = {ids: {}}; ids.forEach(function (id) {"
+                  "  var nodes = Array.from(document.querySelectorAll('[data-id=\"'+id+'\"]'));"
+                  "  out.ids[id] = nodes.map(function (el) {"
+                  "    var r = el.getBoundingClientRect();"
+                  "    return {w: Math.round(r.width), h: Math.round(r.height),"
+                  "            hidden: !!el.hidden, connected: el.isConnected}; }); });"
+                  "  var s = (window.JJS && JJS.state) || {};"
+                  "  out.screen = document.body.dataset.screen || '';"
+                  "  out.pinned = s.pinned === undefined ? null : s.pinned;"
+                  "  out.hold = Number(s.hold || 0);"
+                  "  out.focus = String((document.activeElement && "
+                  "    (document.activeElement.getAttribute('data-id') || "
+                  "     document.activeElement.tagName)) || '');"
+                  "  out.last_action = %s;"
+                  "  out.read_too_soon = %s;"
+                  "  return JSON.stringify(out); })()"
+                  % (json.dumps(list(self._DOM_PROBES)),
+                     json.dumps(self.last_action[-6:]),
+                     json.dumps(self.dom_read_alerts[-5:])))
+        return json.loads(self.eval_js(script) or "{}")
+
+    def _log_tail(self, lines: int = 200) -> str:
+        """内核日志尾部：`app.log` 优先（产品自己那份），没有就退 `kernel.err.log`。"""
+        for name in ("app.log", "kernel.err.log"):
+            path = self._root / "logs" / name
+            if path.is_file():
+                text = path.read_text(encoding="utf-8", errors="replace")
+                return "\n".join(text.splitlines()[-lines:]) + "\n"
+        return self._kernel_log_tail()
 
     def eval_js(self, expression: str) -> Any:
         return self._need_cdp().eval_js(expression)
@@ -318,16 +535,19 @@ class App:
 
     def value(self, data_id: str) -> str:
         """输入控件的 `value`（`text()` 读的是 textContent，对 input 没用）。"""
+        self._guard_dom_read("value", data_id)
         raw = self._need_cdp().eval_js(
             "(document.querySelector(%s) || {}).value" % json.dumps(_pick(data_id)))
         return "" if raw is None else str(raw)
 
     def attr(self, data_id: str, name: str) -> Any:
+        self._guard_dom_read("attr", data_id)
         return self._need_cdp().eval_js(
             "(document.querySelector(%s) || {}).getAttribute(%s)"
             % (json.dumps(_pick(data_id)), json.dumps(name)))
 
     def body_text(self) -> str:
+        self._guard_dom_read("body_text", "body")
         return str(self._need_cdp().eval_js("document.body.innerText") or "")
 
     def press(self, key: str, times: int = 1, modifiers: int = 0) -> None:
@@ -338,6 +558,7 @@ class App:
         当字符插进焦点元素里 —— `Ctrl+A` 会在 textarea 里先打进一个 `a`
         （实测把理由写成了「a跌破均线减仓」）。
         """
+        self._note("press", key)
         spec = _KEY_SPECS.get(key)
         if spec is None:
             if len(key) != 1:
@@ -361,7 +582,7 @@ class App:
 
     def fill(self, data_id: str, text: str) -> None:
         """把输入框清空后换成 `text`：点进去 → Ctrl+A → 打字（与用户手改一致）。"""
-        self._need_cdp()._rect(_pick(data_id))
+        self._need_cdp().settle(_pick(data_id))
         self._need_cdp().eval_js(
             "document.querySelector(%s).focus()" % json.dumps(_pick(data_id)))
         self.press("a", modifiers=2)
@@ -369,13 +590,12 @@ class App:
 
     def wheel(self, data_id: str, delta: int = -120) -> None:
         """真滚轮：派到元素中心（`Input.dispatchMouseEvent` type=mouseWheel）。"""
+        self._note("wheel", data_id)
         with self._frozen():
-            self._wheel_unfrozen(data_id, delta)
+            self._overlay_retry(lambda: self._wheel_unfrozen(data_id, delta))
 
     def _wheel_unfrozen(self, data_id: str, delta: int) -> None:
-        rect = self._need_cdp()._rect(_pick(data_id))
-        x = round(rect["x"] + rect["width"] / 2, 2)
-        y = round(rect["y"] + rect["height"] / 2, 2)
+        x, y = self._need_cdp().aim(_pick(data_id))
         self._need_cdp()._send("Input.dispatchMouseEvent", {
             "type": "mouseWheel", "x": x, "y": y,
             "deltaX": 0, "deltaY": int(delta), "button": "none", "buttons": 0,
@@ -383,13 +603,12 @@ class App:
 
     def right_click(self, data_id: str) -> None:
         """真右键：按下/抬起都在元素中心，浏览器自己合成 `contextmenu`。"""
+        self._note("right_click", data_id)
         with self._frozen():
-            self._right_click_unfrozen(data_id)
+            self._overlay_retry(lambda: self._right_click_unfrozen(data_id))
 
     def _right_click_unfrozen(self, data_id: str) -> None:
-        rect = self._need_cdp()._rect(_pick(data_id))
-        x = round(rect["x"] + rect["width"] / 2, 2)
-        y = round(rect["y"] + rect["height"] / 2, 2)
+        x, y = self._need_cdp().aim(_pick(data_id))
         send = self._need_cdp()._send
         send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
                                           "button": "none"})
@@ -420,12 +639,10 @@ class App:
     def double_click(self, selector_or_id: str) -> None:
         """在元素中心双击（`click_xy(count=2)` 的便捷写法）。"""
         with self._frozen():
-            self._double_click_unfrozen(selector_or_id)
+            self._overlay_retry(lambda: self._double_click_unfrozen(selector_or_id))
 
     def _double_click_unfrozen(self, selector_or_id: str) -> None:
-        rect = self._need_cdp()._rect(_pick(selector_or_id))
-        x = round(rect["x"] + rect["width"] / 2, 2)
-        y = round(rect["y"] + rect["height"] / 2, 2)
+        x, y = self._need_cdp().aim(_pick(selector_or_id))
         self.click_xy(x, y, count=2)
 
     def commit_value(self, data_id: str, value: str) -> None:
@@ -434,6 +651,7 @@ class App:
         真实用户在系统取色盘/滑杆上给出的结果就是「一次 input + 一次 change」；
         界面自己也是靠 `input`/`change` 两个监听收值的（`app.js`）。
         """
+        self._note("commit", data_id)
         self._need_cdp().eval_js(
             "(() => { const el = document.querySelector(%s);"
             " if (!el) return false;"
@@ -505,13 +723,207 @@ class App:
             raise AppError("浏览器没起来（先 with App(...)）")
         return self.cdp
 
+    # -- 会话复位（`docs/05` §5：进入 ui 用例之前必须回到「能开下一局」的首页）-----
+    def reset_to_home(self, *, timeout: float = 20.0, tries: int = 3) -> None:
+        """回到 `phase=idle` + `screen=home` + `pinned=null`。全程真点击。
+
+        三条终态互相牵着，顺序不能换（`app.js` 的 `setScreen` / `applySnapshot`）：
+
+        * `nav.home` **只切屏**，而且默认会把 `state.pinned` 置成 `"home"`；
+        * `pinned` 只在相位变化时回落 null（`applySnapshot` 里的 `if (changed)`），
+          或者由 `nav.back`（`goBack`）在落回相位屏时清掉；
+        * `phase` 只有内核改得动 —— 训练中走「结束并结算 → 放弃」，复盘中走「再来一局」，
+          两者都是真按钮（`session.finish` / `settle.again`）。
+
+        所以顺序是：收浮层 → 清 pin → 结束这一局 → 对齐屏幕。失败抛 `AppError` 并带现场。
+        """
+        last: dict[str, Any] = {}
+        for _attempt in range(max(1, int(tries))):
+            self._close_overlays()
+            state = self._home_state()
+            if state["ok"]:
+                return
+            last = state
+
+            if state["pinned"] is not None:                   # 挂别的屏上：退回相位屏
+                self._safe_click("nav.back")
+                state = self._home_state()
+                if state["ok"]:
+                    return
+
+            if state["phase"] == "training":
+                self._end_training(timeout=timeout)
+            elif state["phase"] == "reviewing":
+                self._safe_click("settle.again")
+                self.wait_until(lambda: self._home_state()["phase"] == "idle", timeout=timeout)
+
+            state = self._home_state()
+            if state["ok"]:
+                return
+            if state["screen"] != "home":
+                if not (self._safe_click("nav.home")
+                        and self.wait_until(lambda: self._home_state()["screen"] == "home",
+                                            timeout=timeout)):
+                    self._safe_click("nav.back")
+                    self.wait_until(lambda: self._home_state()["screen"] == "home", timeout=timeout)
+                if self._home_state()["pinned"] is not None:
+                    self._safe_click("nav.back")
+            last = self._home_state()
+            if last["ok"]:
+                return
+
+        raise AppError("回首页失败：%s；最近动作 %s"
+                       % (_describe_home(last), self.last_action[-6:]))
+
+    def click_until(self, data_id: str, pred: Callable[[], bool], *,
+                    tries: int = 3, per: float = 8.0) -> bool:
+        """点一下、等 `pred` 成真；没成真就再来一次（最多 `tries` 次），返回成没成。
+
+        只重试**输入没送达**：按下的那一帧目标被浮层/重绘挪走了，界面看起来「点了没反应」
+        （T5）。断言不在重试范围内 —— 谓词不真就是没送到，不拿放宽谓词换绿（`docs/05` §8）。
+        每多试一次记一笔 `self.retries`。
+        """
+        for attempt in range(max(1, int(tries))):
+            try:
+                self.click(data_id, timeout=1.5)
+            except cdp.CDPError:                 # 这一帧读不到可见盒子：当输入没送达
+                self.retries += 1
+                continue
+            if self.wait_until(pred, timeout=per):
+                return True
+            if attempt + 1 < max(1, int(tries)):
+                self.retries += 1
+        return False
+
+    def _home_state(self) -> dict[str, Any]:
+        """一次 eval 拿全三条终态 + 还开着哪些浮层（分两次读会被 4 Hz 重绘换掉，T5）。"""
+        raw = self.eval_js(_HOME_PROBE) or {}
+        phase, screen, pinned = raw.get("phase"), raw.get("screen"), raw.get("pinned")
+        return {"phase": phase, "screen": screen, "pinned": pinned,
+                "overlays": list(raw.get("overlays") or []),
+                "ok": phase == "idle" and screen == "home" and pinned is None}
+
+    def _close_overlays(self, *, timeout: float = 10.0) -> list[str]:
+        """收掉挡在前面的浮层，返回真收掉的。判据取自 `_home_state` 的同一次读数。"""
+        closed: list[str] = []
+        for ident in self._home_state()["overlays"]:
+            verb, target = _OVERLAY_CLOSER[ident]
+            if self._safe_click(target, verb=verb):
+                closed.append(ident)
+                self.wait_until(lambda name=ident: name not in self._home_state()["overlays"],
+                                timeout=timeout)
+        return closed
+
+    def _end_training(self, *, timeout: float = 20.0) -> None:
+        """训练中结束这一局：`session.finish` → 三选一 → `confirm.abandon`。"""
+        if not self.click_until("session.finish", lambda: self._dialog_open("confirm.dialog"),
+                                tries=3, per=5.0):
+            return
+        self._safe_click("confirm.abandon")
+        self.wait_until(lambda: self._home_state()["phase"] == "idle", timeout=timeout)
+
+    def _dialog_open(self, data_id: str) -> bool:
+        return bool(self.eval_js(
+            "(() => { const el = document.querySelector(%s);"
+            " if (!el || el.hidden) return false;"
+            " const r = el.getBoundingClientRect();"
+            " return r.width > 0 && r.height > 0; })()" % json.dumps(_sel(data_id))))
+
+    def _safe_click(self, target: str, *, verb: str = "click",
+                    timeout: float = 0.6) -> bool:
+        """点一下，把「这一帧读不到/点不动」当常态返回 False，不抛。
+
+        预算故意给得短：`_OVERLAY_CLOSER` 里那些按钮有一半在当下这一屏上并不存在
+        （「退回上一屏」在首页没有），拿默认的 5 秒去等一个本来就不该出现的按钮，
+        `reset_to_home` 会白等好几秒。
+        """
+        try:
+            if verb == "press":
+                self.press(target)
+            else:
+                self.click(target, timeout=timeout)
+            return True
+        except (AppError, cdp.CDPError):
+            self.retries += 1
+            return False
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: 活着的宿主实例（`docs/05` §6：失败时诊断包要问最近一个还活着的 App 要现场）。
+#: 放在这里而不是 `conftest` 里：pytest 按 basename 加载 conftest，测试文件若 `from
+#: analysis.tests import conftest` 会拿到**第二个**模块对象，注册表就分家了（实测踩过）。
+_LIVE_APPS: list["App"] = []
+
+
+def register_app(app: "App") -> None:
+    """fixture 起来时注册。共享实例（3b）也走这一条。"""
+    if app not in _LIVE_APPS:
+        _LIVE_APPS.append(app)
+
+
+def unregister_app(app: "App") -> None:
+    try:
+        _LIVE_APPS.remove(app)
+    except ValueError:
+        pass
+
+
+def current_app() -> "App | None":
+    return _LIVE_APPS[-1] if _LIVE_APPS else None
+
+#: 浮层 → 收掉它的那一下。键同时是 `_HOME_PROBE` 的探针清单（不另抄一份）。
+#: 收法照 `accept_v0.ensure_clean` 的真实按钮走（那套是在门的四十步里磨出来的）。
+_OVERLAY_CLOSER: dict[str, tuple[str, str]] = {
+    "app.toast": ("click", "app.toast"),          # 提示条盖住操作条：点它自己就收了
+    "archive.detail": ("click", "archive.close"),
+    "tools.window": ("click", "tools.close"),
+    "chart.settings.panel": ("click", "chart.settings.close"),
+    "mark.editor.panel": ("click", "mark.cancel"),
+    "chart.indicator.panel": ("click", "chart.indicator.menu"),
+    "order.dialog": ("click", "order.cancel"),
+    "theme.tweaks": ("click", "theme.tweaks.close"),
+    "chart.menu": ("press", "Escape"),
+}
+
+#: 三条终态 + 还开着哪些浮层，**一次 eval 拿全**（T5：分两次读会被 4 Hz 重绘换掉）
+_HOME_PROBE = """(() => {
+  const ids = %s;
+  const s = (window.JJS && JJS.state) || {};
+  const snap = s.snap || {};
+  const open = ids.filter(function (id) {
+    const el = document.querySelector('[data-id="' + id + '"]');
+    if (!el || el.hidden) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  });
+  return {phase: snap.phase === undefined ? null : snap.phase,
+          screen: document.body.dataset.screen || null,
+          pinned: s.pinned === undefined ? null : s.pinned,
+          overlays: open};
+})()""" % json.dumps(sorted(_OVERLAY_CLOSER))
+
+
+def _describe_home(state: dict[str, Any]) -> str:
+    """`reset_to_home` 失败时的现场：三条终态各是多少、谁还开着。"""
+    return "phase=%r screen=%r pinned=%r 还开着=%r" % (
+        state.get("phase"), state.get("screen"), state.get("pinned"),
+        state.get("overlays") or [])
 
 
 def _sel(data_id: str) -> str:
     """`data-id` → 选择器。控件编号不含引号（`docs/03` §6 的字符集），直接拼。"""
     return f'[data-id="{data_id}"]'
+
+
+def _dig(source: Any, path: str) -> Any:
+    """快照里按点分路径取值（`dialogs.note` / `chart.ruler`），取不到给 `None`。"""
+    cur: Any = source
+    for key in str(path).split("."):
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(key)
+    return cur
 
 
 def _test_sel(key: str) -> str:

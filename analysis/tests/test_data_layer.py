@@ -5,6 +5,8 @@ import pytest
 
 from juejinshu.data import pack, resource
 
+pytestmark = pytest.mark.domain
+
 
 def test_datapack_is_abstract():
     with pytest.raises(TypeError):

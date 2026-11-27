@@ -1,0 +1,13 @@
+[project]
+name = "juejinshu"
+version = "0.0.0"
+description = "local env pin (managed by uv)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pytest>=8.0",
+    "websockets>=12.0",
+]
+
+[tool.uv]
+# 只建环境，不把仓库当包安装（仓库不是可安装包，import 走工作目录）
+package = false

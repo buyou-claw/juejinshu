@@ -21,6 +21,8 @@ import archive_lab as lab
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.kernel
+
 
 # ---------------------------------------------------------------- 写档
 

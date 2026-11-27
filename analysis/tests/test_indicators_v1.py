@@ -29,6 +29,8 @@ from juejinshu.domain import indicators
 from sample_bars import daily
 from v1_golden import LIB_PATH, V1_ROOT, requires_lib, requires_v1
 
+pytestmark = pytest.mark.domain
+
 TOL = 1e-6
 
 

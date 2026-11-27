@@ -24,6 +24,8 @@ from juejinshu.domain import blind
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import live
 
+pytestmark = pytest.mark.kernel
+
 
 # ---------------------------------------------------------------- 假资源库
 

@@ -18,7 +18,11 @@ import csv
 import io
 import sys
 
+import pytest
+
 from juejinshu.domain import csvio
+
+pytestmark = pytest.mark.domain
 
 #: 一笔平仓成交（字段名照会话内部的成交行；跨票 06 的记录）
 CLOSE_TRADE = {

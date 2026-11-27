@@ -9,6 +9,8 @@ import pytest
 from juejinshu.core.errors import KernelError
 from juejinshu.kernel import api, bridge
 
+pytestmark = pytest.mark.kernel
+
 # 独立抄 `docs/03` §5 的命令清单
 COMMANDS = [
     "train.start", "train.finish", "replay.next", "replay.play", "replay.pause",

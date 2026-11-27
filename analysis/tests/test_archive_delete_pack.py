@@ -24,6 +24,8 @@ from juejinshu.kernel.providers import home
 
 import archive_lab as lab
 
+pytestmark = pytest.mark.kernel
+
 
 def two_archives(tmp_path) -> "lab.KernelContext":
     """造两条存档：B1（亏一点点）与 B2（另一局）。"""

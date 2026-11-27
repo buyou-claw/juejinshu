@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "verdict": "green",
+  "journeys": [
+    {
+      "name": "teeth",
+      "title": "故意写错一条期望（门必须红）",
+      "ok": false,
+      "budget": {},
+      "clicks": 0,
+      "seconds": 4.39,
+      "steps": [
+        {
+          "n": 1,
+          "op": "wait_screen",
+          "status": "pass",
+          "detail": "屏幕 home（1 ms）",
+          "ms": 0,
+          "target": "home"
+        },
+        {
+          "n": 2,
+          "op": "expect_text",
+          "status": "fail",
+          "detail": "data.summary：3.0s 内没等到 '这句话不可能出现在界面上'，实际 '资源库未就绪 · 找不到行情资源库 · 设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁'",
+          "ms": 3037,
+          "target": "data.summary"
+        }
+      ],
+      "findings": [],
+      "measured": 2,
+      "skipped": 0,
+      "shots": [],
+      "lib": null,
+      "seed": 42,
+      "retries": 0,
+      "over_budget": []
+    }
+  ]
+}

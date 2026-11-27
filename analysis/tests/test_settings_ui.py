@@ -24,6 +24,8 @@ import pytest
 
 from analysis import uiapp
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 DOC03 = ROOT / "docs" / "03-实现架构与接口契约.md"
 

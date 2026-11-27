@@ -6,6 +6,8 @@ import pytest
 from juejinshu.core.errors import KernelError
 from juejinshu.core.state import IDLE, REVIEWING, TRAINING, StateMachine
 
+pytestmark = pytest.mark.domain
+
 
 def test_starts_idle():
     assert StateMachine().phase == IDLE

@@ -10,6 +10,10 @@ venv/
 .tmp/
 # 评测/调试留下的截图（报告 JSON 保留入库当证据）
 analysis/reports/*.png
+# 失败诊断包（docs/05 §6：运行期证据，滚动留 5 份，不入库）
+analysis/reports/fail/
+# 体验旅程的截图（每跑一次一份；报告 analysis/reports/journey.json 入库当证据）
+analysis/reports/journey/
 # 界面审核图库的中间件（design/ui-audit/shots/*.png 是成品，raw 可重跑）
 design/ui-audit/shots/raw/
 design/ui-audit/shots/

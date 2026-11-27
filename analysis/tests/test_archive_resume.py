@@ -24,6 +24,8 @@ import archive_lab as lab
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.kernel
+
 
 def open_a_position(ctx):
     """开一手多单，好让「持仓」这一项有内容可对。"""

@@ -427,7 +427,19 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .expired[hidden]{ display: none; }
 
-.acct{ display: flex; align-items: center; gap: 12px; }
+.acct{ display: flex; align-items: center; gap: 12px; position: relative; }
+.stat-pop{
+  position: absolute; right: 2px; top: calc(100% + 8px); z-index: 40;
+  min-width: 232px; box-sizing: border-box; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+}
+.stat-pop[hidden]{ display: none; }
+.stat-pop .sp-head{ font-size: 11.5px; color: var(--muted); }
+.stat-pop .sp-row{ display: flex; justify-content: space-between; gap: 16px; font-size: 12.5px; }
+.stat-pop .sp-row b{ font-weight: 600; }
 .acct-cell{ display: flex; flex-direction: column; line-height: 1.15; white-space: nowrap; }
 .acct-cell i{ font-style: normal; font-size: 10.5px; color: var(--muted); }
 .acct-cell b{ font-size: calc(13.5px * var(--fs)); font-weight: 600; }

@@ -27,6 +27,8 @@ from juejinshu.domain import blind
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import live
 
+pytestmark = pytest.mark.kernel
+
 DATE_RE = re.compile(r"2\d{3}-\d{2}-\d{2}")
 CODE_RE = re.compile(r"\b(?:sh|sz)\d{6}\b")
 

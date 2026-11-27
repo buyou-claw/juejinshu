@@ -1,0 +1,43 @@
+ts	phase	decision	why	evidence	result
+2026-11-24T21:32:00+08:00	frame	先把测试侧读完再设计体验门	不知道它在问什么，就没法说体验门该问什么	analysis/accept_v0.py:1647, analysis/gate.py:70, analysis/uiapp.py:44	读完了：39 键 + 7 车道 + 一个 CDP 宿主
+2026-11-24T21:35:00+08:00	analyze	结论是另起一门，不扩 39 键	accept_v0 断言的是「值对不对」，往里塞摩擦类判据会把两件事混成一件	docs/05-测试框架.md:35	方向定了
+2026-11-24T21:37:00+08:00	design	三个部件：跑者 + 旅程数据 + 探针，宿主复用 uiapp	宿主已经有真内核和 CDP，再写一份就是两份真值	analysis/journey.py:1	设计定稿
+2026-11-24T21:39:00+08:00	harness	先只写 first_run 一条，跑通再扩	三条半截的旅程不如一条真跑通的	analysis/ux/journeys/first_run.json	27 步绿
+2026-11-24T21:39:30+08:00	first-run	第一次真跑红在 settle.summary 等「元」上，是期望写错不是产品错	门红先怀疑期望；实际文案是「跨度 313 天 · 持仓 1 天 · 2 笔」	analysis/reports/journey.json	改期望后绿
+2026-11-24T21:41:00+08:00	fix	expect_text 改成带超时的轮询	资源库探测要 300-500 ms 才写出「资源库就绪」，一次读就是赌	analysis/journey.py:run_step	第 2 步 363 ms 通过
+2026-11-24T21:42:00+08:00	fix	settle.stats 不是可变可见的容器，改等 #settle-full 的 hidden	按界面事实断言，不按我以为的结构断言	juejinshu/ui/index.html:325, app.js:1340	第 22 步 1 ms 生效
+2026-11-24T21:43:00+08:00	probes	探针结果去重，且只有 high 翻红	同一控件在多屏被重复量；体验债要记账但不该把「能用」判成「不能用」	analysis/ux/probe.py:1	10 条 medium 记账，high 0
+2026-11-24T21:44:00+08:00	teeth	故意写错一条期望，门必须变红	python analysis/journey.py --teeth	第 2 步红、退出码 0	门有牙齿
+2026-11-24T21:46:00+08:00	extend	补「导出 CSV」「再来一局」两步	结算屏那三个按钮是 render 时才 enable 的，用户会按主 CTA，不按就算漏走	juejinshu/ui/screens.settle.js:188	28 步 / 11 次点击 / 2.9 s
+2026-11-24T21:48:00+08:00	integration	接进唯一入口成 --lane journey，并进 full	门只有一个入口；「功能在不在」与「顺不顺手」分车道	analysis/gate.py:70, analysis/gate.py:plan	gate --lane journey 6.7 s 绿
+2026-11-24T21:49:00+08:00	guard	加数据校验测试：用 index.html 的 data-id/data-test 验旅程	手写控件编号错了不该等到真跑 12 秒才炸	analysis/tests/test_journey_specs.py	16 条通过，合计 57 passed
+2026-11-24T21:50:00+08:00	regression	重跑 fast 与 docs，确认没有新增红	新门不能把旧账算到自己头上，也不能掩盖旧账	analysis/reports/gate.json	fast 933 passed + 既有 5 红；docs 仍旧 12 处
+2026-11-24T21:51:00+08:00	docs	写 docs/07，并在 docs/05 车道表与 AGENTS 门表各加一行	口径要有唯一一页，命令要能被找到	docs/07-体验旅程.md, docs/05-测试框架.md:45, AGENTS.md	写完
+2026-11-24T21:54:00+08:00	integration-fix	车道读 journey.json 填 passed/skipped/high，旅程报告补 head_after/stale	车道的尾巴要能说「3 条旅程」，报告要回答「绿是哪份代码的绿」	analysis/gate.py:_run_journey_report, analysis/journey.py:head_after	gate --lane journey 3 passed / 7.9 s 绿
+2026-11-24T21:56:00+08:00	final	终跑三条旅程：3/3、49 步、14 次点击、6.2 s、high 0	交付要落在判据上：全绿 + 牙齿 + 不新增旧红	analysis/reports/journey.json (summary)	绿；stale 无
+2026-11-24T21:57:00+08:00	docs-hygiene	去掉 Set-Content 引入的 BOM，并核对 AGENTS/docs05 的 diff 只含本轮改动	整篇重写会淹没真正的改动，评审看不出加了哪几行	git diff --numstat, 'AGENTS.md' 'docs/05-测试框架.md'	无整篇 churn
+2026-11-24T22:08:00+08:00	review	独立评审指出六处「声称验证但没证明」：牙齿只留口头结论、until 点前已成立、measured 数的是调用次数、after_load 字段不存在、gate 会读上一轮的报告、空旅程即绿	先修门再谈绿，评审说的对的都要有机制兜住	.trail review（同族模型）	六项全部落到代码：--teeth 写 journey-teeth.json 且 lib=none、click.noop 探针、measured 数控件、probe_scope、gate 按 mtime 只读本轮、空旅程判 env
+2026-11-24T22:10:00+08:00	review-fix	按评审改了六处并重跑：三条旅程 3/3、49 步、14 点击、6.4 s、medium 13；车道 6.7 s 绿；57 条测试通过	修完要有证据，不能只说改了	analysis/reports/journey.json, analysis/reports/gate.json	绿
+2026-11-24T22:11:00+08:00	supersede	撤回 21:44 行「teeth 结论只有口头」这条风险：现在落盘 journey-teeth.json；同时更正 21:39 行引用的 363 ms（当前报告里是 308 ms，数字随机器变）	轨迹错了就补一行，不改历史	analysis/reports/journey-teeth.json	已更正
+2026-11-24T22:16:00+08:00	long-frame	把「太短」拆成三条可证伪判据：推 300 根 / 8 周期+指标+画图+大盘对照都要用 / 全程只有点击	判据要能被一次运行证明或推翻，不能靠形容词	用户的三条要求	判据定稿
+2026-11-24T22:18:00+08:00	long-ops	加 repeat_click（真点 N 下）、click_chart（按 svg 比例取点）、right_click_menu（右键→菜单→收起）、expect_snapshot（只读）；command 移出旅程清单	300 根必须是一下一下点出来的；断言可以读快照，动作不行	analysis/journey.py:KNOWN_OPS	新 op 可用
+2026-11-24T22:19:00+08:00	long-300	300 次 replay.next 真点，10.8 s，progress 落到第 301 / 313	先证最贵的一步可行，再往上堆功能	analysis/reports/journey.json steps[5]	三次一致
+2026-11-24T22:21:00+08:00	long-periods	8 个周期按钮逐个点，标签逐个验；300 根后切 5m 只要 45 ms	K 线级别是用户最常动的开关，必须真点	full_cycle steps 9-20	8/8 通过
+2026-11-24T22:27:00+08:00	long-overlay	大盘对照不是按钮坏：资源库指数日线只到 2019-11-29，2020 年后的窗口一律「无覆盖」；断言改成「开关+图例」，缺口写进 docs/07 §3.1	不能为了绿去改断言，也不能假装画出线	analysis/ux/journeys/full_cycle.json, docs/07:56	功能路径验通，数据缺口立账
+2026-11-24T22:31:00+08:00	long-draw	标注/量度尺/波段尺/止损线依次走通；画布结果没有稳定 data-test，断言改读快照（chart.annotations / chart.ruler / account.stop_price）	读快照是 accept_v0 的做法，不是绕过界面	full_cycle steps 32-51	四件套全过
+2026-11-24T22:34:00+08:00	long-guard	数据校验放宽两处（多点手势允许连点、click_chart 没有 id），并新增「不许绕过界面」用例	规则要跟真实手势对齐，同时不能给绕过留口子	analysis/tests/test_journey_specs.py	66 passed
+2026-11-24T22:38:00+08:00	long-final	4/4 绿、113 步、350 次点击、21.9 s、high 0、medium 20；fast 942 passed + 既有 5 红	判据逐条都落在这个报告上	analysis/reports/journey.json, analysis/reports/gate.json	VERIFIED
+2026-11-24T22:44:00+08:00	review-long	评审指出四条「在点但没证明」：300 下只验终态、周期只验标签、标注只数条数、eval 可以当动作通道；大盘对照「图例出现即算用过」不诚实	判据要能推翻结论，不然只是走过场	.trail review（同族）	四条全部改掉
+2026-11-24T22:50:00+08:00	long-300-v2	先点 1 下断言「第 2」证明这一下真推进，再点 299 下到「第 301」，另加 session.index=300	把「总量达到」升级成「机制成立 + 总量达到」	full_cycle.json steps 5-7	绿
+2026-11-24T22:52:00+08:00	long-periods-v2	5m 与 1M 除标签外还验 chart.period 与 chart.bars 根数；切回 1d 验根数 >300	聚合坏了不能因为标签变了就绿	full_cycle steps 9-24	绿
+2026-11-24T22:53:00+08:00	long-overlay-v2	大盘对照不再靠「图例出现」：断言 index=sh000001、covered=false、图例文本精确等于「大盘对照 · 无覆盖」、overlay 节点数 0、再点开关变 null	数据覆盖不到时，诚实的判据是「降级正确」而不是「用过」	full_cycle steps 37-44	四条硬断言通过；真画线的口径留在 docs 等数据补齐
+2026-11-24T22:54:00+08:00	long-eval-guard	补 test_eval_only_reads_never_acts：eval 里出现 .click(/dispatchEvent/fetch/JSS.send 等动作形状即红	OFF_UI_OPS 那条是空门（command 本就不在 KNOWN_OPS），真后门是 eval	analysis/tests/test_journey_specs.py	70 passed
+2026-11-24T22:59:00+08:00	long-final-v2	终跑 4/4、127 步、351 次点击、22.1 s、high 0；fast 946 passed + 既有 5 红	判据与文档数字都要落在同一份报告上	analysis/reports/journey.json, analysis/reports/gate.json	VERIFIED
+2026-11-24T23:15:00+08:00	soak-3	长训连跑 3 轮：78 步 / 337 点击 / 16.1–16.2 s，全绿；步骤序列、发现集合、retries 逐条相同，只有 repeat_click 抖 0.4 s	先证稳定，再谈结论	.tmp/soak/r1..r3.json	3/3 绿，差异仅在耗时
+2026-11-24T23:18:00+08:00	seeds	换 seed 7 / 99 再跑长训，均绿（20.2 / 21.8 s）	5m 根数断言不能只在一只票上成立	analysis/reports/journey.json	2/2 绿
+2026-11-24T23:19:00+08:00	load	与 fast 车道并发跑长训仍绿（17.3 s）；fast 同期 946 passed / 48.1 s	机器忙时掉点击是这类门最常见的假红来源	analysis/reports/gate.json	绿
+2026-11-24T23:25:00+08:00	bug-lib	BUG：--lib C:\\nope 被静默回落，整条旅程照样绿（accept_v0 的四跳会往后跳）。改成「显式库权威」：没有 coverage.db 就退出 2	指错了必须当场说，不能拿别的库替它圆场	analysis/journey.py:resolve_lib, .tmp/kill-run.out	修后 rc=2，两条单测覆盖
+2026-11-24T23:30:00+08:00	bug-kernel	BUG：中途杀掉内核，门挂满 240 s 超时才失败。加活体探测（等待 1 s 一次、循环 25 下一次），命中即判 env	页面还在、鼠标还点得动，只查浏览器会漏掉「内核没了」	analysis/journey.py:_dead_reason	杀内核后 1.1 s 收摊、退出 2、verdict=env
+2026-11-24T23:34:00+08:00	bug-partial	BUG：--limit 跑一半也会写 ok=true，看着像整条绿。改成 verdict=partial / ok=false，控制台写「部分（前 N 步，不算结论）」	给人看的报告不能骗人	analysis/journey.py:run_all	单测 test_half_run_is_never_reported_as_green 覆盖
+2026-11-24T23:36:00+08:00	final-4	全量四条 4/4 绿、127 步、351 点击、22.4 s；fast 951 passed + 既有 5 红；单测 75 passed	三条 bug 修完再回归，避免修一处坏一处	analysis/reports/journey.json, analysis/reports/gate.json	VERIFIED
+2026-11-24T23:42:00+08:00	toast	定位到遮挡的具体控件：点 settle.csv 出的 toast 盖住 settle.again；click.obstructed 现在点名到控件	只说「有 1 次被挡」说不出该改哪里	analysis/reports/journey.json findings	medium 1 条：click.obstructed settle.again

@@ -19,6 +19,8 @@ import pytest
 
 from juejinshu.domain import archive
 
+pytestmark = pytest.mark.domain
+
 #: 全角破折号（U+2014）：`起—止` 的连接符，`docs/04` §7 第 3 列
 DATE_DASH = "\u2014"
 #: 列里的「没有这个值」占位（`docs/03` §11 的约定）

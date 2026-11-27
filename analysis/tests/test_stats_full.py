@@ -18,6 +18,8 @@ import pytest
 
 from juejinshu.domain import settlement, statistics
 
+pytestmark = pytest.mark.domain
+
 
 def books(**kw):
     """一只账本终态（`statistics.Books`）：默认「一局没做任何交易」。"""

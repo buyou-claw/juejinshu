@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import sys
+from textwrap import dedent
 
 import pytest
 
 from analysis import check_docs
 from juejinshu.domain import archive
+
+pytestmark = pytest.mark.domain
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -61,3 +64,68 @@ def test_it_catches_tracked_temp_files(monkeypatch, capsys):
         assert ".tmp/" in capsys.readouterr().out
     finally:
         check_docs.subprocess.run = real_run
+
+
+def test_a_gate_calling_test_without_slow_is_named():
+    """调真门却没带 `slow` → 必须点名（第 11 条）。
+
+    漏标的代价不是红，是**没有信号**：`fast` 只看 `slow`，一条 `run_gate` 就能把它从 42 s
+    顶到两分钟，而所有红绿灯全绿。
+    """
+    source = dedent('''
+        from analysis import accept_v0
+
+
+        def test_runs_the_gate(tmp_path):
+            accept_v0.run_gate(json_path=str(tmp_path / "x.json"))
+    ''')
+    called, unslow = check_docs.scan_gate_calls(source)
+    assert called == ["test_runs_the_gate"]
+    assert unslow == ["test_runs_the_gate"], "没带 slow 的那条必须被点名"
+
+
+def test_a_gate_calling_test_with_slow_is_clean():
+    """带了 `slow` 就绿；不调门的用例永远不点名（防误报）。"""
+    decorated = dedent('''
+        import pytest
+        from analysis import accept_v0
+        from analysis.accept_v0 import selfcheck
+
+
+        @pytest.mark.slow
+        def test_selfcheck_is_green():
+            assert selfcheck() == 0
+
+
+        def test_shot_failure_is_only_counted():
+            gate = accept_v0.Gate(app, 20260101, "C:/fake/lib")
+            gate.shot("t04-live-day")
+    ''')
+    called, unslow = check_docs.scan_gate_calls(decorated)
+    assert called == ["test_selfcheck_is_green"], "只认真门的入口：`Gate()` / `shot()` 不算"
+    assert unslow == []
+
+    module_level = dedent('''
+        import pytest
+        from analysis import accept_v0 as av
+
+        pytestmark = [pytest.mark.gate, pytest.mark.slow]
+
+
+        def test_runs_the_gate():
+            av.run_gate()
+    ''')
+    assert check_docs.scan_gate_calls(module_level) == (["test_runs_the_gate"], [])
+
+    alias = dedent('''
+        import pytest
+        from analysis import accept_v0
+
+        SLOW = pytest.mark.slow
+
+
+        @SLOW
+        def test_runs_the_gate():
+            accept_v0.run_gate()
+    ''')
+    assert check_docs.scan_gate_calls(alias) == (["test_runs_the_gate"], [])

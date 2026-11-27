@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import pathlib
 
+import pytest
+
 from analysis import uiapp
+
+pytestmark = pytest.mark.ui
 
 PAGE = """<!doctype html>
 <meta charset="utf-8">

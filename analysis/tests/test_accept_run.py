@@ -9,15 +9,12 @@
    门必须变红、退出码 1。
 
 慢：一次真门约 2–4 分钟（含推 311 根到期、两次关内核重起、一个平板实例）。
-`ACCEPT_V0_SKIP_SLOW=1` 可跳过（收工前的那一次集成分支验证请在**不**跳过的前提下跑）。
-
-仓库没注册 `slow` 这个 pytest mark（`pytest.ini` 不归本票），所以没用 `@pytest.mark.slow`：
-慢层开关就是上面这个环境变量，等价于「`-m "not slow"`」的效果，也不给别的用例添警告。
+所以**只有真起窗口的那两条**挂 `@pytest.mark.slow`（`-m "not slow"` 排掉它们，`--lane fast`
+就是这么排的）；截图的假 app 那条不碰浏览器，留在 `gate` 层里跟 `fast` 一起跑。
 """
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -27,10 +24,9 @@ from analysis import accept_v0
 
 from v1_golden import requires_lib
 
-ROOT = Path(__file__).resolve().parents[2]
-SKIP_SLOW = os.environ.get("ACCEPT_V0_SKIP_SLOW", "").strip() not in ("", "0")
-SLOW = pytest.mark.skipif(SKIP_SLOW, reason="ACCEPT_V0_SKIP_SLOW=1：慢层跳过")
+pytestmark = pytest.mark.gate
 
+ROOT = Path(__file__).resolve().parents[2]
 #: 判据 2 花名册里**任何一步**失败都允许，但失败必须有具体 detail（不是空话）
 FIELDS = ("key", "status", "detail", "ms")
 
@@ -62,7 +58,7 @@ def test_shot_failure_is_counted_and_printed_not_silent(capsys):
     assert "t04-live-day" in out, "要指名是哪一张"
 
 
-@SLOW
+@pytest.mark.slow
 @requires_lib
 def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
     """真跑一遍：报告形状 + 39 个键一个不缺 + 退出码即结论。"""
@@ -115,7 +111,7 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
         print("[accept_v0] 还红着：%s" % "、".join(missing), file=sys.stderr)
 
 
-@SLOW
+@pytest.mark.slow
 @requires_lib
 def test_selfcheck_turns_the_gate_red_when_an_assertion_is_purposefully_broken(capsys):
     """判据 5：改坏一条断言，门必须变红、退出码 1（selfcheck 自己则返回 0 = 牙齿有效）。"""

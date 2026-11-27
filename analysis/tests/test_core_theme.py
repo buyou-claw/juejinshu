@@ -8,6 +8,8 @@ import pytest
 from juejinshu.core import theme
 from juejinshu.core.errors import KernelError
 
+pytestmark = pytest.mark.domain
+
 # 独立抄 `docs/02` §10 的 schema 1
 EXPECTED = {
     "schema": 1,

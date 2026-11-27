@@ -12,10 +12,14 @@ from __future__ import annotations
 import sys
 import threading
 
+import pytest
+
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import live
 
 from settle_helpers import FakeLib, flat_bars
+
+pytestmark = pytest.mark.kernel
 
 sys.stdout.reconfigure(encoding="utf-8")
 

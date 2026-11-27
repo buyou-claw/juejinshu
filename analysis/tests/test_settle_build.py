@@ -16,6 +16,8 @@ from juejinshu.domain import settlement, statistics
 
 from settle_helpers import advance, books_of, make_session, run_to_expiry
 
+pytestmark = pytest.mark.domain
+
 
 def test_payload_has_the_contract_shape():
     sess = make_session(span=6)

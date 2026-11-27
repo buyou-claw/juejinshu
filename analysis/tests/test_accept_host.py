@@ -18,6 +18,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -73,7 +75,8 @@ def test_commit_value_lands_as_input_plus_change(app):
                 ".addEventListener('change', function (e) { window.__ev.push('ch:' + e.target.value); })")
     app.commit_value("train.span.input", "321")
     assert app.eval_js("window.__ev") == ["in:321", "ch:321"]
-    assert app.value("train.span.input") == "321"
+    assert app.expect(lambda: app.value("train.span.input"),
+                      lambda got: got == "321", what="滑杆的值") == "321"
 
 
 @requires_lib

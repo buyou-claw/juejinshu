@@ -64,12 +64,14 @@ class CDP:
         user_data_dir: str | Path | None = None,
         port: int | None = None,
         timeout: float = 20.0,
+        allowed_ports: Sequence[int] = (),
     ) -> None:
         self.edge_path = edge_path or find_edge()
         self.headless = headless
         self.window_size = window_size
         self.timeout = timeout
         self.port = port or free_port()
+        self.allowed_ports = tuple(int(p) for p in allowed_ports)
         self._user_data_dir = Path(user_data_dir) if user_data_dir else None
         self._owns_profile = user_data_dir is None
         self._proc: subprocess.Popen | None = None
@@ -77,6 +79,8 @@ class CDP:
         self._next_id = 0
         #: 连接断掉的原因（`None` = 还活着）；门据此把「环境失败」和「产品红」分开报
         self.broken: str | None = None
+        #: 最近一次命中层检查的结论（`ok` 或「谁在上面」），点歪时写进报错与诊断包
+        self.last_hit = "ok"
 
     # -- 生命周期 ---------------------------------------------------
     def launch(
@@ -112,6 +116,14 @@ class CDP:
             "--force-device-scale-factor=1",
             "about:blank",
         ]
+        if self.allowed_ports:
+            # Chromium 把一批端口当「不安全」直接拒载（`ERR_UNSAFE_PORT`）：5061（SIP-TLS）、
+            # 6000（X11）、6665-6669（IRC）…… 本机的动态端口范围是 1024 起（`netsh int ipv4
+            # show dynamicport tcp`），内核拿到的随机端口完全可能撞上其中某个。
+            # 2026-11-23 的 soak 就这么红过一次（`test_resource_missing…` 读到 ERR_UNSAFE_PORT）。
+            # 内核端口是浏览器**之后**才起的，所以在这里按真实端口放行，不靠猜。
+            args.insert(1, "--explicitly-allowed-ports="
+                        + ",".join(str(port) for port in self.allowed_ports))
         self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL)
         ws_url = self._wait_for_target()
@@ -218,22 +230,52 @@ class CDP:
         return (result.get("result") or {}).get("value")
 
     # -- 元素 -------------------------------------------------------
-    def _rect(self, selector: str) -> dict[str, float]:
-        script = f"""(() => {{
-            const el = document.querySelector({json.dumps(selector)});
+    def _rect(self, selector: str, *, hit: bool = False) -> dict[str, float]:
+        """元素盒（一次 eval 拿全）。`hit=True` 时同一拍里再问一次真实命中层。
+
+        命中层为什么跟盒子挤在同一次 eval 里：分两次读会多一次往返（`click` 是热路径），
+        而且两次读数之间会重绘 —— 盒子和命中层必须是同一帧的。
+        """
+        script = """(() => {
+            const sel = %s;
+            const el = document.querySelector(sel);
             if (!el) return null;
-            el.scrollIntoView({{block: "center", inline: "center"}});
+            el.scrollIntoView({block: "center", inline: "center"});
             const r = el.getBoundingClientRect();
-            return {{x: r.left, y: r.top, width: r.width, height: r.height}};
-        }})()"""
+            const out = {x: r.left, y: r.top, width: r.width, height: r.height};
+            if (%s) {
+                const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                const top = document.elementFromPoint(cx, cy);
+                out.hit = "ok";
+                if (top) {
+                    const inside = top === el || el.contains(top) || top.contains(el);
+                    const same = top.matches(sel) || !!top.closest(sel);
+                    if (!inside && !same) {
+                        out.hit = "ok";
+                        for (let cur = top; cur && cur !== document.body;
+                             cur = cur.parentElement) {
+                            const cs = getComputedStyle(cur);
+                            const overlay = cs.position === "fixed" || cs.position === "sticky";
+                            if (overlay && !cur.contains(el)) {
+                                out.hit = String(cur.getAttribute("data-id")
+                                                 || cur.className || cur.tagName);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            return out;
+        })()""" % (json.dumps(selector), "true" if hit else "false")
         rect = self.eval_js(script)
+        self.last_rect_raw = rect
         if not rect or rect.get("width") == 0 or rect.get("height") == 0:
-            raise CDPError(f"找不到可见元素：{selector}")
+            raise CDPError(f"找不到可见元素：{selector}（读到 {rect!r}）")
         return rect
 
     def bounding_box(self, selector: str) -> dict[str, float] | None:
         try:
-            rect = self._rect(selector)
+            rect = self.settle(selector)
         except CDPError:
             return None
         return {"x": float(rect["x"]), "y": float(rect["y"]),
@@ -252,50 +294,126 @@ class CDP:
         except CDPError:
             pass
 
-    def click(self, selector: str) -> None:
-        """在元素中心派发一次真点击。
+    def settle(self, selector: str, timeout: float = 5.0, *, hit: bool = False) -> dict[str, float]:
+        """元素盒：**唯一一处**「等到可见、且位置在两次读数之间不动」。
 
-        两道保险（评审 B2）：① 派发期间按住重绘（`_hold`），免得 4 Hz 重画把目标挪走；
-        ② 目标可能还没画出来（刚发的命令还在路上），所以「读不到 / 两次读到的位置不一致」
-        时重试几次 —— 三次读不到才报错。
+        为什么只有一处：4 Hz 整屏重绘（T5）让「相位已经切了、DOM 还没画完」成为常态，
+        那一刻 `_rect` 会读到一个 0×0 的盒子。原来 `click` 自己一套三次重试、`aim`
+        自己一套四次、`text`/`type_text` 一次都不重试 —— 三份策略、三个失败面。
+        2026-11-22 的 soak 里 `chart.canvas` 的 `CDPError` 就是「只读一次」那一份漏的。
+
+        等多久用**时间预算**而不是次数：机器一卡，布局一拍就是几百毫秒，按次数算等于
+        在慢机上把耐心一起砍掉（2026-11-23 那次 `chart.canvas` 就是这么红的：`visible`
+        刚成真，紧接着四次读数都在 1.5 s 里没等到）。走得通的那条路只读一次，
+        预算不花在顺路上。
+
+        `hit=True` 时同一拍里再问一次真实命中层：被浮层盖住那种失败**重试没用**，
+        立刻抛（`last_hit` 记着谁在上面，交给 `uiapp._overlay_retry` 收浮层后重来）。
         """
         last: Exception | None = None
-        for attempt in range(3):
-            self._hold(True)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        attempt = 0
+        self.last_hit = "ok"
+        while True:
             try:
-                rect = self._rect(selector)
+                rect = self._rect(selector, hit=hit)
+                if hit:
+                    self.last_hit = str(rect.get("hit") or "ok")
+                    if self.last_hit not in ("ok", "no-element"):
+                        raise CDPError("点在别的东西上：%s（上是 %s）"
+                                       % (selector, self.last_hit))
                 if attempt:
                     again = self._rect(selector)
-                    if abs(again["x"] - rect["x"]) > 1 or abs(again["y"] - rect["y"]) > 1:
-                        continue
-                x = round(rect["x"] + rect["width"] / 2, 2)
-                y = round(rect["y"] + rect["height"] / 2, 2)
-                self._send("Input.dispatchMouseEvent",
-                           {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
-                self._send("Input.dispatchMouseEvent",
-                           {"type": "mousePressed", "x": x, "y": y, "button": "left",
-                            "buttons": 1, "clickCount": 1})
-                self._send("Input.dispatchMouseEvent",
-                           {"type": "mouseReleased", "x": x, "y": y, "button": "left",
-                            "buttons": 0, "clickCount": 1})
-                return
+                    if (abs(again["x"] - rect["x"]) > 1
+                            or abs(again["y"] - rect["y"]) > 1):
+                        last = CDPError(f"元素坐标在两次读数之间挪了：{selector}")
+                        rect = None
+                if rect is not None:
+                    return rect
             except CDPError as exc:
                 last = exc
-                import time
+                if hit and self.last_hit not in ("ok", "no-element"):
+                    raise last from None        # 浮层挡着：等不会让它让开
+            if time.monotonic() >= deadline:
+                if last is not None:
+                    raise CDPError("%s；%s" % (last, self.why_missing(selector)))
+                raise CDPError(f"取不到元素坐标：{selector}")
+            attempt += 1
+            time.sleep(min(0.15 * attempt, 0.4))
 
-                time.sleep(0.15 * (attempt + 1))
-            finally:
-                self._hold(False)
-        if last is not None:
-            raise last
+    def _centre(self, rect: dict[str, float]) -> tuple[float, float]:
+        return (round(rect["x"] + rect["width"] / 2, 2),
+                round(rect["y"] + rect["height"] / 2, 2))
+
+    def why_missing(self, selector: str) -> str:
+        """元素读不到时的现场：节点在不在、谁把它藏了、屏是什么（一句话）。"""
+        script = """(() => {
+            const nodes = Array.from(document.querySelectorAll(%s));
+            if (!nodes.length) return '节点不在 DOM 里；屏=' + (document.body.dataset.screen||'');
+            const el = nodes[0];
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            const chain = [];
+            for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+                const s = getComputedStyle(cur);
+                if (s.display === 'none' || s.visibility === 'hidden' || cur.hidden) {
+                    chain.push((cur.getAttribute('data-id') || cur.className || cur.tagName)
+                               + ':' + (cur.hidden ? 'hidden' : s.display));
+                    break;
+                }
+            }
+            return '节点 ' + nodes.length + ' 个；首个 ' + Math.round(r.width) + 'x'
+                   + Math.round(r.height) + '；display=' + cs.display
+                   + '；屏=' + (document.body.dataset.screen || '')
+                   + (chain.length ? '；被 ' + chain[0] + ' 藏了' : '');
+        })()""" % json.dumps(selector)
+        try:
+            return str(self.eval_js(script))
+        except CDPError as exc:
+            return "探针也读不到：%s" % exc
+
+    def aim(self, selector: str, timeout: float = 5.0, *, hit: bool = True) -> tuple[float, float]:
+        """元素中心的视口坐标（右键 / 滚轮 / 双击先读坐标再派发时用）。
+
+        `hit=True`：这三条也是「打在真目标上才算点到了」，被提示条 / 菜单 / 下单框盖住
+        就抛（2026-11-22 的 `chart.canvas` 右键就是这么被吞的）。
+        """
+        return self._centre(self.settle(selector, timeout=timeout, hit=hit))
+
+    def click(self, selector: str, timeout: float = 5.0) -> None:
+        """在元素中心派发一次真点击。
+
+        三道保险，缺一条都会变成「点了没反应」：
+        ① 派发期间按住重绘（`_hold`）：4 Hz 整屏重画会把目标从鼠标底下挪走（评审 B2）；
+        ② 派发之前问一次真实命中层：提示条 / 菜单 / 下单框压在目标上时，事件被它吃掉 ——
+           2026-11-22 的 `settle.again` 就是这么红的（`state.sent` 里出现的是 `ui.dismiss`）；
+        ③ 盒子还没画出来就一直等到时间预算用完（`settle`）。
+
+        「等可见」的那份耐心在 `settle`（读口径共用）；这里的是「按住 + 打在真目标上」，
+        两件事分开，各只有一处。
+        """
+        self._hold(True)
+        try:
+            rect = self.settle(selector, timeout=timeout, hit=True)
+            x, y = self._centre(rect)
+            self._send("Input.dispatchMouseEvent",
+                       {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
+            self._send("Input.dispatchMouseEvent",
+                       {"type": "mousePressed", "x": x, "y": y, "button": "left",
+                        "buttons": 1, "clickCount": 1})
+            self._send("Input.dispatchMouseEvent",
+                       {"type": "mouseReleased", "x": x, "y": y, "button": "left",
+                        "buttons": 0, "clickCount": 1})
+        finally:
+            self._hold(False)
 
     def type_text(self, selector: str, text: str) -> None:
-        self._rect(selector)  # 不存在就报错
+        self.settle(selector)  # 不存在 / 还没画出来就等到重试用完再报错
         self.eval_js(f"document.querySelector({json.dumps(selector)}).focus()")
         self._send("Input.insertText", {"text": text})
 
     def text(self, selector: str) -> str:
-        self._rect(selector)  # 不存在就报错
+        self.settle(selector)
         value = self.eval_js(
             f"(document.querySelector({json.dumps(selector)}) || {{}}).textContent")
         return "" if value is None else str(value).strip()

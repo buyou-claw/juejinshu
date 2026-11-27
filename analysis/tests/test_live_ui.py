@@ -26,6 +26,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 ROOT = Path(__file__).resolve().parents[2]
 REPORTS = ROOT / "analysis" / "reports"
 DATE_RE = re.compile(r"2\d{3}-\d{2}-\d{2}")

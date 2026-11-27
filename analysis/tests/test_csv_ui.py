@@ -24,6 +24,8 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.ui
+
 COLUMNS = ["序号", "交易日期", "操 作", "股票代码", "股票名称", "成交价", "成本价",
            "盈亏情况", "盈亏比率", "成交数量", "成交金额", "手续费", "参考成本",
            "交易序号", "交易理由"]

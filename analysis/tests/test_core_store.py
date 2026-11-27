@@ -7,6 +7,8 @@ import pytest
 
 from juejinshu.core import store
 
+pytestmark = pytest.mark.domain
+
 
 def test_load_missing_file_returns_default(tmp_path):
     s = store.JsonStore(tmp_path / "none.json", default_factory=dict)

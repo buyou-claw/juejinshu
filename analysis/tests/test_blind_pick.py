@@ -24,6 +24,8 @@ from juejinshu.domain import blind
 
 from v1_golden import LIB_PATH, requires_lib
 
+pytestmark = pytest.mark.domain
+
 WARMUP = 121          # docs/04 §8：起点左侧至少 121 根
 DRAWS = 32            # docs/04 §8：抽 32 次
 SPAN = 313            # docs/04 §1：默认跨度（交易日）

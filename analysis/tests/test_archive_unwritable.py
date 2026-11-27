@@ -22,6 +22,8 @@ from juejinshu.kernel import bridge
 
 import archive_lab as lab
 
+pytestmark = pytest.mark.kernel
+
 
 def freeze(monkeypatch) -> list[str]:
     """把「写盘」这一步钉死成 `OSError`（目录只读 / 权限不足 / 盘满 都是同一个形状）。"""

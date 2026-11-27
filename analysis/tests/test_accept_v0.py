@@ -19,6 +19,8 @@ import pytest
 
 from analysis import accept_v0
 
+pytestmark = pytest.mark.gate
+
 ROOT = Path(__file__).resolve().parents[2]
 
 #: `docs/03` §14 表里的 31 行（逐字，顺序同文档）

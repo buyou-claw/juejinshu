@@ -1170,6 +1170,11 @@ def _goto_home(g: Gate, timeout: float = 20.0) -> None:
     for attempt in range(3):
         if screen(app) == "home":
             return
+        # 三选一确认框开着时，点 `nav.home` 会落在框上（门会点名「点在别的东西上」）。
+        # 这一步要的是「回首页」，所以照「放弃这一局」答 —— 与 `_end_training` 同一条路。
+        if app.visible("confirm.dialog"):
+            app.click("confirm.abandon")
+            app.wait_until(lambda: not app.visible("confirm.dialog"), timeout=timeout)
         if not app.wait_until(lambda: app.visible("nav.home"), timeout=timeout):
             continue
         try:

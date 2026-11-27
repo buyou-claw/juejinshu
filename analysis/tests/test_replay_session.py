@@ -23,6 +23,8 @@ from juejinshu.core.errors import KernelError
 from juejinshu.data.pack import Bar, DataPack
 from juejinshu.domain.session import MIN_VISIBLE, Session, zoom_bounds
 
+pytestmark = pytest.mark.domain
+
 
 # ---------------------------------------------------------------- 假数据源
 

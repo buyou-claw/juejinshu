@@ -21,13 +21,14 @@ python analysis\gate.py --changed            # 按 git diff 选车道
 * `--key` 要 conftest 的 `--jjs-key` 与 39 键打标（2c），没落地前直接拒绝，不静默跑全量；
 * 诊断包（`fail/<lane>-<stamp>/`）是第 3 步 3c，现在 `failures[].bundle` 一律 `null`。
 
-**marker 降级**：`pytest.ini` 已注册五个层，但测试文件还没标（第 1 步没做）。此时 `-m ui`
-命中 0 条 —— 直接跑会把 `fast` 静默跑成全量 1000 条。所以 `run()` 先数一遍 marker：
-命中 0 就退回旧的文件 glob（与今天 `run_tests.py --fast` 等价），并在报告 `notes` 里写明。
+**只有一套选择口径**：`-m`。第 1 步 marker 化之前这里还留着一条「`-m ui` 命中 0 条就退回
+文件 glob」的降级路径，marker 落地后它永远不可达，已删（设计 3a-1：快慢由 marker 说了算，
+不再有第二个真值）。`selector` 里也不会再出现 `--ignore`。
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -45,33 +46,34 @@ if str(ROOT) not in sys.path:
 
 sys.stdout.reconfigure(encoding="utf-8")          # AGENTS T1：控制台是 GBK
 
-from analysis.accept_v0 import ALL_KEYS, git_info  # noqa: E402  唯一来源，不抄第二份
 from juejinshu.core.store import write_json_atomic  # noqa: E402  T6：替换要重试
+
+from analysis import bundles                        # noqa: E402  诊断包目录规则（与 conftest 共用）
+
+
+def _accept_v0():
+    """`accept_v0` 的 39 键与 SHA 戳只从这里来（不抄第二份）。
+
+    迟到导入：`accept_v0` 会拖进 `uiapp` 与 `cdp`（0.43 s 实测），而 `--lane docs`
+    是提交钩子要跑的那条车道 —— 它一条浏览器用例都不跑，不该为这份 import 图付钱。
+    """
+    from analysis import accept_v0      # noqa: PLC0415
+    return accept_v0
 
 PY = sys.executable
 TESTS = "analysis/tests"
 CHECKS = "analysis/check_docs.py"
 GATE = "analysis/accept_v0.py"
+JOURNEY = "analysis/journey.py"
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
-VALID_LANES = ("docs", "fast", "ui", "e2e", "teeth", "full", "soak")
-#: `fast` 车道排掉的三层；`gate` 只在 `teeth` / `full` 里跑（它们在验"门会不会红"）
-FAST_EXPR = "not ui and not gate and not slow"
-#: marker 还没落地时的等价物（就是今天 `run_tests.py --fast` 的 FAST_SKIP_GLOBS）
-FAST_FALLBACK = (
-    "analysis/tests/test_accept_run.py",
-    "analysis/tests/test_accept_v0.py",
-    "analysis/tests/test_*_ui.py",
-)
-#: 名字里没有 `_ui` 却真起 Edge 的文件（docs/05 §4）：marker 化之后它们归 `ui` 层
-UI_LEAKS = (
-    "analysis/tests/test_uiapp_smoke.py",
-    "analysis/tests/test_data_home_section.py",
-    "analysis/tests/test_tools_window.py",
-    "analysis/tests/test_accept_host.py",
-    "analysis/tests/test_cdp_smoke.py",
-)
+VALID_LANES = ("docs", "fast", "ui", "e2e", "teeth", "journey", "full", "soak")
+#: `fast` 车道排掉的两层：真起浏览器的（`ui`）与真跑门/整局的（`slow`）。
+#: `gate` 层不再被排除：门自己的**轻**用例（花名册、报告形状、诊断包目录规则）本来就是纯逻辑，
+#: 排掉它们只是让 fast 少验一块；真正要几分钟的那几条自己带 `slow`（`test_accept_run.py` 里真跑
+#: 门与 selfcheck 的两条），排的仍是它们。`teeth` 跑的是同一层里**不带 slow** 的那一半。
+FAST_EXPR = "not ui and not slow"
 
 
 # --------------------------------------------------------------------------- 值对象
@@ -89,6 +91,7 @@ class Selection:
     forced: str | None = None
     reason: str = ""
     notes: tuple[str, ...] = ()
+    k: str = ""                                # `-k` 表达式：造一次失败只要几秒
 
 
 @dataclass(frozen=True)
@@ -96,10 +99,9 @@ class PlannedStep:
     kind: str                                  # docs | pytest | accept | selfcheck
     lane: str
     timeout_s: int = 600
-    expr: str = ""                             # pytest -m
-    files: tuple[str, ...] = ()
-    fallback: str = ""                         # "" | "fast_ignores" | "ui_files"
-    ignores: tuple[str, ...] = ()
+    expr: str = ""                             # pytest -m（唯一的选择口径）
+    files: tuple[str, ...] = ()                # 只给「改了 analysis/tests/**」用
+    k: str = ""                                # pytest -k（`--k` 透传）
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,7 @@ class Plan:
 # --------------------------------------------------------------------------- 选（纯函数）
 
 def selection_of(lane_spec: str | None = None, *, keys: Sequence[str] = (),
-                 repeat: int = 1, reason: str = "显式 --lane") -> Selection:
+                 repeat: int = 1, reason: str = "显式 --lane", k: str = "") -> Selection:
     """把 `--lane a,b` 解析成 `Selection`。未知车道 / 未知键一律抛 `ValueError`。"""
     if lane_spec is None or not lane_spec.strip():
         lanes = ("fast",)
@@ -122,11 +124,11 @@ def selection_of(lane_spec: str | None = None, *, keys: Sequence[str] = (),
     if unknown:
         raise ValueError("未知车道 %s（可选：%s）" % (unknown, " / ".join(VALID_LANES)))
     picked = tuple(keys)
-    bad = [key for key in picked if key not in ALL_KEYS]
+    bad = [key for key in picked if key not in _accept_v0().ALL_KEYS]
     if bad:
         raise ValueError("未知键 %s（39 个键的唯一来源是 accept_v0.ALL_KEYS，见 docs/03 §14）" % bad)
     return Selection(lanes=frozenset(lanes), keys=picked, repeat=max(1, int(repeat)),
-                     reason=reason)
+                     reason=reason, k=str(k or "").strip())
 
 
 def selection_from_changed(paths: Sequence[str], *, lane_spec: str | None = None,
@@ -194,6 +196,7 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
             PlannedStep("docs", "docs", 120),
             PlannedStep("pytest", "full", timeout_s),             # 不过滤 = 1000 条
             PlannedStep("accept", "e2e", 300),
+            PlannedStep("journey", "journey", 240),               # 体验旅程（约 6 s）
         ), tuple(notes))
 
     steps: list[PlannedStep] = []
@@ -203,21 +206,26 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         expr = FAST_EXPR
         if sel.markers:
             expr += " and (%s)" % " or ".join(sorted(sel.markers))
-        steps.append(PlannedStep("pytest", "fast", timeout_s, expr=expr,
-                                 fallback="fast_ignores", ignores=FAST_FALLBACK))
+        steps.append(PlannedStep("pytest", "fast", timeout_s, expr=expr, k=sel.k))
     if "files" in lanes and sel.files:
-        steps.append(PlannedStep("pytest", "files", timeout_s, files=sel.files))
+        steps.append(PlannedStep("pytest", "files", timeout_s, files=sel.files, k=sel.k))
     if "ui" in lanes:
-        steps.append(PlannedStep("pytest", "ui", timeout_s, expr="ui",
-                                 fallback="ui_files", files=UI_LEAKS))
+        steps.append(PlannedStep("pytest", "ui", timeout_s, expr="ui", k=sel.k))
     if "e2e" in lanes:
         steps.append(PlannedStep("accept", "e2e", 300))
+    if "journey" in lanes:
+        # 体验旅程：真人路径 + 探针，判红只看 high。和 e2e 分开成一条车道，
+        # 因为「功能在不在」与「顺不顺手」是两件事（docs/07）。
+        steps.append(PlannedStep("journey", "journey", 240))
     if "teeth" in lanes:
+        # 牙齿 = selfcheck（改坏一条断言必须红）+ 门那一层的轻用例（花名册 / 报告形状 /
+        # 诊断包规则）。真跑门的两条带 `slow`，不在这里陪跑，否则 `teeth` 从 5 s 变成 5 分钟。
         steps.append(PlannedStep("selfcheck", "teeth", 300))
+        steps.append(PlannedStep("pytest", "teeth", timeout_s, expr="gate and not slow"))
     if "soak" in lanes:
         for index in range(max(1, sel.repeat)):
             steps.append(PlannedStep("pytest", "soak[%d]" % (index + 1), timeout_s,
-                                     expr="ui", fallback="ui_files", files=UI_LEAKS))
+                                     expr="ui", k=sel.k))
     return Plan(sel, tuple(steps), tuple(notes))
 
 
@@ -241,18 +249,6 @@ def changed_paths(cwd: Path | None = None) -> list[str]:
     return sorted(set(out))
 
 
-def marker_count(expr: str) -> int:
-    """`-m <expr> --collect-only` 命中多少条。用来判断 marker 是否已经落地。"""
-    try:
-        done = subprocess.run(
-            [PY, "-m", "pytest", TESTS, "--collect-only", "-q", "-m", expr],
-            cwd=str(ROOT), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=180)
-    except Exception:                                            # noqa: BLE001
-        return 0
-    return sum(1 for line in done.stdout.splitlines() if "::" in line)
-
-
 def _step_argv(step: PlannedStep) -> tuple[str, ...]:
     if step.kind == "docs":
         return (PY, CHECKS)
@@ -260,45 +256,24 @@ def _step_argv(step: PlannedStep) -> tuple[str, ...]:
         return (PY, GATE)
     if step.kind == "selfcheck":
         return (PY, GATE, "--selfcheck")
+    if step.kind == "journey":
+        return (PY, JOURNEY)
     argv: list[str] = [PY, "-m", "pytest"]
     argv += list(step.files) if step.files else [TESTS]
     argv += ["-q", "--tb=short"]
     if step.expr:
         argv += ["-m", step.expr]
+    if step.k:
+        argv += ["-k", step.k]
     return tuple(argv)
 
 
-def _expand(patterns: Sequence[str]) -> list[str]:
-    """把 glob 展开成真路径。**`--ignore` 只吃路径、不吃通配符** ——
-    直接传 `test_*_ui.py` 会被当成一个不存在的文件名，静默不忽略（实测：`--lane fast`
-    因此跑了 1031 条 / 258 s，而不是 896 条 / 69 s）。"""
-    found: list[str] = []
-    for pattern in patterns:
-        for path in sorted(ROOT.glob(pattern)):
-            found.append(path.relative_to(ROOT).as_posix())
-    return found
-
-
-def _ui_files(extra: Sequence[str] = ()) -> list[str]:
-    """界面层的文件清单（marker 没落地时的降级用）：`test_*_ui.py` + 漏网的那几个。"""
-    found = [p.relative_to(ROOT).as_posix()
-             for p in sorted((ROOT / TESTS).glob("test_*_ui.py"))]
-    return found + [name for name in extra if name not in found]
-
-
-def _run_step(step: PlannedStep, env: dict[str, str], *,
-              markers_ready: bool = True) -> dict[str, Any]:
+def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
+    # 每条车道自己说清楚是哪条：conftest 的车道守卫读 `JJS_LANE`（docs/05 §4），
+    # 传一句人话理由进去它认不出来。
+    env = {**env, "JJS_LANE": step.lane}
     argv = list(_step_argv(step))
     selector = step.kind if step.kind != "pytest" else " ".join(argv[3:])
-    if step.kind == "pytest" and step.fallback and not markers_ready:
-        # marker 没落地：退回文件层选择（与今天 `run_tests.py --fast` 等价），并记进 selector
-        if step.fallback == "fast_ignores":
-            argv = [PY, "-m", "pytest", TESTS, "-q", "--tb=short"]
-            for path in _expand(step.ignores):
-                argv += ["--ignore", path]
-        else:
-            argv = [PY, "-m", "pytest"] + _ui_files(step.files) + ["-q", "--tb=short"]
-        selector = " ".join(argv[3:])
 
     started = time.perf_counter()
     try:
@@ -342,9 +317,56 @@ def _run_step(step: PlannedStep, env: dict[str, str], *,
     return result
 
 
+def _rel(path: Path | None) -> str | None:
+    """报告里的路径一律相对仓库根（换台机器也读得懂）。"""
+    if path is None:
+        return None
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _collect_bundle(run: Path, test_id: str,
+                    result: dict[str, Any]) -> Path | None:
+    """把这一步的失败接到 conftest 落的现场上，返回那个目录（没有现场就 None）。
+
+    **只有 `ui` 失败才有现场**：`conftest` 在失败那一刻建 `<run>/NN-<slug>/` 并写四件 +
+    `step.txt`（没有注册的 App 就什么都不建）。gate 按同一份规则（`bundles.find_case`）找过去，
+    补 `pytest.txt`。纯逻辑的失败不落空壳 —— `fail/` 里每一份都得是能读的现场
+    （`--lane fast` 那 5 条既有红因此一个目录都不新增）。
+    """
+    case = bundles.find_case(run, test_id)
+    if case is None:
+        return None
+    try:
+        (case / "pytest.txt").write_text(
+            (result.get("output_tail") or "") + "\n", encoding="utf-8")
+    except OSError as exc:                       # 盘写不动不该拖垮判决
+        print("[gate] 诊断包写不进去（%s）：%s" % (case, exc), flush=True)
+    return case
+
+
 def _run_accept_report() -> dict[str, Any] | None:
+    """读门刚写的那份报告（只读，不替它做主）。"""
     path = ROOT / "analysis" / "reports" / "accept_v0.json"
     try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:                                            # noqa: BLE001
+        return None
+
+
+def _run_journey_report(since: float | None = None) -> dict[str, Any] | None:
+    """读体验旅程刚写的那份报告（`analysis/reports/journey.json`）。
+
+    `since` 是这一步的开跑时刻：文件比它还老就说明是**上一次**跑留下的，
+    宁可返回 None，也不把上一轮的结论当成这一轮的（实测踩过：21:45 的报告被
+    21:48 的车道当成自己的结果读走）。
+    """
+    path = ROOT / "analysis" / "reports" / "journey.json"
+    try:
+        if since is not None and path.stat().st_mtime + 0.5 < since:
+            return None
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:                                            # noqa: BLE001
         return None
@@ -354,27 +376,29 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
         quiet: bool = False, seed: int | None = None) -> dict[str, Any]:
     """按 plan 跑，写 `gate.json`，返回整份报告（`report["exit"]` 是结论）。"""
     started_at = datetime.now().astimezone()
-    git = dict(git_info())
+    git = dict(_accept_v0().git_info())
     env = dict(os.environ)
-    env["JJS_LANE"] = plan_obj.selection.reason
+    env["JJS_LANE"] = ",".join(sorted(plan_obj.selection.lanes))
     if seed is not None:
         env["JJS_SEED"] = str(seed)
     env.setdefault("PYTHONIOENCODING", "utf-8")
 
     notes = list(plan_obj.notes)
-    markers_ready = True
-    if any(step.kind == "pytest" and step.fallback for step in plan_obj.steps):
-        markers_ready = marker_count("ui") > 0
-        if not markers_ready:
-            notes.append("marker 未落地（-m ui 命中 0 条）→ 快车道与界面层按文件 glob 跑；"
-                         "第 1 步 marker 化之后自动切回 -m")
 
     lanes: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
+    artifacts_failed = 0
+    created_bundles: list[Path] = []
     clock = time.perf_counter()
     fatal: str | None = None
     for step in plan_obj.steps:
-        result = _run_step(step, env, markers_ready=markers_ready)
+        step_env = dict(env)
+        bundle_at = bundles.run_dir(ROOT, step.lane, started_at)
+        if step.kind == "pytest":
+            # 目录**不预建**：绿的一步一个目录都不许留（conftest 只在失败时 mkdir）
+            step_env["JJS_BUNDLE_DIR"] = str(bundle_at)
+        step_wall = time.time()          # 这一步的开跑时刻：读报告时用来分「这一轮的」与「上一轮的」
+        result = _run_step(step, step_env)
         if step.kind == "accept":
             report = _run_accept_report()
             result["report"] = "analysis/reports/accept_v0.json"
@@ -385,27 +409,55 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
                     result["env_reason"] = "accept_v0 报告 stale（跑的过程中工作树被改写）"
                 result["passed"] = len((report.get("coverage") or {}).get("covered") or [])
                 result["skipped"] = len((report.get("coverage") or {}).get("missing") or [])
+        elif step.kind == "journey":
+            report = _run_journey_report(step_wall)
+            result["report"] = "analysis/reports/journey.json"
+            if report is not None:
+                summary = report.get("summary") or {}
+                if not report.get("ok"):
+                    result["failed"] = result["failed"] or 1
+                if report.get("stale"):
+                    result["env_reason"] = "journey 报告 stale（跑的过程中工作树被改写）"
+                result["passed"] = int(summary.get("passed") or 0)
+                result["skipped"] = int(summary.get("journeys") or 0) - result["passed"]
+                result["high"] = int(summary.get("high") or 0)
         lanes.append(result)
         if result["exit"] > EXIT_RED and result["kind"] == "pytest":
             fatal = "pytest 无法完成（退出码 %d）：%s" % (result["exit"], result["selector"])
-        for test_id in result.get("failed_ids") or []:
-            lane_key = test_id.split("::")[0]
+        failed_ids = list(result.get("failed_ids") or [])
+        for test_id in failed_ids:
+            bundle = _collect_bundle(bundle_at, test_id, result)
+            if bundle is not None:
+                if bundle_at not in created_bundles:
+                    created_bundles.append(bundle_at)
+                if not list(bundle.glob("shot-*.png")):
+                    artifacts_failed += 1        # 截图失败只记账，不判红（docs/05 §6）
             failures.append({"lane": result["name"], "test": test_id, "key": None,
-                             "status": "fail", "retries": 0, "bundle": None,
-                             "detail": "见 %s 的输出尾 2000 字符" % lane_key})
+                             "status": "fail", "retries": 0,
+                             "bundle": _rel(bundle),
+                             "detail": ("见该 bundle 的 step.txt / pytest.txt" if bundle
+                                        else "没有浏览器现场（纯逻辑失败）：见该车道输出尾")})
         if not quiet:
             print("[gate] %-9s %-7s exit=%d %5.1fs  %s" % (
                 result["name"], result["kind"], result["exit"],
                 result["duration_ms"] / 1000.0, result["selector"][:90]), flush=True)
+            # 红的时候把人话尾巴带出来：`check_docs` 的「修法：改哪个文件」全在这几行里，
+            # 钩子只跑 `--lane docs` 时不许把它扣在 gate.json 里（提交的人看不到报告）。
+            if result["exit"] != EXIT_OK:
+                tail = [line for line in (result.get("output_tail") or "").splitlines()
+                        if line.strip()][-12:]
+                for line in tail:
+                    print("[gate]   | " + line[:160], flush=True)
 
-    head_after = git_info().get("head")
+    head_after = _accept_v0().git_info().get("head")
     stale = bool(git.get("head") and head_after and git["head"] != head_after)
     ok, code, label = verdict(lanes, stale=stale, fatal=fatal)
     finished_at = datetime.now().astimezone()
+    pruned = [] if keep else bundles.prune(ROOT, bundles.KEEP_DEFAULT)
 
     report: dict[str, Any] = {
         "version": "1.0",
-        "lane": plan_obj.selection.reason or "",
+        "lane": ",".join(sorted(plan_obj.selection.lanes)),
         "ok": ok,
         "exit": code,
         "verdict": label,
@@ -418,24 +470,30 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
         "repeat": plan_obj.selection.repeat,
         "timeout_s": max((step.timeout_s for step in plan_obj.steps), default=0),
         "filters": {
-            "lane_spec": ",".join(sorted(plan_obj.selection.lanes)),
+            "lane_spec": plan_obj.selection.reason,
             "markers": sorted(plan_obj.selection.markers),
             "files": list(plan_obj.selection.files),
             "keys": list(plan_obj.selection.keys),
             "changed": list(plan_obj.selection.changed),
             "forced": plan_obj.selection.forced,
             "reason": plan_obj.selection.reason,
+            "k": plan_obj.selection.k,
         },
         "lanes": lanes,
         "failures": failures,
-        "artifacts_failed": 0,
+        "artifacts_failed": artifacts_failed,
         "notes": notes + ([fatal] if fatal else []) +
-                 (["keep=%s" % keep] if keep else []),
+                 (["keep：诊断包一份不删"] if keep else []) +
+                 (["滚动删了 %d 份旧诊断包：%s" % (
+                     len(pruned), "、".join(path.name for path in pruned))] if pruned else []),
         "host": {"python": "%d.%d.%d" % sys.version_info[:3],
                  "os": sys.platform, "lane_env": env.get("JJS_LANE")},
     }
     write_report(report, json_path or REPORT_DEFAULT)
     if not quiet:
+        if created_bundles and not keep:
+            print("[gate] 诊断包 %d 份，滚动留 %d 份（--keep 可全留）"
+                  % (len(created_bundles), bundles.KEEP_DEFAULT), flush=True)
         print(tail_line(report), flush=True)
     return report
 
@@ -514,6 +572,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--key", action="append", default=[],
                         help="按 docs/03 §14 的覆盖键选用例（2c 未落地，现在会拒绝）")
     parser.add_argument("--repeat", type=int, default=3, help="soak 连跑次数")
+    parser.add_argument("--k", default="", help="pytest -k 表达式（造一次失败只要几秒）")
     parser.add_argument("--seed", type=int, default=None, help="透传 JJS_SEED")
     parser.add_argument("--json", default=str(REPORT_DEFAULT), help="报告落点")
     parser.add_argument("--keep", action="store_true", help="保留全部诊断包（第 3 步）")
@@ -535,6 +594,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError as exc:
         print("[gate] 用法错误：%s" % exc)
         return EXIT_ENV
+    if args.k:
+        selection = dataclasses.replace(selection, k=args.k.strip())
 
     plan_obj = plan(selection, timeout_s=args.timeout)
     if not plan_obj.steps:
