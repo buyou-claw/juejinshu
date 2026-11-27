@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from ..core.errors import KernelError
+from .pool import pool_codes        # 抽票入口（市场 + 分钟完整性），口径见 `domain/pool.py`
 
 # ---------------------------------------------------------------- 打码字面量
 
@@ -52,11 +53,6 @@ MIN_TRAIN_ROOTS = 60
 DRAWS = 32
 #: 换票上限：每只候选只读一次，避免池子里全是次新股时扫全库
 MAX_SYMBOL_TRIES = 40
-
-#: 基金/ETF/LOF/债券的代码段（`pool_filter="stock"` 排除它们，保留 ST 个股）
-_FUND_BODIES = ("15", "16", "18", "50", "51", "52", "56", "58", "11", "13")
-#: 北交所代码段（`pool_filter="stock"` 也排除）
-_BJ_MARKETS = ("bj", "bse")
 
 
 # ---------------------------------------------------------------- 假名
@@ -195,36 +191,8 @@ def pick_start_index(bars: Sequence[Any], span_days: int = 313,
 
 
 # ---------------------------------------------------------------- 训练池
-
-def _is_stock(row: dict[str, Any]) -> bool:
-    """个股判据：基金/ETF/LOF/债券与北交所不算（`docs/04` §1 的 `pool_filter`）。"""
-    code = str(row.get("code") or "")
-    market = str(row.get("market") or "").lower()
-    if market in _BJ_MARKETS:
-        return False
-    body = code[2:] if code[:2].isalpha() else code
-    if not body.isdigit():
-        return False
-    if body.startswith(_FUND_BODIES):
-        return False
-    if body[0] in ("4", "8") or body.startswith("92"):
-        return False
-    return True
-
-
-def pool_codes(resource: Any, pool_filter: str = "stock") -> list[str]:
-    """训练池的代码清单（`stocks.json` 已经是训练池，这里只做 `pool_filter` 那一刀）。
-
-    `all` 不过滤；过滤后为空时退回全池 —— 宁可练，不要「没有可训练的股票」。
-    """
-    rows = list(resource.stocks() or [])
-    codes = [str(row.get("code")) for row in rows if isinstance(row, dict) and row.get("code")]
-    if pool_filter != "all":
-        kept = [str(row["code"]) for row in rows
-                if isinstance(row, dict) and row.get("code") and _is_stock(row)]
-        if kept:
-            return kept
-    return codes
+# 抽票入口 `pool_codes` 由 `domain/pool.py` 提供（文件顶部 import）：市场一刀 +
+# 分钟完整性（`adr/0013`）。两处各写一份就会漂移，所以这里不再有第二份实现。
 
 
 def symbol_name(resource: Any, code: str) -> str:
