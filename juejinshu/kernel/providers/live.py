@@ -73,6 +73,8 @@ NOTES_ATTR = "_jjs_notes_cache"
 #: 票 07：下单框的当前一单（`dialogs.order`）与它的序号
 ORDER_ATTR = "_jjs_order_dialog"
 ORDER_SEQ_ATTR = "_jjs_order_seq"
+#: 票 09：最近一次 `order.plan` 的结果（`dialogs.plan`）—— 只算不记，不动账
+PLAN_ATTR = "_jjs_order_plan"
 #: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
 NOTE_ATTR = "_jjs_note_dialog"
 CSV_PATH_ATTR = "_jjs_csv_path"
@@ -728,6 +730,20 @@ def _set_order_dialog(ctx: Any, payload: dict[str, Any] | None) -> None:
     setattr(ctx, ORDER_ATTR, payload)
 
 
+def plan_dialog(ctx: Any) -> dict[str, Any] | None:
+    """最近一次 `order.plan` 的结果（`dialogs.plan`；没算过就是 `None`）。
+
+    形状就是 `trading.position_plan` 的返回值：`{qty, reason, cash, sellable, price}`。
+    票 10 的下单框从这条快照字段取「预估股数」与「为什么下不了」。
+    """
+    got = getattr(ctx, PLAN_ATTR, None)
+    return dict(got) if isinstance(got, dict) else None
+
+
+def _set_plan(ctx: Any, payload: dict[str, Any] | None) -> None:
+    setattr(ctx, PLAN_ATTR, dict(payload) if payload else None)
+
+
 def _current_price(session: Any) -> float:
     try:
         return float(session.price())
@@ -746,6 +762,7 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
         raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
+    _set_plan(ctx, None)          # 新开一单：上一次的预估作废，别让界面拿旧数
     try:
         intent = session.order_intent(side)
     except KernelError as exc:
@@ -758,20 +775,46 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
                                           max_qty=intent["max_qty"]))
 
 
+def _cmd_order_plan(ctx: Any, args: dict[str, Any]) -> None:
+    """按档位算可下股数（票 09）：**只算不改** —— 不动账、不成交、不改框里的数。
+
+    结果进快照 `dialogs.plan`（`docs/03` §7）。算不出来也是 `ok`（`qty=0` + 人话
+    `reason`）；只有入参不合法（方向 / 档位）才失败。`price` 可选，缺省 = 当前 close。
+    """
+    session = _require_training(ctx)
+    side = str(args.get("side") or "").strip()
+    if side not in trading.SIDES:
+        raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
+    price = args.get("price")
+    _set_plan(ctx, session.position_plan(side, args.get("fraction"),
+                                         None if price in (None, "") else price))
+
+
 def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     """提交一单（框里的数量/价格）：成交后框关掉，被拒时框**留着**并把原因写进去。
 
     参数缺省取框里的值（`order.submit {}` 等于「照框里填的提交」）；`price` 缺省 =
-    当前 close（`docs/04` §2.1）。
+    当前 close（`docs/04` §2.1）。给了 `fraction` 就**不再看 `qty`**：股数由
+    `Session.position_plan` 算（与 `order.plan` 同一份口径），算出来 0 就拒单并把那句
+    人话当原因（不静默改成别的数量）。
     """
     session = _require_training(ctx)
     dialog = getattr(ctx, ORDER_ATTR, None) or {}
     side = str(args.get("side") or dialog.get("side") or "").strip()
-    qty = args.get("qty", dialog.get("qty"))
     price = args.get("price", dialog.get("price"))
     if price in (None, ""):
         price = dialog.get("price")
+    fraction = args.get("fraction")
     try:
+        if fraction in (None, ""):
+            qty = args.get("qty", dialog.get("qty"))
+        else:
+            plan = session.position_plan(side, fraction, price)
+            if int(plan["qty"]) <= 0:
+                raise KernelError(
+                    "ORDER_REJECTED",
+                    f"算不出可下数量：{plan['reason'] or '这一档不到一手'}")
+            qty = int(plan["qty"])
         session.submit_dialog(side, qty, price)
     except KernelError as exc:
         if dialog:
@@ -780,11 +823,13 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
             _set_order_dialog(ctx, payload)
         raise
     _set_order_dialog(ctx, None)
+    _set_plan(ctx, None)          # 成交了：预估跟着框一起清掉
 
 
 def _cmd_order_cancel(ctx: Any, args: dict[str, Any]) -> None:
     """取消/关闭下单框：只把框收掉，**不动账、不产生成交**（幂等）。"""
     _set_order_dialog(ctx, None)
+    _set_plan(ctx, None)
 
 
 def _cmd_order_hold(ctx: Any, args: dict[str, Any]) -> None:
@@ -1185,7 +1230,7 @@ def build(ctx: Any) -> dict[str, Any]:
         "chart": _chart_section(ctx),
         "trades": trades_section(ctx),
         "dialogs": {"order": order_dialog(ctx), "note": note_dialog(ctx),
-                    "confirm": _pending_confirm(ctx)},
+                    "confirm": _pending_confirm(ctx), "plan": plan_dialog(ctx)},
     }
 
 
@@ -1409,7 +1454,7 @@ COMMANDS = ("train.start", "nav.back", "train.finish",
             "chart.zoom", "chart.period", "chart.indicator",
             "mark.annotation", "mark.ruler", "mark.stop", "chart.overlay",
             "draw.add", "draw.delete", "draw.undo",
-            "order.open", "order.submit", "order.cancel", "order.hold",
+            "order.open", "order.submit", "order.cancel", "order.hold", "order.plan",
             "note.open", "note.close", "note.save", "csv.export", "trade.delete")
 
 
@@ -1439,6 +1484,8 @@ def install() -> None:
     bridge.register("order.submit", _cmd_order_submit)
     bridge.register("order.cancel", _cmd_order_cancel)
     bridge.register("order.hold", _cmd_order_hold)
+    # 票 09（仓位算量）：`order.plan` 只算不改，结果进 `dialogs.plan`
+    bridge.register("order.plan", _cmd_order_plan)
     # 票 10（买卖点理由与 CSV；`trade.delete` 是「只增不改」的新命令）
     bridge.register("note.open", _cmd_note_open)
     bridge.register("note.close", _cmd_note_close)

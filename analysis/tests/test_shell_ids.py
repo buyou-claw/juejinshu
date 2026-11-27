@@ -2,7 +2,8 @@
 """票 02 · 界面契约的静态门（不起浏览器）。
 
 断言对象是"用户/门能看见的接口"，不是实现细节：
-  1. `docs/03` §6 的每一个控件编号都必须在 `juejinshu/ui/index.html` 里落到 DOM；
+  1. `docs/03` §6 **表格行**里的每一个控件编号都必须在 `juejinshu/ui/index.html` 里落到 DOM；
+     §6 的「目标编号」清单是设计口径（本版未落地），不算控件，反过来也不许出现在 DOM；
   2. `docs/03` §6 末尾 `data-test` 表里的每一个可读钩子也必须在 DOM 里；
   3. 编号命名与唯一性（重复只允许文档明说可重复的：存档行 / 买卖点 / 结算行）；
   4. 置灰的可点元素必须写明原因（`docs/03` §11：`disabled` + `title`）；
@@ -63,8 +64,9 @@ def documented_ids() -> list[str]:
     """`docs/03` §6 **表格行**里的全部编号（含 `<name>`/`<key>` 占位写法）。
 
     只扫表格行：表格后面还有举例性的散段（`settings.field` 的 15 个定稿名、
-    12 组快捷键说明），那些反引号里是**字段名 / 键名**，不是控件编号；
-    把它们也当编号扫，会让"文档补一句说明"变成"界面缺一个控件"的假红。
+    12 组快捷键说明、「目标编号」清单），那些反引号里是**字段名 / 键名 / 未落地的设计编号**，
+    不是这一版的控件编号；把它们也当编号扫，会让"文档补一句说明"变成"界面缺一个控件"的假红。
+    目标编号由 `target_ids()` 单独读，反向断言它们不许出现在 DOM（见 `test_target_ids_stay_out_of_dom`）。
     """
     head, _, _ = _section(DOC.read_text(encoding="utf-8"), 6).partition("**可读值钩子**")
     rows = "\n".join(line for line in head.splitlines() if line.lstrip().startswith("|"))
@@ -78,6 +80,27 @@ def documented_ids() -> list[str]:
     if not out:
         raise AssertionError("docs/03 §6 没解析出任何编号")
     return out
+
+
+#: §6 里「目标编号」清单的标题（设计口径，本版未落地）。
+TARGET_MARK = "**目标编号"
+
+
+def target_ids() -> list[str]:
+    """`docs/03` §6「目标编号」清单里的设计编号（本版**未落地**，不算控件）。
+
+    这张清单是「登记现状，不登记设计」的落点：写在这里的编号不许出现在 DOM；
+    落地了就先挪进 §6 上表，再让 DOM 里有它 —— 两个方向都有用例盯着。
+    """
+    text = _section(DOC.read_text(encoding="utf-8"), 6)
+    found = text.find(TARGET_MARK)
+    if found < 0:
+        raise AssertionError("docs/03 §6 找不到「目标编号」清单")
+    block = re.search(r"```[a-z]*\n(.*?)```", text[found:], re.S)
+    if not block:
+        raise AssertionError("docs/03 §6 的「目标编号」清单没有代码块")
+    return [tok for tok in block.group(1).split()
+            if ID_RE.match(tok) or PLACEHOLDER_RE.match(tok)]
 
 
 def documented_test_hooks() -> list[str]:
@@ -139,6 +162,23 @@ def test_all_documented_readout_hooks_are_in_dom():
     have = {a.get("data-test") for _, a in tags if a.get("data-test")}
     missing = [h for h in documented_test_hooks() if h not in have]
     assert not missing, "docs/03 §6 的 data-test 钩子没落到 DOM：" + ", ".join(missing)
+
+
+def test_target_ids_stay_out_of_dom():
+    """「目标编号」是给下一版的设计口径：落地前不许出现在 DOM。
+
+    反向的假红比正向更难发现 —— 控件先落了地、文档还把它当「未落地」挂着，下一个人就会
+    按文档去改一个其实已经能点的地方。清单本身也不许被清空（清空 = 这道检查空转）。
+    """
+    exprs = target_ids()
+    assert exprs, "docs/03 §6 的「目标编号」清单空了：这条检查会变成空转"
+    tags = parse_html()
+    have = [a.get("data-id") for _, a in tags if a.get("data-id")]
+    landed = [expr for expr in exprs if any(_id_pattern(expr).match(h or "") for h in have)]
+    assert not landed, (
+        "这些编号还挂在「目标编号（本版未落地）」里、却已经落到 DOM："
+        "从清单里删掉、挪进 §6 上表 —— %r" % (landed,)
+    )
 
 
 # ------------------------------------------------------------ 命名与唯一性

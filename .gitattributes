@@ -1,0 +1,4 @@
+# 门禁报告是生成物：多棵树并行跑门时必然互相踩，合并一律取集成分支那份，
+# 由最后跑 `--lane full` 的那次重新生成（票 12）。
+analysis/reports/gate.json merge=ours
+analysis/reports/accept_v0.json merge=ours

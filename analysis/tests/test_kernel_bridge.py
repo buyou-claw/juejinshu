@@ -23,6 +23,8 @@ COMMANDS = [
     "settle.jump",
     # 票 10 增补：删掉一笔成交（理由一起消失、账本重放；同上，只增不改）
     "trade.delete",
+    # 票 09 增补：按档位算可下股数（只算不改，结果进快照 `dialogs.plan`；同上）
+    "order.plan",
     # 票 11 增补：画线八项 + 删除 + 撤销栈 20（`adr/0014`；同上，只增不改）
     "draw.add", "draw.delete", "draw.undo",
     "archive.save", "archive.resume", "archive.delete", "archive.export",
