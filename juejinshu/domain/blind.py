@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from ..core.errors import KernelError
-from .pool import pool_codes        # 抽票入口（市场 + 分钟完整性），口径见 `domain/pool.py`
+from .pool import codes as pool_codes   # 抽票入口（市场 + 分钟完整性），口径见 `domain/pool.py`
 
 # ---------------------------------------------------------------- 打码字面量
 

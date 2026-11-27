@@ -175,11 +175,6 @@ def codes(resource: Any, pool_filter: str = "stock") -> list[str]:
     return kept or [str(row["code"]) for row in market]
 
 
-def pool_codes(resource: Any, pool_filter: str = "stock") -> list[str]:
-    """`blind.pool_codes` 的名字（抽票入口保持不动，实现在 `codes()`）。"""
-    return codes(resource, pool_filter)
-
-
 def _built_at(resource: Any) -> str:
     """`pool.json` 的 `built_at` = **资源库**的构建时间（`meta.json`），不取当下时刻。
 
