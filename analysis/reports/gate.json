@@ -4,14 +4,14 @@
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-28T00:48:30+08:00",
- "finished_at": "2026-11-28T00:50:07+08:00",
- "duration_ms": 97189,
+ "started_at": "2026-11-28T01:01:35+08:00",
+ "finished_at": "2026-11-28T01:03:14+08:00",
+ "duration_ms": 98617,
  "git": {
   "branch": "t11",
-  "head": "794b38e",
+  "head": "9c214ed",
   "dirty": "1",
-  "head_after": "794b38e"
+  "head_after": "9c214ed"
  },
  "stale": false,
  "seed": null,
@@ -33,7 +33,7 @@
    "kind": "journey",
    "ok": true,
    "exit": 0,
-   "duration_ms": 96917,
+   "duration_ms": 98396,
    "passed": 5,
    "failed": 0,
    "skipped": 0,
@@ -43,7 +43,7 @@
    "selector": "journey",
    "report": "analysis/reports/journey.json",
    "env_reason": null,
-   "output_tail": "快照 chart.ruler = '...'\n  ✓ 62 expect_text      0 ms  chart.ruler = '时间 780 个交易日（≈156.0 周）  起 25.49 → 终 17.45'\n  ✓ 63 right_click_menu    32 ms  右键 → 菜单（2 ms）→ menu.stop\n  ✓ 64 click_chart     15 ms  点画布 (0.50, 0.20)\n  ✓ 65 expect_snapshot   150 ms  快照 account.stop_price = 31.43\n  ✓ 66 shot           144 ms  截图 08-tools.png\n  ✓ 67 click          126 ms  点 order.buy → 112 ms 生效\n  ✓ 68 fill            20 ms  order.qty ← '100'\n  ✓ 69 click          242 ms  点 order.submit → 222 ms 生效\n  ✓ 70 shot           145 ms  截图 09-position.png\n  ✓ 71 click           99 ms  点 session.finish → 87 ms 生效\n  ✓ 72 click          243 ms  点 confirm.settle → 216 ms 生效\n  ✓ 73 expect_text      6 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'\n  ✓ 74 click          103 ms  点 settle.csv → 74 ms 生效\n  ✓ 75 shot            96 ms  截图 10-settle.png\n  ✓ 76 click          114 ms  点 settle.again → 67 ms 生效\n  ✓ 77 expect_text      0 ms  home.stat.sessions = '1 局'\n  ✓ 78 probe            6 ms  探针：量 593 次 / 跳 0 次 / 发现 29 条\n[journey] full_cycle 绿｜78 步｜点 337｜71.8s｜量 619 跳 0｜high 0 / medium 7 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen      1 ms  屏幕 home（2 ms）\n  ✓  2 expect_eval      7 ms  document.body.dataset.theme = 'day'\n  ✓  3 shot           224 ms  截图 01-home-day.png\n  ✓  4 click           77 ms  点 theme.toggle → 2 ms 生效\n  ✓  5 expect_eval     16 ms  document.body.dataset.theme = 'night'\n  ✓  6 expect_eval     16 ms  (getComputedStyle(document.body) = '#0b1220'\n  ✓  7 shot           227 ms  截图 02-home-night.png\n  ✓  8 press         1213 ms  按 Enter → 1200 ms 生效\n  ✓  9 expect_eval      3 ms  document.body.dataset.theme = 'night'\n  ✓ 10 shot           148 ms  截图 03-live-night.png\n  ✓ 11 probe           32 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜5.3s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜5/5 条｜168 步｜点 367 次｜96.1s｜high 0 medium 23 low 0｜报告 E:\\ai_project\\juejinshu-wt\\t11\\analysis\\reports\\journey.json\n",
+   "output_tail": "照 chart.ruler = '...'\n  ✓ 62 expect_text      1 ms  chart.ruler = '时间 780 个交易日（≈156.0 周）  起 25.49 → 终 17.45'\n  ✓ 63 right_click_menu   155 ms  右键 → 菜单（1 ms）→ menu.stop\n  ✓ 64 click_chart     49 ms  点画布 (0.50, 0.20)\n  ✓ 65 expect_snapshot   325 ms  快照 account.stop_price = 31.43\n  ✓ 66 shot           523 ms  截图 08-tools.png\n  ✓ 67 click          230 ms  点 order.buy → 195 ms 生效\n  ✓ 68 fill            74 ms  order.qty ← '100'\n  ✓ 69 click          362 ms  点 order.submit → 340 ms 生效\n  ✓ 70 shot           123 ms  截图 09-position.png\n  ✓ 71 click          175 ms  点 session.finish → 162 ms 生效\n  ✓ 72 click          480 ms  点 confirm.settle → 448 ms 生效\n  ✓ 73 expect_text      1 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'\n  ✓ 74 click          163 ms  点 settle.csv → 148 ms 生效\n  ✓ 75 shot           106 ms  截图 10-settle.png\n  ✓ 76 click          234 ms  点 settle.again → 93 ms 生效\n  ✓ 77 expect_text      1 ms  home.stat.sessions = '1 局'\n  ✓ 78 probe           14 ms  探针：量 593 次 / 跳 0 次 / 发现 29 条\n[journey] full_cycle 绿｜78 步｜点 337｜77.9s｜量 619 跳 0｜high 0 / medium 7 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen      3 ms  屏幕 home（4 ms）\n  ✓  2 expect_eval      5 ms  document.body.dataset.theme = 'day'\n  ✓  3 shot           348 ms  截图 01-home-day.png\n  ✓  4 click          239 ms  点 theme.toggle → 1 ms 生效\n  ✓  5 expect_eval      3 ms  document.body.dataset.theme = 'night'\n  ✓  6 expect_eval      2 ms  (getComputedStyle(document.body) = '#0b1220'\n  ✓  7 shot           322 ms  截图 02-home-night.png\n  ✓  8 press         1023 ms  按 Enter → 978 ms 生效\n  ✓  9 expect_eval     10 ms  document.body.dataset.theme = 'night'\n  ✓ 10 shot           327 ms  截图 03-live-night.png\n  ✓ 11 probe           51 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜6.8s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜5/5 条｜168 步｜点 367 次｜97.5s｜high 0 medium 23 low 0｜报告 E:\\ai_project\\juejinshu-wt\\t11\\analysis\\reports\\journey.json\n",
    "high": 0
   }
  ],
