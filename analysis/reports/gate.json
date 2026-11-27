@@ -4,14 +4,14 @@
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-28T02:19:21+08:00",
- "finished_at": "2026-11-28T02:19:22+08:00",
- "duration_ms": 1339,
+ "started_at": "2026-11-28T02:53:43+08:00",
+ "finished_at": "2026-11-28T02:53:45+08:00",
+ "duration_ms": 1474,
  "git": {
   "branch": "t07",
-  "head": "7b49168",
+  "head": "a158aa8",
   "dirty": "1",
-  "head_after": "7b49168"
+  "head_after": "a158aa8"
  },
  "stale": false,
  "seed": null,
@@ -33,7 +33,7 @@
    "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 1230,
+   "duration_ms": 1369,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
@@ -43,7 +43,7 @@
    "selector": "docs",
    "report": null,
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（351 条检查）\n"
+   "output_tail": "[ok] 文档与代码对齐（356 条检查）\n"
   }
  ],
  "failures": [],

@@ -326,8 +326,10 @@
     var note = (chart && chart.minute_note) || "";
     var minute = MINUTE_PERIODS.indexOf(String((chart && chart.period) || "")) >= 0;
     var show = minute && !!note;
-    el.textContent = show ? note : "";
-    el.hidden = !show;
+    /* 4 Hz 每帧都走这里：值没变就不碰 DOM（首页/日线下它一直是空的） */
+    var text = show ? note : "";
+    if (el.textContent !== text) el.textContent = text;
+    if (el.hidden !== !show) el.hidden = !show;
   }
 
   function renderChart(snapshot) {

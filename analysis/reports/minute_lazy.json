@@ -9,7 +9,7 @@
       "period": "15m",
       "bars_before": 465,
       "bars_after": 945,
-      "screen_load_ms": 10,
+      "screen_load_ms": 11,
       "threshold_ms": 500,
       "over_threshold": false
     },
@@ -18,7 +18,7 @@
       "period": "15m",
       "bars_before": 465,
       "bars_after": 945,
-      "screen_load_ms": 632,
+      "screen_load_ms": 629,
       "threshold_ms": 500,
       "over_threshold": true
     }
