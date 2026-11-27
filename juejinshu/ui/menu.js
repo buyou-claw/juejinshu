@@ -73,6 +73,17 @@
   var ORDER_SIDE = { buy: "买入", sell: "卖出", short: "开空", cover: "平空" };
   var ORDER_MAX = { buy: "最多可买", sell: "最多可卖", short: "最多可开空", cover: "最多可平空" };
   var ORDER_LOST = "内核连接中断，这次操作没有生效";
+  /* 票 10：下单框里的四档仓位。框内 `1/2/3/4` 就是这四档；框外 `1/2/4` 仍是播放速度，
+     `3` 在框外保持空闲（不新占键，`docs/03` §6 的 12 组键位总数不动）。 */
+  var GEARS = [
+    { id: "order.frac.1", key: "1", fraction: 0.25, label: "1/4 仓" },
+    { id: "order.frac.2", key: "2", fraction: 0.5, label: "1/2 仓" },
+    { id: "order.frac.3", key: "3", fraction: 0.75, label: "3/4 仓" },
+    { id: "order.frac.4", key: "4", fraction: 1, label: "全仓" }
+  ];
+  var GEAR_KEYS = { "1": 0.25, "2": 0.5, "3": 0.75, "4": 1 };
+  /* 算得出来时那一行放这句（框里的操作提示），算不出来时换成原因 */
+  var GEAR_HINT = "按 1/2/3/4 换档，数量按档位重算";
   /* 交易记录表的列（理由列的数据归票 10，这里只留位置） */
   var TRADE_COLUMNS = ["时间", "动作", "价格", "数量", "金额", "费用", "理由"];
 
@@ -85,6 +96,9 @@
   var stopPrompt = null;  // 买入时的止损提示 {price}
   var pane = null;        // 工具窗当前那一页（本地交互；快照只给数据）
   var orderSeq = null;    // 上一次填进输入框的那一单的 seq（轮询不回填用户输入）
+  var gear = 1;           // 这一单选的是哪一档（本地交互态；股数的真相在 `dialogs.plan`）
+  var planTicket = 0;     // 预估请求的号：迟到的旧结果不许盖掉新档位
+  var qtyTouched = false; // 用户手改过数量：在飞的预估不许把他敲的字擦掉
   var noteEditKey = null; // 上一次回填理由输入框的「seq:编辑态」（同 orderSeq，防轮询擦字）
 
   function $(sel) { return document.querySelector(sel); }
@@ -102,6 +116,11 @@
     return n.toFixed(digits == null ? 2 : digits);
   }
   function round2(v) { return Math.round(Number(v) * 100) / 100; }
+  /** 焦点在输入框里：这时 `1/2/3/4` 是打字，不是选档（票 10）。 */
+  function isTyping(ev) {
+    var tag = (ev && ev.target && ev.target.tagName ? ev.target.tagName : "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  }
   function send(cmd, args, opts) {
     if (JJS.send) return JJS.send(cmd, args || {}, opts);
     return Promise.resolve({ ok: false });
@@ -718,6 +737,122 @@
     return (ORDER_MAX[side] || "最多可") + " " + String(Math.round(n)) + " 股";
   }
 
+  /* ── 票 10：四档仓位（股数只问票 09 的 `order.plan`，界面不自己算）────────── */
+
+  /** 票 09 算出来的那一份预估（快照 `dialogs.plan`；没算过就是 `null`）。 */
+  function planPayload() {
+    return ((snapshot() || {}).dialogs || {}).plan || null;
+  }
+
+  function gearLabel(fraction) {
+    var n = Number(fraction);
+    for (var i = 0; i < GEARS.length; i += 1) {
+      if (Math.abs(GEARS[i].fraction - n) < 1e-9) return GEARS[i].label;
+    }
+    return GEARS[GEARS.length - 1].label;
+  }
+
+  /** 框里那个价 —— 与 `orderSubmit` 同一口径：没改过就交回 `bar.close` 的原值
+   *  （框里只显示 2 位小数；按 3.45 算出 28900 股、却按 3.454 提交成「资金不足」是
+   *  实测过的坑），改过就按用户敲的算。空的/乱的就交给内核用当前 close。 */
+  function boxPrice() {
+    var payload = orderPayload() || {};
+    var input = byId("order.price");
+    var typed = input ? String(input.value == null ? "" : input.value).trim() : "";
+    if (typed && typed === fixed(payload.price)) return Number(payload.price);
+    var unit = Number(typed);
+    return isFinite(unit) && unit > 0 ? unit : null;
+  }
+
+  /** 要一次预估：`order.plan {side, fraction, price?}` —— 只算不改，结果进 `dialogs.plan`。
+   *  回来直接用**这次响应的快照**渲染，不等下一帧轮询（票面的要求）。 */
+  function requestPlan(side, fraction, price) {
+    var ticket = planTicket + 1;
+    planTicket = ticket;
+    var args = { side: String(side || ""), fraction: Number(fraction) };
+    var unit = (price == null || price === "") ? boxPrice() : Number(price);
+    if (isFinite(unit) && unit > 0) args.price = unit;
+    return send("order.plan", args, { quiet: true }).then(function (res) {
+      if (ticket !== planTicket) return res;        // 迟到的旧结果不许盖新档位
+      var plan = res && res.snapshot && res.snapshot.dialogs
+        ? res.snapshot.dialogs.plan : null;
+      applyPlan(plan);
+      return res;
+    });
+  }
+
+  /** 预估回来：数量按它重填；算不出来（`qty=0`）就只把原因说出来，数量不动。
+   *  用户自己敲过数量就不许回填（`order.qty` 的 `input` 会把 `qtyTouched` 立起来）——
+   *  4 Hz 的预估迟到一拍就把「1000」擦成「2800」是票 07 那边实测过的坑。 */
+  function applyPlan(plan) {
+    var payload = orderPayload();
+    if (!payload) return;
+    if (plan && Number(plan.qty) > 0 && !qtyTouched) {
+      var input = byId("order.qty");
+      if (input) input.value = String(Math.round(Number(plan.qty)));
+    }
+    renderGears(payload, plan);
+  }
+
+  /** 选一档：按键与点按钮都到这里，只把 `side`/`fraction` 递给内核。 */
+  function chooseGear(fraction) {
+    var payload = orderPayload();
+    if (!payload || !orderVisible()) return Promise.resolve(null);
+    var plan = planPayload();
+    /* 已经知道算不出股数（可卖 0 / 钱不够一手）：四档置灰，按键也不吃 */
+    if (plan && !(Number(plan.qty) > 0)) return Promise.resolve(null);
+    gear = Number(fraction);
+    qtyTouched = false;                // 选档位 = 请内核重算，覆盖是用户要的
+    renderGears(payload, plan);
+    return requestPlan(payload.side, gear);
+  }
+
+  /** 四档按钮的置灰 / 高亮 + 预估那一行 + 「为什么算不出来」那一行。 */
+  function renderGears(payload, plan) {
+    var qty = plan ? Number(plan.qty) : 0;
+    var usable = !!plan && isFinite(qty) && qty > 0 && !payload.blocked;
+    var why = plan && plan.reason ? String(plan.reason) : "";
+    GEARS.forEach(function (item) {
+      var btn = byId(item.id);
+      if (!btn) return;
+      btn.disabled = !usable;
+      var on = usable && Math.abs(item.fraction - gear) < 1e-9;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.setAttribute("title", usable
+        ? "按 " + item.key + "：" + item.label
+        : (why || "算不出可下股数"));
+    });
+    var planText;
+    if (!plan) {
+      /* 还没算出来（开框到第一份预估之间）：先说清这一方向的上限，别空着 */
+      planText = maxHint(String((payload && payload.side) || ""), payload && payload.max_qty);
+    } else if (usable) {
+      planText = gearLabel(gear) + " · 预估 " + String(Math.round(qty)) + " 股";
+    } else {
+      planText = "算不出可下股数";
+    }
+    setText('[data-test="order.max_qty"]', planText);
+    /* 原因那一行常年占两行位置：算得出来就放操作提示，算不出来才是那句人话 */
+    setText('[data-test="order.plan_reason"]', why || GEAR_HINT);
+    var reasonEl = document.querySelector('[data-test="order.plan_reason"]');
+    if (reasonEl) reasonEl.classList.toggle("why", !!why);
+  }
+
+  function resetGears() {
+    GEARS.forEach(function (item) {
+      var btn = byId(item.id);
+      if (!btn) return;
+      btn.disabled = true;
+      btn.classList.remove("on");
+      btn.setAttribute("aria-pressed", "false");
+    });
+    setText('[data-test="order.max_qty"]', "");
+    setText('[data-test="order.plan_reason"]', "");
+    var reasonEl = document.querySelector('[data-test="order.plan_reason"]');
+    if (reasonEl) reasonEl.classList.remove("why");
+  }
+
   /** 按快照画这一单：开/关、默认数量与价格、框内错误、能不能提交。
    *  默认值只在**新开的一单**（`seq` 变了）时回填 —— 4 Hz 轮询不能擦掉用户输入。 */
   function renderOrder(snap) {
@@ -726,26 +861,36 @@
     var payload = (snap && snap.dialogs && snap.dialogs.order) || null;
     if (!payload) {
       el.hidden = true;
+      if (orderSeq !== null) {         // 刚关掉这一单：在飞的预估作废、四档复位
+        planTicket += 1;
+        gear = 1;
+        setOrderError("");
+        resetGears();
+      }
       orderSeq = null;
-      setOrderError("");
       return;
     }
     el.hidden = false;
     var side = String(payload.side || "");
     var blocked = !!payload.blocked;
+    var plan = (snap && snap.dialogs && snap.dialogs.plan) || null;
     setText('[data-test="order.title"]',
       "下单 · " + (payload.label || ORDER_SIDE[side] || ""));
-    setText('[data-test="order.max_qty"]', maxHint(side, payload.max_qty));
     if (payload.seq !== orderSeq) {
       orderSeq = payload.seq;
+      gear = 1;                        // 新开一单：从「全」起算（与开框时的默认量同一档）
+      qtyTouched = false;
       var qty = byId("order.qty");
       var price = byId("order.price");
       if (qty) qty.value = payload.qty == null ? "" : String(payload.qty);
       if (price) {
         price.value = payload.price == null ? "" : fixed(payload.price);
       }
-      if (qty && !blocked) { qty.focus(); qty.select(); }
+      /* 开框就按「全」算一次预估：框上的股数从此由 `dialogs.plan` 说话。
+         不自动聚焦数量框 —— 焦点留在输入框里，`1/2/3/4` 就成了打字而不是选档。 */
+      requestPlan(side, gear, payload.price);
     }
+    renderGears(payload, plan || null);
     /* 框里的原因：`order.open` 被拒（根本下不了）与 `order.submit` 被拒（填错了）同一处说 */
     setOrderError(payload.error ? String(payload.error.text || "") : "");
     var reason = payload.error ? String(payload.error.text || "") : "";
@@ -787,9 +932,12 @@
     });
   }
 
-  /** 取消/关闭：只把框收掉，**不产生成交、不动账**（内核 `order.cancel`）。 */
+  /** 取消/关闭：只把框收掉，**不产生成交、不动账**（内核 `order.cancel`）。
+   *
+   *  **不按页面缓存提前返回**：框可能已经在**内核**里开着、而页面这一拍还没轮询到 ——
+   *  `test_expiry_ui` 实测过这一下被吞掉（点完买马上点取消，框关不掉，等 4 s 超时）。
+   *  内核的 `order.cancel` 是幂等的，多发一条没有副作用。 */
   function orderCancel() {
-    if (!orderPayload()) return Promise.resolve(null);
     setOrderError("");
     orderSeq = null;
     return send("order.cancel", {}, { quiet: true });
@@ -954,8 +1102,9 @@
       if (toolsOpen) closeTools();
     }, true);
 
-    /* 下单框开着时：Enter 提交、Esc（上面那条）取消，其余键不再传给 app.js ——
-       否则框还开着就按 B 会在下面又开一单（一次点击变两次操作）。 */
+    /* 下单框开着时：Enter 提交、`1/2/3/4` 选四档（焦点在输入框里时不算）、Esc（上面那条）
+       取消，其余键不再传给 app.js —— 否则框还开着就按 B 会在下面又开一单（一次点击变两次
+       操作）。**框关着这条整段失效**：那时 `1/2/4` 仍是 1×/2×/4× 播放速度（票 10）。 */
     document.addEventListener("keydown", function (ev) {
       if (!orderVisible()) return;
       if (ev.key === "Enter") {
@@ -964,7 +1113,15 @@
         orderSubmit();
         return;
       }
-      if (ev.key !== "Escape") ev.stopPropagation();
+      if (ev.key === "Escape") return;             // 上面那条 Esc 只收框
+      var fraction = GEAR_KEYS[ev.key];
+      if (fraction != null && !isTyping(ev)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        chooseGear(fraction);
+        return;
+      }
+      ev.stopPropagation();
     }, true);
   }
 
@@ -1030,6 +1187,13 @@
     /* 07 下单框：提交 / 取消 / 点遮罩=取消（关闭对话框不产生成交） */
     on("order.submit", orderSubmit);
     on("order.cancel", orderCancel);
+    /* 票 10：四档仓位的按钮面（`1/4` `1/2` `3/4` `全`）—— 与框内按键走同一条 `chooseGear` */
+    GEARS.forEach(function (item) {
+      on(item.id, function () { chooseGear(item.fraction); });
+    });
+    /* 手改数量 = 用户自己说了算：在飞的预估回来也不再覆盖（见 `applyPlan`） */
+    var qtyBox = byId("order.qty");
+    if (qtyBox) qtyBox.addEventListener("input", function () { qtyTouched = true; });
     var shell = orderEl();
     if (shell) {
       shell.addEventListener("click", function (ev) {
@@ -1082,6 +1246,10 @@
     orderCancel: orderCancel,
     orderPayload: orderPayload,
     renderOrder: renderOrder,
+    /* 10 的四档仓位（门/别的票按名字用得上，读的都是快照） */
+    orderPlan: planPayload,
+    chooseGear: chooseGear,
+    orderGear: function () { return gear; },
     /* 10 的理由气泡（`dialogs.note`；门按 `note.bubble/editor/save/cancel` 点） */
     openNote: openNote,
     closeNote: closeNote,

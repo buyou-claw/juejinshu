@@ -1120,6 +1120,26 @@ label.set-row{ cursor: default; }
   font-size: calc(12.5px * var(--fs)); line-height: 1.45;
 }
 .modal-error:empty{ display: none; }
+/* 10：下单框里的四档仓位（1/4 · 1/2 · 3/4 · 全）与「为什么算不出来」那一行。
+   两行都**先把位置占住**（`min-height`）：预估是异步算回来的，文本一出现就把下面
+   的数量/价格/按钮顶下去 —— 手指已经按下去的那一下就会落空（实测：到期点买马上点取消，
+   框关不掉，四秒超时）。占位之后框的高度从头到尾一样。 */
+.order-gears{ display: flex; gap: 6px; margin: 0 0 10px; }
+.order-gears button{ flex: 1 1 0; min-height: 30px; padding: 6px 4px; }
+.order-gears button b{
+  margin-left: 3px; font-size: calc(10.5px * var(--fs)); font-weight: 600; opacity: .45;
+}
+.order-gears button.on{ background: var(--panel2); color: var(--fg); font-weight: 600; }
+.order-gears button[disabled]{ opacity: .45; cursor: not-allowed; }
+.order-estimate{
+  margin: 0 0 8px; min-height: 1.45em; color: var(--muted);
+  font-size: calc(12px * var(--fs)); line-height: 1.45; font-family: var(--num);
+}
+.order-reason{
+  margin: 0 0 10px; min-height: 2.9em; max-height: 2.9em; overflow-y: auto;
+  color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.45;
+}
+.order-reason.why{ color: var(--accent); }
 
 .note-bubble{
   position: fixed; z-index: 85; width: 188px;
@@ -1156,6 +1176,7 @@ body[data-touch="true"] .act{ min-height: 68px; min-width: 104px; }
 body[data-touch="true"] .speed{ height: 68px; }
 body[data-touch="true"] .speed button{ min-height: 68px; min-width: 104px; font-size: 16px; }
 body[data-touch="true"] .modal-actions button{ min-height: 68px; min-width: 104px; font-size: 16px; }
+body[data-touch="true"] .order-gears button{ min-height: 64px; font-size: 16px; }
 /* 触屏下操作条放不下就横向滚，不要把按钮压扁 */
 body[data-touch="true"] .action-bar{ overflow-x: auto; }
 body[data-touch="true"] .act span{ font-size: 16px; }

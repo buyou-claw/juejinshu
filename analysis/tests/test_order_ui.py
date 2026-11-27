@@ -225,7 +225,10 @@ def test_buy_and_sell_boxes_default_to_max_qty_and_close_price(app):
     assert int(value_of(app, "order.qty")) == max_qty_docs(100000.0, price)
     assert float(value_of(app, "order.price")) == pytest.approx(price)
     assert text_of(app, "order.title") == "下单 · 买入"
-    assert "最多可买" in text_of(app, "order.max_qty")
+    # 票 10 起这一行是**档位预估**（开框默认「全仓」，数就是最大可买；`docs/08` S6）
+    qty0 = int(value_of(app, "order.qty"))
+    assert wait(app, lambda: text_of(app, "order.max_qty")
+                == "全仓 · 预估 %d 股" % qty0, 4), text_of(app, "order.max_qty")
     assert text_of(app, "order.error") == ""
     close_box(app)
 

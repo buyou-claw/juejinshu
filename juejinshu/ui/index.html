@@ -688,7 +688,15 @@
   <div class="modal" id="order-dialog" data-id="order.dialog" hidden>
     <div class="modal-card">
       <h3 data-test="order.title">下单</h3>
-      <p class="modal-hint" data-test="order.max_qty"></p>
+      <p class="order-estimate" data-test="order.max_qty"></p>
+      <!-- 票 10：四档仓位（框内按 1/2/3/4；框外 1/2/4 仍是播放速度、3 仍空闲） -->
+      <div class="order-gears" role="group" aria-label="仓位档位">
+        <button class="btn-quiet small" data-id="order.frac.1" title="按 1：1/4 仓" disabled>1/4<b>1</b></button>
+        <button class="btn-quiet small" data-id="order.frac.2" title="按 2：1/2 仓" disabled>1/2<b>2</b></button>
+        <button class="btn-quiet small" data-id="order.frac.3" title="按 3：3/4 仓" disabled>3/4<b>3</b></button>
+        <button class="btn-quiet small" data-id="order.frac.4" title="按 4：全仓" disabled>全<b>4</b></button>
+      </div>
+      <p class="order-reason" data-test="order.plan_reason"></p>
       <label class="modal-row">数量 <input type="number" inputmode="numeric" step="100" min="0" data-id="order.qty" aria-label="数量"></label>
       <label class="modal-row">价格 <input type="number" inputmode="decimal" step="0.01" min="0" data-id="order.price" aria-label="价格"></label>
       <p class="modal-error" data-test="order.error" role="alert"></p>
