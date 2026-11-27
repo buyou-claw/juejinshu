@@ -86,6 +86,21 @@ def open_menu(app: uiapp.App) -> None:
     assert wait(app, lambda: visible(app, "chart.menu"), 4), "右键没打开菜单"
 
 
+def arm_menu_item(app: uiapp.App, data_id: str) -> None:
+    """点一个菜单项，并**等到它确实可点**（可见、且没有 `disabled`）。
+
+    `menu.js` 的 `openChart` 会先 `enableItems()` 再把菜单显出来；这两件事同一次
+    JS 任务里做完，所以「可见」通常已经蕴含「可用」。仍然等一次是因为菜单每帧重排
+    （18 项两列），`settle()` 读到盒子不等于这一帧的按钮已经是最终那一份 ——
+    等的是**可观测终态**，不是猜时间。
+    """
+    assert wait(app, lambda: bool(app.eval_js(
+        "(function(){var b=document.querySelector(%s);"
+        "return !!(b && !b.disabled && !b.hidden);})()"
+        % json.dumps(sel(data_id)))), 4), "%s 一直是灰的/不存在" % data_id
+    app.click(data_id)
+
+
 def click_chart(app: uiapp.App, rx: float, ry: float = 0.3) -> None:
     """画布里的一个点：取 **svg.chart-svg** 的盒子（与 `accept_v0._chart_xy` 同一口径）。"""
     area = box(app, "svg.chart-svg")
@@ -95,16 +110,58 @@ def click_chart(app: uiapp.App, rx: float, ry: float = 0.3) -> None:
     app.click_xy(round(x, 2), round(y, 2))
 
 
+def points_taken(app: uiapp.App) -> int:
+    """界面已经收下的取点数（`menu.js` 自己暴露的读数）。"""
+    return int(app.eval_js("(JJS.menu && JJS.menu.drawPoints()) ? "
+                           "JJS.menu.drawPoints().length : 0") or 0)
+
+
+def armed(app: uiapp.App) -> str | None:
+    """界面当前挂在哪个取点态（`draw` / `ruler` / `annotation` / `stop` / None）。"""
+    return app.eval_js("(JJS.menu && JJS.menu.arms) ? JJS.menu.arms() : null")
+
+
+def take_point(app: uiapp.App, tool: str, index: int, need: int,
+               rx: float, ry: float, tries: int = 3) -> None:
+    """在画布上取第 `index` 个点，**等到它真进了界面的取点态**才算数。
+
+    为什么不能点一下就走：`click_xy` 派发的是真鼠标事件，而 `chart.js` 的重画是
+    `svg.innerHTML = ...`。按下与抬起之间要是被重画换掉节点，浏览器一个 `click` 都不合成
+    （2026-11-28 全量偶发：黄金分割的两个点一个都没进，`chart.drawings` 少一条，
+    见 `docs/05` §10）。`cdp.click_at` 已经按住重绘堵住这条路；这里再盯一层**可观测终态**，
+    让「点丢了」变成一次可数的重派，而不是静默少一个点：
+
+    * 不是最后一个点 → 等 `JJS.menu.drawPoints()` 的条数到 `index`；
+    * 最后一个点 → 等取点态退出（`arms() is None`），那条线这时才发得出去。
+
+    重派的是**没送达的输入**（`docs/05` §8 第 1 条），不是失败后重试断言（第 2 条）。
+    """
+    for attempt in range(1, tries + 1):
+        click_chart(app, rx, ry)
+        if index < need:
+            if wait(app, lambda: points_taken(app) >= index, 3):
+                return
+        elif wait(app, lambda: armed(app) is None, 3):
+            return
+        if attempt < tries:
+            app.retries += 1                 # 进报告的口径与 `_overlay_retry` 同一条
+    raise AssertionError(
+        "%s 的第 %d 个点没进选点态（重派 %d 次；drawPoints=%d，arms=%r）"
+        % (tool, index, tries, points_taken(app), armed(app)))
+
+
 def draw(app: uiapp.App, tool: str, points: tuple[tuple[float, float], ...]) -> None:
     """右键 → 那一项 → 在画布上点够点数（菜单每点一次都要重新右键）。"""
     open_menu(app)
-    app.click("menu.draw." + tool)
+    arm_menu_item(app, "menu.draw." + tool)
     assert wait(app, lambda: not visible(app, "chart.menu"), 4), tool + " 点完菜单没收起"
+    assert wait(app, lambda: armed(app) == "draw", 4), \
+        "%s 没进取点态（arms=%r）" % (tool, armed(app))
     if len(points) > 1:
         assert wait(app, lambda: visible(app, "mark.hint"), 4), \
             "%s 应该进入多点取点态（mark.hint 出现）" % tool
-    for rx, ry in points:
-        click_chart(app, rx, ry)
+    for index, (rx, ry) in enumerate(points, start=1):
+        take_point(app, tool, index, len(points), rx, ry)
 
 
 def drawings(app: uiapp.App) -> list[dict]:

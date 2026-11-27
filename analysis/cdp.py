@@ -396,14 +396,37 @@ class CDP:
         try:
             rect = self.settle(selector, timeout=timeout, hit=True)
             x, y = self._centre(rect)
-            self._send("Input.dispatchMouseEvent",
-                       {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
+            self._dispatch_at(x, y)
+        finally:
+            self._hold(False)
+
+    def _dispatch_at(self, x: float, y: float, count: int = 1) -> None:
+        """在视口坐标 `(x, y)` 派发真点击（`count=2` 派真双击）。**不**动重绘闸。
+
+        调用方负责按住：`click` / `click_at` 都会，别直接调它。
+        """
+        self._send("Input.dispatchMouseEvent",
+                   {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
+        for step in range(1, max(1, int(count)) + 1):
             self._send("Input.dispatchMouseEvent",
                        {"type": "mousePressed", "x": x, "y": y, "button": "left",
-                        "buttons": 1, "clickCount": 1})
+                        "buttons": 1, "clickCount": step})
             self._send("Input.dispatchMouseEvent",
                        {"type": "mouseReleased", "x": x, "y": y, "button": "left",
-                        "buttons": 0, "clickCount": 1})
+                        "buttons": 0, "clickCount": step})
+
+    def click_at(self, x: float, y: float, count: int = 1) -> None:
+        """按视口坐标点一下（画布取点用）。**派发期间按住重绘**，与 `click` 同一条保险。
+
+        为什么非按住不可（2026-11-28 实测，`.tmp` 探针）：`chart.js` 每次真重画都是
+        `svg.innerHTML = ...` —— 按下时命中的是旧的背景 `<rect>`，抬起前那一拍重画把它
+        换成新节点，浏览器就**一个 `click` 都不合成**（挂在 svg / `.chart-wrap` /
+        document 上的监听器全都收不到，40/40 丢）。而 `chart.drawings` 一变就必然重画一次，
+        紧接着门就要点下一个点 —— 相位正好撞上。按住重绘，节点就不会在按下与抬起之间被换掉。
+        """
+        self._hold(True)
+        try:
+            self._dispatch_at(x, y, count=count)
         finally:
             self._hold(False)
 

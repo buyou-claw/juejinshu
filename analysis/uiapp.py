@@ -624,17 +624,13 @@ class App:
 
         `count=2` 派的是**真双击**（第二下带 `clickCount=2`，浏览器才会合成 `dblclick`）——
         理由气泡的「看点 / 双击进编辑」两态就靠它（`docs/02` §7.2）。
+
+        派发期间按住重绘（`cdp.click_at`）：`chart.js` 的重画是 `svg.innerHTML = ...`，
+        按下与抬起之间被换掉一次，浏览器就一个 `click` 都不合成（2026-11-28 的
+        `test_draw_ui` 全量偶发就是这么丢的点，见 `docs/05` §10）。
         """
-        send = self._need_cdp()._send
-        send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
-                                          "button": "none"})
-        for step in range(1, max(1, int(count)) + 1):
-            send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
-                                              "button": "left", "buttons": 1,
-                                              "clickCount": step})
-            send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
-                                              "button": "left", "buttons": 0,
-                                              "clickCount": step})
+        self._note("click_xy", "%s,%s" % (round(x, 1), round(y, 1)))
+        self._need_cdp().click_at(x, y, count=count)
 
     def double_click(self, selector_or_id: str) -> None:
         """在元素中心双击（`click_xy(count=2)` 的便捷写法）。"""
