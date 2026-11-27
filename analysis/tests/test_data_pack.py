@@ -289,3 +289,83 @@ def test_wire_gives_any_raw_pack_the_eight_periods():
     assert len(wired.bars("sh000000", "5m")) == 2                  # 原始级别原样
     with pytest.raises(KernelError):
         wired.bars("sh000000", "7m")
+
+
+# ---------------------------------------------------------------- 分钟覆盖也走 DataPack（评审 A1）
+
+
+class _RangeLib:
+    """只实现 `minute_ranges()` 的替身：数一数被问了几次（整表 3808 行，拷一次都心疼）。"""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.calls = 0
+
+    def minute_ranges(self):
+        self.calls += 1
+        return dict(self.rows)
+
+    def daily_bars(self, symbol):        # 让 `DirectoryPack.raw_bars` 也不会炸
+        return []
+
+    def minute_bars(self, symbol, start=None, end=None):
+        return []
+
+
+def test_a_pack_that_cannot_report_coverage_says_none():
+    """默认实现返回 `None`（「这个包表达不了覆盖」），不是抛、也不是编一个区间。
+
+    这是 `DataPack` 契约的一部分（`adr/0015`）：平板包只要不覆盖
+    `minute_range()`，缺口提示就按「不知道」处理 —— 与 `docs/03` §7 那条退化口径一致。
+    """
+    class Bare(pack.DataPack):
+        def bars(self, symbol, period, start=None, end=None):
+            return []
+
+    assert Bare().minute_range("sh600000") is None
+
+
+def test_directory_pack_minute_range_matches_the_library_and_reads_it_once():
+    """`DirectoryPack.minute_range(code)` = 库里那一行；同一只票只整表拷一次。"""
+    lib = _RangeLib({"sh600000": (19991230, 20011231), "sz000001": (20050104, 20260227)})
+    datapack = periods.directory_pack(lib)
+
+    assert datapack.minute_range("sh600000") == (19991230, 20011231)
+    assert datapack.minute_range("sh600000") == (19991230, 20011231)
+    assert lib.calls == 1, "同一只票问两次却整表拷了 %d 次" % lib.calls
+    assert datapack.minute_range("sz000001") == (20050104, 20260227)
+    assert lib.calls == 2, "换了票才该再问一次"
+    assert datapack.minute_range("sh688888") is None, "库里没有这只票 → None"
+
+
+def test_minute_coverage_asks_the_pack_not_the_library_inside_it():
+    """`_minute_coverage` 只认 `session.pack.minute_range`（评审 A1 的牙齿）。
+
+    `pack` 上挂一个**碰不得的 `.lib`**：谁再像修前那样反查
+    `getattr(session.pack, "lib").minute_ranges()`，这条就红。
+    """
+    from juejinshu.kernel.providers import live
+
+    class Trap:
+        @property
+        def lib(self):                          # pragma: no cover - 一旦被读就炸
+            raise AssertionError("provider 又去抓 DataPack 的私有 .lib 了（`docs/03` §2）")
+
+    class Pack(pack.DataPack):
+        lib = Trap()
+
+        def bars(self, symbol, period, start=None, end=None):
+            return []
+
+        def minute_range(self, symbol):
+            return (19991230, 20011231) if symbol == "sh600000" else None
+
+    class Session:
+        pack = Pack()
+        code = "sh600000"
+
+    assert live._minute_coverage(Session()) == (19991230, 20011231)
+    Session.code = "sz000001"
+    assert live._minute_coverage(Session()) is None
+    Session.pack = None
+    assert live._minute_coverage(Session()) is None

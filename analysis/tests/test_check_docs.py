@@ -66,6 +66,49 @@ def test_it_catches_tracked_temp_files(monkeypatch, capsys):
         check_docs.subprocess.run = real_run
 
 
+@pytest.mark.parametrize("name", [
+    ".tmp/scratch.py",              # 原来的判据只抓这一个形状
+    ".tmp_probe5_run/run/kernel.py",   # ← 2026-11 真被提交过一次的那种（评审 A8）
+    ".tmpXXX",
+    ".tmp",
+    "analysis/.tmp_ui/step.txt",
+    "docs\\.tmp_pack\\pool.json",    # Windows 分隔符也算
+])
+def test_every_tmp_shape_counts_as_a_temp_path(name):
+    """`.tmp*` 的每一种形状都算临时物 —— 判据不许只认 `.tmp/`（评审 A8 的牙齿）。"""
+    assert check_docs._is_tmp_path(name), "%r 逃过了 .tmp* 的判据" % name
+
+
+@pytest.mark.parametrize("name", [
+    "juejinshu/core/store.py",
+    "analysis/reports/gate.json",
+    "docs/05-测试框架.md",
+    "cache/pool.json",              # 是 cache 不是 .tmp，归另一条检查
+    "tools/tmp_build.py",           # 不以点开头，不是临时目录
+])
+def test_an_ordinary_path_is_not_a_temp_path(name):
+    """反向：正常路径不许被误判（否则这道检查会天天红，最后一定被关掉）。"""
+    assert not check_docs._is_tmp_path(name), "%r 被误判成临时物" % name
+
+
+def test_it_catches_a_tmp_underscore_directory(monkeypatch, capsys):
+    """整条检查的牙齿：`.tmp_probe5_run/` 进库 → 退出 1 并点名（评审 A8 的现场）。"""
+    real_run = check_docs.subprocess.run
+
+    class Fake:
+        stdout = "juejinshu/core/store.py\n.tmp_probe5_run/run/logs/app.log\n"
+
+    def fake_run(*args, **kwargs):                      # noqa: ANN002, ANN003
+        return Fake()
+
+    monkeypatch.setattr(check_docs.subprocess, "run", fake_run)
+    try:
+        assert check_docs.main() == 1
+        assert ".tmp_probe5_run/run/logs/app.log" in capsys.readouterr().out
+    finally:
+        check_docs.subprocess.run = real_run
+
+
 def test_a_gate_calling_test_without_slow_is_named():
     """调真门却没带 `slow` → 必须点名（第 11 条）。
 

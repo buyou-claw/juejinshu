@@ -7,7 +7,10 @@ __pycache__/
 venv/
 # 本机日志与临时产物
 *.log
-.tmp/
+# `.tmp` 这一族没有固定形状：`.tmp/`、`.tmp_*`、`.tmpXXX` 都是同一件事。
+# 只写 `.tmp/` 会漏掉 `.tmp_probe5_run/`（2026-11 真被提交过一次，评审 A8）。
+.tmp*/
+.tmp*
 # 评测/调试留下的截图（报告 JSON 保留入库当证据）
 analysis/reports/*.png
 # 失败诊断包（docs/05 §6：运行期证据，滚动留 5 份，不入库）

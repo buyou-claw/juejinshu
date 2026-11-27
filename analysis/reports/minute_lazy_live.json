@@ -2,11 +2,11 @@
   "name": "minute_lazy_live",
   "code": "sh600004",
   "period": "15m",
-  "lib": "E:\\ai_project\\trader-pratice\\resource_lib",
+  "lib": "真资源库（绝对路径不入库：评审 A6）",
   "bars_before": 465,
   "bars_after": 945,
-  "screen_load_ms": 60,
   "threshold_ms": 500,
   "over_threshold": false,
-  "candles_painted": 945
+  "candles_painted": 945,
+  "note": "只放可复现的读数：墙钟与绝对路径不进库（评审 A6）"
 }

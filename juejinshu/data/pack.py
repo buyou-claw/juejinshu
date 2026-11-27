@@ -55,6 +55,19 @@ class DataPack(ABC):
         """取 bars；`start`/`end` 为 `YYYY-MM-DD`，None 表示不限。"""
         raise NotImplementedError
 
+    def minute_range(self, symbol: str) -> tuple[int, int] | None:
+        """这票的分钟起止 `(first, last)`（`YYYYMMDD`）；**报不出来就是 `None`**。
+
+        为什么在 `DataPack` 上（`docs/03` §2「唯一取数入口」，`adr/0015`）：分钟覆盖也是
+        「这个数据源知道的事」，与 `bars()` 同一层。以前由 provider 反查
+        `ResourceLibrary.minute_ranges()` 拿，等于在 `DataPack` 契约外面又开一跳 ——
+        换成平板包时那一跳取不到，缺口提示会**静默消失**而不是按契约说话。
+
+        默认实现返回 `None`（= 「这个包表达不了覆盖」）：宁可提示不出现，也不编一个区间。
+        能报的实现（`DirectoryPack`）覆盖它就够，调用点不用分支。
+        """
+        return None
+
 
 def _clip(bars: Sequence[Bar], start: Any = None, end: Any = None) -> list[Bar]:
     """按 `YYYY-MM-DD`（或 8 位 int）闭区间裁剪；两端都 None 就原样返回。"""
@@ -83,6 +96,9 @@ class DirectoryPack(DataPack):
                                                      Sequence[Bar]] | None = None) -> None:
         self.lib = lib
         self._aggregate = aggregate
+        #: `code -> (first, last) | None`：`minute_ranges()` 每次都整表拷一份 3808 行，
+        #: 而快照 4 Hz 都要问同一只票 —— 覆盖范围按票记一次（`adr/0015`）。
+        self._minute_range_memo: dict[str, tuple[int, int] | None] = {}
 
     def with_aggregate(self, aggregate: Callable[[Sequence[Bar], str],
                                                  Sequence[Bar]]) -> "DirectoryPack":
@@ -111,6 +127,28 @@ class DirectoryPack(DataPack):
         if period == RAW_MINUTE_PERIOD:
             return _clip(self.lib.minute_bars(symbol, start=start, end=end), start, end)
         raise KernelError("BAD_REQUEST", f"{period} 不是原始级别（只有 5m / 1d）")
+
+    def minute_range(self, symbol: str) -> tuple[int, int] | None:
+        """`coverage.db.minute_range` 里这一票的那一行（按票记一次）。
+
+        资源库报不出来（没有 `coverage.db`、表里没这只票）→ `None`：调用方按
+        「不知道覆盖」处理，与 `docs/03` §7 写的那条退化口径一致。
+        """
+        code = str(symbol)
+        if code in self._minute_range_memo:
+            return self._minute_range_memo[code]
+        got: tuple[int, int] | None = None
+        getter = getattr(self.lib, "minute_ranges", None)
+        if callable(getter):
+            try:
+                pair = (getter() or {}).get(code)
+                if pair and len(tuple(pair)) >= 2:
+                    first, last = int(pair[0]), int(pair[1])
+                    got = (first, last) if first and last else None
+            except (KernelError, OSError, ValueError, TypeError, AttributeError):
+                got = None
+        self._minute_range_memo[code] = got
+        return got
 
     def bars(
         self,

@@ -84,6 +84,15 @@ def section(text: str, head: str) -> str:
     return rest[:nxt.start()] if nxt else rest
 
 
+#: 路径里任意一段（含首段、含文件名本身）以 `.tmp` 开头就算临时物：`.tmp/`、`.tmp_x/`、
+#: `.tmpXXX` 都抓得住。返回**是否命中**，判据只有这一份。
+def _is_tmp_path(name: str) -> bool:
+    for part in str(name).replace("\\", "/").split("/"):
+        if part.startswith(".tmp"):
+            return True
+    return False
+
+
 #: 一句话就能判「这个测试文件真起浏览器」的六个抓手。前四条是 `docs/05` §4 的原话，
 #: 后两条（`cdp.CDP(` / `import cdp`）补上第 5 个漏网文件 `test_cdp_smoke.py` —— 它绕过
 #: `uiapp` 直连 CDP，只按 `docs/05` 的字面判据会漏掉 7 条真起 Edge 的用例。
@@ -341,7 +350,14 @@ def main() -> int:
                                  text=True, timeout=20).stdout.splitlines()
     except Exception:                                        # noqa: BLE001
         tracked = []
-    for pattern, why in ((".tmp/", "临时脚本不进库"), ("cache/", "运行期状态不进库（T4）"),
+    # `.tmp` 这一族**没有固定形状**：`.tmp/`、`.tmp_*`、`.tmpXXX` 都是同一件事（临时目录
+    # 被误提交）。判据写成子串 `".tmp/"` 时抓不到 `.tmp_probe5_run/…` —— 2026-11 那次
+    # 真被提上去过一次，而这条检查当时是绿的（评审 A8）。所以用路径分量前缀匹配。
+    tmp_hits = [name for name in tracked if _is_tmp_path(name)]
+    check("仓库里没有 .tmp*", not tmp_hits,
+          "临时脚本不进库：git rm --cached %s（`.tmp/`、`.tmp_*`、`.tmpXXX` 都算）"
+          % " ".join(tmp_hits[:3]))
+    for pattern, why in (("cache/", "运行期状态不进库（T4）"),
                          ("__pycache__/", "字节码不进库"), (".pyc", "字节码不进库")):
         hits = [name for name in tracked if pattern in name]
         check(f"仓库里没有 {pattern}", not hits, f"{why}：git rm --cached {' '.join(hits[:3])}")

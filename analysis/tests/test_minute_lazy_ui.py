@@ -10,7 +10,7 @@
 3. **切回日线后提示消失**：日线不看分钟缺口，提示条必须收起来；
 4. 15 分下缩到最左再往左拉一屏：`chart.bars` 真的变多、画布上照样有蜡烛（不白屏），
    并且把这一下的 `/chart.load_ms` 落进 `analysis/reports/minute_lazy_live.json`
-   （字段 `screen_load_ms` / `threshold_ms` / `over_threshold`）。
+   （字段 `threshold_ms` / `over_threshold`；墙钟与绝对路径只印 stdout，不进库 —— 评审 A6）。
 
 开局用 `train.start` 命令点票（不是鼠标）：真实用户靠池子随机抽，而这几条判据要**指定**
 缺口票与完整票，随机抽到哪只是运气。除此之外一律真点击（周期按钮、缩小按钮），断言走
@@ -172,10 +172,12 @@ def test_pulling_left_one_screen_fills_the_chart_and_lands_in_a_report(app):
     assert 0 <= ms < 5000, "耗时读数不合理：%r ms" % (ms,)
 
     payload = {"name": "minute_lazy_live", "code": FULL_CODE, "period": "15m",
-               "lib": str(LIB_PATH), "bars_before": before, "bars_after": len(bars),
-               "screen_load_ms": ms, "threshold_ms": THRESHOLD_MS,
+               "lib": "真资源库（绝对路径不入库：评审 A6）",
+               "bars_before": before, "bars_after": len(bars),
+               "threshold_ms": THRESHOLD_MS,
                "over_threshold": ms >= THRESHOLD_MS,
-               "candles_painted": candles(app)}
+               "candles_painted": candles(app),
+               "note": "只放可复现的读数：墙钟与绝对路径不进库（评审 A6）"}
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                       encoding="utf-8")

@@ -225,6 +225,21 @@ def _note_retries(app: uiapp.App, probes: probe_mod.Probes, ident: str,
         {"retries": now - before}))
 
 
+#: 「等了多少毫秒」超过这条线就记一条 `medium`：等终态本身合规，但**等很久**说明界面
+#: 追不上（或那一步本来就在等一张慢网络），是信号不是结论（`docs/05` §8）。
+SLOW_WAIT_MS = 400
+
+
+def _note_slow_wait(probes: probe_mod.Probes, op: str, target: str, waited: int) -> None:
+    """等终态等了很久 → 记一条 `medium`（不翻红）。"""
+    if waited <= SLOW_WAIT_MS:
+        return
+    probes.findings.append(probe_mod.Finding(
+        "expect.slow", probe_mod.MEDIUM, target,
+        "%s 等了 %d ms 才等到终态（阈值 %d ms）" % (op, waited, SLOW_WAIT_MS),
+        {"waited_ms": waited, "op": op}))
+
+
 def _capture_failure(app: uiapp.App, ctx: dict[str, Any], spec: dict[str, Any],
                      stamp: str, index: int) -> None:
     """失败现场（`docs/07` §4）：一张按**步号**命名的截图 + 一份内核快照现场。
@@ -245,6 +260,23 @@ def _capture_failure(app: uiapp.App, ctx: dict[str, Any], spec: dict[str, Any],
         pass
 
 
+def wait_read(read: Any, ok: Any, ms: float, what: str) -> tuple[Any, int]:
+    """反复 `read()` 直到 `ok(值)` 成真或到 `ms` 截止；返回 `(最后读到的值, 实测等了几毫秒)`。
+
+    这是「**等状态到达**」，不是「断言重试」（`docs/05` §8 的分界）：断言仍然只有一次
+    判定 —— 循环只负责把「界面追上内核」的那一拍等出来，超时了就带着最后读到的值判红，
+    一次都不吞。`expect_text` / `expect_eval` / `expect_snapshot` 三处共用这一份，
+    别各自再写一个 deadline 循环（评审 B10 / A5）。
+    """
+    started = time.perf_counter()
+    deadline = started + max(0.0, float(ms))
+    while True:
+        got = read()
+        if ok(got) or time.perf_counter() >= deadline:
+            return got, int((time.perf_counter() - started) * 1000)
+        time.sleep(0.05)
+
+
 def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
              ctx: dict[str, Any]) -> str:
     """执行一步，返回一句人话；失败抛 `StepFail`。"""
@@ -263,32 +295,32 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
 
     if op == "expect_text":
         key = str(step["test"])
-        deadline = time.perf_counter() + ms
-        got = txt(app, key)
-        while not (got and _match(got, step)) and time.perf_counter() < deadline:
-            time.sleep(0.05)
-            got = txt(app, key)
+        got, waited = wait_read(lambda: txt(app, key), lambda text: bool(text) and _match(text, step),
+                                ms, key)
+        ctx["waited_ms"] = waited
         want = step.get("equals", step.get("contains"))
         expect(got and _match(got, step),
                "%s：%.1fs 内没等到 %r，实际 %r" % (key, ms, want, got))
-        return "%s = %r" % (key, got[:40])
+        _note_slow_wait(probes, "expect_text", key, waited)
+        return "%s = %r（等 %d ms）" % (key, got[:40], waited)
 
     if op == "expect_eval":
         # **等到截止时间**，不是只读一次：界面每 250 ms 才换一帧快照，命令之后立刻读
         # 常常还是上一帧（票 11 实测：画完线 30 ms 后读 `chart.drawings` 仍是空表）。
-        # 和 `expect_text` 一个口径 —— 这条以前是单次读，等于把「读早了」当成产品红。
+        # 语义是「等状态到达」，不是「断言重试」—— 分界与边界写在 `docs/05` §8。
         js = str(step["js"])
-        deadline = time.perf_counter() + ms
-        while True:
-            got = eval_text(app, js)
-            ok = got == str(step.get("equals", step.get("contains", ""))).strip() \
-                if "equals" in step else str(step.get("contains", "")) in got
-            if ok or time.perf_counter() >= deadline:
-                want = step.get("equals", step.get("contains", ""))
-                expect(ok, "%s：%.1fs 内没等到 %r，实际 %r" % (js, ms, want, got))
-                break
-            time.sleep(0.05)
-        return "%s = %r" % (js[:32], got[:40])
+
+        def matched(got: str) -> bool:
+            if "equals" in step:
+                return got == str(step.get("equals")).strip()
+            return str(step.get("contains", "")) in got
+
+        got, waited = wait_read(lambda: eval_text(app, js), matched, ms, js)
+        ctx["waited_ms"] = waited
+        want = step.get("equals", step.get("contains", ""))
+        expect(matched(got), "%s：%.1fs 内没等到 %r，实际 %r" % (js, ms, want, got))
+        _note_slow_wait(probes, "expect_eval", js[:40], waited)
+        return "%s = %r（等 %d ms）" % (js[:32], got[:40], waited)
 
     if op == "expect_visible":
         ident = str(step["id"])
@@ -306,15 +338,16 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
     if op == "expect_snapshot":
         # 只读断言：路径按点分（`chart.ruler` / `session.total`），支持 truthy / len_gt / equals
         path = str(step["path"])
-        deadline = time.perf_counter() + ms
-        got: Any = None
-        while True:
+
+        def read_node() -> Any:
             node: Any = app.snapshot()
             for part in path.split("."):
                 node = node.get(part) if isinstance(node, dict) else None
                 if node is None:
                     break
-            got = node
+            return node
+
+        def accept(got: Any) -> bool:
             ok = True
             if step.get("truthy"):
                 ok = bool(got)
@@ -324,12 +357,15 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
                 ok = ok and got == step["equals"]
             if "contains" in step:
                 ok = ok and str(step["contains"]) in json.dumps(got, ensure_ascii=False)
-            if ok or time.perf_counter() >= deadline:
-                expect(ok, "快照 %s：期望 %r，实际 %r"
-                       % (path, step.get("equals", step.get("contains", step.get("len_gt"))), got))
-                break
-            time.sleep(0.05)
-        return "快照 %s = %r" % (path, got if not isinstance(got, (list, dict)) else "...")
+            return ok
+
+        got, waited = wait_read(read_node, accept, ms, path)
+        ctx["waited_ms"] = waited
+        expect(accept(got), "快照 %s：期望 %r，实际 %r"
+               % (path, step.get("equals", step.get("contains", step.get("len_gt"))), got))
+        _note_slow_wait(probes, "expect_snapshot", path, waited)
+        return "快照 %s = %r（等 %d ms）" % (
+            path, got if not isinstance(got, (list, dict)) else "...", waited)
 
     if op == "click":
         ident = str(step["id"])
@@ -520,9 +556,13 @@ def run_journey(spec: dict[str, Any], args: argparse.Namespace, stamp: str) -> d
                     else:
                         status, message = "fail", "%s: %s" % (type(exc).__name__, exc)
                 spent = int((time.perf_counter() - touched) * 1000)
+                waited = ctx.pop("waited_ms", None)
                 probes.drain()
                 result["steps"].append({"n": index, "op": op, "status": status,
                                         "detail": message, "ms": spent,
+                                        # 等终态实测等了多久（只有 expect_* 有这项；
+                                        # 「等」与「这一步花了多久」分开记，才看得出是哪一头慢）
+                                        "waited_ms": waited,
                                         "target": step.get("id") or step.get("test")
                                         or step.get("name") or step.get("screen") or ""})
                 print("  %s %2d %-12s %5d ms  %s" % (

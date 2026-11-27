@@ -80,8 +80,6 @@ PLAN_ATTR = "_jjs_order_plan"
 #: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
 NOTE_ATTR = "_jjs_note_dialog"
 CSV_PATH_ATTR = "_jjs_csv_path"
-#: 票 06：这票的分钟起止（`chart.minute_note` 的数据源；按 (库, 票) 缓存）
-MINUTE_RANGES_ATTR = "_jjs_minute_ranges"
 #: 票 07：分钟懒加载的两份状态 —— 「已经往前多取了几天」（按 (票, 周期)）与
 #: 「上一次拉一屏的墙钟毫秒」（`chart.load_ms` 的数据源）。挂在 `ctx` 上，换局/换周期清空。
 LAZY_ATTR = "_jjs_minute_lazy"
@@ -603,12 +601,17 @@ def _ordinal(date: int) -> int:
 
 
 def _index_closes(ctx: Any, code: str) -> list[tuple[int, float]]:
-    """指数日线的 `(date, close)` 升序（从资源库 `daily/<code>.bin.z` 读）。"""
-    lib = getattr(ctx, "resource", None)
-    if lib is None:
+    """指数日线的 `(date, close)` 升序。
+
+    走 `_pack(ctx).bars(code, "1d")`（`docs/03` §2 的唯一取数入口）：同层的
+    `_minute_coverage` 以前反查 `ctx.resource`，这一处也是同一类「绕过 DataPack
+    直接读磁盘」（评审 A1 的「同层一起收」）。换数据包时两条一起换得掉。
+    """
+    pack = _pack(ctx)
+    if pack is None:
         return []
     try:
-        bars = lib.daily_bars(code)
+        bars = pack.bars(code, "1d")
     except Exception:                                # noqa: BLE001 — 读不到就不画，不崩
         return []
     pairs: dict[int, float] = {}
@@ -1269,41 +1272,30 @@ def _minute_window(ctx: Any, session: Any, period: str) -> list[Any]:
     return got
 
 
-def _minute_coverage(ctx: Any, session: Any) -> tuple[int, int] | None:
-    """这票的分钟起止 `(first, last)`；资源库报不出来 → `None`。
+def _minute_coverage(session: Any) -> tuple[int, int] | None:
+    """这票的分钟起止 `(first, last)`；包报不出来 → `None`。
 
-    真实现是 `ResourceLibrary.minute_ranges()`（`coverage.db.minute_range` 一票一行的
-    索引表，票 03 起有）：它每次调用都拷一份 3808 行的字典，而快照 4 Hz 都要问一次，
-    所以这里**按库缓存一份**（同一局同一只票只读一次）。
+    问的是 `DataPack.minute_range()`（`docs/03` §2「唯一取数入口」，`adr/0015`）：
+    分钟覆盖是**数据源**知道的事，与 `bars()` 同一层。评审 A1 之前这里是
+    「拿 `session.pack` 的私有 `.lib` 反查 `ResourceLibrary.minute_ranges()`」，
+    那一跳在 `DataPack` 契约之外 —— 平板包一接上，缺口提示会静默消失。
+    按票缓存也搬进了 `DirectoryPack`（整表 3808 行只拷一次）。
     """
-    lib = getattr(getattr(session, "pack", None), "lib", None)
-    if lib is None:
-        lib = getattr(ctx, "resource", None)
-    if lib is None:
-        return None
-    getter = getattr(lib, "minute_ranges", None)
+    pack = getattr(session, "pack", None)
+    getter = getattr(pack, "minute_range", None)
     if not callable(getter):
         return None
-    cache = getattr(ctx, MINUTE_RANGES_ATTR, None)
-    if cache is None:
-        cache = {}
-        setattr(ctx, MINUTE_RANGES_ATTR, cache)
-    key = (id(lib), session.code)
-    if key in cache:
-        return cache[key]
-    got: tuple[int, int] | None = None
     try:
-        pair = (getter() or {}).get(session.code)
-    except (KernelError, OSError, ValueError, AttributeError):
-        pair = None
+        pair = getter(session.code)
+    except (KernelError, OSError, ValueError, TypeError, AttributeError):
+        return None
+    if not pair:
+        return None
     try:
-        if pair and len(tuple(pair)) >= 2:
-            first, last = int(pair[0]), int(pair[1])
-            got = (first, last) if first and last else None
-    except (TypeError, ValueError):
-        got = None
-    cache[key] = got
-    return got
+        first, last = int(pair[0]), int(pair[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return (first, last) if first and last else None
 
 
 def _minute_note(ctx: Any, session: Any) -> str | None:
@@ -1321,7 +1313,7 @@ def _minute_note(ctx: Any, session: Any) -> str | None:
     last = len(bars) - 1
     window_first = int(bars[min(session.start_index, last)].date)
     window_last = int(bars[min(session.stop_index, last)].date)
-    coverage = _minute_coverage(ctx, session)
+    coverage = _minute_coverage(session)
     if coverage is None:
         return None
     first, last_day = coverage

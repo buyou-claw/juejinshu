@@ -30,7 +30,9 @@ python tools\\pool_build.py --check            # 只比对不写：和盘上一�
 python tools\\pool_build.py --out .tmp\\pool.json   # 换个输出位置（调试用）
 ```
 
-退出码：`0` 成功 / 一致；`1` `--check` 发现盘上不一致；`2` 找不到资源库（或库不可用）。
+退出码：`0` 成功 / 一致；`1` `--check` 发现盘上不一致；`2` 找不到资源库（判据：目录里
+没有 `coverage.db`）；`3` 写不动（目标文件被别的进程开着 / 没权限 —— 与「缺库」分开，
+不然一次 `WinError 5` 会被当成库的问题去查）。
 
 约定
 ----
@@ -54,8 +56,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from juejinshu.core import paths                        # noqa: E402
+from juejinshu.core.store import write_text_atomic       # noqa: E402
 from juejinshu.data.resource import ResourceLibrary     # noqa: E402
 from juejinshu.domain import pool                       # noqa: E402
+
+#: 退出码 3 = 写不动（目标文件被别的进程开着 / 没有权限）。
+#: 与 2 分开：2 只表示**找不到资源库**（判据是「目录里没有 coverage.db」）。
+#: 以前一次 `WinError 5` 也退 2，下一个人会照着去查库（`AGENTS.md` T6、评审 A7）。
+EXIT_WRITE = 3
 
 #: 本机 v1 仓库（资源库在它里面；与 `tools\\exp.py`、`analysis/tests/v1_golden.py` 同一套探测）
 V1_ROOT_ENV = "JJS_V1_ROOT"
@@ -161,13 +169,12 @@ def main(argv: list[str] | None = None) -> int:
         print("[ok] 内容没变，不动盘上的文件（幂等）")
         return 0
     try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, out)
+        write_text_atomic(out, text)      # 临时文件 + 忙等重试（`core/store.write_text_atomic`）
     except OSError as exc:
         print("写不动 %s：%s" % (out, exc))
-        return 2
+        print("这不是「找不到资源库」（那一条退 2）。多半是目标文件正被别的进程读着："
+              "等一拍重跑，或换个 --out。")
+        return EXIT_WRITE
     print("[ok] 写出 %d 只（%d 字节）" % (len(payload["codes"]), len(text.encode("utf-8"))))
     return 0
 

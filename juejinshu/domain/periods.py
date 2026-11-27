@@ -198,6 +198,13 @@ class _WiredPack(DataPack):
             return list(self.inner.bars(symbol, period, start, end))
         return aggregate_bars(self.inner.bars(symbol, raw_period, start, end), period)
 
+    def minute_range(self, symbol: str) -> tuple[int, int] | None:
+        """直通内层包的覆盖（`__getattr__` 对**基类已定义的方法**不生效，所以写出来）。"""
+        getter = getattr(self.inner, "minute_range", None)
+        if not callable(getter):
+            return None
+        return getter(symbol)
+
 
 def directory_pack(lib: Any) -> Any:
     """把资源库目录包成 8 周期可用的 `DataPack`（聚合器在这里接上）。

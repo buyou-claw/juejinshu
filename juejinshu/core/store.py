@@ -58,6 +58,24 @@ def write_json_atomic(path: Path | str, data: Any) -> None:
     _replace_with_retry(tmp, target)
 
 
+def write_text_atomic(path: Path | str, text: str) -> None:
+    """`write_json_atomic` 的文本版：临时文件 + fsync + 忙等重试的 `os.replace`。
+
+    给「生成物脚本」用（`tools/pool_build.py`、`tools/smoke_build.py`）：它们写的是
+    `cache\\pool.json` / `cache\\smoke.json`，正是杀软、索引器、门禁读文件最容易撞上的位置。
+    以前这两处各自手写 `os.replace`，一次 `WinError 5` 就把「文件正被别人读」报成
+    「资源库不可用」（`AGENTS.md` T6、评审 A7）。**新写落盘路径一律走这里**，别再手抄一份。
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    _replace_with_retry(tmp, target)
+
+
 #: 「别处正开着这个文件」在 Windows 上的两种码：拒绝访问 / 被另一进程占用
 _REPLACE_BUSY = {5, 32}
 

@@ -711,6 +711,45 @@ def _chart_xy(g: Gate, ratio_x: float, ratio_y: float = 0.3) -> tuple[float, flo
     return round(x, 2), round(y, 2)
 
 
+def _draw_points(app: Any) -> int:
+    """界面已经收下的取点数（`menu.js` 暴露的读数：`JJS.menu.drawPoints()`）。"""
+    return int(app.eval_js("(JJS.menu && JJS.menu.drawPoints()) ? "
+                           "JJS.menu.drawPoints().length : 0") or 0)
+
+
+def _armed(app: Any) -> Any:
+    """界面挂在哪个取点态（`draw` / `ruler` / `annotation` / `stop` / None）。"""
+    return app.eval_js("(JJS.menu && JJS.menu.arms) ? JJS.menu.arms() : null")
+
+
+def _take_chart_point(g: Gate, index: int, ratio_x: float, ratio_y: float,
+                      *, hint: str | None = None) -> None:
+    """在画布上取一个点，等**可观测终态**再走下一步（评审 A4：不许 `sleep` 等状态）。
+
+    等的是什么（两个工具报的不一样，所以由调用点点名）：
+
+    * 尺子（波段尺 / 量度尺）收到第 1 个点会把 `mark.hint` 改成
+      「再点一下**终点**（右键或 Esc 取消）」→ 传 `hint="终点"`；
+    * 画线工具收到第 1 个点会改成「**再点第 2 个点**（共 2 个…）」，同时把点记进
+      `JJS.menu.drawPoints()` → 传 `hint="第 2 个点"`（这个读数也一起等）；
+    * 取够点数之后取点态退出（`JJS.menu.arms()` 变 None）→ 两种工具同一条。
+
+    以前这里是 `time.sleep(0.15)` —— 等的是「第 1 个点已经进内核」，不是动画；慢机上
+    第二下会落在还没进选点态的画布上（`docs/05` §10 记过一整排这种 flake）。
+    """
+    x, y = _chart_xy(g, ratio_x, ratio_y)
+    g.app.click_xy(x, y)
+    if index == 1:
+        ok = wait_text(g.app, "mark.hint", lambda text: bool(hint) and hint in text, timeout=10) \
+            if hint else g.app.wait_until(lambda: _draw_points(g.app) >= 1, timeout=10)
+        expect(ok, "第 1 个点没进「等%s」态（mark.hint 原文 %r，drawPoints=%d）"
+               % (hint or "下一个点", txt(g.app, "mark.hint"), _draw_points(g.app)))
+    else:
+        expect(g.app.wait_until(lambda: _armed(g.app) is None, timeout=10),
+               "取够点数之后没退出取点态（arms=%r，drawPoints=%d）"
+               % (_armed(g.app), _draw_points(g.app)))
+
+
 def step_menu_annotation(g: Gate) -> str:
     """§2 文字标注：右键 → 文字标注 → 点一根 K 线 → 写 → 存。"""
     app = g.app
@@ -739,10 +778,8 @@ def step_menu_rulers(g: Gate) -> str:
         _right_click_menu(g, item)
         expect(app.wait_until(lambda: app.visible("mark.hint"), timeout=30),
                "%s：期望进入选点态" % item)
-        for ratio_x, ratio_y in ((0.45, 0.30), (0.70, 0.50)):
-            x, y = _chart_xy(g, ratio_x, ratio_y)
-            app.click_xy(x, y)
-            time.sleep(0.15)
+        for index, (ratio_x, ratio_y) in enumerate(((0.45, 0.30), (0.70, 0.50)), start=1):
+            _take_chart_point(g, index, ratio_x, ratio_y, hint="终点")
         ok = app.wait_until(
             lambda: app.snapshot()["chart"].get("ruler") is not None, timeout=30)
         expect(ok, "%s：期望 chart.ruler 有值，实际 %r" % (item, app.snapshot()["chart"].get("ruler")))
@@ -882,10 +919,8 @@ def step_menu_draw(g: Gate) -> str:
     _right_click_menu(g, "menu.draw.trend")
     expect(app.wait_until(lambda: app.visible("mark.hint"), timeout=30),
            "menu.draw.trend：期望进入选点态（mark.hint 出现）")
-    for ratio_x, ratio_y in ((0.35, 0.28), (0.70, 0.46)):
-        x, y = _chart_xy(g, ratio_x, ratio_y)
-        app.click_xy(x, y)
-        time.sleep(0.15)
+    _take_chart_point(g, 1, 0.35, 0.28, hint="第 2 个点")
+    _take_chart_point(g, 2, 0.70, 0.46)
     ok = app.wait_until(
         lambda: len(app.snapshot()["chart"]["drawings"]) == before + 1, timeout=30)
     expect(ok, "draw.add：期望 chart.drawings %d 条，实际 %d 条"

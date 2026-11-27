@@ -8,8 +8,8 @@
 2. 拉到这一局的起点就停住：根数不再涨、不报错、也不重复读库；
 3. 拉一屏的耗时可测：`chart.load_ms`（`docs/03` §7，票 07 只增不改）记这一下取数的
    墙钟毫秒；把资源库拖慢到 0.62 s，它必须跟着越过 0.5 s，并落进
-   `analysis/reports/minute_lazy.json`（字段名 `screen_load_ms` / `threshold_ms` /
-   `over_threshold`）。
+   `analysis/reports/minute_lazy.json`（字段名 `threshold_ms` / `over_threshold`；
+   墙钟本身只印 stdout，不进库 —— 评审 A6）。
 
 第 4 条（切回日线提示消失）是界面那半边，在 `test_minute_lazy_ui.py`。
 
@@ -292,10 +292,15 @@ def test_a_slow_library_shows_a_number_over_the_half_second_threshold(slow_ctx):
 
 
 def test_the_screen_load_lands_in_a_report_with_the_threshold(ctx, slow_ctx, tmp_path):
-    """判据 4 的落点：报告里给字段名与实测值，超过 0.5 s 时一眼能看出来。
+    """判据 4 的落点：报告里给字段名与判据值，超过 0.5 s 时一眼能看出来。
 
     字段（`analysis/reports/minute_lazy.json`）：
-      `threshold_ms` / `samples[].screen_load_ms` / `samples[].over_threshold`
+      `threshold_ms` / `samples[].over_threshold` / `samples[].bars_before|bars_after`
+
+    **报告必须幂等**（评审 A6）：这份文件在库里当证据，所以只能放**每次跑都一样**的值。
+    墙钟（`screen_load_ms`）与绝对路径一律不进文件 —— 它们每次跑都不同，写进去就是
+    「跑一遍 `pytest` 工作树必脏」，而 `gate.json` 的 `dirty` 非 0 会让整份报告作废
+    （`docs/05` §1「报告钉 SHA」）。实测毫秒仍打在 stdout（跟着 pytest 输出走）。
     """
     samples = []
     for ctx_one, label in ((ctx, "fake-fast"), (slow_ctx, "fake-slow")):
@@ -306,11 +311,14 @@ def test_the_screen_load_lands_in_a_report_with_the_threshold(ctx, slow_ctx, tmp
         ms = int(after["chart"]["load_ms"])
         samples.append({"lib": label, "period": "15m",
                         "bars_before": before, "bars_after": len(after["chart"]["bars"]),
-                        "screen_load_ms": ms, "threshold_ms": THRESHOLD_MS,
+                        "threshold_ms": THRESHOLD_MS,
                         "over_threshold": ms >= THRESHOLD_MS})
+        print("[minute-lazy] %s：这一下读库 %d ms（%s 门槛 %d）"
+              % (label, ms, "越过" if ms >= THRESHOLD_MS else "未越过", THRESHOLD_MS))
 
     payload = {"name": "minute_lazy", "threshold_ms": THRESHOLD_MS,
                "period": "15m", "screen": "现在看得见的根数（按整天取整）",
+               "note": "只放可复现的读数：墙钟与绝对路径不进库（评审 A6）",
                "samples": samples}
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -320,7 +328,6 @@ def test_the_screen_load_lands_in_a_report_with_the_threshold(ctx, slow_ctx, tmp
     fast, slow = samples
     assert fast["over_threshold"] is False
     assert slow["over_threshold"] is True, "慢库那一条必须在报告里标成越过 0.5 s"
-    assert slow["screen_load_ms"] >= THRESHOLD_MS
 
 
 # ---------------------------------------------------------------- 4 边界
