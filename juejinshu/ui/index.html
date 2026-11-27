@@ -235,6 +235,8 @@
             <span data-test="chart.ruler"></span>
             <span data-test="chart.stop"></span>
             <span data-test="chart.overlay"></span>
+            <!-- 11 号票：画线条数 + 撤销栈深度（`chart.drawings` / `chart.undo_depth`） -->
+            <span data-test="chart.drawings"></span>
           </div>
           <div class="chart-placeholder" id="chart-placeholder">
             <div class="ph-inner">暂无数据，返回重新开局</div>
@@ -243,15 +245,33 @@
 
           <!-- 13 号票：右键层。8 项 = docs/02 §7.3（没有画线工具） -->
           <div class="ctx-menu" data-id="chart.menu" hidden>
-            <button data-id="menu.annotation">文字标注 <kbd>Alt+点击</kbd></button>
-            <button data-id="menu.ruler.wave">波段尺 <kbd>R</kbd></button>
-            <button data-id="menu.ruler.measure">量度尺 <kbd>M</kbd></button>
-            <button data-id="menu.stop" data-test="menu.stop">止损线</button>
-            <div class="sep"></div>
-            <button data-id="menu.indicator.params">指标参数</button>
-            <button data-id="menu.overlay" data-test="menu.overlay">大盘对照 <kbd>F3</kbd></button>
-            <button data-id="menu.chart.settings">图表设置</button>
-            <button data-id="menu.csv">导出 CSV</button>
+            <div class="ctx-col">
+              <button data-id="menu.annotation">文字标注 <kbd>Alt+点击</kbd></button>
+              <button data-id="menu.ruler.wave">波段尺 <kbd>R</kbd></button>
+              <button data-id="menu.ruler.measure">量度尺 <kbd>M</kbd></button>
+              <button data-id="menu.stop" data-test="menu.stop">止损线</button>
+              <div class="sep"></div>
+              <button data-id="menu.indicator.params">指标参数</button>
+              <button data-id="menu.overlay" data-test="menu.overlay">大盘对照 <kbd>F3</kbd></button>
+              <button data-id="menu.chart.settings">图表设置</button>
+              <button data-id="menu.csv">导出 CSV</button>
+            </div>
+            <!-- 11 号票：画线八项 + 删除 + 撤销（`adr/0014`）。两列排版：18 项在 720p 下
+                 竖着排会超出图表高度（`docs/08` §6），右列装画线这一组。 -->
+            <div class="ctx-col">
+              <div class="ctx-head">画线</div>
+              <button data-id="menu.draw.horizontal">水平线</button>
+              <button data-id="menu.draw.vertical">垂直线</button>
+              <button data-id="menu.draw.segment">线段</button>
+              <button data-id="menu.draw.ray">射线</button>
+              <button data-id="menu.draw.trend">趋势线</button>
+              <button data-id="menu.draw.channel">通道线</button>
+              <button data-id="menu.draw.rect">矩形</button>
+              <button data-id="menu.draw.golden">黄金分割</button>
+              <div class="sep"></div>
+              <button data-id="menu.draw.delete">删除画线</button>
+              <button data-id="menu.draw.undo">撤销</button>
+            </div>
           </div>
 
           <!-- 13 号票：选点态提示（标注 / 尺子 / 止损共用一条） -->

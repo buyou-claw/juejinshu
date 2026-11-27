@@ -1,0 +1,50 @@
+{
+  "name": "drawings",
+  "title": "画线八项：画四种 → 撤一次 → 删一次",
+  "why": "画线是 v1 被判旁支后用户点名要回来的功能（adr/0014）。这条旅程只用鼠标：右键取工具、点画布取点、再右键撤销/删除，全程不碰接口。",
+  "budget": {"clicks": 24, "seconds": 120},
+  "steps": [
+    {"op": "wait_screen", "screen": "home", "ms": 30000},
+    {"op": "click", "id": "train.start", "until": {"screen": "live"}, "ms": 25000},
+    {"op": "expect_text", "test": "status.progress", "contains": "第 1"},
+    {"op": "expect_snapshot", "path": "chart.drawings", "equals": [], "ms": 8000},
+    {"op": "shot", "name": "01-live"},
+
+    {"op": "right_click_menu", "item": "menu.draw.horizontal"},
+    {"op": "click_chart", "rx": 0.40, "ry": 0.28},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal", "ms": 8000},
+    {"op": "expect_eval", "js": "document.querySelectorAll('svg.chart-svg [data-role=\"drawings\"] [data-drawing-id]').length", "equals": "1"},
+
+    {"op": "right_click_menu", "item": "menu.draw.trend"},
+    {"op": "click_chart", "rx": 0.30, "ry": 0.34},
+    {"op": "click_chart", "rx": 0.62, "ry": 0.22},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,trend", "ms": 8000},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings[1].points.length", "equals": "2"},
+
+    {"op": "right_click_menu", "item": "menu.draw.rect"},
+    {"op": "click_chart", "rx": 0.44, "ry": 0.20},
+    {"op": "click_chart", "rx": 0.74, "ry": 0.40},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,trend,rect", "ms": 8000},
+
+    {"op": "right_click_menu", "item": "menu.draw.golden"},
+    {"op": "click_chart", "rx": 0.26, "ry": 0.22},
+    {"op": "click_chart", "rx": 0.58, "ry": 0.46},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,trend,rect,golden", "ms": 8000},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings[3].levels.map(function(l){return l.ratio;}).join('/')", "equals": "0.236/0.382/0.5/0.618/1"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings[3].levels.length", "equals": "5"},
+    {"op": "expect_eval", "js": "document.querySelectorAll('svg.chart-svg [data-role=\"drawings\"] [data-drawing-id]').length", "equals": "4"},
+    {"op": "expect_text", "test": "chart.drawings", "contains": "画线 4 条", "ms": 8000},
+    {"op": "shot", "name": "02-four-drawings"},
+
+    {"op": "right_click_menu", "item": "menu.draw.undo"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,trend,rect", "ms": 8000},
+    {"op": "expect_text", "test": "chart.drawings", "contains": "画线 3 条", "ms": 8000},
+
+    {"op": "right_click_menu", "item": "menu.draw.delete"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,trend", "ms": 8000},
+    {"op": "expect_eval", "js": "document.querySelectorAll('svg.chart-svg [data-role=\"drawings\"] [data-drawing-id]').length", "equals": "2"},
+    {"op": "expect_text", "test": "chart.drawings", "contains": "画线 2 条", "ms": 8000},
+    {"op": "shot", "name": "03-after-undo-delete"},
+    {"op": "probe", "name": "final"}
+  ]
+}
