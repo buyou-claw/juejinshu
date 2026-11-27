@@ -17,6 +17,10 @@ fee   = amount × fee_rate                 # amount = qty × price；**不取整
 
 T+1（§2.4）：`可卖 = qty`（`allow_t0`）否则 `max(0, qty − today)`；
 `today` 只在**真的换日**时归零（`domain.session.next_bar` 负责），强平绕过。
+
+仓位四档（票 09，`docs/08` §2「买按可用资金、卖按可卖持仓」）：`position_plan()` 是
+**算量与下单共用的唯一一份**算术 —— 界面/命令层不许再写一套。它只**算**，不抛业务异常：
+钱不够或可卖为 0 时给 `qty=0` + `reason`（人话，可直接显示）。
 """
 from __future__ import annotations
 
@@ -148,6 +152,120 @@ def frozen(qty: int, today: int, allow_t0: bool = False) -> int:
     """状态条上「T+1 冻结」股数 = 持仓 − 可卖（`allow_t0` 时没有冻结）。"""
     total = max(0, int(qty or 0))
     return total - sellable(total, today, allow_t0)
+
+
+# ---------------------------------------------------------------- 仓位四档（票 09）
+
+#: 下单框的四档仓位（`docs/08` §2）：分数 → 界面上的说法。只认这四个
+FRACTION_LABELS: dict[float, str] = {0.25: "1/4", 0.5: "1/2", 0.75: "3/4", 1.0: "全"}
+
+#: 平仓侧说「可卖/可平」时指的那本账（`sell` 平多、`cover` 平空）
+_CLOSING_LEGS = {"sell": "多头", "cover": "空头"}
+_CLOSING_VERBS = {"sell": "可卖", "cover": "可平"}
+
+
+def as_fraction(value: Any) -> float:
+    """仓位档位只认 `1/4`(0.25) / `1/2`(0.5) / `3/4`(0.75) / `全`(1)；别的给 `BAD_CHOICE`。
+
+    `1` 与 `1.0` 是同一档（界面按键递过来的是数字，不要因类型报错）。
+    """
+    try:
+        got = float(value)
+    except (TypeError, ValueError):
+        raise KernelError("BAD_CHOICE",
+                          f"仓位档位只有 1/4、1/2、3/4、全：{value!r}") from None
+    for known in FRACTION_LABELS:
+        if abs(got - known) < 1e-9:
+            return known
+    raise KernelError("BAD_CHOICE", f"仓位档位只有 1/4、1/2、3/4、全：{value!r}")
+
+
+def _one_lot_cost(price: float, rate: float, lot: int) -> float:
+    """一手的钱 = `lot × price × (1 + rate)`（含费，与 `max_open_qty` 的判据同一个式子）。"""
+    return float(lot) * float(price) * (1.0 + float(rate))
+
+
+def _leg_available(leg: dict[str, Any]) -> int:
+    """这条腿现在能动多少股：有 `sellable` 就用它，否则 `qty − frozen`（都不许为负）。"""
+    qty = max(0, int(leg.get("qty") or 0))
+    if leg.get("sellable") is not None:
+        return max(0, min(qty, int(leg["sellable"])))
+    return max(0, qty - max(0, int(leg.get("frozen") or 0)))
+
+
+def _opening_reason(side: str, label: str, budget: float, cash: float,
+                    price: float, rate: float, lot: int) -> str:
+    """开仓算不出股数时的原因：说清「这档能花多少」与「一手要多少」。"""
+    if price <= 0.0:
+        return "当前没有价格，算不出可下股数"
+    one = _one_lot_cost(price, rate, lot)
+    word = "开空" if side == "short" else "买入"
+    if abs(budget - cash) < 1e-9:
+        return f"可用资金 {cash:.2f} 元不足一手：一手{word}要 {one:.2f} 元"
+    return f"{label} 仓位可动用 {budget:.2f} 元不足一手：一手{word}要 {one:.2f} 元"
+
+
+def _closing_reason(side: str, label: str, leg_qty: int, available: int,
+                    lot: int) -> str:
+    """平仓算不出股数时的原因：没仓 / 全被 T+1 冻住 / 这一档不足一手。"""
+    word = _CLOSING_LEGS.get(side, "持仓")
+    verb = _CLOSING_VERBS.get(side, "可平")
+    if leg_qty <= 0:
+        return f"当前没有{word}持仓"
+    if available <= 0:
+        return (f"{verb} 0 股：{word} {leg_qty} 股全是今日开仓"
+                f"（T+1 冻结，下一个交易日才能动）")
+    return f"{verb} {available} 股 × {label} 不足一手（{lot} 股一手）"
+
+
+def position_plan(account: dict[str, Any], price: float, side: str, fraction: Any,
+                  *, lot: int = LOT_DEFAULT) -> dict[str, Any]:
+    """给定档位算可下股数（票 09）——**算量与下单共用的唯一一份口径**。
+
+    `account` 要的几个键（`domain.session.Session.account()` 的形状 + 算量补充）：
+
+    ```
+    cash       可用资金                       （买/开空按它 × 档位）
+    fee_rate   手续费率（缺省 FEE_RATE_DEFAULT）
+    long/short {qty, frozen} 或 {qty, sellable}  （卖/平空按它的可卖 × 档位）
+    ```
+
+    * 开仓侧（`buy`/`short`）：`预算 = cash × 档位` → `max_open_qty(预算)`（逐手退到付得起）；
+    * 平仓侧（`sell`/`cover`）：`可卖 × 档位` 再**向下取整手**（`lot` 默认 100）。
+
+    **永远向下取整、不出现负数、不超过可买上限**；算不出来返回 `qty=0` + `reason`
+    （人话，可直接显示），**不抛业务异常** —— 只有方向/档位这些入参错误才是 `KernelError`。
+    返回 `{qty, reason, cash, sellable, price}`：`sellable` 是这方向上能动的持仓股数
+    （开仓侧不占持仓，恒 0）。
+    """
+    if side not in SIDES:
+        raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
+    step = max(1, int(lot or LOT_DEFAULT))
+    unit = float(price or 0.0)
+    data = dict(account or {})
+    cash = float(data.get("cash") or 0.0)
+    raw_rate = data.get("fee_rate", None)
+    rate = FEE_RATE_DEFAULT if raw_rate is None else float(raw_rate)
+    frac = as_fraction(fraction)
+    label = FRACTION_LABELS[frac]
+
+    qty = 0
+    available = 0
+    reason: str | None = None
+    if side in OPENING_SIDES:
+        budget = cash * frac
+        qty = max_open_qty(budget, unit, rate, step)
+        if qty <= 0:
+            reason = _opening_reason(side, label, budget, cash, unit, rate, step)
+    else:
+        leg = dict((data.get("short") if side == "cover" else data.get("long")) or {})
+        available = _leg_available(leg)
+        qty = (int(available * frac) // step) * step
+        if qty <= 0:
+            reason = _closing_reason(side, label,
+                                     max(0, int(leg.get("qty") or 0)), available, step)
+    return {"qty": int(qty), "reason": reason, "cash": float(cash),
+            "sellable": int(available), "price": float(unit)}
 
 
 # ---------------------------------------------------------------- 持仓

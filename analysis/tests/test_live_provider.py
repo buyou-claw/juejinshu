@@ -122,7 +122,8 @@ def test_idle_sections_are_the_contract_defaults(ctx):
     assert got["session"]["index"] == 0 and got["session"]["expired"] is False
     assert got["chart"]["bars"] == []
     assert got["trades"] == []
-    assert got["dialogs"] == {"order": None, "note": None, "confirm": None}
+    assert got["dialogs"] == {"order": None, "note": None, "confirm": None,
+                              "plan": None}       # `plan`：票 09 的 `order.plan` 结果
     assert got["account"]["cash"] == pytest.approx(100000.0)
 
 
