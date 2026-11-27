@@ -58,7 +58,8 @@ class FakeLib:
         self.code = code
         self.daily = daily(days)
         self._minute = _build_minutes(self.daily)
-        self._range = minute_range
+        # 缺省：分钟覆盖整段日线（= 没有缺口）；给 `minute_range` 就换成那一对日期
+        self._range = minute_range or (self.daily[0].date, self.daily[-1].date)
         self.path = "C:/fake/resource_lib"
 
     @property
@@ -94,6 +95,10 @@ class FakeLib:
         """分钟的「一票一行」索引（`coverage.db.minute_range`，票 03 的 `ResourceLibrary`）。"""
         return {} if self._range is None else {self.code: self._range}
 
+    def without_minute_ranges(self) -> None:
+        """模拟「资源库报不出这只票的分钟范围」（平板包 / 老数据包）。"""
+        self._range = None
+
 
 # ---------------------------------------------------------------- 夹具
 
@@ -108,11 +113,22 @@ def ctx(tmp_path):
 
 @pytest.fixture()
 def gap_ctx(tmp_path):
-    """分钟数据只到 2001 的票（真实资源库里 `sh600000` 就是这种）。"""
+    """分钟数据只到 2001 的票（真实资源库里 `sz000921` 就是这种）。"""
     saved = dict(bridge._HANDLERS)
     context = api.KernelContext(root=tmp_path / "run",
                                 resource_lib=FakeLib(minute_range=(20000104, 20011231)),
                                 seed=20260101)
+    yield context
+    bridge._HANDLERS.update(saved)
+
+
+@pytest.fixture()
+def silent_ctx(tmp_path):
+    """资源库报不出这只票的分钟范围（平板包 / 老数据包）→ 不给假话。"""
+    lib = FakeLib()
+    lib.without_minute_ranges()
+    saved = dict(bridge._HANDLERS)
+    context = api.KernelContext(root=tmp_path / "run", resource_lib=lib, seed=20260101)
     yield context
     bridge._HANDLERS.update(saved)
 
@@ -339,7 +355,7 @@ def test_after_a_day_cross_the_previous_day_comes_back_in_full(ctx):
 # ---------------------------------------------------------------- 5 形状与缺口
 
 def test_chart_view_and_minute_note_follow_the_contract(ctx):
-    """§5：字段名一个不多一个不少；没有缺口时 `minute_note` 为 `null`。"""
+    """§5：字段名一个不多一个不少；分钟覆盖住整段窗口时 `minute_note` 为 `null`。"""
     idle = snap(ctx)["chart"]
     assert set(idle["view"]) == _VIEW_KEYS
     assert idle["minute_note"] is None, "未开局不给缺口提示"
@@ -355,6 +371,12 @@ def test_minute_note_reports_the_real_coverage_when_the_window_is_not_covered(ga
     assert got["chart"]["minute_note"] == "该票分钟数据 2000-01-04 ~ 2001-12-31"
     # 切周期不影响这条提示（它说的是这票的分钟覆盖，不是当前周期）
     assert switch(gap_ctx, "15m")["chart"]["minute_note"] == "该票分钟数据 2000-01-04 ~ 2001-12-31"
+
+
+def test_minute_note_is_null_when_the_library_cannot_report_the_range(silent_ctx):
+    """资源库报不出这只票的分钟范围 → `null`（宁可不说，也不说假话）。"""
+    got = open_session(silent_ctx)
+    assert got["chart"]["minute_note"] is None
 
 
 def test_view_day_is_masked_while_dates_are_hidden(ctx):

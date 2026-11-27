@@ -1034,23 +1034,27 @@ def _minute_coverage(ctx: Any, session: Any) -> tuple[int, int] | None:
 
 
 def _minute_note(ctx: Any, session: Any) -> str | None:
-    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住已揭示窗口时照实说一句。
+    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住**这一局的窗口**时照实说一句。
 
-    覆盖住整段**已揭示**窗口 → `None`（没有缺口就没有提示）；未开局 / 资源库报不出
-    这只票的分钟范围 → `None`（不给假话）。缺口文案与懒加载本身归票 07。
+    覆盖住整段窗口 → `None`（没有缺口就没有提示）；未开局 / 资源库报不出这只票的分钟
+    范围 → `None`（不给假话）。按整段窗口判（不是「已揭示到哪一天」）—— 提示要在一局
+    开头就稳定成立，不能推到缺口那几天才闪出来。缺口文案与懒加载本身归票 07。
     """
     if not getattr(session, "opened", False) or not getattr(session, "code", None):
         return None
-    window = session.window()
-    if not window:
+    bars = session.all_bars
+    if not bars:
         return None
+    last = len(bars) - 1
+    window_first = int(bars[min(session.start_index, last)].date)
+    window_last = int(bars[min(session.stop_index, last)].date)
     coverage = _minute_coverage(ctx, session)
     if coverage is None:
         return None
-    first, last = coverage
-    if first <= int(window[0].date) and last >= int(window[-1].date):
+    first, last_day = coverage
+    if first <= window_first and last_day >= window_last:
         return None
-    return f"该票分钟数据 {_fmt(first)} ~ {_fmt(last)}"
+    return f"该票分钟数据 {_fmt(first)} ~ {_fmt(last_day)}"
 
 
 def _bar_row(bar: Any, period: str, hide_date: bool) -> dict[str, Any]:
