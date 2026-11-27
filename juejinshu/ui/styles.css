@@ -540,6 +540,17 @@ body[data-touch="true"] kbd.key{ display: none; }
 .chart-legend span:not(:first-child){ color: var(--accent); }
 .chart-crosshair{ position: absolute; inset: 0; pointer-events: none; border-left: 1px dashed var(--line); }
 .chart-crosshair[hidden]{ display: none; }
+/* 07：分钟缺口提示（`chart.minute_note`）。贴在左上、不吃点击，文案由内核给。 */
+.chart-note{
+  position: absolute; left: 10px; top: 26px;
+  max-width: calc(100% - 90px);
+  padding: 3px 8px; border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--chart-bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg); font-size: 11px; font-family: var(--num);
+  pointer-events: none;
+}
+.chart-note[hidden]{ display: none; }
 
 .chart-placeholder{
   position: absolute; inset: 0;

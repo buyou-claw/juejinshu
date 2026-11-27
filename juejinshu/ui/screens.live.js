@@ -315,9 +315,25 @@
 
   /* ── 图表（数据只有一份来源：快照的 chart.bars）────────────────────── */
 
+  /* 票 07：分钟缺口提示（`chart.minute_note`）。**只在分钟周期上屏** —— 缺口说的是
+     「这票的分钟数据不够这一局的窗口」，日/周/月不看分钟数据，切回去就该收起。
+     文案原样印（内核给的句子，界面不改写、不加标点）；`null` = 没有缺口。 */
+  var MINUTE_PERIODS = ["5m", "15m", "30m", "60m", "120m"];
+
+  function renderMinuteNote(chart) {
+    var el = document.querySelector('[data-test="chart.minute_note"]');
+    if (!el) return;
+    var note = (chart && chart.minute_note) || "";
+    var minute = MINUTE_PERIODS.indexOf(String((chart && chart.period) || "")) >= 0;
+    var show = minute && !!note;
+    el.textContent = show ? note : "";
+    el.hidden = !show;
+  }
+
   function renderChart(snapshot) {
     var chart = (snapshot && snapshot.chart) || {};
     var bars = chart.bars || [];
+    renderMinuteNote(chart);
     var placeholder = document.getElementById("chart-placeholder");
     if (placeholder) {
       var empty = !bars.length;

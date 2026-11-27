@@ -1,0 +1,26 @@
+{
+  "name": "minute_lazy",
+  "threshold_ms": 500,
+  "period": "15m",
+  "screen": "现在看得见的根数（按整天取整）",
+  "samples": [
+    {
+      "lib": "fake-fast",
+      "period": "15m",
+      "bars_before": 465,
+      "bars_after": 945,
+      "screen_load_ms": 10,
+      "threshold_ms": 500,
+      "over_threshold": false
+    },
+    {
+      "lib": "fake-slow",
+      "period": "15m",
+      "bars_before": 465,
+      "bars_after": 945,
+      "screen_load_ms": 632,
+      "threshold_ms": 500,
+      "over_threshold": true
+    }
+  ]
+}

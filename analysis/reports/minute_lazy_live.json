@@ -1,0 +1,12 @@
+{
+  "name": "minute_lazy_live",
+  "code": "sh600004",
+  "period": "15m",
+  "lib": "E:\\ai_project\\trader-pratice\\resource_lib",
+  "bars_before": 465,
+  "bars_after": 945,
+  "screen_load_ms": 60,
+  "threshold_ms": 500,
+  "over_threshold": false,
+  "candles_painted": 945
+}

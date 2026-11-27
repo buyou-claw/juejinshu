@@ -1,22 +1,22 @@
 {
  "version": "1.0",
- "lane": "journey",
+ "lane": "docs",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-28T01:39:11+08:00",
- "finished_at": "2026-11-28T01:40:16+08:00",
- "duration_ms": 64209,
+ "started_at": "2026-11-28T02:19:21+08:00",
+ "finished_at": "2026-11-28T02:19:22+08:00",
+ "duration_ms": 1339,
  "git": {
-  "branch": "t06",
-  "head": "b03cbad",
-  "dirty": "0",
-  "head_after": "b03cbad"
+  "branch": "t07",
+  "head": "7b49168",
+  "dirty": "1",
+  "head_after": "7b49168"
  },
  "stale": false,
  "seed": null,
  "repeat": 3,
- "timeout_s": 240,
+ "timeout_s": 120,
  "filters": {
   "lane_spec": "显式 --lane",
   "markers": [],
@@ -29,22 +29,21 @@
  },
  "lanes": [
   {
-   "name": "journey",
-   "kind": "journey",
+   "name": "docs",
+   "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 64062,
-   "passed": 5,
+   "duration_ms": 1230,
+   "passed": 0,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "journey",
-   "report": "analysis/reports/journey.json",
+   "selector": "docs",
+   "report": null,
    "env_reason": null,
-   "output_tail": "照 chart.ruler = '...'\n  ✓ 62 expect_text      1 ms  chart.ruler = '时间 780 个交易日（≈156.0 周）  起 25.49 → 终 17.45'\n  ✓ 63 right_click_menu    70 ms  右键 → 菜单（1 ms）→ menu.stop\n  ✓ 64 click_chart     41 ms  点画布 (0.50, 0.20)\n  ✓ 65 expect_snapshot   240 ms  快照 account.stop_price = 31.43\n  ✓ 66 shot           454 ms  截图 08-tools.png\n  ✓ 67 click          250 ms  点 order.buy → 157 ms 生效\n  ✓ 68 fill            25 ms  order.qty ← '100'\n  ✓ 69 click          230 ms  点 order.submit → 179 ms 生效\n  ✓ 70 shot           206 ms  截图 09-position.png\n  ✓ 71 click          136 ms  点 session.finish → 109 ms 生效\n  ✓ 72 click          381 ms  点 confirm.settle → 351 ms 生效\n  ✓ 73 expect_text      6 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'\n  ✓ 74 click          159 ms  点 settle.csv → 117 ms 生效\n  ✓ 75 shot            81 ms  截图 10-settle.png\n  ✓ 76 click          117 ms  点 settle.again → 96 ms 生效\n  ✓ 77 expect_text      3 ms  home.stat.sessions = '1 局'\n  ✓ 78 probe           23 ms  探针：量 593 次 / 跳 0 次 / 发现 29 条\n[journey] full_cycle 绿｜78 步｜点 337｜48.9s｜量 619 跳 0｜high 0 / medium 7 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen      4 ms  屏幕 home（4 ms）\n  ✓  2 expect_eval     11 ms  document.body.dataset.theme = 'day'\n  ✓  3 shot           302 ms  截图 01-home-day.png\n  ✓  4 click          110 ms  点 theme.toggle → 1 ms 生效\n  ✓  5 expect_eval      0 ms  document.body.dataset.theme = 'night'\n  ✓  6 expect_eval     10 ms  (getComputedStyle(document.body) = '#0b1220'\n  ✓  7 shot           212 ms  截图 02-home-night.png\n  ✓  8 press          304 ms  按 Enter → 298 ms 生效\n  ✓  9 expect_eval     12 ms  document.body.dataset.theme = 'night'\n  ✓ 10 shot           182 ms  截图 03-live-night.png\n  ✓ 11 probe            8 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜4.0s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜5/5 条｜168 步｜点 367 次｜63.5s｜high 0 medium 23 low 0｜报告 E:\\ai_project\\juejinshu-wt\\t06\\analysis\\reports\\journey.json\n",
-   "high": 0
+   "output_tail": "[ok] 文档与代码对齐（351 条检查）\n"
   }
  ],
  "failures": [],
@@ -55,6 +54,6 @@
  "host": {
   "python": "3.14.7",
   "os": "win32",
-  "lane_env": "journey"
+  "lane_env": "docs"
  }
 }
