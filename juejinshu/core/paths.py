@@ -71,6 +71,15 @@ def records_dir() -> Path:
     return data_root() / "records"
 
 
+def pool_path() -> Path:
+    """训练池档案 `pool.json`（`tools/pool_build.py` 生成；`docs/04` §1）。
+
+    放在运行期数据根、**不**放进资源库：资源库是只读数据集（`docs/04` §10），
+    池子是它的派生物 —— 重建资源库后重跑生成脚本覆盖这一个文件就够。
+    """
+    return data_root() / "pool.json"
+
+
 def logs_dir() -> Path:
     return data_root() / "logs"
 
