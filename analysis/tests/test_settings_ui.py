@@ -39,13 +39,23 @@ def _fake_resource_lib(base: Path) -> Path:
 
 
 def _open_settings(app: uiapp.App, tab: str) -> None:
+    """点开设置屏并切到 `tab` 段，**两次等待都得成立**才算打开。
+
+    以前这两行 `wait_until` 的返回值是被丢掉的：机器一慢（`--lane full` 前面已经跑过
+    1200 多条用例）屏就没打开，接着 `_field_value` 读到空串，红在一条**跟原因无关**的
+    断言上（2026-11-28 全量门里就是这么红了一次）。等不到就点名，别让下一个人去猜。
+    超时按 `docs/05` §10 的老规矩放宽（等，不是断言放宽）。
+    """
     app.click("nav.settings")
-    app.wait_until(lambda: app.eval_js("document.body.dataset.screen") == "settings", timeout=5)
+    assert app.wait_until(
+        lambda: app.eval_js("document.body.dataset.screen") == "settings",
+        timeout=15), "设置屏没打开（screen=%r）" % app.eval_js("document.body.dataset.screen")
     app.eval_js("JJS.selectTab && JJS.selectTab('%s')" % tab)
-    app.wait_until(
-        lambda: app.eval_js("document.querySelector('[data-pane=\"%s\"]').hidden === false" % tab),
-        timeout=3,
-    )
+    assert app.wait_until(
+        lambda: app.eval_js(
+            "(function(){var el=document.querySelector('[data-pane=\"%s\"]');"
+            "return !!(el && el.hidden === false);})()" % tab),
+        timeout=10), "设置页 %s 没展开" % tab
 
 
 def _field_text(app: uiapp.App, name: str) -> str:

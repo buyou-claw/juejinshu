@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from analysis import uiapp  # noqa: E402
+from analysis import cdp, uiapp  # noqa: E402
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
 TABLET_WINDOW = (1200, 800)          # `docs/02` §2 平板最小窗口
@@ -1234,21 +1234,32 @@ def _goto_home(g: Gate, timeout: float = 20.0) -> None:
 
     直接 `click("nav.home")` 会在「上一屏还在切」的瞬间失败（`nav.home` 那一刻 0 尺寸 /
     不在当前屏）—— 慢机上偶发，重试即可。所以这里先等可见，点完还不算数，得等屏真的换过去。
+
+    两个竞态（2026-11-28 在 `accept_v0` 真红过一次，评审 2 追补）：
+    ① 「看见 `confirm.dialog`」到「点 `confirm.abandon`」之间，框可能**自己收了**
+       （上一拍的命令刚生效、屏正在换），那一刻 `settle()` 读到 0×0 会抛 `CDPError`。
+       这一步要的是「框没了」，所以**抛了就等于达成**，接着走；
+    ② `app.click` 抛的是 `cdp.CDPError`，它和 `uiapp.AppError` 是两棵树的兄弟类型 ——
+       原来只 `except uiapp.AppError`，等于这条兜底从来没生效过。
     """
     app = g.app
+    flaky = (uiapp.AppError, cdp.CDPError)
     for attempt in range(3):
         if screen(app) == "home":
             return
         # 三选一确认框开着时，点 `nav.home` 会落在框上（门会点名「点在别的东西上」）。
         # 这一步要的是「回首页」，所以照「放弃这一局」答 —— 与 `_end_training` 同一条路。
         if app.visible("confirm.dialog"):
-            app.click("confirm.abandon")
+            try:
+                app.click("confirm.abandon")
+            except flaky:
+                pass                      # 框在这两拍之间自己收了 = 目的已达成
             app.wait_until(lambda: not app.visible("confirm.dialog"), timeout=timeout)
         if not app.wait_until(lambda: app.visible("nav.home"), timeout=timeout):
             continue
         try:
             app.click("nav.home")
-        except uiapp.AppError:
+        except flaky:
             continue
         if wait_screen(app, "home", timeout=timeout):
             return
