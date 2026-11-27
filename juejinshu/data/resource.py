@@ -200,6 +200,10 @@ class ResourceLibrary:
         self._summary: dict[str, Any] | None = None
         self._meta: dict[str, Any] | None = None
         self._bytes: int | None = None
+        self._minute_ranges: dict[str, tuple[int, int]] | None = None
+        self._daily_ranges: dict[str, tuple[int, int]] | None = None
+        self._trade_day_last: int | None = None
+        self._trade_day_loaded = False
         self._daily: _LruCache = _LruCache(_DAILY_CACHE_CODES)
         self._minute: _LruCache = _LruCache(_MINUTE_CACHE_CODES)
         self._days: _LruCache = _LruCache(_DAY_CACHE_KEYS)
@@ -349,6 +353,79 @@ class ResourceLibrary:
         if not row:
             return None
         return (row[0], row[1])
+
+    def _db_pairs(self, db_path: Path, table: str) -> dict[str, tuple[int, int]]:
+        """只读（`mode=ro`）整表取 `code/first/last` 三列 → `{code: (first, last)}`，异常 → `{}`。
+
+        `minute_range`（3,808 行）/ `daily_range`（3,783 行）都是「一票一行」的索引表，
+        整表读一次约 10 ms：训练池只读这两张表，**不解任何行情文件**。
+        """
+        try:
+            uri = db_path.resolve().as_uri() + "?mode=ro"
+        except (OSError, ValueError):
+            return {}
+        try:
+            con = sqlite3.connect(uri, uri=True, timeout=2.0)
+        except sqlite3.Error:
+            return {}
+        try:
+            rows = con.execute(f"SELECT code, first, last FROM {table}").fetchall()
+        except sqlite3.Error:
+            return {}
+        finally:
+            con.close()
+        out: dict[str, tuple[int, int]] = {}
+        for code, first, last in rows:
+            try:
+                out[str(code)] = (int(first), int(last))
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def minute_ranges(self) -> dict[str, tuple[int, int]]:
+        """分钟起止：`code -> (first, last)`（`coverage.db.minute_range`，整表缓存）。
+
+        训练池的分钟完整性判据就靠它（`domain/pool.py`）；进程内只读一次。
+        """
+        with self._lock:
+            if self._minute_ranges is None:
+                self._minute_ranges = self._db_pairs(self.coverage_db, "minute_range")
+            return dict(self._minute_ranges)
+
+    def daily_ranges(self) -> dict[str, tuple[int, int]]:
+        """日线起止：`code -> (first, last)`（`daily.db.daily_range`，整表缓存）。"""
+        with self._lock:
+            if self._daily_ranges is None:
+                self._daily_ranges = self._db_pairs(self.daily_db, "daily_range")
+            return dict(self._daily_ranges)
+
+    def trade_day_last(self) -> int | None:
+        """`coverage.db.trade_day` 的最新交易日；没表 / 空表 → `None`（不抛）。
+
+        `calendar.json` 与本表都是交易日的来源，取大者当「最新交易日」（`domain/pool.py`）。
+        """
+        with self._lock:
+            if self._trade_day_loaded:
+                return self._trade_day_last
+            self._trade_day_loaded = True
+            self._trade_day_last = None
+            try:
+                uri = self.coverage_db.resolve().as_uri() + "?mode=ro"
+                con = sqlite3.connect(uri, uri=True, timeout=2.0)
+            except (OSError, ValueError, sqlite3.Error):
+                return None
+            try:
+                row = con.execute("SELECT MAX(date) FROM trade_day").fetchone()
+            except sqlite3.Error:
+                return None
+            finally:
+                con.close()
+            if row and row[0] is not None:
+                try:
+                    self._trade_day_last = int(row[0])
+                except (TypeError, ValueError):
+                    self._trade_day_last = None
+            return self._trade_day_last
 
     def disk_bytes(self) -> int:
         """资源库在盘上的字节数（顶层四件 + `bars/` + `daily/` 的文件和）。"""
@@ -513,6 +590,11 @@ class ResourceLibrary:
         """放掉进程内缓存（与其它数据源同名的收尾动作）。"""
         for cache in (self._daily, self._minute, self._days):
             cache.clear()
+        with self._lock:
+            self._minute_ranges = None
+            self._daily_ranges = None
+            self._trade_day_last = None
+            self._trade_day_loaded = False
 
 
 def find_resource_lib(path: Path | str | None = None,
