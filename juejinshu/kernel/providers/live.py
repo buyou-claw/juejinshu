@@ -8,9 +8,11 @@
 票 13 接 `chart.annotations / ruler / overlay / stop` 与 `mark.*`。
 ## 硬隔离（`docs/03` §10）
 
-* `chart.bars` **只给已揭示部分**（`Session.bars` 是唯一裁剪点），末根 = 当前根；
+* `chart.bars` **只给已揭示部分**，末根 = 当前视图根。裁剪点只有两处、各管一个维度：
+  `Session.bars` 管「哪几天已揭示」，`Session.minute_frame` 管「当日已揭示到第几根」
+  （票 06 的视图游标，`adr/0012`）—— 别在这里或渲染层再裁第三刀；
 * 周/月/分钟周期都在这个裁剪结果上再做聚合 —— 训练中切到周/月时，最后一根只用到
-  游标日为止的日线（`docs/04` §4.2 的双盲泄漏点，见 `_chart_bars()`）；
+  游标日为止的日线（`docs/04` §4.2 的双盲泄漏点，见 `_chart_view()`）；
 * 指标只喂**图表上那一段 bars**（同样不含未来），所以 `MACD` 的末值恒等于
   「只喂已揭示 bars」现算的结果；
 * 隐藏日期时 `chart.bars[].t` 与 `session.bar.time` 都置 `""`；
@@ -78,6 +80,24 @@ PLAN_ATTR = "_jjs_order_plan"
 #: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
 NOTE_ATTR = "_jjs_note_dialog"
 CSV_PATH_ATTR = "_jjs_csv_path"
+#: 票 06：这票的分钟起止（`chart.minute_note` 的数据源；按 (库, 票) 缓存）
+MINUTE_RANGES_ATTR = "_jjs_minute_ranges"
+#: 票 11：画线（`chart.drawings`）+ 撤销栈（内存；结算/换局/切票清空，`adr/0014`）
+DRAWINGS_ATTR = "_jjs_drawings"
+
+#: 八项画线的种类名（与右键菜单一一对应；快照 `chart.drawings[].kind` 就是这些字面值）
+DRAW_KINDS: tuple[str, ...] = ("horizontal", "vertical", "segment", "ray", "trend",
+                               "channel", "rect", "golden")
+#: 每种线要几个点（`adr/0014`：水平/垂直单击；线段/射线/趋势/矩形两点；通道三点；黄金两点）
+DRAW_POINT_COUNT: dict[str, int] = {
+    "horizontal": 1, "vertical": 1, "segment": 2, "ray": 2, "trend": 2,
+    "channel": 3, "rect": 2, "golden": 2,
+}
+#: 黄金分割的五档（`adr/0014`）。价位 = 起点价 + (终点价 - 起点价) × 比例，
+#: 即**起→终方向**：0.236 最靠近起点，1.0 就是终点（涨跌方向由两个价自己定）。
+GOLDEN_RATIOS: tuple[float, ...] = (0.236, 0.382, 0.5, 0.618, 1.0)
+#: 撤销栈上限（票面：最多 20 步）
+DRAW_UNDO_LIMIT = 20
 
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
@@ -428,6 +448,136 @@ def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
     if not (price > 0) or price != price:            # NaN / 0 / 负数
         raise KernelError("BAD_ARGS", "止损价必须大于 0；要清掉请传空")
     setattr(ctx, STOP_ATTR, price)
+
+
+# ---------------------------------------------------------------- 票 11：画线八项
+# `adr/0014`：八项 + 删除 + 撤销（栈 20）。状态只在内存（`ctx`），结算/换局/切票清空；
+# 本轮不做按票按周期的持久化、不做隐藏与画笔属性。下标按**当前周期**的 `chart.bars`，
+# 切周期不换算（`period` 跟着每条线存，渲染层只画同周期的那些）。
+
+
+def _draw_store(ctx: Any) -> dict[str, Any]:
+    """画线的容器：`{"items": [...], "undo": [...], "seq": n}`（一个内核一份）。"""
+    got = getattr(ctx, DRAWINGS_ATTR, None)
+    if not isinstance(got, dict):
+        got = {"items": [], "undo": [], "seq": 0}
+        setattr(ctx, DRAWINGS_ATTR, got)
+    got.setdefault("items", [])
+    got.setdefault("undo", [])
+    got.setdefault("seq", 0)
+    return got
+
+
+def reset_drawings(ctx: Any) -> None:
+    """清空画线与撤销栈（结算 / 换局 / 切票都调这一条，`adr/0014`）。"""
+    setattr(ctx, DRAWINGS_ATTR, {"items": [], "undo": [], "seq": 0})
+
+
+def _draw_point(raw: Any) -> dict[str, Any]:
+    """`{index, price}` → 校验过的点（下标不许为负，价格要有限）。"""
+    if not isinstance(raw, dict):
+        raise KernelError("BAD_REQUEST", "画线的点要是 {index, price}")
+    try:
+        index = int(raw.get("index"))
+        price = float(raw.get("price"))
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", "画线的点要带整数 index 与数字 price") from None
+    if index < 0:
+        raise KernelError("BAD_REQUEST", f"画线的下标不能是负数：{index}")
+    if price != price or price in (float("inf"), float("-inf")):
+        raise KernelError("BAD_REQUEST", "画线的价格要是有限数字")
+    return {"index": index, "price": round(price, 4)}
+
+
+def _drawing_row(draw_id: int, kind: str, points: list[dict[str, Any]],
+                 period: str) -> dict[str, Any]:
+    """一条画线的快照形状（`docs/03` §7：`kind` + `points` / `prices`，黄金另有 `levels`）。"""
+    row: dict[str, Any] = {"id": int(draw_id), "kind": kind, "period": period,
+                           "points": [dict(point) for point in points]}
+    if kind == "horizontal":
+        row["prices"] = [points[0]["price"]]
+    elif kind == "vertical":
+        row["prices"] = []                       # 竖线只有下标，没有价位
+    elif kind == "golden":
+        start, end = points[0]["price"], points[1]["price"]
+        row["levels"] = [{"ratio": ratio,
+                          "price": round(start + (end - start) * ratio, 2)}
+                         for ratio in GOLDEN_RATIOS]
+        row["prices"] = [level["price"] for level in row["levels"]]
+    else:
+        row["prices"] = [point["price"] for point in points]
+    return row
+
+
+def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
+    """记一步可撤销的动作；栈最多 `DRAW_UNDO_LIMIT` 步（超了丢最老的）。"""
+    store["undo"].append(action)
+    if len(store["undo"]) > DRAW_UNDO_LIMIT:
+        del store["undo"][:len(store["undo"]) - DRAW_UNDO_LIMIT]
+
+
+def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
+    """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定），记进撤销栈。"""
+    kind = str(args.get("kind") or "").strip()
+    if kind not in DRAW_POINT_COUNT:
+        raise KernelError("BAD_REQUEST",
+                          f"没有这种画线：{kind or '（空）'}；只有 " + " / ".join(DRAW_KINDS))
+    raw = args.get("points")
+    if not isinstance(raw, (list, tuple)):
+        raise KernelError("BAD_REQUEST", f"draw.add 要 points 列表（{kind} 要 "
+                          f"{DRAW_POINT_COUNT[kind]} 个点）")
+    want = DRAW_POINT_COUNT[kind]
+    if len(raw) != want:
+        raise KernelError("BAD_REQUEST", f"{kind} 要 {want} 个点，收到 {len(raw)} 个")
+    points = [_draw_point(item) for item in raw]
+    store = _draw_store(ctx)
+    store["seq"] = int(store.get("seq") or 0) + 1
+    row = _drawing_row(store["seq"], kind, points, chart_state(ctx)["period"])
+    store["items"].append(row)
+    _push_undo(store, {"op": "add", "id": row["id"]})
+
+
+def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
+    """删一条：不给 `id` 就删**最近一条**（菜单那条路）；删掉的也能撤回来。"""
+    store = _draw_store(ctx)
+    items = store["items"]
+    if not items:
+        raise KernelError("BAD_REQUEST", "图上没有可删的画线")
+    wanted = args.get("id")
+    if wanted is None or wanted == "":
+        at = len(items) - 1
+    else:
+        try:
+            number = int(wanted)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", "画线的 id 要是整数") from None
+        at = next((pos for pos, row in enumerate(items) if row["id"] == number), None)
+        if at is None:
+            raise KernelError("BAD_REQUEST", f"没有这条画线：{number}")
+    row = items.pop(at)
+    _push_undo(store, {"op": "delete", "id": row["id"], "at": at,
+                       "drawing": {key: value for key, value in row.items()}})
+
+
+def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
+    """撤销上一步（加一条 / 删一条）；空栈报 `BAD_REQUEST`，不静默。"""
+    store = _draw_store(ctx)
+    if not store["undo"]:
+        raise KernelError("BAD_REQUEST", "没有可撤销的画线操作")
+    action = store["undo"].pop()
+    items = store["items"]
+    if action.get("op") == "add":
+        store["items"] = [row for row in items if row["id"] != action.get("id")]
+        return
+    row = dict(action.get("drawing") or {})
+    at = min(max(int(action.get("at") or 0), 0), len(items))
+    items.insert(at, row)
+
+
+def _drawings_payload(ctx: Any) -> tuple[list[dict[str, Any]], int]:
+    """`(drawings, undo_depth)`：快照 `chart.drawings` 与撤销栈深度。"""
+    store = _draw_store(ctx)
+    return ([dict(row) for row in store["items"]], len(store["undo"]))
 
 
 # ---------------------------------------------------------------- 票 13：大盘对照
@@ -925,9 +1075,10 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
     state = chart_state(ctx)
     period = state["period"]
     hide_date = bool(session.snapshot().get("hide_date", True))
-    bars = _chart_bars(ctx, session, period)
+    bars, view = _chart_view(ctx, session, period)
     rows = [_bar_row(bar, period, hide_date) for bar in bars]
     total = len(rows)
+    drawings, undo_depth = _drawings_payload(ctx)
     return {
         "period": period,
         # 可见窗口归票 05：`bars` 永远是**全量已揭示**（渲染层按 `visible` 截取），
@@ -936,11 +1087,19 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "zoom": session.zoom_view(total),
         "indicators": _indicator_section(bars, state),
         "bars": rows,
+        # 票 06：视图游标（`adr/0012`、`docs/08` §5）—— 分钟周期推的是当日下一根，
+        # 交易游标只在跨日那一下 +1；界面每 250 ms 读一帧，所以它必须随帧更新。
+        "view": view,
+        # 票 06：这票的分钟覆盖（有缺口才给文字，无缺口 null）。缺口文案的细化归票 07。
+        "minute_note": _minute_note(ctx, session),
         "overlay": _overlay_payload(ctx),
         # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
         "markers": _markers(ctx, session, bars, period),
         "annotations": _annotations_for(ctx),
         "ruler": _ruler_payload(ctx),
+        # 票 11：画线八项 + 撤销栈深度（内存态；结算/换局/切票清空，`adr/0014`）
+        "drawings": drawings,
+        "undo_depth": undo_depth,
     }
 
 
@@ -956,23 +1115,32 @@ def _fmt_minute(date: int, time: int) -> str:
 
 # ---------------------------------------------------------------- 周期
 
-def _chart_bars(ctx: Any, session: Any, period: str) -> list[Any]:
-    """当前周期的图表 bars（**全部来自已揭示的日线**）。
+def _chart_view(ctx: Any, session: Any,
+                period: str) -> tuple[list[Any], dict[str, Any]]:
+    """当前周期的图表 bars（已按视图游标裁）+ `chart.view`（`docs/08` §5）。
 
-    * `1d`：`Session.bars`（唯一裁剪点，已按游标裁过）；
+    * `1d`：`Session.bars`（唯一裁剪点，已按交易游标裁过）；
     * `1w` / `1M`：把**已裁过的日线**再聚合 —— 未完成的周/月自然只到游标日
       （`date` = 组内最后一个交易日 = 游标日，`close` = 当日日线 close）；
     * `5m/15m/30m/60m/120m`：向数据源要「最近若干天」的 5 分钟，聚合成该周期后
-      取尾部 `MINUTE_CONTEXT_BARS` 根（游标日之后一分钟都不读：`end` = 游标日）。
+      **按视图游标裁到当日第 `view.index` 根**（票 06）：先由 `Session.bars` 决定哪几天
+      已揭示（游标日之后一分钟都不读：`end` = 游标日），再由 `Session.minute_frame`
+      在当日里裁 —— 裁剪只有这两处，各管一个维度，渲染层不再裁。
     """
     if not getattr(session, "opened", False):
-        return []
-    revealed = session.bars
+        return [], session.view_payload(period, 0)
     if period == "1d":
-        return revealed
+        return session.bars, session.view_payload(period, 1)
     if period in periods.DAILY_PERIODS:
-        return periods.aggregate(revealed, period)
-    return _minute_window(ctx, session, period)
+        return (periods.aggregate(session.bars, period),
+                session.view_payload(period, 1))
+    bars, bars_in_day = session.minute_frame(_minute_window(ctx, session, period))
+    return bars, session.view_payload(period, bars_in_day)
+
+
+def _chart_bars(ctx: Any, session: Any, period: str) -> list[Any]:
+    """`_chart_view` 的 bars 那半边（缩放/指标/标记只关心根数）。"""
+    return _chart_view(ctx, session, period)[0]
 
 
 def _context_days(period: str) -> int:
@@ -1021,6 +1189,67 @@ def _minute_window(ctx: Any, session: Any, period: str) -> list[Any]:
         cache.pop(next(iter(cache)))
     cache[key] = got
     return got
+
+
+def _minute_coverage(ctx: Any, session: Any) -> tuple[int, int] | None:
+    """这票的分钟起止 `(first, last)`；资源库报不出来 → `None`。
+
+    真实现是 `ResourceLibrary.minute_ranges()`（`coverage.db.minute_range` 一票一行的
+    索引表，票 03 起有）：它每次调用都拷一份 3808 行的字典，而快照 4 Hz 都要问一次，
+    所以这里**按库缓存一份**（同一局同一只票只读一次）。
+    """
+    lib = getattr(getattr(session, "pack", None), "lib", None)
+    if lib is None:
+        lib = getattr(ctx, "resource", None)
+    if lib is None:
+        return None
+    getter = getattr(lib, "minute_ranges", None)
+    if not callable(getter):
+        return None
+    cache = getattr(ctx, MINUTE_RANGES_ATTR, None)
+    if cache is None:
+        cache = {}
+        setattr(ctx, MINUTE_RANGES_ATTR, cache)
+    key = (id(lib), session.code)
+    if key in cache:
+        return cache[key]
+    got: tuple[int, int] | None = None
+    try:
+        pair = (getter() or {}).get(session.code)
+    except (KernelError, OSError, ValueError, AttributeError):
+        pair = None
+    try:
+        if pair and len(tuple(pair)) >= 2:
+            first, last = int(pair[0]), int(pair[1])
+            got = (first, last) if first and last else None
+    except (TypeError, ValueError):
+        got = None
+    cache[key] = got
+    return got
+
+
+def _minute_note(ctx: Any, session: Any) -> str | None:
+    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住**这一局的窗口**时照实说一句。
+
+    覆盖住整段窗口 → `None`（没有缺口就没有提示）；未开局 / 资源库报不出这只票的分钟
+    范围 → `None`（不给假话）。按整段窗口判（不是「已揭示到哪一天」）—— 提示要在一局
+    开头就稳定成立，不能推到缺口那几天才闪出来。缺口文案与懒加载本身归票 07。
+    """
+    if not getattr(session, "opened", False) or not getattr(session, "code", None):
+        return None
+    bars = session.all_bars
+    if not bars:
+        return None
+    last = len(bars) - 1
+    window_first = int(bars[min(session.start_index, last)].date)
+    window_last = int(bars[min(session.stop_index, last)].date)
+    coverage = _minute_coverage(ctx, session)
+    if coverage is None:
+        return None
+    first, last_day = coverage
+    if first <= window_first and last_day >= window_last:
+        return None
+    return f"该票分钟数据 {_fmt(first)} ~ {_fmt(last_day)}"
 
 
 def _bar_row(bar: Any, period: str, hide_date: bool) -> dict[str, Any]:
@@ -1141,6 +1370,7 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     session = current_session(ctx)
     session.open(settings, pack, seed=getattr(ctx, "seed", None),
                  symbol=str(symbol) if symbol else None)      # 失败 → DATA_NOT_READY，phase 不变
+    reset_drawings(ctx)                              # 票 11：换局（含换票）从零开始画
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
     _set_note(ctx, None)                             # 上一局的理由气泡也收掉
@@ -1224,8 +1454,22 @@ def _require_training(ctx: Any) -> session_mod.Session:
 
 
 def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
-    """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。"""
-    _require_training(ctx).next_bar()
+    """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。
+
+    两条游标（`adr/0012`、`docs/08` §5）：
+
+    * 日 / 周 / 月：交易游标 +1（`session.index` 走一格，视图游标跟着它）；
+    * 分钟周期：**视图游标 +1** —— 推的是当前周期的下一根（15 分就是下一根 15 分），
+      越过当日末根才把交易游标 +1 并归零。日内推一百根，T+1 / 到期 / 结算口径一厘米不动。
+      界面只发这一条命令，游标一律由内核算（JS 里不许自己推）。
+    """
+    session = _require_training(ctx)
+    period = chart_state(ctx)["period"]
+    if not periods.is_minute(period):
+        session.next_bar()
+        return
+    _, view = _chart_view(ctx, session, period)
+    session.step_view(view["bars_in_day"])
 
 
 def _cmd_replay_play(ctx: Any, args: dict[str, Any]) -> None:
@@ -1262,7 +1506,11 @@ def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- chart.period / chart.indicator
 
 def _cmd_chart_period(ctx: Any, args: dict[str, Any]) -> None:
-    """切周期：只换「图上看哪一级」，**不动**会话游标/持仓/成交（票面判据 4）。"""
+    """切周期：只换「图上看哪一级」，**不动**交易游标/持仓/成交（票面判据 4）。
+
+    票 06：视图游标跟着回到**当日起点** —— 否则切到分钟周期后的第一次「下一根」又会
+    跳整天（那正是用户反馈 2）；切回日线时 `chart.view.index` 由交易游标算，天然重合。
+    """
     period = str(args.get("period") or "")
     if period not in periods.PERIODS:
         raise KernelError("BAD_REQUEST",
@@ -1270,6 +1518,7 @@ def _cmd_chart_period(ctx: Any, args: dict[str, Any]) -> None:
                           + " / ".join(periods.PERIODS))
     state = chart_state(ctx)
     state["period"] = period
+    current_session(ctx).reset_view()
     _persist_chart_state(ctx, state)
 
 
@@ -1302,6 +1551,7 @@ COMMANDS = ("train.start", "nav.back", "train.finish",
             "replay.next", "replay.play", "replay.pause", "replay.speed",
             "chart.zoom", "chart.period", "chart.indicator",
             "mark.annotation", "mark.ruler", "mark.stop", "chart.overlay",
+            "draw.add", "draw.delete", "draw.undo",
             "order.open", "order.submit", "order.cancel", "order.hold", "order.plan",
             "note.open", "note.close", "note.save", "csv.export", "trade.delete")
 
@@ -1323,6 +1573,10 @@ def install() -> None:
     bridge.register("mark.ruler", _cmd_mark_ruler)
     bridge.register("mark.stop", _cmd_mark_stop)
     bridge.register("chart.overlay", _cmd_chart_overlay)
+    # 票 11（画线八项 + 删除 + 撤销）
+    bridge.register("draw.add", _cmd_draw_add)
+    bridge.register("draw.delete", _cmd_draw_delete)
+    bridge.register("draw.undo", _cmd_draw_undo)
     # 票 07（下单框与成交）
     bridge.register("order.open", _cmd_order_open)
     bridge.register("order.submit", _cmd_order_submit)

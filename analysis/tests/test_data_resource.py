@@ -2,16 +2,27 @@
 
 真实数据在 `E:\\ai_project\\trader-pratice\\resource_lib`（只读）；
 没资源库的机器上这些测试整体跳过（`pytest.mark.skipif`，见 `v1_golden`）。
+
+**样本一律从训练池里挑**（票 04，`adr/0013`）：库在 2026-11-25 重建过，`sh600000` 的
+5 分钟只到 2001-12-31、日线扩展列整片是 0 —— 钉死「这只票 + 20250205」的断言必然红，
+而红的原因是数据没了，不是代码错了。期望值也跟着改成**问库现算**：该日根数问
+`minute_day_bars()`，整段根数问 `samples.minute_totals()`（同一张索引表），
+`pre_close` 问一只**真有扩展列**的票。挑不到样本时 `samples` 会带缺数据清单红，
+不静默跳过。
 """
 from __future__ import annotations
 
+import json
+import sqlite3
 import time
 
 import pytest
 
 from juejinshu.data import resource
 
-from v1_golden import LIB_PATH, requires_lib, requires_v1, v1_daily, v1_minutes
+import samples
+from v1_golden import (LIB_PATH, requires_lib, requires_v1, v1_daily,
+                       v1_scale_to_daily)
 
 pytestmark = pytest.mark.domain
 
@@ -23,6 +34,40 @@ def _make_lib(path, *, coverage=True, stocks=None):
     if stocks is not None:
         (path / "stocks.json").write_text(stocks, encoding="utf-8")
     return path
+
+
+# ---------------------------------------------------------------- 真值（不经被测代码）
+
+def _measured_symbols() -> int:
+    """`stocks.json` 的条数（直接数文件，不经 `ResourceLibrary.stocks()`）。"""
+    rows = json.loads((LIB_PATH / "stocks.json").read_text(encoding="utf-8"))
+    return sum(1 for row in rows if isinstance(row, dict) and row.get("code"))
+
+
+def _sql_span(db_name: str, table: str) -> tuple[int, int]:
+    """索引表的 `MIN(first), MAX(last)`（一票一行的起止表，直接查，不经 `summary()`）。"""
+    uri = (LIB_PATH / db_name).resolve().as_uri() + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True, timeout=2.0)
+    try:
+        row = con.execute(f"SELECT MIN(first), MAX(last) FROM {table}").fetchone()
+    finally:
+        con.close()
+    assert row and row[0] is not None, f"{db_name}.{table} 是空的"
+    return int(row[0]), int(row[1])
+
+
+def _disk_bytes() -> int:
+    """`disk_bytes()` 的口径：顶层五件 + `bars/` + `daily/` 里所有普通文件的和。"""
+    total = 0
+    for name in ("coverage.db", "daily.db", "stocks.json", "calendar.json", "meta.json"):
+        path = LIB_PATH / name
+        if path.is_file():
+            total += path.stat().st_size
+    for sub in ("bars", "daily"):
+        for path in (LIB_PATH / sub).iterdir():
+            if path.is_file():
+                total += path.stat().st_size
+    return total
 
 
 # ---------------------------------------------------------------- 四跳探测
@@ -67,28 +112,34 @@ def test_find_never_raises_on_weird_paths(monkeypatch, tmp_path):
 
 @requires_lib
 def test_summary_matches_measured_numbers():
+    """`summary()` 的每个数都要与**库里现算的真值**一致（库换过一次，别写死）。"""
     lib = resource.ResourceLibrary(LIB_PATH)
     t0 = time.perf_counter()
     summary = lib.summary()
     elapsed = time.perf_counter() - t0
-    assert summary["symbols"] == 3803            # 训练池 = stocks.json 条数（指数不在里面）
-    assert summary["daily_start"] == "2000-01-04"
-    assert summary["daily_end"] == "2026-02-27"
-    assert summary["minute_start"] == "2000-01-04"
-    assert summary["minute_end"] == "2026-02-27"
+    assert summary["symbols"] == _measured_symbols()     # 训练池 = stocks.json 条数
+    daily = _sql_span("daily.db", "daily_range")
+    minute = _sql_span("coverage.db", "minute_range")
+    assert (summary["daily_start"], summary["daily_end"]) == \
+        (samples.dashed(daily[0]), samples.dashed(daily[1]))
+    assert (summary["minute_start"], summary["minute_end"]) == \
+        (samples.dashed(minute[0]), samples.dashed(minute[1]))
     assert summary["resource_path"] == str(LIB_PATH)
-    assert summary["bytes"] > 7_000_000_000      # 实测 7.1 GB
+    assert summary["bytes"] == _disk_bytes()             # 自己再数一遍字节和
+    assert summary["bytes"] > 0
     assert elapsed < 2.0
 
 
 @requires_lib
 def test_summary_is_cached_after_first_call():
     lib = resource.ResourceLibrary(LIB_PATH)
-    lib.summary()
+    first = lib.summary()
     t0 = time.perf_counter()
     again = lib.summary()
-    assert again["symbols"] == 3803
-    assert time.perf_counter() - t0 < 0.05
+    elapsed = time.perf_counter() - t0
+    assert again == first                     # 缓存命中：返回的是同一份结论
+    assert again["symbols"] == _measured_symbols()
+    assert elapsed < 0.05
 
 
 def test_summary_without_daily_db_falls_back_to_calendar(tmp_path):
@@ -142,12 +193,23 @@ def test_daily_bars_first_and_last_match_v1_golden():
 
 @requires_v1
 def test_daily_bars_read_pre_close_from_extension_columns():
-    """`flags=1` 的扩展列必须读：`pre_close` 是涨跌停判据，丢了整条失效。"""
-    got = resource.ResourceLibrary(LIB_PATH).daily_bars("sh600000")
-    assert got[0].pre_close == 24.75            # 首根昨收 = 开盘 24.75（v1 实测）
-    assert got[1].pre_close == pytest.approx(got[0].close, rel=1e-6)
-    golden = v1_daily("sh600000")
-    assert got[-1].pre_close == pytest.approx(golden[-1].pre_close, rel=1e-6)
+    """`flags=1` 的扩展列必须读：`pre_close` 是涨跌停判据，丢了整条失效。
+
+    样本是**池内一只真有 `pre_close` 的票**（`samples.code_with_pre_close`）：重建后的库里
+    `sh600000` 的扩展区整片是 0，拿它当样本只能证明「读出来的 0 也是 0」。v1 是这一列
+    的独立解码口径（同一份字节、另一套代码），逐根对得上才算读对了。
+    """
+    code = samples.code_with_pre_close()
+    got = resource.ResourceLibrary(LIB_PATH).daily_bars(code)
+    assert got, code
+    assert sum(1 for bar in got if bar.pre_close) > 0, f"{code} 的 pre_close 全是 0"
+    golden = v1_daily(code)
+    assert [bar.pre_close for bar in got] == [bar.pre_close for bar in golden]
+    # 昨收是**价格**：非 0 的那些根必须落在前一根收盘上（除权日除外，留 5% 余量）
+    hits = [i for i in range(1, len(got)) if got[i].pre_close]
+    same = sum(1 for i in hits if got[i].pre_close == pytest.approx(got[i - 1].close, rel=1e-6))
+    assert hits and same / len(hits) > 0.95, \
+        f"{code} 的 pre_close 与前一根收盘对不上：{same}/{len(hits)}"
 
 
 @requires_v1
@@ -175,25 +237,29 @@ def test_daily_bars_on_corrupt_file_is_empty_not_crash(tmp_path):
 
 @requires_lib
 def test_minute_bars_one_day_is_48_bars_and_lazy():
-    """单日 5 分钟：只解那一天（48 根），与 `coverage.db.minute_day` 互校。"""
+    """单日 5 分钟：只解那一天，根数与 `coverage.db.minute_day` 互校（票 04：样本问库）。"""
     lib = resource.ResourceLibrary(LIB_PATH)
+    sample = samples.minute_day(lib)              # 池内「某天满 48 根」的票 + 日
+    assert sample.bars == samples.FULL_DAY_BARS   # 口径：A 股 240 分钟 / 5 = 48 根
     t0 = time.perf_counter()
-    day = lib.minute_bars("sh600000", day=20250102)
+    day = lib.minute_bars(sample.code, day=sample.day)
     elapsed = time.perf_counter() - t0
-    assert len(day) == 48
-    assert lib.minute_day_bars("sh600000", 20250102) == 48
-    assert [b.time for b in day][:3] == [935, 940, 945]
+    assert len(day) == sample.bars                       # 解码结果 = 索引表说的根数
+    assert lib.minute_day_bars(sample.code, sample.day) == len(day)
+    assert [bar.time for bar in day][:3] == [935, 940, 945]
     assert day[-1].time == 1500
-    assert {b.date for b in day} == {20250102}
+    assert {bar.date for bar in day} == {sample.day}
     assert elapsed < 0.5
 
 
 @requires_v1
 def test_minute_bars_range_equals_slice_of_v1_golden():
-    """区间解码必须与「v1 整段解码后切片」逐根相同（offset/索引区算对了没有）。"""
+    """区间解码必须与「v1 整段解码 + 折算后切片」逐根相同（offset/索引区算对了没有）。"""
     lib = resource.ResourceLibrary(LIB_PATH)
-    got = lib.minute_bars("sh600000", start="2025-01-02", end="2025-01-03")
-    golden = [b for b in v1_minutes("sh600000") if 20250102 <= b.date <= 20250103]
+    sample = samples.minute_day(lib)
+    lo, hi = samples.minute_days(lib, sample.code, count=2)   # 两个真有数据的交易日
+    got = lib.minute_bars(sample.code, start=samples.dashed(lo), end=samples.dashed(hi))
+    golden = [bar for bar in v1_scale_to_daily(sample.code) if lo <= bar.date <= hi]
     assert len(got) == len(golden) > 0
     assert [(b.date, b.time, b.open, b.high, b.low, b.close, b.volume) for b in got] == \
         [(b.date, b.time, b.open, b.high, b.low, b.close, b.volume) for b in golden]
@@ -203,29 +269,33 @@ def test_minute_bars_range_equals_slice_of_v1_golden():
 def test_minute_bars_scaled_to_daily_close():
     """折算后当日末根收盘 = 日线收盘（`docs/04` §10 末尾的折算口径）。"""
     lib = resource.ResourceLibrary(LIB_PATH)
-    daily = {b.date: b.close for b in lib.daily_bars("sh600000")}
-    for day in (20250102, 20250707):
-        minute = lib.minute_bars("sh600000", day=day)
+    sample = samples.minute_day(lib)
+    daily = {bar.date: bar.close for bar in lib.daily_bars(sample.code)}
+    for day in samples.minute_days(lib, sample.code, count=2):
+        minute = lib.minute_bars(sample.code, day=day)
         assert minute, day
         assert minute[-1].close == pytest.approx(daily[day], rel=1e-6)
 
 
 @requires_lib
 def test_minute_bars_full_series_is_seconds_not_minutes():
-    """整段 5 分钟（298,172 根 / 26 年）一次性解码的预算。
+    """整段 5 分钟一次性解码的预算（票 04：样本是池内一只分钟完整的票）。
 
     票面的「< 0.5 s」是对**单票日线文件**说的（16 万字节，见
     `test_daily_bars_decode_under_half_second`）；整段 5 分钟是 2.8 MB 压缩 /
-    9.5 MB 载荷，v1 逐根构造要 1.5 s，本实现 0.5~0.9 s。训练与看图都不走这条路
+    9.5 MB 载荷，v1 逐根构造要 1.5 s，本实现 0.3~0.9 s。训练与看图都不走这条路
     ——它们按 `start`/`end` 取窗口（单日 68 ms）。
     """
     lib = resource.ResourceLibrary(LIB_PATH)          # 新实例 = 冷缓存
+    sample = samples.minute_day(lib)
+    totals = samples.minute_totals(lib, sample.code)  # 期望值：问索引表，不问解码器
     t0 = time.perf_counter()
-    bars = lib.minute_bars("sh600000")
+    bars = lib.minute_bars(sample.code)
     elapsed = time.perf_counter() - t0
-    assert len(bars) == 298172
-    assert bars[0].date == 20000104 and bars[-1].date == 20260227
-    assert elapsed < 1.5, f"单票整段 5 分钟解码 {elapsed:.3f}s"
+    assert len(bars) == totals.bars
+    assert (bars[0].date, bars[-1].date) == (totals.first, totals.last)
+    assert (totals.first, totals.last) == lib.minute_ranges()[sample.code]
+    assert elapsed < 1.5, f"{sample.code} 整段 5 分钟解码 {elapsed:.3f}s"
 
 
 @requires_lib

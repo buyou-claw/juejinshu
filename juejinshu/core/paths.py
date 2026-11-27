@@ -80,6 +80,15 @@ def pool_path() -> Path:
     return data_root() / "pool.json"
 
 
+def smoke_path() -> Path:
+    """小规模池档案 `smoke.json`（`tools/smoke_build.py` 生成；`docs/04` §1.1）。
+
+    与 `pool.json` 同源：它从池子里按固定 seed 抽 10 只，池子重建后跟着重跑。
+    同样**不**放进资源库（资源库只读）。
+    """
+    return data_root() / "smoke.json"
+
+
 def logs_dir() -> Path:
     return data_root() / "logs"
 

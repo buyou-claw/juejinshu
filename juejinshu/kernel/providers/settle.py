@@ -142,6 +142,7 @@ def settle_session(ctx: Any) -> dict[str, Any]:
     session.force_close()                      # 强平（绕 T+1；先平空再平多）
     payload = settlement.build(session)        # 14 项 + 6 项 + 买卖点
     setattr(ctx, SETTLE_ATTR, payload)
+    live.reset_drawings(ctx)                   # 票 11：画线跟着这一局一起收掉（adr/0014）
     session.mark_finished()                    # 双盲解除（回看要真日期/真名）
     state = getattr(ctx, "state", None)
     if state is not None and state.phase == "training":

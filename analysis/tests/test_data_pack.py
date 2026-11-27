@@ -3,6 +3,11 @@
 判据来自 `docs/04` §4（v1 `datasource.py:379-511` 的代码事实）：
 时钟分桶、桶结束时刻表、`time`=组内末根、缺桶不补、ISO 周、`YYYYMM`、
 `date`=组内最后一个交易日、`trading_days` 逐根累加。
+
+**样本一律从训练池里挑**（票 04，`adr/0013`）：库在 2026-11-25 重建过，`sh600000`
+的 5 分钟只到 2001-12-31，钉死「这只票 + 20250102」必然红。需要「一个完整交易日」的
+用例问 `samples.minute_day(lib)`：它从池子里现挑一只「这一天真有 48 根」的票，
+挑不到就带缺数据清单红（不静默跳过）。
 """
 from __future__ import annotations
 
@@ -12,6 +17,7 @@ from juejinshu.core.errors import KernelError
 from juejinshu.data import pack, resource
 from juejinshu.domain import periods
 
+import samples
 from v1_golden import (LIB_PATH, requires_lib, requires_v1, v1_merge_minutes,
                        v1_month, v1_week)
 
@@ -34,20 +40,29 @@ def datapack(lib):
 
 @requires_lib
 def test_aggregate_minutes_15m_is_16_clock_buckets(lib):
-    """一天 48 根 5 分钟 → 16 根 15 分钟，`time` 落在桶结束时刻表上。"""
-    one_day = lib.minute_bars("sh600000", day=20250102)
+    """一天 48 根 5 分钟 → 16 根 15 分钟，`time` 落在桶结束时刻表上。
+
+    「240 分钟 = 16 个 15 分钟桶」是**口径**，不随数据变；所以样本要挑「真有完整交易日」
+    的票与日（`samples.minute_day`），不是把期望桶数改成数据实际给了几个桶。
+    """
+    sample = samples.minute_day(lib)                # 池内「某天满 48 根」的票 + 日
+    one_day = lib.minute_bars(sample.code, day=sample.day)
+    assert len(one_day) == sample.bars == 48        # 口径：A 股 240 分钟 / 5 = 48 根
     got = periods.aggregate_minutes(one_day, "15m")
     assert len(got) == 16
     assert tuple(b.time for b in got) == periods.MINUTE_BUCKETS["15m"]
     assert sum(b.volume for b in got) == pytest.approx(sum(b.volume for b in one_day))
+    # 第一个桶 = 头三根 5 分钟（09:35/09:40/09:45）：开=首根、高=最大、低=最小、
+    # 收=末根、量=和 —— 期望值按桶的定义现算，不抄某个固定价
+    head = one_day[:3]
     first = got[0]
-    assert (first.date, first.time) == (20250102, 945)
-    assert first.open == pytest.approx(10.30, abs=0.005)
-    assert first.high == pytest.approx(10.42, abs=0.005)
-    assert first.low == pytest.approx(10.28, abs=0.005)
-    assert first.close == pytest.approx(10.32, abs=0.005)
-    assert first.volume == pytest.approx(95347.0)
-    assert got[-1].close == pytest.approx(10.13, abs=0.005)
+    assert (first.date, first.time) == (sample.day, 945)
+    assert first.open == pytest.approx(head[0].open)
+    assert first.high == pytest.approx(max(bar.high for bar in head))
+    assert first.low == pytest.approx(min(bar.low for bar in head))
+    assert first.close == pytest.approx(head[-1].close)
+    assert first.volume == pytest.approx(sum(bar.volume for bar in head))
+    assert got[-1].close == pytest.approx(one_day[-1].close)
 
 
 @requires_v1
@@ -63,7 +78,9 @@ def test_aggregate_minutes_matches_v1_whole_series(lib):
 @pytest.mark.parametrize("minute_period", ["15m", "30m", "60m", "120m"])
 def test_aggregate_minutes_per_bucket_counts_one_day(lib, minute_period):
     """一天满 48 根时，各周期的根数 = 桶表长度（16 / 8 / 4 / 2）。"""
-    one_day = lib.minute_bars("sh600000", day=20250102)
+    sample = samples.minute_day(lib)
+    one_day = lib.minute_bars(sample.code, day=sample.day)
+    assert len(one_day) == sample.bars == 48
     assert len(periods.aggregate_minutes(one_day, minute_period)) == \
         len(periods.MINUTE_BUCKETS[minute_period])
 
@@ -182,27 +199,34 @@ def test_directory_pack_is_a_datapack(datapack):
 
 @requires_lib
 def test_directory_pack_1d_equals_library_daily(lib, datapack):
-    got = datapack.bars("sh600000", "1d")
-    assert len(got) == 6215
-    assert got[0].date == 20000104 and got[-1].date == 20260227
-    assert got[0].pre_close == 24.75            # 日线的 pre_close 必须一路带出来
-    assert got == lib.daily_bars("sh600000")
+    """`1d` 不许绕路：拿池内一只票，包给的日线必须与资源库逐根相同（含 `pre_close`）。"""
+    code = samples.code_with_pre_close(lib)      # 有扩展列的票：pre_close 才看得出丢没丢
+    got = datapack.bars(code, "1d")
+    want = lib.daily_bars(code)
+    assert got == want
+    first, last = lib.daily_ranges()[code]       # 起止问索引表，不写死
+    assert (got[0].date, got[-1].date) == (first, last)
+    assert any(bar.pre_close for bar in got)     # 日线的 pre_close 必须一路带出来
 
 
 @requires_lib
-def test_directory_pack_5m_range_only_reads_that_range(datapack):
-    got = datapack.bars("sh600000", "5m", "2025-01-02", "2025-01-02")
-    assert len(got) == 48
-    assert {b.date for b in got} == {20250102}
+def test_directory_pack_5m_range_only_reads_that_range(datapack, lib):
+    sample = samples.minute_day(lib)
+    got = datapack.bars(sample.code, "5m", samples.dashed(sample.day),
+                        samples.dashed(sample.day))
+    assert len(got) == sample.bars
+    assert {bar.date for bar in got} == {sample.day}
     assert got[0].time == 935 and got[-1].time == 1500
 
 
 @requires_lib
-def test_directory_pack_minute_periods_are_windowed(datapack):
-    for period, buckets in (("15m", 16), ("30m", 8), ("60m", 4), ("120m", 2)):
-        got = datapack.bars("sh600000", period, "2025-01-02", "2025-01-02")
-        assert len(got) == buckets, period
-        assert got[0].date == 20250102
+def test_directory_pack_minute_periods_are_windowed(datapack, lib):
+    sample = samples.minute_day(lib)
+    for period in ("15m", "30m", "60m", "120m"):
+        got = datapack.bars(sample.code, period, samples.dashed(sample.day),
+                            samples.dashed(sample.day))
+        assert len(got) == len(periods.MINUTE_BUCKETS[period]), period
+        assert got[0].date == sample.day
 
 
 @requires_lib

@@ -564,7 +564,10 @@ body[data-touch="true"] kbd.key{ display: none; }
 
 .ctx-menu{
   position: absolute; right: 12px; top: 12px; z-index: 5;
-  width: 186px;
+  /* 11 号票：两列（左列原 8 项、右列画线 10 项）。18 项竖排到 720p 会顶出图表区，
+     `docs/08` §6 的风险条目就是这条；两列后总高只取右列 10 行。 */
+  display: flex; align-items: flex-start; gap: 4px;
+  width: auto;
   padding: 5px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -572,6 +575,11 @@ body[data-touch="true"] kbd.key{ display: none; }
   box-shadow: var(--shadow);
 }
 .ctx-menu[hidden]{ display: none; }
+.ctx-col{ display: flex; flex-direction: column; min-width: 158px; }
+.ctx-head{
+  padding: 2px 8px 3px; font-size: calc(11px * var(--fs)); color: var(--muted);
+  letter-spacing: .5px;
+}
 .ctx-menu button{
   display: flex; justify-content: space-between; gap: 10px; width: 100%;
   appearance: none; border: 0; background: transparent; cursor: pointer;

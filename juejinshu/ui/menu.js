@@ -1,13 +1,16 @@
-/* menu.js · 右键层 / 工具窗 / 标注·尺子·止损·大盘对照 / 图表设置（票 13 落地）
+/* menu.js · 右键层 / 工具窗 / 标注·尺子·止损·大盘对照 / 图表设置 / 画线八项
    ============================================================================
-   `docs/02` §7.3：右键 8 项 —— 文字标注 · 波段尺 · 量度尺 · 止损线 · 指标参数 ·
-   大盘对照 · 图表设置 · 导出 CSV。**没有画线工具**（v1 已删，`docs/01` §2 注）。
+   `docs/02` §7.3：右键 18 项 —— 文字标注 · 波段尺 · 量度尺 · 止损线 · 指标参数 ·
+   大盘对照 · 图表设置 · 导出 CSV；画线八项（水平线 / 垂直线 / 线段 / 射线 / 趋势线 /
+   通道线 / 矩形 / 黄金分割）+ 删除 + 撤销（`adr/0014`，两列排版）。
    PC 用 `contextmenu`；平板改长按是同一份菜单定义（本期只写 PC 分支）。
 
    分工（一份真相在快照里，界面不自己记）：
    * 点图 → 算出「第几根 / 什么价」（`JJS.chart.indexAt/priceAt`），发命令；
    * 标注 / 尺子 / 止损 / 大盘对照的**结果**由 `chart.annotations/ruler`、
      `account.stop_price`、`chart.overlay` 回来，`chart.js` 照它画；
+   * 画线的**结果**由 `chart.drawings` 回来（`draw.add/delete/undo` 只负责改内核状态），
+     撤销栈深度也在快照里（`chart.undo_depth`）—— 界面不自己记一份；
    * 工具窗的三份数据来自 `tools` 分区，`tools.open/close` 决定开哪个。
 
    留给别人的钩子：
@@ -37,6 +40,14 @@
   var MENU_ITEMS = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure",
                     "menu.stop", "menu.indicator.params", "menu.overlay",
                     "menu.chart.settings", "menu.csv"];
+  /* 票 11：画线八项 + 删除 + 撤销（`adr/0014`）。八项的 kind 是**内核认的字面值**
+     （`chart.drawings[].kind`），点数是那一项要用户点几下取够点。 */
+  var DRAW_NEED = { horizontal: 1, vertical: 1, segment: 2, ray: 2, trend: 2,
+                    channel: 3, rect: 2, golden: 2 };
+  var DRAW_ITEMS = ["horizontal", "vertical", "segment", "ray", "trend", "channel",
+                    "rect", "golden"];
+  DRAW_ITEMS.forEach(function (kind) { MENU_ITEMS.push("menu.draw." + kind); });
+  MENU_ITEMS.push("menu.draw.delete", "menu.draw.undo");
   var TOOL_NAMES = ["trade_history", "journal", "orig_detail"];
   var OVERLAY_INDEX = "sh000001";          // `docs/03` §5 定稿：大盘对照用上证指数
   var OVERLAY_HINT = "这一段的指数行情不完整，画不了对照线";
@@ -48,7 +59,14 @@
     rulerWave: "先点起点，再点终点：量这一段的价格差 / 涨跌幅 / 根数",
     rulerMeasure: "先点起点，再点终点：量这一段的价差 / 幅度",
     rulerSecond: "再点一下终点（右键或 Esc 取消）",
-    stop: "点图上的价位设为止损线"
+    stop: "点图上的价位设为止损线",
+    draw: "在图上点一下取点（右键或 Esc 取消）"
+  };
+  var DRAW_DONE = {
+    horizontal: "已画一条水平线", vertical: "已画一条垂直线",
+    segment: "已画一条线段", ray: "已画一条射线", trend: "已画一条趋势线",
+    channel: "已画一条通道线", rect: "已画一个矩形",
+    golden: "已画黄金分割（0.236 / 0.382 / 0.5 / 0.618 / 1）"
   };
 
   /* 07 的下单框：标题与「最多可…」的短标签（`action` 的四字名在内核，不在这里） */
@@ -70,8 +88,9 @@
   var TRADE_COLUMNS = ["时间", "动作", "价格", "数量", "金额", "费用", "理由"];
 
   /* 交互态（都不落盘：重启后由快照重新给） */
-  var mode = null;        // null | {kind:"annotation"} | {kind:"ruler",metric} | {kind:"stop"}
+  var mode = null;        // null | {kind:"annotation"} | {kind:"ruler",metric} | {kind:"stop"} | {kind:"draw",tool,need}
   var pending = null;     // 尺子的第一个点 {index, price}
+  var drawPoints = [];    // 画线已经取到的点（多点工具用；`arm()` 会清空）
   var editIndex = null;   // 标注正在编辑的那一根
   var lineWidth = 1;      // 图表设置里的线宽（只影响这张图）
   var stopPrompt = null;  // 买入时的止损提示 {price}
@@ -189,6 +208,7 @@
   function arm(next, hintText) {
     mode = next;
     pending = null;
+    drawPoints = [];
     closeEditor();
     var bar = $(HINT);
     setText('[data-test="mark.hint"]', hintText || "点图上的一根 K 线");
@@ -198,6 +218,7 @@
   function disarm() {
     mode = null;
     pending = null;
+    drawPoints = [];
     editIndex = null;
     var bar = $(HINT);
     if (bar) bar.hidden = true;
@@ -254,6 +275,26 @@
     if (mode.kind === "stop") {
       send("mark.stop", { price: round2(price) });
       disarm();
+      return;
+    }
+    if (mode.kind === "draw") {
+      /* 取点：够了就发 `draw.add`（种类 + 数控在内核，界面只负责收集点位） */
+      var need = mode.need || 1;
+      drawPoints.push({ index: index, price: round2(price) });
+      if (drawPoints.length < need) {
+        setText('[data-test="mark.hint"]',
+          "再点第 " + (drawPoints.length + 1) + " 个点（共 " + need + " 个；右键或 Esc 取消）");
+        return;
+      }
+      var points = drawPoints.slice();
+      var tool = mode.tool;
+      drawPoints = [];
+      disarm();
+      send("draw.add", { kind: tool, points: points }).then(function (res) {
+        if (res && res.ok) toast(DRAW_DONE[tool] || "已画线");
+        else toast(((res && res.error && res.error.text) || "画线没画上"));
+        return res;
+      });
       return;
     }
     if (mode.kind === "ruler") {
@@ -347,6 +388,41 @@
     closeMenu();
     send("csv.export", {}, { quiet: true }).then(function (res) {
       toast(csvMessage(res));
+      return res;
+    });
+  }
+
+  /* ── 票 11：画线八项 + 删除 + 撤销 ───────────────────────────────────
+     八项各自只做一件事：`arm()` 进取点态，`onChartClick` 收够点后发 `draw.add`。
+     结果全在快照里（`chart.drawings` / `chart.undo_depth`），`chart.js` 照它画。 */
+
+  function actDraw(tool) {
+    var kind = String(tool || "");
+    if (!DRAW_NEED[kind]) return;
+    closeMenu();
+    arm({ kind: "draw", tool: kind, need: DRAW_NEED[kind] }, HINTS.draw);
+  }
+
+  /** 删除最近一条（`draw.delete` 不带 id 就是最近一条；`adr/0014` 不做二次确认）。 */
+  function actDrawDelete() {
+    closeMenu();
+    send("draw.delete", {}, { quiet: true }).then(function (res) {
+      if (res && res.ok) {
+        var left = ((res.snapshot || snapshot() || {}).chart || {}).drawings || [];
+        toast(left.length ? "已删掉最近一条画线" : "画线删完了");
+      } else {
+        toast(((res && res.error && res.error.text) || "没有可删的画线"));
+      }
+      return res;
+    });
+  }
+
+  /** 撤销上一步（加一条或删一条；栈 20 步在内核里）。 */
+  function actDrawUndo() {
+    closeMenu();
+    send("draw.undo", {}, { quiet: true }).then(function (res) {
+      toast(res && res.ok ? "已撤销一步"
+                          : ((res && res.error && res.error.text) || "没有可撤销的画线操作"));
       return res;
     });
   }
@@ -930,6 +1006,11 @@
     var stop = Number(account.stop_price);
     setText('[data-test="chart.stop"]', isFinite(stop) && stop > 0 ? "止损 " + fixed(stop) : "");
     setText('[data-test="chart.overlay"]', overlayLegend(chart.overlay));
+    /* 票 11：几条线 + 撤销栈深度（都从快照读；没有线就整条空着，图例不占地方） */
+    var drawings = chart.drawings || [];
+    var undo = Number(chart.undo_depth);
+    setText('[data-test="chart.drawings"]',
+      drawings.length ? "画线 " + drawings.length + " 条（撤销 " + (isFinite(undo) ? undo : 0) + "）" : "");
   }
 
   /* ── 每次应用快照后跑一遍 ─────────────────────────────────────────── */
@@ -1057,6 +1138,12 @@
     on("menu.overlay", actOverlay);
     on("menu.chart.settings", actChartSettings);
     on("menu.csv", actCsv);
+    /* 票 11：八项画线各自一个入口；删除删最近一条，撤销回上一步 */
+    DRAW_ITEMS.forEach(function (kind) {
+      on("menu.draw." + kind, function () { actDraw(kind); });
+    });
+    on("menu.draw.delete", actDrawDelete);
+    on("menu.draw.undo", actDrawUndo);
 
     on("mark.save", saveEditor);
     on("mark.cancel", closeEditor);
@@ -1175,6 +1262,9 @@
     /* 票 13 的公开面（门与别的票按名字用） */
     arms: function () { return mode ? mode.kind : null; },
     pending: function () { return pending ? { index: pending.index, price: pending.price } : null; },
+    /* 票 11 的公开面：已取到几个画线点（门用它验「多点工具在等第二下」） */
+    drawPoints: function () { return drawPoints.slice(); },
+    drawTool: function () { return mode && mode.kind === "draw" ? mode.tool : null; },
     stopPrompt: function () { return stopPrompt ? { price: stopPrompt.price } : null; },
     csvMessage: csvMessage,
     chartLineWidth: function () { return lineWidth; },

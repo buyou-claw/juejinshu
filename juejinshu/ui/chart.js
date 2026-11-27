@@ -22,6 +22,7 @@
      ruler        {bar1,bar2,price1,price2,label}  票 13：`chart.ruler`（两点量度）
      stop         number|null         票 13：`account.stop_price`（止损线）
      overlay      {covered,ratios,pct,label}       票 13：`chart.overlay`（归一化比值）
+     drawings     [{id,kind,period,points,levels?}] 票 11：`chart.drawings`（画线八项）
      lineWidth    线宽系数（图表设置，缺省 1）
 
    命中：`indexAt(clientX)` / `priceAt(clientY)` / `barX(index)` / `yOf(price)` ——
@@ -80,7 +81,9 @@
             overlay.covered ? "on" : "off", overlay.last == null ? "" : overlay.last,
             opts.lineWidth || 1,
             /* 票 10：买卖点标记也进重画判据（理由改了、展开态变了、下标变了都要重摆） */
-            markerKey(opts.markers)].join("|");  }
+            markerKey(opts.markers),
+            /* 票 11：画线（八项 + 删除 + 撤销都改这一项） */
+            JSON.stringify(opts.drawings || [])].join("|");  }
 
   /* 标记的重画签名：序号/落点/方向/理由/折叠态（气泡展开就是最后一项变了） */
   function markerKey(list) {
@@ -416,6 +419,24 @@
         esc(text) + "</text></g>");
     });
 
+    /* ── 票 11：画线（`chart.drawings`）── 压在最上层，读图时不被 K 线盖住 ────── */
+    var drawGeo = { from: from, n: data.length, xC: xC, yP: yP, padL: padL,
+                    padR: padR, padT: padT, innerH: innerH, w: w, colors: colors,
+                    lw: lw, digits: digits,
+                    box: { left: padL, right: w - padR, top: padT, bottom: padT + innerH } };
+    var drawCount = 0;
+    var drawOut = "";
+    (o.drawings || []).forEach(function (line) {
+      if (!line) return;
+      /* 切了周期就不换算下标（本轮不做持久化）：只画同一周期的那些 */
+      if (line.period && o.period && String(line.period) !== String(o.period)) return;
+      var markup = drawingMarkup(line, drawGeo);
+      if (!markup) return;
+      drawOut += markup;
+      drawCount += 1;
+    });
+    if (drawCount) out.push('<g data-role="drawings">' + drawOut + "</g>");
+
     // 最新价：虚线 + 右侧标签
     var last = data[data.length - 1];
     var lastY = yP(last.c);
@@ -518,6 +539,7 @@
     svg.setAttribute("data-period", String(o.period || "1d"));
     svg.setAttribute("data-main", String(o.mainKey || ""));
     svg.setAttribute("data-sub", String(o.subKey || ""));
+    svg.setAttribute("data-drawings", String(drawCount));
     /* 票 10：买卖点标记（DOM 按钮叠在 SVG 上 —— 命中区 ≥24px 靠 CSS，不靠 SVG 描边） */
     paintMarkers(o.markers);
     return data.length;
@@ -586,6 +608,122 @@
     return values.length ? " " + values.join(" ") : "";
   }
 
+  /* ── 票 11：画线（`chart.drawings`）──────────────────────────────────────
+     `adr/0014` 的八项 + 删除 + 撤销。快照只给「第几根 / 什么价」，这里只管落笔：
+
+       horizontal  一条横线（整幅宽）
+       vertical    一条竖线（整幅高）
+       segment     两点之间的线段
+       ray         从起点穿过第二点，往后延长到绘图区边界
+       trend       两点确定的直线，两头都延长
+       channel     前两点定主线，过第三点画平行线（三点定两条平行线）
+       rect        两点围出的矩形
+       golden      五档价位（`levels`：0.236 / 0.382 / 0.5 / 0.618 / 1）横线 + 比例标签
+
+     下标按**当前周期**的 `chart.bars`；每条线记着它画在哪个周期（`period`），
+     切周期不换算下标，只画同周期的那些。一条线里有点落在可见窗口外就整条不画 ——
+     画半条比不画更容易让人读错。 */
+  function clipLine(x1, y1, dx, dy, box, fromStart) {
+    /* 直线 `p1 + t·d` 与绘图区矩形求交（Liang-Barsky 的区间写法）；
+       `fromStart` = 射线（只往后延长，t ≥ 0），否则两头都延长。 */
+    var lo = fromStart ? 0 : -Infinity, hi = Infinity;
+    function cut(p, d, min, max) {
+      if (Math.abs(d) < 1e-9) {
+        if (p < min || p > max) { lo = 1; hi = 0; }        // 平行且在带外：无交
+        return;
+      }
+      var t1 = (min - p) / d, t2 = (max - p) / d;
+      lo = Math.max(lo, Math.min(t1, t2));
+      hi = Math.min(hi, Math.max(t1, t2));
+    }
+    cut(x1, dx, box.left, box.right);
+    cut(y1, dy, box.top, box.bottom);
+    if (!(hi > lo) || !isFinite(lo) || !isFinite(hi)) return null;
+    return { x1: x1 + dx * lo, y1: y1 + dy * lo, x2: x1 + dx * hi, y2: y1 + dy * hi };
+  }
+
+  function segmentTag(seg, color, lw) {
+    return '<line x1="' + seg[0].toFixed(1) + '" y1="' + seg[1].toFixed(1) +
+      '" x2="' + seg[2].toFixed(1) + '" y2="' + seg[3].toFixed(1) +
+      '" stroke="' + color + '" stroke-width="' + lw + '" opacity=".9"/>';
+  }
+
+  /** 一条画线 → SVG 片段（不在窗口里 / 切了周期 → 空串）。 */
+  function drawingMarkup(line, geo) {
+    var pts = [];
+    var raw = (line && line.points) || [];
+    for (var i = 0; i < raw.length; i++) {
+      var index = Number(raw[i] && raw[i].index) - geo.from;
+      var price = Number(raw[i] && raw[i].price);
+      if (!isFinite(index) || index < 0 || index >= geo.n || !isFinite(price)) return "";
+      pts.push({ x: geo.xC(index), y: geo.yP(price) });
+    }
+    if (!pts.length) return "";
+    var kind = String((line && line.kind) || "");
+    var ink = geo.colors.fg;
+    var width = 1.2 * geo.lw;
+    var segs = [];
+    var extra = "";
+    if (kind === "horizontal") {
+      segs.push([geo.padL, pts[0].y, geo.w - geo.padR, pts[0].y]);
+    } else if (kind === "vertical") {
+      segs.push([pts[0].x, geo.padT, pts[0].x, geo.padT + geo.innerH]);
+    } else if (kind === "segment" && pts.length >= 2) {
+      segs.push([pts[0].x, pts[0].y, pts[1].x, pts[1].y]);
+    } else if ((kind === "ray" || kind === "trend") && pts.length >= 2) {
+      var hit = clipLine(pts[0].x, pts[0].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y,
+                         geo.box, kind === "ray");
+      if (hit) segs.push([hit.x1, hit.y1, hit.x2, hit.y2]);
+    } else if (kind === "channel" && pts.length >= 3) {
+      var main = clipLine(pts[0].x, pts[0].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y,
+                          geo.box, false);
+      var par = clipLine(pts[2].x, pts[2].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y,
+                         geo.box, false);
+      if (main) segs.push([main.x1, main.y1, main.x2, main.y2]);
+      if (par) segs.push([par.x1, par.y1, par.x2, par.y2]);
+    } else if (kind === "rect" && pts.length >= 2) {
+      var rx = Math.min(pts[0].x, pts[1].x), ry = Math.min(pts[0].y, pts[1].y);
+      extra = '<rect x="' + rx.toFixed(1) + '" y="' + ry.toFixed(1) +
+        '" width="' + Math.abs(pts[1].x - pts[0].x).toFixed(1) +
+        '" height="' + Math.abs(pts[1].y - pts[0].y).toFixed(1) +
+        '" fill="none" stroke="' + ink + '" stroke-width="' + width.toFixed(2) + '"/>';
+    } else if (kind === "golden") {
+      var left = Math.min(pts[0].x, pts[1].x), right = Math.max(pts[0].x, pts[1].x);
+      if (right - left < 24) right = left + 24;
+      var labels = [];
+      (line.levels || []).forEach(function (level) {
+        var y = geo.yP(Number(level.price));
+        if (!isFinite(y)) return;
+        segs.push([left, y, right, y]);
+        labels.push({ y: y, text: String(level.ratio) + " " + num(level.price, geo.digits) });
+      });
+      /* 五档挨得近时字会叠成一团：按 y 排好后每行至少让出 11px（线仍在真价位上，
+         只有标签往下让一点）；越过绘图区底边就整体上移。 */
+      labels.sort(function (a, b) { return a.y - b.y; });
+      for (var li = 1; li < labels.length; li++) {
+        if (labels[li].y - labels[li - 1].y < 11) labels[li].y = labels[li - 1].y + 11;
+      }
+      var spill = labels.length
+        ? labels[labels.length - 1].y - (geo.box.bottom + 10) : 0;
+      if (spill > 0) labels.forEach(function (row) { row.y -= spill; });
+      labels.forEach(function (row) {
+        extra += '<text x="' + (right + 4).toFixed(1) + '" y="' + row.y.toFixed(1) +
+          '" fill="' + geo.colors.accent + '" font-size="10" ' +
+          'font-family="Bahnschrift,sans-serif">' + esc(row.text) + "</text>";
+      });
+    }
+    if (!segs.length && !extra) return "";
+    var out = '<g data-drawing-id="' + esc(line.id == null ? "" : line.id) +
+      '" data-kind="' + esc(kind) + '">';
+    segs.forEach(function (seg) { out += segmentTag(seg, ink, width.toFixed(2)); });
+    /* 端点圆点：多点工具要看得见自己点在哪 */
+    pts.forEach(function (pt) {
+      out += '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) +
+        '" r="2.4" fill="' + ink + '"/>';
+    });
+    return out + extra + "</g>";
+  }
+
   function reset() {
     var wrap = host();
     if (!wrap) return;
@@ -593,6 +731,7 @@
     svg.innerHTML = "";
     svg.setAttribute("data-count", "0");
     svg.removeAttribute("data-last");
+    svg.removeAttribute("data-drawings");
     lastKey = "";                                 // 清空后同一份数据也要能重画
     lastWindow = { from: 0, visible: 0, total: 0 };
     geom = null;    wrap.querySelectorAll(".marker").forEach(function (n) { n.remove(); });
@@ -686,6 +825,7 @@
         ruler: chart.ruler || null,
         stop: account.stop_price,
         overlay: chart.overlay || null,
+        drawings: chart.drawings || [],       // 票 11：画线八项（`adr/0014`）
         lineWidth: lineWidth,
         markers: chart.markers || []       // 票 10：买卖点（画在 SVG 上的 DOM 按钮）
       });

@@ -104,6 +104,20 @@ def expect(cond: Any, detail: str) -> None:
         raise StepFail(detail)
 
 
+def eval_text(app: uiapp.App, js: str) -> str:
+    """一条 eval 的读数 → 可比对的字符串。
+
+    JS 的 true/false 落到 Python 是 True/False：先归一，免得写 `"equals": "true"` 的人踩空。
+    注意别用 `raw or ""`：JS 的 0 会被当成空值（实测踩过）。
+    """
+    raw = app.eval_js(js)
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    if raw is None:
+        return ""
+    return str(raw).strip()
+
+
 def _dedupe(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """同一个控件同一句话只报一条：探针在多屏重复量，账不能越量越多。"""
     seen: set[tuple[str, str, str]] = set()
@@ -240,19 +254,21 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         return "%s = %r" % (key, got[:40])
 
     if op == "expect_eval":
-        raw = app.eval_js(str(step["js"]))
-        # JS 的 true/false 落到 Python 是 True/False：先归一，免得写 `"equals": "true"` 的人踩空。
-        # 注意别用 `raw or ""`：JS 的 0 会被当成空值（实测踩过）。
-        if isinstance(raw, bool):
-            got = "true" if raw else "false"
-        elif raw is None:
-            got = ""
-        else:
-            got = str(raw).strip()
-        want = str(step.get("equals", step.get("contains", ""))).strip()
-        ok = got == want if "equals" in step else want in got
-        expect(ok, "%s：期望 %r，实际 %r" % (step["js"], want, got))
-        return "%s = %r" % (step["js"][:32], got[:40])
+        # **等到截止时间**，不是只读一次：界面每 250 ms 才换一帧快照，命令之后立刻读
+        # 常常还是上一帧（票 11 实测：画完线 30 ms 后读 `chart.drawings` 仍是空表）。
+        # 和 `expect_text` 一个口径 —— 这条以前是单次读，等于把「读早了」当成产品红。
+        js = str(step["js"])
+        deadline = time.perf_counter() + ms
+        while True:
+            got = eval_text(app, js)
+            ok = got == str(step.get("equals", step.get("contains", ""))).strip() \
+                if "equals" in step else str(step.get("contains", "")) in got
+            if ok or time.perf_counter() >= deadline:
+                want = step.get("equals", step.get("contains", ""))
+                expect(ok, "%s：%.1fs 内没等到 %r，实际 %r" % (js, ms, want, got))
+                break
+            time.sleep(0.05)
+        return "%s = %r" % (js[:32], got[:40])
 
     if op == "expect_visible":
         ident = str(step["id"])
