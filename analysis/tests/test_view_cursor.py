@@ -90,9 +90,9 @@ class FakeLib:
         return [bar for bar in self._minute
                 if (lo is None or bar.date >= lo) and (hi is None or bar.date <= hi)]
 
-    def minute_range(self, code: str):
-        """这只票的分钟数据覆盖（`coverage.db.minute_range` 的 `first/last`）。"""
-        return self._range if code == self.code else None
+    def minute_ranges(self) -> dict[str, tuple[int, int]]:
+        """分钟的「一票一行」索引（`coverage.db.minute_range`，票 03 的 `ResourceLibrary`）。"""
+        return {} if self._range is None else {self.code: self._range}
 
 
 # ---------------------------------------------------------------- 夹具

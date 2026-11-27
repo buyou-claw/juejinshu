@@ -78,6 +78,8 @@ ORDER_SEQ_ATTR = "_jjs_order_seq"
 #: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
 NOTE_ATTR = "_jjs_note_dialog"
 CSV_PATH_ATTR = "_jjs_csv_path"
+#: 票 06：这票的分钟起止（`chart.minute_note` 的数据源；按 (库, 票) 缓存）
+MINUTE_RANGES_ATTR = "_jjs_minute_ranges"
 
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
@@ -994,37 +996,58 @@ def _minute_window(ctx: Any, session: Any, period: str) -> list[Any]:
     return got
 
 
-def _minute_note(ctx: Any, session: Any) -> str | None:
-    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住训练窗口时照实说一句。
+def _minute_coverage(ctx: Any, session: Any) -> tuple[int, int] | None:
+    """这票的分钟起止 `(first, last)`；资源库报不出来 → `None`。
 
-    数据源是资源库能报出的「这只票的分钟起止」（`ResourceLibrary.minute_range` →
-    `(first, last)`）。报不出来（假库 / 平板包 / 未开局）→ `None`，不给假话。
-    覆盖住整段**已揭示**窗口 → `None`（没有缺口就没有提示）。
-    缺口文案与懒加载本身归票 07，这里只保证字段与口径在位。
+    真实现是 `ResourceLibrary.minute_ranges()`（`coverage.db.minute_range` 一票一行的
+    索引表，票 03 起有）：它每次调用都拷一份 3808 行的字典，而快照 4 Hz 都要问一次，
+    所以这里**按库缓存一份**（同一局同一只票只读一次）。
     """
-    if not getattr(session, "opened", False) or not getattr(session, "code", None):
-        return None
     lib = getattr(getattr(session, "pack", None), "lib", None)
     if lib is None:
         lib = getattr(ctx, "resource", None)
-    getter = getattr(lib, "minute_range", None)
+    if lib is None:
+        return None
+    getter = getattr(lib, "minute_ranges", None)
     if not callable(getter):
         return None
+    cache = getattr(ctx, MINUTE_RANGES_ATTR, None)
+    if cache is None:
+        cache = {}
+        setattr(ctx, MINUTE_RANGES_ATTR, cache)
+    key = (id(lib), session.code)
+    if key in cache:
+        return cache[key]
+    got: tuple[int, int] | None = None
     try:
-        got = getter(session.code)
-    except (KernelError, OSError, ValueError):
-        return None
-    if not got:
-        return None
+        pair = (getter() or {}).get(session.code)
+    except (KernelError, OSError, ValueError, AttributeError):
+        pair = None
     try:
-        first, last = int(got[0]), int(got[1])
-    except (TypeError, ValueError, IndexError):
-        return None
-    if not first or not last:
+        if pair and len(tuple(pair)) >= 2:
+            first, last = int(pair[0]), int(pair[1])
+            got = (first, last) if first and last else None
+    except (TypeError, ValueError):
+        got = None
+    cache[key] = got
+    return got
+
+
+def _minute_note(ctx: Any, session: Any) -> str | None:
+    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住已揭示窗口时照实说一句。
+
+    覆盖住整段**已揭示**窗口 → `None`（没有缺口就没有提示）；未开局 / 资源库报不出
+    这只票的分钟范围 → `None`（不给假话）。缺口文案与懒加载本身归票 07。
+    """
+    if not getattr(session, "opened", False) or not getattr(session, "code", None):
         return None
     window = session.window()
     if not window:
         return None
+    coverage = _minute_coverage(ctx, session)
+    if coverage is None:
+        return None
+    first, last = coverage
     if first <= int(window[0].date) and last >= int(window[-1].date):
         return None
     return f"该票分钟数据 {_fmt(first)} ~ {_fmt(last)}"
