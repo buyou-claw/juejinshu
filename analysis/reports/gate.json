@@ -1,22 +1,22 @@
 {
  "version": "1.0",
- "lane": "docs",
- "ok": true,
- "exit": 0,
- "verdict": "green",
- "started_at": "2026-11-27T23:42:24+08:00",
- "finished_at": "2026-11-27T23:42:27+08:00",
- "duration_ms": 2441,
+ "lane": "fast",
+ "ok": false,
+ "exit": 1,
+ "verdict": "red",
+ "started_at": "2026-11-27T23:54:21+08:00",
+ "finished_at": "2026-11-27T23:55:24+08:00",
+ "duration_ms": 61914,
  "git": {
-  "branch": "t01",
-  "head": "d8d15eb",
+  "branch": "t02",
+  "head": "0e05e44",
   "dirty": "1",
-  "head_after": "d8d15eb"
+  "head_after": "0e05e44"
  },
  "stale": false,
  "seed": null,
  "repeat": 3,
- "timeout_s": 120,
+ "timeout_s": 600,
  "filters": {
   "lane_spec": "显式 --lane",
   "markers": [],
@@ -29,24 +29,197 @@
  },
  "lanes": [
   {
-   "name": "docs",
-   "kind": "docs",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 2294,
-   "passed": 0,
-   "failed": 0,
+   "name": "fast",
+   "kind": "pytest",
+   "ok": false,
+   "exit": 1,
+   "duration_ms": 61803,
+   "passed": 940,
+   "failed": 17,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "docs",
+   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
    "report": null,
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（328 条检查）\n"
+   "failed_ids": [
+    "analysis/tests/test_data_calendar.py::test_calendar_reports_real_measurements",
+    "analysis/tests/test_data_pack.py::test_aggregate_minutes_15m_is_16_clock_buckets",
+    "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[15m]",
+    "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[30m]",
+    "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[60m]",
+    "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[120m]",
+    "analysis/tests/test_data_pack.py::test_directory_pack_1d_equals_library_daily",
+    "analysis/tests/test_data_pack.py::test_directory_pack_5m_range_only_reads_that_range",
+    "analysis/tests/test_data_pack.py::test_directory_pack_minute_periods_are_windowed",
+    "analysis/tests/test_data_resource.py::test_summary_matches_measured_numbers",
+    "analysis/tests/test_data_resource.py::test_summary_is_cached_after_first_call",
+    "analysis/tests/test_data_resource.py::test_daily_bars_read_pre_close_from_extension_columns",
+    "analysis/tests/test_data_resource.py::test_minute_bars_one_day_is_48_bars_and_lazy",
+    "analysis/tests/test_data_resource.py::test_minute_bars_range_equals_slice_of_v1_golden",
+    "analysis/tests/test_data_resource.py::test_minute_bars_scaled_to_daily_close",
+    "analysis/tests/test_data_resource.py::test_minute_bars_full_series_is_seconds_not_minutes",
+    "analysis/tests/test_periods_v1.py::test_every_period_stays_inside_the_training_window"
+   ],
+   "output_tail": "9999465942383, close=24.829999923706055, volume=159.0, pre_close=0.0, trading_days=1), ...])\n_____________ test_every_period_stays_inside_the_training_window ______________\nanalysis\\tests\\test_periods_v1.py:148: in test_every_period_stays_inside_the_training_window\n    assert bars, period\nE   AssertionError: 5m\nE   assert []\n=========================== short test summary info ===========================\nFAILED analysis/tests/test_data_calendar.py::test_calendar_reports_real_measurements\nFAILED analysis/tests/test_data_pack.py::test_aggregate_minutes_15m_is_16_clock_buckets\nFAILED analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[15m]\nFAILED analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[30m]\nFAILED analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[60m]\nFAILED analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[120m]\nFAILED analysis/tests/test_data_pack.py::test_directory_pack_1d_equals_library_daily\nFAILED analysis/tests/test_data_pack.py::test_directory_pack_5m_range_only_reads_that_range\nFAILED analysis/tests/test_data_pack.py::test_directory_pack_minute_periods_are_windowed\nFAILED analysis/tests/test_data_resource.py::test_summary_matches_measured_numbers\nFAILED analysis/tests/test_data_resource.py::test_summary_is_cached_after_first_call\nFAILED analysis/tests/test_data_resource.py::test_daily_bars_read_pre_close_from_extension_columns\nFAILED analysis/tests/test_data_resource.py::test_minute_bars_one_day_is_48_bars_and_lazy\nFAILED analysis/tests/test_data_resource.py::test_minute_bars_range_equals_slice_of_v1_golden\nFAILED analysis/tests/test_data_resource.py::test_minute_bars_scaled_to_daily_close\nFAILED analysis/tests/test_data_resource.py::test_minute_bars_full_series_is_seconds_not_minutes\nFAILED analysis/tests/test_periods_v1.py::test_every_period_stays_inside_the_training_window\n17 failed, 940 passed, 132 deselected in 59.94s\n"
   }
  ],
- "failures": [],
+ "failures": [
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_calendar.py::test_calendar_reports_real_measurements",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_aggregate_minutes_15m_is_16_clock_buckets",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[15m]",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[30m]",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[60m]",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_aggregate_minutes_per_bucket_counts_one_day[120m]",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_directory_pack_1d_equals_library_daily",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_directory_pack_5m_range_only_reads_that_range",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_pack.py::test_directory_pack_minute_periods_are_windowed",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_summary_matches_measured_numbers",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_summary_is_cached_after_first_call",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_daily_bars_read_pre_close_from_extension_columns",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_minute_bars_one_day_is_48_bars_and_lazy",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_minute_bars_range_equals_slice_of_v1_golden",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_minute_bars_scaled_to_daily_close",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_data_resource.py::test_minute_bars_full_series_is_seconds_not_minutes",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_periods_v1.py::test_every_period_stays_inside_the_training_window",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  }
+ ],
  "artifacts_failed": 0,
  "notes": [
   "显式 --lane"
@@ -54,6 +227,6 @@
  "host": {
   "python": "3.14.7",
   "os": "win32",
-  "lane_env": "docs"
+  "lane_env": "fast"
  }
 }
