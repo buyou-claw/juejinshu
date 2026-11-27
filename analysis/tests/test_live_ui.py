@@ -98,10 +98,12 @@ def test_status_bar_numbers_match_the_last_chart_bar(app):
     pct = change / prev_close * 100
     assert shown["change"] == ("+" if change > 0 else "") + "{:.2f}".format(change)
     assert shown["change_pct"] == ("+" if pct > 0 else "") + "{:.2f}%".format(pct)
-    # 页面上画的最后价与状态条同源（同一份 chart.bars）
+    # 页面上画的最后价与状态条同源（同一份 chart.bars）。`svg[data-last]` 是 `num(c, 2)`
+    # —— 两位小数的**显示值**（chart.js:517），所以按显示精度比：库里的 close 是 float32，
+    # 35.29999923706055 画出来就是 35.30，拿 1e-9 当容差等于要求它精确表示两位小数。
     assert float(app.eval_js(
         "document.querySelector('svg.chart-svg').getAttribute('data-last')")) == pytest.approx(
-        last["c"], abs=1e-9)
+        last["c"], abs=0.005)
     print("[live] 状态条 {} | 末根 o={:.2f} h={:.2f} l={:.2f} c={:.2f} prev={:.2f}".format(
         shown, last["o"], last["h"], last["l"], last["c"], prev_close), file=sys.stderr)
 

@@ -19,12 +19,21 @@ from juejinshu.domain import blind, periods
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import live
 
+import samples
 from v1_golden import (LIB_PATH, requires_lib, requires_v1, v1_daily, v1_merge_minutes,
                        v1_month, v1_week)
 
 pytestmark = pytest.mark.kernel
 
-CODE = "sh600000"
+
+@pytest.fixture(scope="module")
+def code():
+    """池内样本（票 04，`adr/0013`）：分钟数据覆盖到最新交易日的那一只。
+
+    不再钉 `sh600000` —— 它现在正是被池子排除的那一类（5 分钟止于 2001-12-31），
+    `chart.bars` 的 5 分钟窗口（11 个交易日）取不到数据。挑不到就带缺数据清单红。
+    """
+    return samples.minute_day().code
 
 
 def _fields(bar) -> tuple:
@@ -42,10 +51,11 @@ def ctx(tmp_path_factory):
         pytest.skip("本机没有资源库")
     saved = dict(bridge._HANDLERS)
     lib = pytest.importorskip("juejinshu.data.resource").ResourceLibrary(LIB_PATH)
+    symbol = samples.minute_day(lib).code
     context = api.KernelContext(root=tmp_path_factory.mktemp("t08-v1") / "run",
                                 resource_lib=lib, seed=20260101)
     bridge.dispatch(context, "train.start", {"cash": 100000, "span_days": 120,
-                                             "random_pick": False, "symbol": CODE,
+                                             "random_pick": False, "symbol": symbol,
                                              "hide_date": False, "hide_name": False,
                                              "allow_short": False})
     yield context
@@ -65,12 +75,12 @@ def _snapshot_bars(ctx, period: str) -> list[dict]:
 @pytest.mark.parametrize("period,width", [("15m", 15), ("30m", 30), ("60m", 60), ("120m", 120)])
 @requires_v1
 @requires_lib
-def test_minute_periods_match_v1_on_the_same_window(ctx, period, width):
+def test_minute_periods_match_v1_on_the_same_window(ctx, code, period, width):
     got = _snapshot_bars(ctx, period)
     assert got, period
     lo = int(str(got[0]["t"]).replace("-", "")[:8])
     hi = int(str(got[-1]["t"]).replace("-", "")[:8])
-    golden = [bar for bar in v1_merge_minutes(CODE, width) if lo <= bar.date <= hi]
+    golden = [bar for bar in v1_merge_minutes(code, width) if lo <= bar.date <= hi]
     assert len(got) == len(golden), f"{period}：v2 {len(got)} 根 vs v1 {len(golden)} 根"
     for mine, want in zip(got, golden):
         assert int(str(mine["t"]).replace("-", "").replace(":", "").replace(" ", "")[:8]) \
@@ -86,12 +96,12 @@ def test_minute_periods_match_v1_on_the_same_window(ctx, period, width):
 @pytest.mark.parametrize("period", ["1w", "1M"])
 @requires_v1
 @requires_lib
-def test_week_and_month_match_v1_resampled_on_the_revealed_daily(ctx, period):
+def test_week_and_month_match_v1_resampled_on_the_revealed_daily(ctx, code, period):
     """已走完的组逐字段与 v1 `resample()` 相同；**最后一组是未完成的**（截止重采样）。"""
     got = _snapshot_bars(ctx, period)
     session = live.current_session(ctx)
     revealed = session.bars
-    source = v1_week(CODE) if period == "1w" else v1_month(CODE)
+    source = v1_week(code) if period == "1w" else v1_month(code)
     assert len(got) >= 3, period
     body, last = got[:-1], got[-1]
     limit = int(str(body[-1]["t"]).replace("-", ""))
@@ -127,22 +137,30 @@ def _iso_week(date: int) -> tuple[int, int]:
 
 @requires_v1
 @requires_lib
-def test_daily_period_is_the_plain_revealed_daily(ctx):
+def test_daily_period_is_the_plain_revealed_daily(ctx, code):
     """`1d` 不许绕路：图表上的日线就是 `Session.bars`（双盲的唯一裁剪点）。"""
     got = _snapshot_bars(ctx, "1d")
     session = live.current_session(ctx)
     assert len(got) == len(session.bars)
-    golden = [bar for bar in v1_daily(CODE) if bar.date <= session.bar().date]
+    golden = [bar for bar in v1_daily(code) if bar.date <= session.bar().date]
     assert golden[-1].date == session.bar().date
     assert round(got[-1]["c"], 6) == round(float(golden[-1].close), 6)
 
 
 @requires_v1
 @requires_lib
-def test_every_period_stays_inside_the_training_window(ctx):
-    """8 个周期的末根都是游标那天的收尾时点，且不含未来。"""
+def test_every_period_stays_inside_the_training_window(ctx, code):
+    """8 个周期的末根都是游标那天的收尾时点，且不含未来。
+
+    这条曾经红在 5m（`assert bars, period` → `[]`）：根因是**数据**不是算法 ——
+    游标那天落在 `sh600000` 分钟数据的有效范围（止于 2001-12-31）之外，5 分钟窗口
+    只有 11 个交易日、够不着那段。所以样本换成池内一只分钟完整的票（票 04），
+    并且先问库「游标这天有没有分钟」；没有就带缺数据清单红（`samples.require_minute_day`），
+    不静默跳过。
+    """
     session = live.current_session(ctx)
     today = session.bar().date
+    samples.require_minute_day(ctx.resource, code, today)
     for period in periods.PERIODS:
         bars = _snapshot_bars(ctx, period)
         assert bars, period
@@ -151,5 +169,5 @@ def test_every_period_stays_inside_the_training_window(ctx):
         assert max(stamps) <= today, period
         assert stamps[-1] == today, period
         assert stamps == sorted(stamps), period
-    print(f"[periods-v1] 窗口 {session.bars[0].date}..{today}，"
+    print(f"[periods-v1] {code} 窗口 {session.bars[0].date}..{today}，"
           f"warmup={session.start_index} 根", file=sys.stderr)
