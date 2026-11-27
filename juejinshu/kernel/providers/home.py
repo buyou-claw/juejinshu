@@ -424,6 +424,7 @@ def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
     session = live_provider.current_session(ctx)
     archive.restore_session(session, detail, bars, settings=settings, name=name)
     session.pack = pack
+    live_provider.reset_drawings(ctx)        # 票 11：切票（读档到那只票）不带走上一只票的线
 
     stop = (detail.get("resume") or {}).get("stop_price") \
         if isinstance(detail.get("resume"), dict) else None

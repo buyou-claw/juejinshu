@@ -16,8 +16,8 @@ python analysis\\accept_v0.py --selfcheck      # 证明门有牙齿：故意改�
 4. 存档保存 → 退出（关内核重起）→ 续训；导出 CSV；
 5. 存档包导出 → 导入 → 统计一致；
 6. 日夜切换、调色改一项后重启仍生效、平板尺寸下 12 个按钮 ≥64dp；
-7. **覆盖判据**：`docs/03` §14 的 31 个行键 + 7 个流程键（+ `docs/01` §4「画线工具不给入口」= 39）
-   每一条都要有实测结果，缺键即红。
+7. **覆盖判据**：`docs/03` §14 的 31 个行键 + 7 个流程键（+ `docs/01` §4「画线」的正向判据
+   `menu.draw` = 39）每一条都要有实测结果，缺键即红。
 
 规矩：全程**真实输入**驱动真窗口（`app.click` / CDP 键盘 / 真滚轮 / 真右键 / 真文件选择），
 断言走 `data-test` 文本 + 快照状态 + DOM 几何，**不靠坐标猜元素**。
@@ -68,8 +68,9 @@ COVERAGE_KEYS = (
     "tools.orig_detail", "archive.resume", "archive.delete", "settings.four",
     "shell.route",
 )
-#: `docs/01` §4「画线工具不给入口」没有对应行号，但它是本表的旁支判据
-EXTRA_KEYS = ("menu.no_linetool",)
+#: `docs/01` §4「画线工具」没有对应行号，但它是本表的旁支判据；
+#: 票 11 把它从「不许有入口」换成正向的 `menu.draw`（菜单里有画线组且能画出线）
+EXTRA_KEYS = ("menu.draw",)
 ALL_KEYS = COVERAGE_KEYS + FLOW_KEYS + EXTRA_KEYS
 
 
@@ -854,23 +855,56 @@ def step_menu_chart_settings(g: Gate) -> str:
     return "图表设置可开可改可关（%s；线宽 1.5）" % ratio
 
 
-def step_menu_no_linetool(g: Gate) -> str:
-    """`docs/01` §4：画线工具**不给入口**（菜单里没有、正文没有「画线」）。"""
+def step_menu_draw(g: Gate) -> str:
+    """`docs/01` §4 / `adr/0014`：右键菜单里有画线组，真点两下能画出线、能撤销。
+
+    `menu.no_linetool` 退役后换的就是这条**正向**键：不只看菜单里有没有「画线」两个字，
+    要真右键取工具、点画布取点、读回 `chart.drawings`，再撤一步回到原样。
+    """
     app = g.app
+    before = len(app.snapshot()["chart"]["drawings"])
     app.right_click("chart.canvas")
     expect(app.wait_until(lambda: app.visible("chart.menu"), timeout=30),
            "右键图表：期望 chart.menu 出现（要在菜单开着时查）")
     items = app.eval_js(
-        "Array.from(document.querySelectorAll('[data-id=\"chart.menu\"] [data-id]'))"
+        "Array.from(document.querySelectorAll('[data-id=\"chart.menu\"] button[data-id]'))"
         ".map(function (el) { return el.getAttribute('data-id'); })")
-    expect(not [item for item in items if str(item).startswith("menu.line")],
-           "chart.menu 里出现了画线入口：%r" % items)
-    expect(len(items) == 8, "chart.menu 项数：期望 8（§2 的 8 项），实际 %d：%r"
+    draws = [item for item in items if str(item).startswith("menu.draw.")]
+    expect(len(draws) == 10,
+           "chart.menu 的画线项：期望 10（八项工具 + 删除 + 撤销），实际 %d：%r"
+           % (len(draws), items))
+    expect(len(items) == 18, "chart.menu 项数：期望 18（原 8 项 + 画线 10），实际 %d：%r"
            % (len(items), items))
-    text = body_text(app)
-    expect("画线" not in text, "页面正文出现「画线」（旁支没清干净）")
     app.press("Escape")
-    return "菜单 8 项、无 menu.line*、正文无「画线」"
+    expect(app.wait_until(lambda: not app.visible("chart.menu"), timeout=10),
+           "Esc：菜单没收起")
+
+    _right_click_menu(g, "menu.draw.trend")
+    expect(app.wait_until(lambda: app.visible("mark.hint"), timeout=30),
+           "menu.draw.trend：期望进入选点态（mark.hint 出现）")
+    for ratio_x, ratio_y in ((0.35, 0.28), (0.70, 0.46)):
+        x, y = _chart_xy(g, ratio_x, ratio_y)
+        app.click_xy(x, y)
+        time.sleep(0.15)
+    ok = app.wait_until(
+        lambda: len(app.snapshot()["chart"]["drawings"]) == before + 1, timeout=30)
+    expect(ok, "draw.add：期望 chart.drawings %d 条，实际 %d 条"
+           % (before + 1, len(app.snapshot()["chart"]["drawings"])))
+    row = app.snapshot()["chart"]["drawings"][-1]
+    expect(row.get("kind") == "trend",
+           "chart.drawings[-1].kind：期望 trend，实际 %r" % row.get("kind"))
+    expect(len(row.get("points") or []) == 2,
+           "chart.drawings[-1].points：期望 2 个点，实际 %r" % row.get("points"))
+    expect(wait_text(app, "chart.drawings", lambda text: text != ""),
+           "chart.drawings：画了线但图例没读出条数")
+
+    _right_click_menu(g, "menu.draw.undo")
+    expect(app.wait_until(
+        lambda: len(app.snapshot()["chart"]["drawings"]) == before, timeout=30),
+        "draw.undo：期望撤销回 %d 条，实际 %d 条"
+        % (before, len(app.snapshot()["chart"]["drawings"])))
+    return "菜单 %d 项（画线 %d）；menu.draw.trend 画出 1 条（2 点）→ 撤销回 %d 条" % (
+        len(items), len(draws), before)
 
 
 def ensure_live(g: Gate) -> None:
@@ -1666,7 +1700,7 @@ SEQUENCE: tuple[tuple[str, Callable[[Gate], str], tuple[str, ...]], ...] = (
     ("menu.indicator_params", step_menu_indicator_params, ("flow.random_start",)),
     ("menu.overlay", step_menu_overlay, ("flow.random_start",)),
     ("menu.chart_settings", step_menu_chart_settings, ("flow.random_start",)),
-    ("menu.no_linetool", step_menu_no_linetool, ("flow.random_start",)),
+    ("menu.draw", step_menu_draw, ("flow.random_start",)),
     ("tools.trade_history", step_tools_trade_history, ("trade.four_way",)),
     ("tools.journal", step_tools_journal, ("tools.trade_history",)),
     ("csv.export", step_csv_export, ("trade.four_way",)),
