@@ -68,7 +68,17 @@ def _window(ctx, period: str) -> list[tuple]:
 
 
 def _snapshot_bars(ctx, period: str) -> list[dict]:
+    """切到该周期 → 把**视图游标推到当日末根** → 取 `chart.bars`。
+
+    票 06 起分钟周期的末段是视图游标（`chart.view.index`），切进来停在当日起点；
+    这里要和 v1 比的是**整段已揭示窗口**，所以先把当日那一根推到末根再取。
+    """
     bridge.dispatch(ctx, "chart.period", {"period": period})
+    for _ in range(64):
+        view = api.snapshot(ctx)["chart"]["view"]
+        if view["at_day_end"] or not view["bars_in_day"]:
+            break
+        bridge.dispatch(ctx, "replay.next", {})
     return api.snapshot(ctx)["chart"]["bars"]
 
 
