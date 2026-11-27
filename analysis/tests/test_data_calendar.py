@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from juejinshu.data import calendar as cal_mod
@@ -67,14 +69,30 @@ def test_trading_days_counts_inclusive(small):
     assert small.trading_days(20250104, 20250105) == 0
 
 
+@requires_lib
 def test_calendar_reports_real_measurements():
-    """实测值：6348 个交易日，20000104..20260227（`v1-caliber-2.md` §6）。"""
-    if not requires_lib:  # pragma: no cover - 只在本机实测
-        pytest.skip("本机没有资源库")
+    """日历的条数/首末/下标/前一交易日，全部对**库里那份 `calendar.json`** 现算。
+
+    不再写死「6348 个交易日、20000104..20260227、20250102 的前一天是 20241231」：
+    资源库 2026-11-25 重建过（`adr/0013`），条数与首末都是数据的属性，不是口径。
+    """
+    days = sorted(int(day) for day in
+                  json.loads((LIB_PATH / "calendar.json").read_text(encoding="utf-8")))
     cepted = cal_mod.TradingCalendar.from_lib(LIB_PATH)
     assert cepted is not None
-    assert len(cepted) == 6348
-    assert cepted.first == 20000104
-    assert cepted.last == 20260227
-    assert cepted.index_of(20250102) is not None
-    assert cepted.prev_trading_day(20250102) == 20241231
+    assert len(cepted) == len(days) == len(set(days))
+    assert (cepted.first, cepted.last) == (days[0], days[-1])
+    # 下标与区间：抽头/中/尾三处，与这份文件的排序结果逐一对上
+    for index in (0, len(days) // 2, len(days) - 1):
+        assert cepted.index_of(days[index]) == index
+        assert cepted.range(days[index], days[index]) == [days[index]]
+    assert cepted.range(days[0], days[-1]) == days
+    # 前一交易日：中间那天必须退到它的前一格；第一天没有前一天
+    mid = len(days) // 2
+    assert cepted.prev_trading_day(days[mid]) == days[mid - 1]
+    assert cepted.prev_trading_day(days[0]) is None
+    # 非交易日也往前找：中间那天之后第一个不在表里的日子，退到它之前最近的交易日
+    known = set(days)
+    holiday = next(day for day in range(days[mid] + 1, days[mid] + 8) if day not in known)
+    assert cepted.index_of(holiday) is None
+    assert cepted.prev_trading_day(holiday) == max(day for day in known if day < holiday)
