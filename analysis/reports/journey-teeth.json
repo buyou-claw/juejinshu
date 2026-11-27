@@ -8,7 +8,7 @@
       "ok": false,
       "budget": {},
       "clicks": 0,
-      "seconds": 4.39,
+      "seconds": 4.85,
       "steps": [
         {
           "n": 1,
@@ -23,14 +23,16 @@
           "op": "expect_text",
           "status": "fail",
           "detail": "data.summary：3.0s 内没等到 '这句话不可能出现在界面上'，实际 '资源库未就绪 · 找不到行情资源库 · 设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁'",
-          "ms": 3037,
+          "ms": 3019,
           "target": "data.summary"
         }
       ],
       "findings": [],
       "measured": 2,
       "skipped": 0,
-      "shots": [],
+      "shots": [
+        "analysis\\reports\\journey\\teeth\\teeth-fail-step-02.png"
+      ],
       "lib": null,
       "seed": 42,
       "retries": 0,

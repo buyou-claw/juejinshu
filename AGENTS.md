@@ -38,7 +38,7 @@
 | `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：跑到 `chart.daily` 故意改坏一条断言，必须变红 | **4–5 秒**（`only_until` 只跑到第 6 步；`--lane teeth` 就是它） |
 | `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（920 条） | docs 1.4 s / fast 43–60 s / ui 170–180 s / e2e 75 s |
 | `python analysis\gate.py --lane teeth` | **证明门有牙齿**：`accept_v0 --selfcheck` —— 跑到 `chart.daily` 改坏一条断言，门必须红；把 selfcheck 的改坏动作弄失效则必须退 1（双向都实测过）；另跑 `-m "gate and not slow"` 那 13 条轻用例 | **5.4 s**（selfcheck 3.5 + pytest 1.3） |
-| `python analysis\gate.py --lane journey` | **体验旅程**：4 条真人路径（首跑闭环 / 缺库降级 / 换主题+键盘 / **300 根长训**：8 周期 + 指标 + 画图 + 大盘对照）+ 体验探针；判红只看 `high`，`medium` 记账不翻红；口径见 `docs/07` | **22.1 s**（127 步 / 351 次点击，2026-11-24 终跑 `high 0`） |
+| `python analysis\gate.py --lane journey` | **体验旅程**：6 条真人路径（首跑闭环 / 缺库降级 / 换主题+键盘 / **300 根长训**：8 周期 + 指标 + 画图 + 大盘对照 / 画线八项 / 日内 15 分）+ 体验探针；判红只看 `high`，`medium` 记账不翻红；口径见 `docs/07` | **54–57 s**（243 步 / 409 次点击，2026-11-28 连跑七次都 `high 0`；`full_cycle` 一条 35–37 s） |
 | `python analysis\gate.py --lane soak --repeat 3 --seed 42` | **稳定性**：同一 seed 连跑三次 `ui` 车道，比 passed/failed/skipped 与失败集合是否逐条相同 | 3 × 170–203 s |
 | `python analysis\check_docs.py` | **文档与代码对齐**（328 条）：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列 + 车道声明（第 7 条）+ 调真门的用例必须带 `slow`（第 11 条），对不上就红并指出改哪个文件 | 1 秒 |
 | `python analysis\run_tests.py` | 全量用例（`--fast` 已删：旧按钮已无入口，撞上来会指回 `gate.py --lane fast`） | 5–7 分钟 |

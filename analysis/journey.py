@@ -225,6 +225,26 @@ def _note_retries(app: uiapp.App, probes: probe_mod.Probes, ident: str,
         {"retries": now - before}))
 
 
+def _capture_failure(app: uiapp.App, ctx: dict[str, Any], spec: dict[str, Any],
+                     stamp: str, index: int) -> None:
+    """失败现场（`docs/07` §4）：一张按**步号**命名的截图 + 一份内核快照现场。
+
+    为什么要有：报告里只有一行字（第几步、断言原文、实际值），人要能回头看见**那一刻**的屏。
+    截图走 `ctx["shots"]`，于是和 `shot` 步骤同一套落盘规则（`<报告目录>/<时间戳>/`）；
+    快照走 `App.diagnostics`（`docs/05` §6 的五件），落在同一时间戳下的子目录里。
+
+    **证据不是判据**：哪一件拍不下来都只丢那一件，绝不改 `status`。
+    """
+    try:
+        ctx["shots"].append(Path(app.shot("fail-step-%02d" % index)))
+    except Exception:                                        # noqa: BLE001
+        pass
+    try:
+        app.diagnostics(SHOT_DIR / stamp / spec["name"], shot="fail-step-%02d" % index)
+    except Exception:                                        # noqa: BLE001
+        pass
+
+
 def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
              ctx: dict[str, Any]) -> str:
     """执行一步，返回一句人话；失败抛 `StepFail`。"""
@@ -508,6 +528,7 @@ def run_journey(spec: dict[str, Any], args: argparse.Namespace, stamp: str) -> d
                 print("  %s %2d %-12s %5d ms  %s" % (
                     "✓" if status == "pass" else "✗", index, op, spent, message[:100]))
                 if status != "pass":
+                    _capture_failure(app, ctx, spec, stamp, index)
                     if probes.findings:
                         probes.screen()
                     break
