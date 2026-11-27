@@ -31,8 +31,12 @@ pytestmark = pytest.mark.ui
 
 SEED = 20260101
 MENU = '[data-id="chart.menu"]'
-EIGHT = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure", "menu.stop",
-         "menu.indicator.params", "menu.overlay", "menu.chart.settings", "menu.csv"]
+#: 原 8 项（票 13）+ 票 11 的画线 10 项，顺序即 DOM 顺序（左列 8、右列 10）
+MENU_ITEMS = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure", "menu.stop",
+              "menu.indicator.params", "menu.overlay", "menu.chart.settings", "menu.csv",
+              "menu.draw.horizontal", "menu.draw.vertical", "menu.draw.segment",
+              "menu.draw.ray", "menu.draw.trend", "menu.draw.channel",
+              "menu.draw.rect", "menu.draw.golden", "menu.draw.delete", "menu.draw.undo"]
 
 
 # ---------------------------------------------------------------- 宿主动作
@@ -182,7 +186,11 @@ def reset_ui(app: uiapp.App) -> None:
 
 @requires_lib
 def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
-    """票面判据 1：8 项都在、都能点、点完就收；逐项各有自己的效果。"""
+    """票面判据 1：菜单项都在、都能点、点完就收；逐项各有自己的效果。
+
+    票 11 把菜单从 8 项加到 18 项（画线八项 + 删除 + 撤销）：这条仍只跑**原 8 项**的
+    各自效果，画线那一组在 `test_draw_ui.py` 里单独验（不然一条用例拖两个票的判据）。
+    """
     start(app)
     reset_ui(app)
     expect = {
@@ -194,14 +202,14 @@ def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
         "menu.chart.settings": ("panel", "chart.settings.panel"),
         "menu.csv": ("toast", None),
     }
-    # 8 项：先看菜单里是不是真有这 8 个按钮
+    # 18 项：先看菜单里是不是真有这 18 个按钮（顺序 = DOM 顺序）
     right_click_chart(app)
     assert menu_visible(app), "右键没出菜单"
     ids = app.eval_js(
         "Array.from(document.querySelectorAll('%s button[data-id]'))"
         ".map(function(b){return b.getAttribute('data-id');})" % MENU)
-    assert ids == EIGHT, ids
-    assert all(app.eval_js("!document.querySelector('%s').disabled" % sel(i)) for i in EIGHT), \
+    assert ids == MENU_ITEMS, ids
+    assert all(app.eval_js("!document.querySelector('%s').disabled" % sel(i)) for i in MENU_ITEMS), \
         "有菜单项还是灰的"
     reset_ui(app)
 

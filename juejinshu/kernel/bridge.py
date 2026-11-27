@@ -26,6 +26,10 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "settle.jump",
     # 票 10 增补（`docs/03` §5「只增不改」）：删掉一笔成交（理由一起消失，账本重放）
     "trade.delete",
+    # 票 09 增补（`docs/03` §5「只增不改」）：按档位算可下股数（只算不改，结果进 `dialogs.plan`）
+    "order.plan",
+    # 票 11 增补（`adr/0014` 画线八项 + 删除 + 撤销栈 20）
+    "draw.add", "draw.delete", "draw.undo",
     "archive.list", "archive.save", "archive.resume", "archive.delete",
     "archive.export", "archive.import",
     "csv.export",

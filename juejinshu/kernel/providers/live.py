@@ -75,11 +75,29 @@ NOTES_ATTR = "_jjs_notes_cache"
 #: 票 07：下单框的当前一单（`dialogs.order`）与它的序号
 ORDER_ATTR = "_jjs_order_dialog"
 ORDER_SEQ_ATTR = "_jjs_order_seq"
+#: 票 09：最近一次 `order.plan` 的结果（`dialogs.plan`）—— 只算不记，不动账
+PLAN_ATTR = "_jjs_order_plan"
 #: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
 NOTE_ATTR = "_jjs_note_dialog"
 CSV_PATH_ATTR = "_jjs_csv_path"
 #: 票 06：这票的分钟起止（`chart.minute_note` 的数据源；按 (库, 票) 缓存）
 MINUTE_RANGES_ATTR = "_jjs_minute_ranges"
+#: 票 11：画线（`chart.drawings`）+ 撤销栈（内存；结算/换局/切票清空，`adr/0014`）
+DRAWINGS_ATTR = "_jjs_drawings"
+
+#: 八项画线的种类名（与右键菜单一一对应；快照 `chart.drawings[].kind` 就是这些字面值）
+DRAW_KINDS: tuple[str, ...] = ("horizontal", "vertical", "segment", "ray", "trend",
+                               "channel", "rect", "golden")
+#: 每种线要几个点（`adr/0014`：水平/垂直单击；线段/射线/趋势/矩形两点；通道三点；黄金两点）
+DRAW_POINT_COUNT: dict[str, int] = {
+    "horizontal": 1, "vertical": 1, "segment": 2, "ray": 2, "trend": 2,
+    "channel": 3, "rect": 2, "golden": 2,
+}
+#: 黄金分割的五档（`adr/0014`）。价位 = 起点价 + (终点价 - 起点价) × 比例，
+#: 即**起→终方向**：0.236 最靠近起点，1.0 就是终点（涨跌方向由两个价自己定）。
+GOLDEN_RATIOS: tuple[float, ...] = (0.236, 0.382, 0.5, 0.618, 1.0)
+#: 撤销栈上限（票面：最多 20 步）
+DRAW_UNDO_LIMIT = 20
 
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
@@ -432,6 +450,136 @@ def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
     setattr(ctx, STOP_ATTR, price)
 
 
+# ---------------------------------------------------------------- 票 11：画线八项
+# `adr/0014`：八项 + 删除 + 撤销（栈 20）。状态只在内存（`ctx`），结算/换局/切票清空；
+# 本轮不做按票按周期的持久化、不做隐藏与画笔属性。下标按**当前周期**的 `chart.bars`，
+# 切周期不换算（`period` 跟着每条线存，渲染层只画同周期的那些）。
+
+
+def _draw_store(ctx: Any) -> dict[str, Any]:
+    """画线的容器：`{"items": [...], "undo": [...], "seq": n}`（一个内核一份）。"""
+    got = getattr(ctx, DRAWINGS_ATTR, None)
+    if not isinstance(got, dict):
+        got = {"items": [], "undo": [], "seq": 0}
+        setattr(ctx, DRAWINGS_ATTR, got)
+    got.setdefault("items", [])
+    got.setdefault("undo", [])
+    got.setdefault("seq", 0)
+    return got
+
+
+def reset_drawings(ctx: Any) -> None:
+    """清空画线与撤销栈（结算 / 换局 / 切票都调这一条，`adr/0014`）。"""
+    setattr(ctx, DRAWINGS_ATTR, {"items": [], "undo": [], "seq": 0})
+
+
+def _draw_point(raw: Any) -> dict[str, Any]:
+    """`{index, price}` → 校验过的点（下标不许为负，价格要有限）。"""
+    if not isinstance(raw, dict):
+        raise KernelError("BAD_REQUEST", "画线的点要是 {index, price}")
+    try:
+        index = int(raw.get("index"))
+        price = float(raw.get("price"))
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", "画线的点要带整数 index 与数字 price") from None
+    if index < 0:
+        raise KernelError("BAD_REQUEST", f"画线的下标不能是负数：{index}")
+    if price != price or price in (float("inf"), float("-inf")):
+        raise KernelError("BAD_REQUEST", "画线的价格要是有限数字")
+    return {"index": index, "price": round(price, 4)}
+
+
+def _drawing_row(draw_id: int, kind: str, points: list[dict[str, Any]],
+                 period: str) -> dict[str, Any]:
+    """一条画线的快照形状（`docs/03` §7：`kind` + `points` / `prices`，黄金另有 `levels`）。"""
+    row: dict[str, Any] = {"id": int(draw_id), "kind": kind, "period": period,
+                           "points": [dict(point) for point in points]}
+    if kind == "horizontal":
+        row["prices"] = [points[0]["price"]]
+    elif kind == "vertical":
+        row["prices"] = []                       # 竖线只有下标，没有价位
+    elif kind == "golden":
+        start, end = points[0]["price"], points[1]["price"]
+        row["levels"] = [{"ratio": ratio,
+                          "price": round(start + (end - start) * ratio, 2)}
+                         for ratio in GOLDEN_RATIOS]
+        row["prices"] = [level["price"] for level in row["levels"]]
+    else:
+        row["prices"] = [point["price"] for point in points]
+    return row
+
+
+def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
+    """记一步可撤销的动作；栈最多 `DRAW_UNDO_LIMIT` 步（超了丢最老的）。"""
+    store["undo"].append(action)
+    if len(store["undo"]) > DRAW_UNDO_LIMIT:
+        del store["undo"][:len(store["undo"]) - DRAW_UNDO_LIMIT]
+
+
+def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
+    """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定），记进撤销栈。"""
+    kind = str(args.get("kind") or "").strip()
+    if kind not in DRAW_POINT_COUNT:
+        raise KernelError("BAD_REQUEST",
+                          f"没有这种画线：{kind or '（空）'}；只有 " + " / ".join(DRAW_KINDS))
+    raw = args.get("points")
+    if not isinstance(raw, (list, tuple)):
+        raise KernelError("BAD_REQUEST", f"draw.add 要 points 列表（{kind} 要 "
+                          f"{DRAW_POINT_COUNT[kind]} 个点）")
+    want = DRAW_POINT_COUNT[kind]
+    if len(raw) != want:
+        raise KernelError("BAD_REQUEST", f"{kind} 要 {want} 个点，收到 {len(raw)} 个")
+    points = [_draw_point(item) for item in raw]
+    store = _draw_store(ctx)
+    store["seq"] = int(store.get("seq") or 0) + 1
+    row = _drawing_row(store["seq"], kind, points, chart_state(ctx)["period"])
+    store["items"].append(row)
+    _push_undo(store, {"op": "add", "id": row["id"]})
+
+
+def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
+    """删一条：不给 `id` 就删**最近一条**（菜单那条路）；删掉的也能撤回来。"""
+    store = _draw_store(ctx)
+    items = store["items"]
+    if not items:
+        raise KernelError("BAD_REQUEST", "图上没有可删的画线")
+    wanted = args.get("id")
+    if wanted is None or wanted == "":
+        at = len(items) - 1
+    else:
+        try:
+            number = int(wanted)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", "画线的 id 要是整数") from None
+        at = next((pos for pos, row in enumerate(items) if row["id"] == number), None)
+        if at is None:
+            raise KernelError("BAD_REQUEST", f"没有这条画线：{number}")
+    row = items.pop(at)
+    _push_undo(store, {"op": "delete", "id": row["id"], "at": at,
+                       "drawing": {key: value for key, value in row.items()}})
+
+
+def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
+    """撤销上一步（加一条 / 删一条）；空栈报 `BAD_REQUEST`，不静默。"""
+    store = _draw_store(ctx)
+    if not store["undo"]:
+        raise KernelError("BAD_REQUEST", "没有可撤销的画线操作")
+    action = store["undo"].pop()
+    items = store["items"]
+    if action.get("op") == "add":
+        store["items"] = [row for row in items if row["id"] != action.get("id")]
+        return
+    row = dict(action.get("drawing") or {})
+    at = min(max(int(action.get("at") or 0), 0), len(items))
+    items.insert(at, row)
+
+
+def _drawings_payload(ctx: Any) -> tuple[list[dict[str, Any]], int]:
+    """`(drawings, undo_depth)`：快照 `chart.drawings` 与撤销栈深度。"""
+    store = _draw_store(ctx)
+    return ([dict(row) for row in store["items"]], len(store["undo"]))
+
+
 # ---------------------------------------------------------------- 票 13：大盘对照
 #: 指数代码 → 显示名（公开信息，与具体时点无关；双盲安全）
 OVERLAY_LABELS = {"sh000001": "上证指数", "sz399001": "深证成指",
@@ -586,6 +734,20 @@ def _set_order_dialog(ctx: Any, payload: dict[str, Any] | None) -> None:
     setattr(ctx, ORDER_ATTR, payload)
 
 
+def plan_dialog(ctx: Any) -> dict[str, Any] | None:
+    """最近一次 `order.plan` 的结果（`dialogs.plan`；没算过就是 `None`）。
+
+    形状就是 `trading.position_plan` 的返回值：`{qty, reason, cash, sellable, price}`。
+    票 10 的下单框从这条快照字段取「预估股数」与「为什么下不了」。
+    """
+    got = getattr(ctx, PLAN_ATTR, None)
+    return dict(got) if isinstance(got, dict) else None
+
+
+def _set_plan(ctx: Any, payload: dict[str, Any] | None) -> None:
+    setattr(ctx, PLAN_ATTR, dict(payload) if payload else None)
+
+
 def _current_price(session: Any) -> float:
     try:
         return float(session.price())
@@ -604,6 +766,7 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
         raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
+    _set_plan(ctx, None)          # 新开一单：上一次的预估作废，别让界面拿旧数
     try:
         intent = session.order_intent(side)
     except KernelError as exc:
@@ -616,20 +779,46 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
                                           max_qty=intent["max_qty"]))
 
 
+def _cmd_order_plan(ctx: Any, args: dict[str, Any]) -> None:
+    """按档位算可下股数（票 09）：**只算不改** —— 不动账、不成交、不改框里的数。
+
+    结果进快照 `dialogs.plan`（`docs/03` §7）。算不出来也是 `ok`（`qty=0` + 人话
+    `reason`）；只有入参不合法（方向 / 档位）才失败。`price` 可选，缺省 = 当前 close。
+    """
+    session = _require_training(ctx)
+    side = str(args.get("side") or "").strip()
+    if side not in trading.SIDES:
+        raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
+    price = args.get("price")
+    _set_plan(ctx, session.position_plan(side, args.get("fraction"),
+                                         None if price in (None, "") else price))
+
+
 def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     """提交一单（框里的数量/价格）：成交后框关掉，被拒时框**留着**并把原因写进去。
 
     参数缺省取框里的值（`order.submit {}` 等于「照框里填的提交」）；`price` 缺省 =
-    当前 close（`docs/04` §2.1）。
+    当前 close（`docs/04` §2.1）。给了 `fraction` 就**不再看 `qty`**：股数由
+    `Session.position_plan` 算（与 `order.plan` 同一份口径），算出来 0 就拒单并把那句
+    人话当原因（不静默改成别的数量）。
     """
     session = _require_training(ctx)
     dialog = getattr(ctx, ORDER_ATTR, None) or {}
     side = str(args.get("side") or dialog.get("side") or "").strip()
-    qty = args.get("qty", dialog.get("qty"))
     price = args.get("price", dialog.get("price"))
     if price in (None, ""):
         price = dialog.get("price")
+    fraction = args.get("fraction")
     try:
+        if fraction in (None, ""):
+            qty = args.get("qty", dialog.get("qty"))
+        else:
+            plan = session.position_plan(side, fraction, price)
+            if int(plan["qty"]) <= 0:
+                raise KernelError(
+                    "ORDER_REJECTED",
+                    f"算不出可下数量：{plan['reason'] or '这一档不到一手'}")
+            qty = int(plan["qty"])
         session.submit_dialog(side, qty, price)
     except KernelError as exc:
         if dialog:
@@ -638,11 +827,13 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
             _set_order_dialog(ctx, payload)
         raise
     _set_order_dialog(ctx, None)
+    _set_plan(ctx, None)          # 成交了：预估跟着框一起清掉
 
 
 def _cmd_order_cancel(ctx: Any, args: dict[str, Any]) -> None:
     """取消/关闭下单框：只把框收掉，**不动账、不产生成交**（幂等）。"""
     _set_order_dialog(ctx, None)
+    _set_plan(ctx, None)
 
 
 def _cmd_order_hold(ctx: Any, args: dict[str, Any]) -> None:
@@ -887,6 +1078,7 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
     bars, view = _chart_view(ctx, session, period)
     rows = [_bar_row(bar, period, hide_date) for bar in bars]
     total = len(rows)
+    drawings, undo_depth = _drawings_payload(ctx)
     return {
         "period": period,
         # 可见窗口归票 05：`bars` 永远是**全量已揭示**（渲染层按 `visible` 截取），
@@ -905,6 +1097,9 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "markers": _markers(ctx, session, bars, period),
         "annotations": _annotations_for(ctx),
         "ruler": _ruler_payload(ctx),
+        # 票 11：画线八项 + 撤销栈深度（内存态；结算/换局/切票清空，`adr/0014`）
+        "drawings": drawings,
+        "undo_depth": undo_depth,
     }
 
 
@@ -1114,7 +1309,7 @@ def build(ctx: Any) -> dict[str, Any]:
         "chart": _chart_section(ctx),
         "trades": trades_section(ctx),
         "dialogs": {"order": order_dialog(ctx), "note": note_dialog(ctx),
-                    "confirm": _pending_confirm(ctx)},
+                    "confirm": _pending_confirm(ctx), "plan": plan_dialog(ctx)},
     }
 
 
@@ -1175,6 +1370,7 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     session = current_session(ctx)
     session.open(settings, pack, seed=getattr(ctx, "seed", None),
                  symbol=str(symbol) if symbol else None)      # 失败 → DATA_NOT_READY，phase 不变
+    reset_drawings(ctx)                              # 票 11：换局（含换票）从零开始画
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
     _set_note(ctx, None)                             # 上一局的理由气泡也收掉
@@ -1355,7 +1551,8 @@ COMMANDS = ("train.start", "nav.back", "train.finish",
             "replay.next", "replay.play", "replay.pause", "replay.speed",
             "chart.zoom", "chart.period", "chart.indicator",
             "mark.annotation", "mark.ruler", "mark.stop", "chart.overlay",
-            "order.open", "order.submit", "order.cancel", "order.hold",
+            "draw.add", "draw.delete", "draw.undo",
+            "order.open", "order.submit", "order.cancel", "order.hold", "order.plan",
             "note.open", "note.close", "note.save", "csv.export", "trade.delete")
 
 
@@ -1376,11 +1573,17 @@ def install() -> None:
     bridge.register("mark.ruler", _cmd_mark_ruler)
     bridge.register("mark.stop", _cmd_mark_stop)
     bridge.register("chart.overlay", _cmd_chart_overlay)
+    # 票 11（画线八项 + 删除 + 撤销）
+    bridge.register("draw.add", _cmd_draw_add)
+    bridge.register("draw.delete", _cmd_draw_delete)
+    bridge.register("draw.undo", _cmd_draw_undo)
     # 票 07（下单框与成交）
     bridge.register("order.open", _cmd_order_open)
     bridge.register("order.submit", _cmd_order_submit)
     bridge.register("order.cancel", _cmd_order_cancel)
     bridge.register("order.hold", _cmd_order_hold)
+    # 票 09（仓位算量）：`order.plan` 只算不改，结果进 `dialogs.plan`
+    bridge.register("order.plan", _cmd_order_plan)
     # 票 10（买卖点理由与 CSV；`trade.delete` 是「只增不改」的新命令）
     bridge.register("note.open", _cmd_note_open)
     bridge.register("note.close", _cmd_note_close)

@@ -10,6 +10,11 @@
 `pool_codes()` 是抽票入口，`build_pool()` 是 `pool.json` 的载荷 —— 两者都走同一个
 `codes()` / `exclusion_reason()`，不许各写一份口径（`docs/04` §1）。
 
+**池源开关**（票 05，`docs/04` §1.1）：`blind.pick` 走 `active_codes()` —— 缺省与 `codes()`
+一字不差；环境变量 `JJS_POOL=smoke` 时只在 `smoke.json` 那 10 只里抽（`build_smoke()` 的产物，
+`tools/smoke_build.py` 生成）。开关只加在**读**这一侧：文件缺失 / 读坏 / 名单全是池外票
+都退回全量池，不让一个环境变量把开局弄挂。
+
 入参面是 duck-typed 的，测试给假资源库就够，不必碰 7 GB 的真库：
 
 | 方法 | 谁必须提供 | 用途 |
@@ -22,7 +27,13 @@
 """
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Sequence
+
+from ..core import paths
 
 #: 基金/ETF/LOF/债券的代码段（`pool_filter="stock"` 排除它们，保留 ST 个股）
 _FUND_BODIES = ("15", "16", "18", "50", "51", "52", "56", "58", "11", "13")
@@ -39,6 +50,16 @@ REASON_LEGACY = "minute_ends_2001"          # 分钟止于 2001 及更早
 REASON_TRUNCATED = "minute_truncated"       # 分钟中途断在 2012 至 2025 之间
 
 REASONS = (REASON_MARKET, REASON_MISSING, REASON_LEGACY, REASON_TRUNCATED)
+
+#: 小规模池的固定参数（`docs/08` §3、`docs/04` §1.1：10 只 / seed 42）
+SMOKE_SEED = 42
+SMOKE_COUNT = 10
+
+#: 抽票池源开关（环境变量；不进 settings、不改界面 —— `docs/04` §1.1）
+SOURCE_ENV = "JJS_POOL"
+SOURCE_FULL = "full"
+SOURCE_SMOKE = "smoke"
+SOURCES = (SOURCE_FULL, SOURCE_SMOKE)
 
 
 # ---------------------------------------------------------------- 个股判据
@@ -225,3 +246,81 @@ def build_pool(resource: Any, pool_filter: str = "stock") -> dict[str, Any]:
             "latest_trade_day": latest,
             "codes": kept,
             "excluded": excluded}
+
+
+# ---------------------------------------------------------------- 小规模池（smoke）
+
+def _rank(seed: int, code: str) -> str:
+    """抽签键：`sha256("<seed>:<code>")`。"""
+    return hashlib.sha256(f"{seed}:{code}".encode("utf-8")).hexdigest()
+
+
+def build_smoke(codes: Sequence[str], seed: int = SMOKE_SEED,
+                count: int = SMOKE_COUNT) -> dict[str, Any]:
+    """`smoke.json` 的载荷：从池子里按固定 seed 抽 `count` 只（`docs/08` §3 的两个键）。
+
+    抽法是「按 `sha256("<seed>:<code>")` 排序取前 `count`」而不是 `random.sample`：
+    前者换机器、换解释器版本都是同一份名单，后者依赖 `random` 的内部算法（换个 Python
+    版本就可能换人）。名单按代码升序写出，文件好读、diff 好审；池子不足 `count` 只时
+    给全池（不补、不编），重复代码只算一次。
+    """
+    unique = sorted({str(code) for code in codes if str(code)})
+    ranked = sorted(unique, key=lambda code: (_rank(int(seed), code), code))
+    return {"seed": int(seed), "codes": sorted(ranked[:max(0, int(count))])}
+
+
+def smoke_text(payload: dict[str, Any]) -> str:
+    """`smoke.json` 的字节表示（缩进 1、保留中文、末尾换行）—— 生成器与测试共用一份。
+
+    与 `pool_build.py` 的 `_payload_text` 同一套写法：幂等的前提是没有第二种写法。
+    """
+    return json.dumps(payload, ensure_ascii=False, indent=1) + "\n"
+
+
+def source(value: str | None = None) -> str:
+    """当前池源：`JJS_POOL` 的值，只认 `full` / `smoke`（大小写与空白不影响）。
+
+    给错值一律当 `full`：开关是给本轮小规模跑通用的，写错了不该把抽票弄坏
+    （`docs/04` §1.1）。`value` 只给测试与调用点显式指定用。
+    """
+    raw = value if value is not None else os.environ.get(SOURCE_ENV, "")
+    picked = str(raw).strip().lower()
+    return picked if picked in SOURCES else SOURCE_FULL
+
+
+def smoke_codes(path: Any = None) -> list[str] | None:
+    """读 `smoke.json` 的代码清单；文件不在 / 读坏 / 形状不对 → `None`（不是空池）。
+
+    `None` 与 `[]` 分工：`None` = 没有可用名单（调用方退回全量池），`[]` 不会出现。
+    """
+    target = Path(path) if path is not None else paths.smoke_path()
+    try:
+        payload = json.loads(Path(target).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    rows = payload.get("codes") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return None
+    out = [str(code) for code in rows if isinstance(code, str) and code]
+    return out or None
+
+
+def active_codes(resource: Any, pool_filter: str = "stock",
+                 source_value: str | None = None) -> list[str]:
+    """抽票真正用的清单：全量池，或 `JJS_POOL=smoke` 时 `smoke.json` 那 10 只。
+
+    三条降级规则（开关不许把产品弄坏，也不许放出池外的票，`docs/04` §1.1）：
+
+    * 文件不在 / 坏 / 空 → 退回全量池；
+    * 名单里已经不在池子的票（重建资源库后陈旧）逐只丢掉；
+    * 丢完一只不剩 → 退回全量池。
+    """
+    full = codes(resource, pool_filter)
+    if source(source_value) != SOURCE_SMOKE:
+        return full
+    chosen = smoke_codes()
+    if not chosen:
+        return full
+    allowed = set(full)
+    kept = [code for code in chosen if code in allowed]
+    return kept or full

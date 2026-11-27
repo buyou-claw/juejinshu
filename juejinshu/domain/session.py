@@ -672,11 +672,63 @@ class Session:
         self._snapshot_equity()
         return trade
 
+    def _plan_account(self) -> dict[str, Any]:
+        """算量要的账户视图（`trading.position_plan` 的入参）。
+
+        **不进快照**：`account()` 的键是定稿的（`docs/03` §7），这里只多给算量要的两样 ——
+        `fee_rate`（否则算量用的是默认费率、下单用的是设置里的费率，两边会差一点）
+        与空头腿的 `frozen`（平空同样扣 T+1，`validate_order` 走的是同一个 `sellable`）。
+        """
+        return {
+            "cash": float(self.cash),
+            "fee_rate": self._fee_rate(),
+            "long": {"qty": int(self.long.qty),
+                     "frozen": trading.frozen(self.long.qty, self.long.today,
+                                              self._allow_t0())},
+            "short": {"qty": int(self.short.qty),
+                      "frozen": trading.frozen(self.short.qty, self.short.today,
+                                               self._allow_t0())},
+        }
+
+    def _plan_block(self, side: str) -> str | None:
+        """算量侧「这一单现在根本下不了」的两种情形（与 `order_intent` 同文案）。
+
+        它们不是算术（算术在 `trading.position_plan`），是策略前置：做空没开、到期只拦开仓。
+        放进算量里，界面才不会先显示一个股数、提交时再被拒。
+        """
+        if side in ("short", "cover") and not self._allow_short():
+            return "开局未勾选「允许做空」"
+        if side in trading.OPENING_SIDES and self.expired:
+            return "训练跨度已走完，只能平仓；点「结束并结算」出结果"
+        return None
+
+    def position_plan(self, side: str, fraction: Any,
+                      price: Any = None) -> dict[str, Any]:
+        """给定档位算可下股数（票 09，`docs/08` §2）：**算量与下单同一份口径**。
+
+        算术全在 `trading.position_plan`（本方法只递账户视图 + 做策略前置），所以
+        界面从 `order.plan` 拿到的数就是 `order.submit {fraction}` 会成交的数。
+        `price` 缺省 = 当前收盘；算不出来**不抛异常**：`qty=0` + `reason`（人话）。
+        """
+        self._require_open()
+        name = str(side or "")
+        if name not in trading.SIDES:
+            raise KernelError("BAD_REQUEST", f"没有这个方向：{name or '（空）'}")
+        unit = self.price() if price is None else _as_price(price)
+        plan = trading.position_plan(self._plan_account(), unit, name, fraction,
+                                     lot=self._lot())
+        blocked = self._plan_block(name)
+        if blocked:
+            plan["qty"] = 0
+            plan["reason"] = blocked
+        return plan
+
     def order_intent(self, side: str) -> dict[str, Any]:
         """下单框要的初值（`dialogs.order`，`docs/03` §7）：默认数量 = 最大可买/可卖。
 
         这里也做「这一单根本下不了」的拦截（做空关闭 / 到期 / 没有可平的仓），
         因为界面置灰只是提示，内核才是判据（`docs/03` §11 的 disabled + `KernelError`）。
+        数量走 `position_plan(全)`：算量只有一个入口，别在这里写第二套。
         """
         self._require_open()
         name = str(side or "")
@@ -688,24 +740,16 @@ class Session:
             raise KernelError("EXPIRED",
                               "训练跨度已走完，只能平仓；点「结束并结算」出结果")
         price = self.price()
-        if name in trading.OPENING_SIDES:
-            most = trading.max_open_qty(self.cash, price, self._fee_rate(), self._lot())
-        elif name == "sell":
-            if self.long.qty <= 0:
-                raise KernelError("ORDER_REJECTED", "当前没有多头持仓")
-            most = trading.sellable(self.long.qty, self.long.today, self._allow_t0())
-            if most <= 0:
-                raise KernelError(
-                    "ORDER_REJECTED",
-                    f"T+1限制：今日开仓 {self.long.today} 股不可平，可平 0 股")
-        else:
-            if self.short.qty <= 0:
-                raise KernelError("ORDER_REJECTED", "当前没有空头持仓")
-            most = trading.sellable(self.short.qty, self.short.today, self._allow_t0())
-            if most <= 0:
-                raise KernelError(
-                    "ORDER_REJECTED",
-                    f"T+1限制：今日开仓 {self.short.today} 股不可平，可平 0 股")
+        most = int(self.position_plan(name, 1.0, price)["qty"])
+        if name == "sell" and self.long.qty <= 0:
+            raise KernelError("ORDER_REJECTED", "当前没有多头持仓")
+        if name == "cover" and self.short.qty <= 0:
+            raise KernelError("ORDER_REJECTED", "当前没有空头持仓")
+        if name in trading.CLOSING_SIDES and most <= 0:
+            raise KernelError(
+                "ORDER_REJECTED",
+                f"T+1限制：今日开仓 {self.long.today if name == 'sell' else self.short.today}"
+                " 股不可平，可平 0 股")
         return {"side": name, "qty": int(most), "price": float(price),
                 "max_qty": int(most), "reason": ""}
 

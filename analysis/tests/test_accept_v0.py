@@ -4,7 +4,7 @@
 判据（票面 2、4）：
 * 报告必须有 `ok/version/started_at/duration_ms/seed/resource_lib/git/steps/coverage/artifacts`；
 * `coverage` 必须逐字列出 `docs/03` §14 的 31 个行键 + 7 个流程键，外加 `docs/01` §4
-  的「画线工具不给入口」那一条（共 39）——**缺键即红**；
+  画线那条**正向**判据 `menu.draw`（票 11 换掉了 `menu.no_linetool`，共 39）——**缺键即红**；
 * 每一步都要有 `{key, status, detail, ms}`，`detail` 不许空（判据要能落到「控件编号 + 期望/实际」）；
 * 步骤之间声明的依赖必须都是花名册里的键（写错键名 = 依赖悄悄失效）。
 
@@ -43,12 +43,12 @@ DOC_FLOWS = (
 
 
 def test_roster_is_exactly_the_documented_31_rows_plus_flows():
-    """31 行 + 7 流程 = 38；再加 `docs/01` §4 的「画线」判据 = 39。"""
+    """31 行 + 7 流程 = 38；再加 `docs/01` §4 的画线判据 `menu.draw` = 39。"""
     assert len(DOC_ROWS) == 31, "docs/01 §1/§2/§3 是 15+7+9=31 行"
     assert len(DOC_FLOWS) == 7, "§14 的下半张表有 7 个流程键"
     assert accept_v0.COVERAGE_KEYS == DOC_ROWS, "31 个行键必须与 docs/03 §14 逐字一致"
     assert accept_v0.FLOW_KEYS == DOC_FLOWS, "流程键必须与 docs/03 §14 逐字一致"
-    assert accept_v0.ALL_KEYS == DOC_ROWS + DOC_FLOWS + ("menu.no_linetool",)
+    assert accept_v0.ALL_KEYS == DOC_ROWS + DOC_FLOWS + ("menu.draw",)
     assert len(accept_v0.ALL_KEYS) == 39
     assert len(set(accept_v0.ALL_KEYS)) == 39, "花名册里有重复键"
 

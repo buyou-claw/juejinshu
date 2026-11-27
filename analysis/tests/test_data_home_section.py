@@ -5,6 +5,9 @@
 * `find()`/`summary()` 的**数值结果**由 `data` 分区给出；
 * 探测在**后台线程**里跑，`/api/snapshot` 先返回「探测中」（`state="probing"`），
   `/api/health` 在探测完成前就能立刻回 —— 这两条各有一条测试钉着。
+
+两处「真库」用例的**期望数字按库里现算**（票 04，`adr/0013`）：库在 2026-11-25 重建过，
+证券数与起止都是数据的属性，写死「3803 只 / 2000-01-04」只会在每次换库时假红一次。
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import pytest
 from juejinshu.data import resource
 from juejinshu.kernel import api, server
 
+import samples
 from v1_golden import LIB_PATH, requires_lib
 
 pytestmark = pytest.mark.ui
@@ -35,6 +39,24 @@ def _fake_lib(tmp_path, *, stocks=1, coverage=True, broken=False):
     if broken:
         (lib / "stocks.json").write_text("{not json", encoding="utf-8")
     return lib
+
+
+def _library_numbers():
+    """真库的「应有数字」：证券数 + 日线起止 + 分钟年数（都不经 `summary()` 现算）。"""
+    rows = json.loads((LIB_PATH / "stocks.json").read_text(encoding="utf-8"))
+    symbols = sum(1 for row in rows if isinstance(row, dict) and row.get("code"))
+    lib = resource.ResourceLibrary(LIB_PATH)
+    daily = lib.daily_ranges()          # `daily_range`：一票一行的起止表
+    minute = lib.minute_ranges()        # `minute_range`：同上
+    minute_start = min(span[0] for span in minute.values())
+    minute_end = max(span[1] for span in minute.values())
+    return {
+        "symbols": symbols,
+        "daily_start": samples.dashed(min(d[0] for d in daily.values())),
+        "daily_end": samples.dashed(max(d[1] for d in daily.values())),
+        # `minute_pack.years` 的口径：分钟末年的年份差（不足 1 年按 1 算）
+        "years": max(1, int(str(minute_end)[:4]) - int(str(minute_start)[:4])),
+    }
 
 
 def _get(url: str) -> dict:
@@ -90,16 +112,19 @@ def test_probe_failure_reports_missing_not_crash(tmp_path, monkeypatch):
 
 @requires_lib
 def test_real_library_minute_pack_is_full_history(tmp_path):
+    want = _library_numbers()
     ctx = api.KernelContext(root=tmp_path / "root",
                             resource_lib=resource.ResourceLibrary(LIB_PATH))
     api.snapshot(ctx)
     _wait_probe(ctx)
     data = api.snapshot(ctx)["data"]
-    assert data["symbols"] == 3803
-    assert data["daily_start"] == "2000-01-04" and data["daily_end"] == "2026-02-27"
-    assert data["minute_pack"]["state"] == "full"
+    assert data["symbols"] == want["symbols"]
+    assert data["daily_start"] == want["daily_start"]
+    assert data["daily_end"] == want["daily_end"]
+    assert data["minute_pack"]["state"] == ("full" if want["years"] >= 10 else "near10y")
     assert data["minute_pack"]["path"] == str(LIB_PATH)
-    assert data["minute_pack"]["years"] >= 20
+    assert data["minute_pack"]["years"] == want["years"]
+    assert want["years"] >= 20                 # 「全历史」的实质：分钟覆盖 20 年以上
 
 
 # ---------------------------------------------------------------- 不阻塞（HTTP 层）
@@ -168,16 +193,18 @@ def test_probe_starts_once_per_context(tmp_path):
 
 @requires_lib
 def test_home_data_bar_shows_real_numbers(tmp_path):
-    """首页 `data-test="data.summary"` 直出真值：3803 只证券 + 日线起止（真窗口读数）。"""
+    """首页 `data-test="data.summary"` 直出真值（数字按库里现算，真窗口读数）。"""
     from analysis import uiapp
 
+    want = _library_numbers()
+    expected = "资源库就绪 · %d 只证券 · 日线 %s ~ %s" % (
+        want["symbols"], want["daily_start"], want["daily_end"])
     with uiapp.App(root=tmp_path / "run", resource_lib=LIB_PATH,
                    window_size=(1440, 900)) as app:
         app.wait_for("train.start", timeout=20)
-        app.wait_until(
-            lambda: "3803" in app.text("data.summary"), timeout=20)
+        app.wait_until(lambda: app.text("data.summary") == expected, timeout=20)
         text = app.text("data.summary")
-        assert text == "资源库就绪 · 3803 只证券 · 日线 2000-01-04 ~ 2026-02-27", text
+        assert text == expected, text
 
 
 def test_home_data_bar_says_missing_when_no_library(tmp_path, monkeypatch):

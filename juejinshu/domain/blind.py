@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from ..core.errors import KernelError
+from .pool import active_codes          # 池源开关 `JJS_POOL`：全量池 / 小规模池 10 只
 from .pool import codes as pool_codes   # 抽票入口（市场 + 分钟完整性），口径见 `domain/pool.py`
 
 # ---------------------------------------------------------------- 打码字面量
@@ -193,6 +194,8 @@ def pick_start_index(bars: Sequence[Any], span_days: int = 313,
 # ---------------------------------------------------------------- 训练池
 # 抽票入口 `pool_codes` 由 `domain/pool.py` 提供（文件顶部 import）：市场一刀 +
 # 分钟完整性（`adr/0013`）。两处各写一份就会漂移，所以这里不再有第二份实现。
+# `active_codes` 是同一个入口加池源开关（`docs/04` §1.1）：`JJS_POOL=smoke` 时只在
+# `smoke.json` 那 10 只里抽，其余情况与 `pool_codes` 一字不差。
 
 
 def symbol_name(resource: Any, code: str) -> str:
@@ -242,7 +245,7 @@ def pick(resource: Any, span_days: int = 313, rng: random.Random | None = None,
         return _pick_one(resource, str(symbol), span, need,
                          rng if rng is not None else random.Random(),
                          only_this=True)
-    codes = pool_codes(resource, pool_filter)
+    codes = active_codes(resource, pool_filter)
     if not codes:
         raise KernelError("DATA_NOT_READY", "资源库里没有可训练的股票")
     chooser = rng if rng is not None else random.Random()
