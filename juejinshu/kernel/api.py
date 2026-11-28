@@ -79,3 +79,71 @@ def snapshot(ctx: KernelContext) -> dict[str, Any]:
     for provider in PROVIDERS:
         snap.update(provider.build(ctx))
     return snap
+
+
+# ---------------------------------------------------------------- 序列化前的瘦身（tablet-p1 票 02）
+#: 图形数据的小数位上限。只作用于 `chart.bars[].o/h/l/c/v` 与 `chart.indicators.*`；
+#: `account` / `trades` / `settlement` / `settings` / `session` 一个字节都不动（口径照 `docs/04`）。
+CHART_DECIMALS = 3
+#: `chart.bars[]` 行里要收敛的五个价位键（`t` 是时间戳，`docs/03` §7）
+BAR_VALUE_KEYS = ("o", "h", "l", "c", "v")
+
+
+def _chart_number(value: float, digits: int = CHART_DECIMALS) -> float:
+    """一个浮点收敛到 `digits` 位；`-0.0` 归一成 `0.0`（JSON 里不留负零）。
+
+    只是 `round()`，**不**补零、**不**转字符串：整数值照样是 `1000.0`（`json` 的最短表示），
+    不会写出 `1000.000`。
+    """
+    rounded = round(value, digits)
+    return 0.0 if rounded == 0 else rounded
+
+
+def _slim_value(value: Any) -> Any:
+    """递归收敛容器里的浮点（dict / list / tuple 造新对象；其它类型原样返回）。"""
+    if isinstance(value, float):
+        return _chart_number(value)
+    if isinstance(value, dict):
+        return {key: _slim_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_slim_value(item) for item in value]
+    return value
+
+
+def _slim_bar(row: dict[str, Any]) -> dict[str, Any]:
+    """一行 `chart.bars`：只收敛那五个价位键，`t` 与将来加的键原样带过。"""
+    out = dict(row)
+    for key in BAR_VALUE_KEYS:
+        got = out.get(key)
+        if isinstance(got, float):
+            out[key] = _chart_number(got)
+    return out
+
+
+def slim(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """**序列化前的纯函数**：收敛 `chart` 里两处图形数据的小数位（`tablet-p1` 票 02）。
+
+    为什么在组装之后、序列化之前：
+
+    * `domain` / `providers` 的返回值是**口径真值**（`docs/04` 的价位与指标），精度收敛只
+      属于「传输」这一层 —— 放在这里，`domain` 层单测的期望值一行都不用改；
+    * 只碰 `chart.bars[].o/h/l/c/v` 与 `chart.indicators.*`；其余分区（账目、成交、结算、
+      设置、会话）与 `chart` 的其它键**原样引用**（4 Hz 每帧都跑，不深拷贝不搬账目）；
+    * 纯函数：不就地改入参，返回新 dict（同一份快照再序列化还是原值）。
+
+    为什么不改 provider 的返回值：`live._bar_row()` / `indicators.compute()` 是双盲口径的
+    唯一真值来源，也是「指标末值 == 只喂已揭示 bars 现算」那条判据的对照物；在那里取整
+    等于把口径改成了约数。
+    """
+    chart = snapshot.get("chart")
+    if not isinstance(chart, dict):
+        return snapshot
+    out = dict(snapshot)
+    trimmed = dict(chart)
+    bars = chart.get("bars")
+    if isinstance(bars, list):
+        trimmed["bars"] = [_slim_bar(row) if isinstance(row, dict) else row for row in bars]
+    if "indicators" in chart:
+        trimmed["indicators"] = _slim_value(chart["indicators"])
+    out["chart"] = trimmed
+    return out
