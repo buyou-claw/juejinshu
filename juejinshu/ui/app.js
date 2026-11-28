@@ -363,6 +363,24 @@
     state.pinned = target === screenForPhase(state.phase) ? null : target;
   }
 
+  /* 路由与绘制的分界（评审 B1/S2）：`state.pinned` 是界面自己的开关，**快照文本相同不代表
+     「没人动过界面」**。短路只许跳过 `render*`，这一句两条路（短路 / 完整重绘）都得走 ——
+     2026-11-28 真门 22 步红就是只修了一半的那次：短路那条补了路由，状态层没补。
+     守卫「只在真的不同步时才动」是票 04 的静止判据（`test_ui_idle_redraw`）要的形状：
+     静止帧上这里只做一次读 + 一次比较，不写 DOM、不重排。 */
+  function syncPinnedRoute() {
+    if (state.pinned) return;
+    var phaseScreen = screenForPhase(state.phase);
+    if (document.body.dataset.screen !== phaseScreen) setScreen(phaseScreen, { pin: false });
+  }
+
+  /* 「上一拍轮询失败过，状态层要收回来」（评审 B1）。置 true 的时机只有一个：轮询从失败
+     恢复的那一拍（`poll()` 里 `state.failures` 归零处）。为什么不用「每帧都 `layoutState()`」：
+     它会写 `hidden`（哪怕值没变，Chrome 也记一次样式重算），实测静止 1 s 的
+     `RecalcStyleCount` 从 0 变成 3 —— 正好顶红票 04 的静止判据。所以只在**恢复的那一拍**
+     刷一次，静止帧上一个 DOM 都不碰。 */
+  var stateLayerDirty = false;
+
   /* ── 四态（docs/03 §11 / docs/02 §8）────────────────────────────────── */
 
   function showState(kind, opts) {
@@ -1005,10 +1023,12 @@
   var snapSeq = 0;
   var appliedSeq = 0;
 
-  /* 「画上去的是哪一帧」的指纹（票 04，tablet-p1）：最近一次**真画过**的那份快照的
+  /* 「画上去的是哪一帧」的指纹（票 04，tablet-p1）：最近一次**真画完**的那份快照的
      序列化文本。它不参与任何读数 —— 数据只有 `state.snap` 一份，这里只回答
      「这一帧和上一帧是不是同一份」。文本完全相同就只换内部状态、一个 `render*` 都不调
      （静止的 4 Hz 轮询在 2.5 倍 DPR 的屏上是纯发热）；文本一变就走完整重绘。
+     赋值点在 `applySnapshot` **最后一行**（评审 B1）：画到一半抛错的帧不算画过，
+     下一拍同一份快照要能再画一次（T5「动作要能重试」）。
      不许拿它当「脏标记」用：判「画什么」仍然只读 `state.snap`（见 `applySnapshot`）。 */
   var lastSnapText = null;
 
@@ -1043,18 +1063,19 @@
          用户点下去时界面照的必须是新数据，否则就成了「点了没反应」的错觉。 */
       state.snap = snap;
       state.phase = snap.phase || "idle";
-      /* 路由那一句**不许**跟着一起短路（2026-11-28 真门 22 步红的根因）：`state.pinned` 是
-         界面自己的路由开关，`accept_v0.ensure_live()` 就是把它置 null、等这一拍按 phase 把屏
-         摆回实战屏（`accept_v0.py:950` 起）。快照文本一样不代表「没人动过界面」。
-         只在真的不同步时才动：正常静止帧这里是一次读 + 一次比较，什么都不写，不动 layout。 */
-      if (!state.pinned) {
-        var phaseScreen = screenForPhase(state.phase);
-        if (document.body.dataset.screen !== phaseScreen) setScreen(phaseScreen, { pin: false });
+      /* 路由那一句**不许**跟着一起短路（2026-11-28 真门 22 步红的根因）。
+         状态层同理（评审 B1）：轮询超一次 1500 ms 就会把「连不上内核」摆上来，恢复后那一帧
+         文本与上一帧相同 → 走的就是这个分支；不刷新的话错误层会一直压着图表（把图表压到
+         486 以下，正是票 01 要消灭的形态）。只在「刚从失败恢复」的那一拍刷（见
+         `stateLayerDirty`）—— 每帧都刷会让静止 1 s 多出 3 次样式重算，顶红票 04 的判据。 */
+      syncPinnedRoute();
+      if (stateLayerDirty) {
+        stateLayerDirty = false;
+        layoutState();
       }
       return;
     }
     state.snap = snap;
-    lastSnapText = text;
     var phase = snap.phase || "idle";
     var changed = phase !== state.phase;
     state.phase = phase;
@@ -1066,7 +1087,8 @@
     renderSettings(snap);
     renderAdvanced();
     if (changed) state.pinned = null;
-    if (!state.pinned) setScreen(screenForPhase(phase), { pin: false });
+    syncPinnedRoute();
+    stateLayerDirty = false;      /* 完整重绘这一条本来就要刷状态层（下一句） */
     layoutState();
     // 各屏自己的渲染（04 起的票只往这里挂，不改上面那套壳）
     if (typeof JJS.afterRender === "function") {
@@ -1075,6 +1097,9 @@
     // 票 11：`screens.live.js` 只认三选一，二元确认框要在它之后摆正
     renderArchiveConfirm(snap);
     renderKernelToast(snap);
+    /* 「画上去的是哪一帧」只在这一帧**全部画完**之后才记（评审 B1）：任一 `render*` 抛错时
+       这一帧不算画过，下一拍同一份快照会再画一次（T5「动作要能重试」）。 */
+    lastSnapText = text;
   }
   /* 门 / 排障用：注入一份快照**并强制重绘**。与轮询那条路分开 —— 只有轮询（和按住重绘后
      补画的那一拍）才走「文本相同就短路」的比较；注入意味着「照这一份画一次」
@@ -1152,6 +1177,10 @@
         return res.json();
       })
       .then(function (snap) {
+        /* 恢复的那一拍要收掉错误层（评审 B1）：`showState("error")` 摆上来的那一层只有
+           状态层刷新才会消失，而恢复后的快照文本常常与上一帧相同 → 走短路分支。
+           标记放在 `applySnapshot` 之前、`holdRender` 之前：被按住的那一帧也要带上它。 */
+        if (state.failures > 0) stateLayerDirty = true;
         state.failures = 0;
         if (state.hold > 0) {          /* 有人按住了重绘：先把快照存着，松手再画一次 */
           state.pendingSnap = { snap: snap, seq: seq };

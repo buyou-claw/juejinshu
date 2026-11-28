@@ -7,7 +7,11 @@
 3. 播放态（界面 4× = 每 125 ms 一根，轮询切到 10 Hz）：1 s 内 `LayoutCount` 增量 **≥6**；
 4. 主题切换 / 窗口尺寸变化 / 命令响应三条路都不走短路，仍然立即重绘；
 5. 短路只比较快照文本：`state.snap` 仍是最新那一份（不引第二份状态源）；
-6. 静止 30 s 后 `data-test` 抽查 3 项读数仍与内核一致（不出现「不重绘 = 显示旧值」的假象）。
+6. 静止后 `data-test` 抽查 3 项读数仍与内核一致（不出现「不重绘 = 显示旧值」的假象）。
+   这一条分两档：**5 s（20 拍）在 `ui` 车道**，**30 s（120 拍）带 `slow`**，只在 `--lane soak` /
+   `--lane full` 跑（评审 S7：原来 ui 车道里干等 30 s）。
+7. （评审 B1）内核掉线 → 错误层 → 恢复后**同一份快照文本**下错误层自行消失：短路只跳过
+   `render*`，状态层与路由一样要归位。
 
 判据只能靠**浏览器计数器**（`docs/05` §5 的缝：`App.cdp_metrics()` 读 `Performance.getMetrics`）：
 「看起来没变」证明不了没画。所以每条判据都是「前后各取一次累计值相减」，并且：
@@ -317,7 +321,7 @@ def test_the_short_circuit_keeps_state_snap_as_the_newest_frame(app):
     assert fresh == app.snapshot()["session"]["index"]
 
 
-# ---------------------------------------------------------------- 判据 6：30 s 后读数仍对
+# ---------------------------------------------------------------- 判据 6：静止后读数仍对
 
 def _progress_pair(text: str) -> tuple[int, int]:
     match = re.search(r"第\s*(\d+)\s*/\s*(\d+)", text)
@@ -331,18 +335,22 @@ def _bars_count(text: str) -> int:
     return int(match.group(1))
 
 
-def test_readings_are_still_right_after_thirty_seconds_of_idle(app):
-    """静止 30 s（约 120 拍轮询）之后抽查 3 项 `data-test`，仍是内核的真值。
+#: 显示一位小数的容差（评审 S8）：界面是 `toFixed(2)`（半值进位），Python 的 `round` 是半值
+#: 取偶 —— `.125` 这一档两边差 0.01，原来那个 `< 0.005` 会假红。0.011 = 一个显示位 + 浮点余量。
+PRICE_TOLERANCE = 0.011
 
-    判据防的是「不重绘 = 显示旧值」这个假象：读数与**内核快照**逐个数字比，
-    不是与上一帧的 DOM 比。
+
+def _check_idle_readings(app: uiapp.App, seconds: float) -> None:
+    """静止 `seconds` 秒之后抽查 3 项 `data-test`：读数与**内核快照**逐个数字比。
+
+    判据防的是「不重绘 = 显示旧值」这个假象：比的是内核真值，不是与上一帧的 DOM 比。
     """
     _ensure_live(app)
     before_snap = app.snapshot()
-    idle = _window(app, 30.0)                    # 这 30 s 里既不读 DOM 也不发命令
+    idle = _window(app, seconds)                 # 这段里既不读 DOM 也不发命令
     snap = app.snapshot()
     assert snap["session"]["index"] == before_snap["session"]["index"], \
-        "静止 30 s 里游标自己动了，量不到「静止」"
+        "静止 %.0f s 里游标自己动了，量不到「静止」" % seconds
     price = app.expect(lambda: app.text("status.price"),
                        lambda got: got not in ("", "—"), what="状态条现价")
     progress = app.text("status.progress")
@@ -350,14 +358,106 @@ def test_readings_are_still_right_after_thirty_seconds_of_idle(app):
     day, total = _progress_pair(progress)
     kernel_total = int(snap["session"]["total"] or 0)
     kernel_index = int(snap["session"]["index"] or 0)
-    print("[30s] 静止 30 s 增量 layout=%d style=%d；读数 现价=%s 进度=%s 根数=%s"
-          % (idle["layout"], idle["style"], price, progress, bars), file=sys.stderr)
-    assert abs(float(price) - round(float(snap["session"]["bar"]["close"]), 2)) < 0.005, \
-        "现价读数是旧的：%s（内核 %r）" % (price, snap["session"]["bar"]["close"])
+    close = float(snap["session"]["bar"]["close"])
+    print("[%.0fs] 静止 %.0f s 增量 layout=%d style=%d；读数 现价=%s 进度=%s 根数=%s"
+          % (seconds, seconds, idle["layout"], idle["style"], price, progress, bars),
+          file=sys.stderr)
+    assert abs(float(price) - close) <= PRICE_TOLERANCE, \
+        "现价读数是旧的或舍入不一致：%s（内核 %r，容差 %r）" % (price, close, PRICE_TOLERANCE)
     assert (day, total) == (min(kernel_total, kernel_index + 1), kernel_total), \
         "进度读数是旧的：%r（内核 %d/%d）" % (progress, kernel_index, kernel_total)
     assert _bars_count(bars) == len(snap["chart"]["bars"]), \
         "根数读数是旧的：%r（内核 %d 根）" % (bars, len(snap["chart"]["bars"]))
+
+
+def test_readings_are_still_right_after_five_seconds_of_idle(app):
+    """静止 5 s（约 20 拍轮询）之后抽查 3 项 `data-test`，仍是内核的真值。
+
+    20 拍足够证明「不重绘 ≠ 显示旧值」；30 s 那档见下面带 `slow` 的那条（评审 S7）。
+    """
+    _check_idle_readings(app, 5.0)
+
+
+@pytest.mark.slow
+def test_readings_are_still_right_after_thirty_seconds_of_idle(app):
+    """静止 30 s（约 120 拍）的加长档：只在 `--lane soak` / `--lane full` 跑。
+
+    `slow` 的语义见 `docs/05` §4：`--lane ui` 的表达式是 `ui and not slow`，这一条不进迭代门
+    （评审 S7：原来它在 ui 车道里干等 30 s，一趟 soak 还要乘三）。
+    """
+    _check_idle_readings(app, 30.0)
+
+
+# ---------------------------------------------------------------- 判据 7：错误层自行消失（评审 B1）
+
+#: 只让 `/api/snapshot` 这一条连接失败 —— 在页面这侧与「内核没了」是**同一个** `.catch`
+#: （`poll()` 的 `fetch(...).catch`），但不动内核进程：`restart_kernel()` 会换端口并
+#: `navigate()` 重载页面，`lastSnapText` 与连接一起重置，短路分支根本不会被走到。
+_FAIL_SNAPSHOT = r"""
+(() => {
+  if (!window.__origFetch) window.__origFetch = window.fetch;
+  window.__snapDown = true;
+  window.fetch = function (input, init) {
+    var url = String(input && input.url ? input.url : input);
+    if (window.__snapDown && url.indexOf('/api/snapshot') >= 0) {
+      return Promise.reject(new Error('snapshot offline (test)'));
+    }
+    return window.__origFetch.call(this, input, init);
+  };
+  return true;
+})()
+"""
+
+#: 恢复：把原生的 `fetch` 装回去（顺手清掉闸门，后面的用例不必知道这里动过手）。
+_RESTORE_FETCH = r"""
+(() => {
+  window.__snapDown = false;
+  if (window.__origFetch) window.fetch = window.__origFetch;
+  return true;
+})()
+"""
+
+#: 错误层（`#state-layer` + `#state-error`）此刻是否摆着、写的是什么 —— 一次 eval 拿全
+_ERROR_LAYER = r"""
+(() => {
+  const layer = document.getElementById('state-layer');
+  const err = document.querySelector('[data-id="state.error"]');
+  return {
+    shown: !!layer && !layer.hidden && !!err && !err.hidden,
+    text: (layer && layer.textContent) || '',
+  };
+})()
+"""
+
+
+def test_the_error_layer_clears_itself_when_the_kernel_comes_back(app):
+    """内核掉线 → 错误层 → 恢复后**同一份快照文本**下错误层必须自行消失（评审 B1）。
+
+    修之前：轮询超时一次就把「连不上内核」摆上来，恢复后那一帧与上一帧文本相同 → 走短路 →
+    状态层永不刷新，错误层常驻把图表压到 486 以下（正是票 01 要消灭的形态）。
+
+    这条用例同时钉住「走的是短路」：恢复后的快照文本必须与掉线前**逐字节相同**，
+    否则会落到完整重绘那条路，测不到 B1。
+    """
+    _ensure_live(app)
+    before = app.eval_js("JSON.stringify(JJS.state.snap)")
+    assert app.eval_js(_FAIL_SNAPSHOT) is True, "装不上断网闸门"
+    try:
+        got = app.expect(lambda: app.eval_js(_ERROR_LAYER),
+                         lambda value: bool(value and value["shown"]
+                                            and "连不上内核" in value["text"]),
+                         timeout=10, what="轮询失败后的错误层")
+    finally:
+        app.eval_js(_RESTORE_FETCH)
+    print("[b1] 错误层出现：%r" % (got["text"].strip(),), file=sys.stderr)
+    cleared = app.wait_until(lambda: not app.eval_js(_ERROR_LAYER)["shown"], timeout=8)
+    after = app.eval_js("JSON.stringify(JJS.state.snap)")
+    print("[b1] 恢复后错误层 shown=%s；快照文本相同=%s"
+          % (app.eval_js(_ERROR_LAYER)["shown"], after == before), file=sys.stderr)
+    assert cleared, "内核回来之后错误层还在：这一帧文本没变，短路把状态层一起跳过了（B1）"
+    assert after == before, "恢复后的快照文本变了（那就不是 B1 那条路，这条用例没测到短路）"
+    assert app.eval_js("document.body.dataset.screen") == "live", \
+        "错误层消失的过程中屏被换了（状态层与路由混在一起了）"
 
 
 if __name__ == "__main__":  # pragma: no cover

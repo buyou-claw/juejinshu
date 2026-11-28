@@ -217,7 +217,9 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     if "files" in lanes and sel.files:
         steps.append(PlannedStep("pytest", "files", timeout_s, files=sel.files, k=sel.k))
     if "ui" in lanes:
-        steps.append(PlannedStep("pytest", "ui", timeout_s, expr="ui", k=sel.k))
+        # 迭代门里的 `ui` 不跑 `slow`（评审 S7）：`test_ui_idle_redraw.py` 的 30 s 静止档带
+        # `slow`，它属于 `soak`（下面那条表达式仍是 `ui`，所以三趟 soak 才会跑它）。
+        steps.append(PlannedStep("pytest", "ui", timeout_s, expr="ui and not slow", k=sel.k))
     if "e2e" in lanes:
         steps.append(PlannedStep("accept", "e2e", 300))
     if "journey" in lanes:
@@ -230,6 +232,8 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         steps.append(PlannedStep("selfcheck", "teeth", 300))
         steps.append(PlannedStep("pytest", "teeth", timeout_s, expr="gate and not slow"))
     if "soak" in lanes:
+        # soak 跑整个 ui 层（**含** `slow`）：30 s 静止档、整局这类长用例只在 soak/full 里出现
+        # （评审 S7），迭代门的 `ui` 已把它排掉。
         for index in range(max(1, sel.repeat)):
             steps.append(PlannedStep("pytest", "soak[%d]" % (index + 1), timeout_s,
                                      expr="ui", k=sel.k))
