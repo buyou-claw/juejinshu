@@ -69,6 +69,12 @@ REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
 VALID_LANES = ("docs", "fast", "ui", "e2e", "teeth", "journey", "full", "soak")
+
+#: 体验旅程的**卡死兜底**，不是性能判据（每条旅程自己的 `budget.seconds` 才是：`full_cycle`
+#: 420 s、`intraday` 180 s…）。六条旅程里 `full_cycle` 要连点 299 下，机器冷或忙时单按成本
+#: 从 90 ms 涨到 700 ms，一趟就从 55 s 拉到 4 分钟 —— 240 s 会把它误判成卡死（2026-11-28
+#: 的 `--lane full` 就这么红过一次，同代码单跑 51 s）。兜底放到 600 s，与 pytest 同一口径。
+JOURNEY_TIMEOUT_S = 600
 #: `fast` 车道排掉的两层：真起浏览器的（`ui`）与真跑门/整局的（`slow`）。
 #: `gate` 层不再被排除：门自己的**轻**用例（花名册、报告形状、诊断包目录规则）本来就是纯逻辑，
 #: 排掉它们只是让 fast 少验一块；真正要几分钟的那几条自己带 `slow`（`test_accept_run.py` 里真跑
@@ -188,6 +194,7 @@ def selection_from_changed(paths: Sequence[str], *, lane_spec: str | None = None
 
 def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     """把 `Selection` 变成一串要跑的子进程。纯函数：不读 marker、不碰磁盘。"""
+
     notes = ([sel.reason] if sel.reason else []) + list(sel.notes)
     lanes = set(sel.lanes)
 
@@ -196,7 +203,7 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
             PlannedStep("docs", "docs", 120),
             PlannedStep("pytest", "full", timeout_s),             # 不过滤 = 1000 条
             PlannedStep("accept", "e2e", 300),
-            PlannedStep("journey", "journey", 240),               # 体验旅程（约 6 s）
+            PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S),  # 六条旅程，见下
         ), tuple(notes))
 
     steps: list[PlannedStep] = []
@@ -216,7 +223,7 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     if "journey" in lanes:
         # 体验旅程：真人路径 + 探针，判红只看 high。和 e2e 分开成一条车道，
         # 因为「功能在不在」与「顺不顺手」是两件事（docs/07）。
-        steps.append(PlannedStep("journey", "journey", 240))
+        steps.append(PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S))
     if "teeth" in lanes:
         # 牙齿 = selfcheck（改坏一条断言必须红）+ 门那一层的轻用例（花名册 / 报告形状 /
         # 诊断包规则）。真跑门的两条带 `slow`，不在这里陪跑，否则 `teeth` 从 5 s 变成 5 分钟。
