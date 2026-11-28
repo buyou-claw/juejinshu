@@ -1043,6 +1043,14 @@
          用户点下去时界面照的必须是新数据，否则就成了「点了没反应」的错觉。 */
       state.snap = snap;
       state.phase = snap.phase || "idle";
+      /* 路由那一句**不许**跟着一起短路（2026-11-28 真门 22 步红的根因）：`state.pinned` 是
+         界面自己的路由开关，`accept_v0.ensure_live()` 就是把它置 null、等这一拍按 phase 把屏
+         摆回实战屏（`accept_v0.py:950` 起）。快照文本一样不代表「没人动过界面」。
+         只在真的不同步时才动：正常静止帧这里是一次读 + 一次比较，什么都不写，不动 layout。 */
+      if (!state.pinned) {
+        var phaseScreen = screenForPhase(state.phase);
+        if (document.body.dataset.screen !== phaseScreen) setScreen(phaseScreen, { pin: false });
+      }
       return;
     }
     state.snap = snap;

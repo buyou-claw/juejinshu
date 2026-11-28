@@ -259,6 +259,41 @@ def test_command_response_repaints_without_waiting_for_the_poll(app):
     assert got["style"] >= 1, "命令响应那一帧没重算样式（被短路吞了）"
 
 
+def test_unpinning_syncs_the_screen_without_repainting(app):
+    """第四条路：`pinned` 松开之后，**快照文本一个字没变**也要把屏摆回相位屏。
+
+    `accept_v0.ensure_live()` 就是这么回实战屏的（`JJS.state.pinned = null` + 等下一拍轮询
+    按 `phase` 选屏，`accept_v0.py:950`）。短路只许跳过 `render*`，**不许**把
+    `if (!state.pinned) setScreen(screenForPhase(phase))` 那一句路由也一起吃掉 ——
+    吃掉之后界面会永远停在设置页：2026-11-28 真门 22 步红（`解钉之后没回实战屏
+    （screen='settings'）`，每步等满 30 s）就是这么来的。
+
+    同一条还要求：这次切屏不许把整屏重绘带回来 —— 切完那一秒仍是零重绘。
+    """
+    _ensure_live(app)
+    app.click("nav.settings")
+    app.expect(lambda: app.eval_js("document.body.dataset.screen"),
+               lambda got: got == "settings", what="设置屏")
+    text_before = app.eval_js("JSON.stringify(JJS.state.snap)")
+    before = _counters(app)
+    app.eval_js("JJS.state.pinned = null")
+    got = app.expect(lambda: app.eval_js("document.body.dataset.screen"),
+                     lambda value: value == "live", what="解钉之后的相位屏")
+    _flush(app)
+    switch = _delta(before, _counters(app))
+    text_after = app.eval_js("JSON.stringify(JJS.state.snap)")
+    tail = _window(app, 1.0)                 # 切完这一秒：不许把整屏重绘带回来
+    print("[unpin] 切屏 layout=%d style=%d；切完 1 s 增量 layout=%d style=%d"
+          % (switch["layout"], switch["style"], tail["layout"], tail["style"]),
+          file=sys.stderr)
+    assert got == "live", "解钉之后屏没回到相位屏（screen=%r）" % got
+    assert text_after == text_before, "这一拍的快照文本变了，那测的就不是短路这条路"
+    assert switch["layout"] <= IDLE_LIMIT, \
+        "切屏花了 %d 次重排（只该是那一次切屏，不该整屏重画）" % switch["layout"]
+    assert tail["layout"] <= IDLE_LIMIT and tail["style"] <= IDLE_LIMIT, \
+        "切屏之后的静止一秒又画起来了：%s" % (tail,)
+
+
 # ---------------------------------------------------------------- 判据 5：只有一份状态
 
 def test_the_short_circuit_keeps_state_snap_as_the_newest_frame(app):

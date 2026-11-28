@@ -245,6 +245,40 @@ class CDP:
                 continue
         return out
 
+    # -- 模拟另一块屏（票 05：2.5 倍屏 / 换视口）----------------------
+    def emulate_device(self, *, device_scale_factor: float | None = None,
+                       width: int | None = None,
+                       height: int | None = None) -> dict[str, Any]:
+        """`Emulation.setDeviceMetricsOverride`：改 CSS 视口与 `window.devicePixelRatio`。
+
+        为什么 DPR 只能从这里来：`window.devicePixelRatio` 是**浏览器**的设备比例，
+        内核的 `JJS_CAPABILITIES=dpi=2.5` 只是上报的能力值（`app.js` 的 `applyCapabilities`
+        只认 `touch`），动不了它。所以「2.5 倍屏」要在浏览器这一侧模拟。
+
+        缺省的宽高取当前布局视口（`documentElement.clientWidth/clientHeight`），
+        这样「只换 DPR、不换视口」与「只换视口、不换 DPR」两种动作可以分开考 ——
+        前者是换屏/浏览器缩放，后者是旋转/地址栏收起。
+        """
+        if width is None or height is None:
+            size = self.eval_js(
+                "({w: document.documentElement.clientWidth,"
+                "  h: document.documentElement.clientHeight})") or {}
+            if width is None:
+                width = int(size.get("w") or 0)
+            if height is None:
+                height = int(size.get("h") or 0)
+        if device_scale_factor is None:
+            device_scale_factor = float(self.eval_js("window.devicePixelRatio") or 1)
+        self._send("Emulation.setDeviceMetricsOverride",
+                   {"width": int(width), "height": int(height), "mobile": False,
+                    "deviceScaleFactor": float(device_scale_factor)})
+        return {"width": int(width), "height": int(height),
+                "device_scale_factor": float(device_scale_factor)}
+
+    def clear_emulation(self) -> None:
+        """撤掉 `emulate_device` 的覆盖（回到窗口自己的视口与 DPR）。"""
+        self._send("Emulation.clearDeviceMetricsOverride")
+
     # -- 页面 -------------------------------------------------------
     def navigate(self, url: str) -> None:
         self._send("Page.navigate", {"url": url})
