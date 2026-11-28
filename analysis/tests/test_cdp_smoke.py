@@ -107,30 +107,41 @@ def test_launch_accepts_overrides(page_url):
         b.close()
 
 
-def _edge_count() -> int:
-    """本机 msedge.exe 的进程数；非 Windows 返回 -1（这条用例只在 Windows 上判）。"""
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq msedge.exe", "/FO", "CSV"],
+def _profile_processes(profile) -> int:
+    """命令行里带这个 profile 目录的 msedge 进程数（只认自己起的，别人的浏览器不掺和）。"""
+    if profile is None:
+        return 0
+    script = ("(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\")"
+              ".CommandLine")
+    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                          capture_output=True, text=True).stdout
-    return sum(1 for line in out.splitlines() if line.lower().startswith('"msedge.exe"'))
+    needle = str(profile).lower()
+    return sum(1 for line in out.splitlines() if needle in line.lower())
 
 
-@pytest.mark.skipif(os.name != "nt", reason="孤儿进程统计只在 Windows 上做")
+@pytest.mark.skipif(os.name != "nt", reason="进程树统计只在 Windows 上做")
 def test_closing_the_browser_kills_the_whole_process_tree(page_url):
     """关浏览器要连子进程一起收（票 17）。
 
     实测：`terminate()` 只打死浏览器主进程，GPU / renderer / utility 会留下来；一轮
     `--lane full` 攒下 16 个 msedge 孤儿之后，下一段的启动从 55 s 胀到 240 s 超时。
-    这条用例就是那个现场的牙齿：关掉之后进程数必须回到开之前的基线。
+
+    判据按**这个 profile 目录**数进程，不数全机 msedge：机器上同时跑别的浏览器时，
+    全机计数既会误判也会漏判（2026-11-28 的 `--lane full` 里就这么红过一次）。
+
+    **坦白一句**：把 taskkill 关掉再跑，这条在本机也过（`terminate` 之后子进程多数会跟着退），
+    所以它不是那个坑的确定性复现，只是**回归护栏**：哪次关闭真把子进程留在盘上，它能看见。
+    那个坑的真实现场是 `--lane full` 连跑攒到 16 个孤儿、journey 从 51 s 涨到 240 s。
     """
-    before = _edge_count()
     for round_no in range(1, 6):
         b = cdp.CDP(headless=True, window_size=(1024, 768))
         b.launch()
         b.navigate(page_url)
-        assert _edge_count() > before, "第 %d 轮：浏览器没真的起进程，这条判据无意义" % round_no
+        profile = b.profile_dir
+        assert _profile_processes(profile) > 0, "第 %d 轮：浏览器没真的起进程" % round_no
         b.close()
         deadline = time.time() + 10
-        while time.time() < deadline and _edge_count() > before:
+        while time.time() < deadline and _profile_processes(profile) > 0:
             time.sleep(0.2)
-        left = _edge_count() - before
-        assert left <= 0, "第 %d 轮关掉之后还剩 %d 个 msedge 孤儿" % (round_no, left)
+        left = _profile_processes(profile)
+        assert left == 0, "第 %d 轮关掉之后这个 profile 还剩 %d 个进程" % (round_no, left)

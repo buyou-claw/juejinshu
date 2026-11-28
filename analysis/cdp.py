@@ -132,6 +132,11 @@ class CDP:
         self._send("Runtime.enable")
         return self
 
+    @property
+    def profile_dir(self) -> Path | None:
+        """这条连接用的浏览器 profile 目录（门里判「有没有残留进程」用）。"""
+        return self._user_data_dir
+
     def close(self) -> None:
         try:
             if self._ws is not None:
