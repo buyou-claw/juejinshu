@@ -9,10 +9,12 @@ SVG **没有**「backing store 与布局盒子分开」的两层 —— 实测�
 盒子当场变成 2 倍（`attrW 2726 / cssW 2726 / 宿主 1363`），溢出去。光栅化由浏览器按**真实**
 设备比例做，所以 2.5 倍屏上不存在「放大后的低分辨率位图」这个失败模式。
 
-于是规格的规则在这个渲染器上落成三件可观察的事，本文件全部钉住：
+于是规格的规则在这个渲染器上落成三件可观察的事，本文件钉住后两件（第一件的**结构**那半边
+在 `test_canvas_dpr_static.py`，`kernel` 层，进 `fast` 车道 —— 评审 S9：那条判据不碰浏览器，
+原来挂在这个文件的 `ui` marker 下，快车道永远跑不到）：
 
-1. **规则只有一处**：`min(devicePixelRatio, 2)` 在 `chart.js` 里只读一次、上限常量只定义
-   一次，读数挂在宿主 `[data-id="chart.canvas"]` 的 `data-render-scale` 上；
+1. **规则只有一处**：`min(devicePixelRatio, 2)` 在 `chart.js` 里读两次（算比例 + 挂换屏监听）、
+   上限常量只定义一次，读数挂在宿主 `[data-id="chart.canvas"]` 的 `data-render-scale` 上；
 2. **换屏 / 旋转 / 地址栏收起走同一条规则**：只改 DPR（CSS 尺寸一点不动，`ResizeObserver`
    不响）也要重设一次；2.5 → 3 被上限按住（比例没变）时**一次都不重画** —— 这是「成本封顶」
    唯一能观察到的后果；尺寸真的变了则**只重画一次**；
@@ -23,10 +25,8 @@ SVG **没有**「backing store 与布局盒子分开」的两层 —— 实测�
 """
 from __future__ import annotations
 
-import re
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
@@ -36,11 +36,10 @@ from v1_golden import LIB_PATH, requires_lib
 
 pytestmark = pytest.mark.ui
 
-ROOT = Path(__file__).resolve().parents[2]
-UI = ROOT / "juejinshu" / "ui"
 SEED = 20260101
 PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
-#: 票面的上限。本文件是这条真值的**独立**一份（从规格抄的），产品里那份由最后一条用例钉
+#: 票面的上限。本文件是这条真值的**独立**一份（从规格抄的）；产品里那份（`MAX_DPR`）的
+#: 定义与唯一性由 `test_canvas_dpr_static.py` 钉住
 CAP = 2
 
 #: 一次 eval 拿全：宿主读数、表面属性（= 布局尺寸）、坐标系、CSS 盒子。
@@ -162,6 +161,19 @@ def _layout(app: uiapp.App) -> int:
     return value
 
 
+def _flush(app: uiapp.App) -> None:
+    """等两帧再读 `LayoutCount`（`test_ui_idle_redraw._flush` 的同一条理由，评审 N4）。
+
+    DOM 改完只是把 layout 标脏，计数器要等下一个渲染帧真的排完才 +1；读早了会漏掉刚发生的
+    那次重排 —— 闸门 `after - before <= 3` 就成了「还没涨」的假绿。
+    """
+    app.eval_js("new Promise(function (resolve) {"
+                "  requestAnimationFrame(function () {"
+                "    requestAnimationFrame(function () { resolve(1); });"
+                "  });"
+                "})")
+
+
 _PRIMED = {"layout": False}
 
 
@@ -183,12 +195,6 @@ def _start(app: uiapp.App) -> None:
     assert ok, "开局后图上没有 K 线（screen=%r）" % app.eval_js("document.body.dataset.screen")
 
 
-def _strip_comments(text: str) -> str:
-    """去掉 `/**/` 与 `//` 注释：静态判据数的是**代码**，不是说明文字。"""
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
-
-
 # --------------------------------------------------------------- 夹具
 
 
@@ -203,17 +209,17 @@ def app(tmp_path_factory):
         try:
             yield instance
         finally:
-            # 别把 2.5 倍屏 / 一局训练留给下一个文件（`docs/05` §5 的同一精神）
+            # 别把 2.5 倍屏 / 一局训练留给下一个文件（`docs/05` §5 的同一精神）。
+            # 评审 N4：原来整段 `except Exception: pass`，`reset_to_home()` 失败（收尾没做完）
+            # 会被静默吞掉，下一份用例带着上一局跑。现在只容忍「清缩放」这一步，且照样打印；
+            # 收局与回首页失败就让它红。
             try:
                 instance.clear_emulation()
-            except Exception:                                  # noqa: BLE001
-                pass
-            try:
-                if instance.snapshot().get("phase") != "idle":
-                    instance.command("train.finish", {"choice": "abandon"})
-                instance.reset_to_home()
-            except Exception:                                  # noqa: BLE001
-                pass
+            except Exception as exc:                       # noqa: BLE001
+                print("[dpr] 收尾：clear_emulation 失败（继续）：%r" % (exc,), file=sys.stderr)
+            if instance.snapshot().get("phase") != "idle":
+                instance.command("train.finish", {"choice": "abandon"})
+            instance.reset_to_home()
 
 
 @pytest.fixture()
@@ -323,10 +329,12 @@ def test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once(live):
     # 混进这个 120 ms 的窗口就变成量轮询了。按住只挡快照应用，不挡 ResizeObserver 的重画。
     live.eval_js("JJS.holdRender(true)")
     try:
+        _flush(live)                                  # 评审 N4：先等帧，再读基准
         before = _layout(live)
         live.emulate_device(device_scale_factor=2.5, width=1363, height=780)
         # 120 ms 的测量窗：够 ResizeObserver + 一次重画
         time.sleep(0.12)
+        _flush(live)                                  # 同上：重排发生的那一帧之后才读
         after = _layout(live)
         surf = live.expect(lambda: _surface(live), lambda s: abs(s["cssH"] - before_h) > 1,
                            timeout=8, what="表面跟上拉矮的视口")
@@ -389,6 +397,7 @@ def test_zoom_periods_and_theme_keep_the_rule_and_the_geometry(live):
     check("缩放最大档")
 
     # 8 个周期
+    counts: dict[str, int] = {}
     for period in PERIODS:
         live.click("chart.period.%s" % period)
         live.expect(lambda: live.eval_js("document.querySelector('svg.chart-svg')"
@@ -396,7 +405,26 @@ def test_zoom_periods_and_theme_keep_the_rule_and_the_geometry(live):
                     lambda drawn, want=period: drawn == want, timeout=15,
                     what="周期切到 %s 后重画" % period)
         geo = check("周期 %s" % period)
-        assert geo["n"] >= 1, "周期 %s 上一根都没画" % period
+        # 有意义的断言（评审 N4）：原来只断 `n >= 1`，一根也算过。这里记下每个周期的根数，
+        # 循环之后按聚合规则比（周/月必须真的把日线合并掉，任何周期都不许比日线多）。
+        counts[period] = int(geo["n"])
+        assert counts[period] > 0, "周期 %s 上一根都没画" % period
+        assert geo["n"] == int(geo["visible"]), (
+            "周期 %s：100%% 缩放下画了 %r 根，可见根数是 %r（两个真值对不上）"
+            % (period, geo["n"], geo["visible"]))
+    assert counts["1d"] > 0
+    assert counts["1w"] < counts["1d"], (
+        "1w 没有把日线聚合掉：周线 %d 根 vs 日线 %d 根" % (counts["1w"], counts["1d"]))
+    assert counts["1M"] < counts["1w"], (
+        "1M 没有把周线聚合成月线：月线 %d 根 vs 周线 %d 根" % (counts["1M"], counts["1w"]))
+    # 分钟级读的是**真分钟数据**（资源库里的 5 分钟线比日线多得多，实测 433 vs 136），而且
+    # 窗口策略是「每个周期各自取尾部可见段」，所以跨周期比根数不成立（2026-11-28 实测
+    # 5m→120m = [433, 465, 473, 477, 271]，不是单调的）。这里只钉「100% 缩放下至少一屏」——
+    # 30 是界面自己最小缩放档的根数（`chart.zoom` 的下限），画不满就是窗口算错了。
+    for period in ("5m", "15m", "30m", "60m", "120m"):
+        assert counts[period] >= 30, (
+            "分钟周期 %s 只画了 %d 根（100%% 缩放下至少一屏 = 30 根）"
+            % (period, counts[period]))
     live.click("chart.period.1d")
     live.expect(lambda: live.eval_js("document.querySelector('svg.chart-svg')"
                                      ".getAttribute('data-period')"),
@@ -414,39 +442,11 @@ def test_zoom_periods_and_theme_keep_the_rule_and_the_geometry(live):
     check("主题切回 %s" % theme)
 
 
-# --------------------------------------------------------------- 7 上限常量只在一处
+# --------------------------------------------------------------- 7 上限常量只在一处。
 
-
-def test_the_dpr_cap_lives_in_exactly_one_place():
-    """上限只写一次：改一个数字就能换到 3 倍屏（票面第 6 条）。
-
-    静态判据（不起浏览器）：`window.devicePixelRatio` 只在 `chart.js` 读（两处：算比例、
-    挂换屏监听），`MAX_DPR = 2` 只定义一次，`data-render-scale` 只写一处 —— 任何一处被
-    复制成第二份，这条就红。
-    """
-    assert UI.is_dir(), "找不到 %s" % UI
-    sources = {path.name: path.read_text(encoding="utf-8") for path in sorted(UI.glob("*.js"))}
-    assert sources, "juejinshu/ui 下没有 js"
-    code = {name: _strip_comments(text) for name, text in sources.items()}
-
-    readers = {name: text.count("window.devicePixelRatio")
-               for name, text in code.items() if "window.devicePixelRatio" in text}
-    assert list(readers) == ["chart.js"], (
-        "`window.devicePixelRatio` 只许在 chart.js 读（实得 %r）" % (readers,))
-    assert readers["chart.js"] <= 2, (
-        "chart.js 里读了 %d 次 `window.devicePixelRatio`：比例只许有两处"
-        "（算比例 + 挂换屏监听），多一处就是第二份真值" % readers["chart.js"])
-
-    caps = re.findall(r"MAX_DPR\s*=\s*([0-9.]+)", code["chart.js"])
-    assert caps == [str(CAP)], "上限常量的定义应只有一处且为 %d，实得 %r" % (CAP, caps)
-    assert not re.search(r"Math\.min\([^)]*,\s*[23](?:\.\d+)?\s*\)", code["chart.js"]), (
-        "chart.js 里还有第二处写死的比例（上限之外不许再出现 2/3 这样的常数）")
-    others = [name for name in ("app.js", "menu.js", "screens.live.js")
-              if "MAX_DPR" in code[name]]
-    assert not others, "上限常量被复制到了 %r（只许 chart.js）" % (others,)
-
-    writes = [name for name, text in code.items() if 'setAttribute("data-render-scale"' in text]
-    assert writes == ["chart.js"], "`data-render-scale` 只许 chart.js 写（实得 %r）" % (writes,)
+#: 结构判据在 `test_canvas_dpr_static.py`（`kernel` 层，进 `fast` 车道；评审 S9：原来挂在
+#: 这个文件的 `ui` marker 下，永远进不了快车道）。这个文件只留**行为**：真起 Edge 读
+#: `data-render-scale`、量重画次数、比几何。
 
 
 if __name__ == "__main__":                       # 便于单跑：`python analysis/tests/test_canvas_dpr.py`
