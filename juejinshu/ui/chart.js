@@ -54,11 +54,43 @@
   /* 最近一次画的几何（命中要把屏幕坐标换算成「第几根 / 什么价」） */
   var geom = null;
 
-  /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/画布尺寸/周期/指标与参数，
+  /* ── 票 05 · 设备像素比 ────────────────────────────────────────────────
+     规则：**表面 = CSS 尺寸 × min(devicePixelRatio, 2)**，绘制坐标永远是 CSS 像素；
+     **上限只有这一处**（换到 3 倍屏只改这个数字）。
+
+     这个渲染器是 SVG（`svg.chart-svg`，`chart.canvas` 是宿主 `div.chart-wrap` 的
+     `data-id`），它没有 canvas 那种「backing store 与布局盒子分开」的两层：
+     `width/height` 属性**就是**布局尺寸（实测把它设成 2 倍，盒子当场变成 2 倍、
+     溢出宿主），而光栅化由浏览器按**真实**设备比例做，本来就是设备像素分辨率 ——
+     所以 2.5 倍屏上不会出现「放大后的低分辨率位图」这个失败模式，也不需要
+     `setTransform` 那一步：绘制坐标写 CSS 像素、`viewBox` 就是 CSS 尺寸，比例没有第二处。
+
+     于是这条规则在这个渲染器上的可观察产物是：
+       1. `data-render-scale` = `min(dpr, 上限)`（宿主上的读数，测试与后续的票读它）；
+       2. 比例进重画判据 —— 换屏（只改 DPR、CSS 尺寸一点不动）也按同一条规则重设一次，
+          而 2.5 → 3 被上限按住（比例没变）时**一次都不重画**，这就是「成本封顶」的可见后果。
+     上限常量留在这里，是因为 P2 的触摸层/工具轨要画 canvas 覆盖层，那时它才是表面尺寸；
+     现在它只有一个真值来源，换屏只改一个数字。 */
+  var MAX_DPR = 2;
+  /* 有效比例：浏览器 DPR 与上限取小；读不到 DPR（老浏览器 / 桩页面）按 1 倍算。 */
+  function renderScale() {
+    var d = Number(window.devicePixelRatio);
+    if (!isFinite(d) || d <= 0) d = 1;
+    return Math.min(d, MAX_DPR);
+  }
+  /* 表面尺寸：**唯一**把 CSS 像素换成设备像素的地方（绘制坐标不过这里）。 */
+  function surfaceSize(w, h) {
+    var scale = renderScale();
+    return { w: Math.round(w * scale), h: Math.round(h * scale), scale: scale };
+  }
+
+  /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/表面比例/画布尺寸/周期/指标与参数，
      外加 13 的叠加层（标注/尺子/止损/大盘对照/线宽），任一变了才重画。
      界面 4 Hz 取快照，461 根 K 线每秒重画 4 次纯属浪费；而训练中的
-     bars 是「只追加、末根可被替换」，这几项足够覆盖真实变化（改指标参数会改 series）。 */
-  function paintKey(all, opts, w, h) {
+      bars 是「只追加、末根可被替换」，这几项足够覆盖真实变化（改指标参数会改 series）。
+     票 05：**表面比例进 key** —— 换屏只改 DPR 时 CSS 尺寸一个像素都不动，
+      尺寸项全是旧值，比例项才是唯一会变的那个。 */
+  function paintKey(all, opts, w, h, surface) {
     var first = all[0] || {};
     var last = all[all.length - 1] || {};
     var sig = (opts.lines || []).map(function (line) {
@@ -71,7 +103,8 @@
     }).join(",");
     var overlay = opts.overlay || {};
     var ruler = opts.ruler || {};
-    return [w, h, document.body.dataset.theme || "", opts.hideDate ? 1 : 0,
+    return [w, h, surface.w, surface.h, surface.scale,
+            document.body.dataset.theme || "", opts.hideDate ? 1 : 0,
             opts.visible || 0, all.length, first.t, first.c, last.t, last.c,
             opts.period || "", opts.mainKey || "", opts.subKey || "",
             JSON.stringify(opts.params || {}), sig, subSig,
@@ -221,11 +254,19 @@
     lastOpts = o;
     var w = Math.max(240, wrap.clientWidth | 0);
     var h = Math.max(120, wrap.clientHeight | 0);
-    painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0 };
+    var surface = surfaceSize(w, h);
+    painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0, scale: surface.scale };
     if (JJS.chart && JJS.chart.observe) JJS.chart.observe();
-    var key = paintKey(all, o, w, h);
+    if (wrap.getAttribute("data-render-scale") !== String(surface.scale)) {
+      wrap.setAttribute("data-render-scale", String(surface.scale));
+    }
+    var key = paintKey(all, o, w, h, surface);
     if (!all.length) {
       lastKey = key;
+      svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+      svg.setAttribute("width", w);
+      svg.setAttribute("height", h);
+      svg.setAttribute("preserveAspectRatio", "none");
       svg.innerHTML = "";
       svg.setAttribute("data-count", "0");
       paintMarkers([]);
@@ -233,6 +274,11 @@
     }
     if (key === lastKey) return all.length;      // 同一份数据、同一画布：不重画
     lastKey = key;
+    /* 绘制坐标系 = CSS 像素：`viewBox` 与 `width/height` 都是 CSS 尺寸（两者相等，
+       所以 `preserveAspectRatio="none"` 也不缩放）。**这里不写设备像素** ——
+       这个 SVG 的属性就是布局尺寸（把它设成 2 倍，盒子当场变成 2 倍、溢出宿主），
+       光栅化由浏览器按真实设备比例做。比例只在 `surfaceSize()` 与 `data-render-scale`
+       里出现，绘制代码从头到尾只写 CSS 像素。 */
     svg.setAttribute("viewBox", "0 0 " + w + " " + h);
     svg.setAttribute("width", w);
     svg.setAttribute("height", h);
@@ -788,6 +834,10 @@
     host: host,
     render: render,
     reset: reset,
+    /* 票 05：表面规则的两项读数 —— 比例 = `min(devicePixelRatio, MAX_DPR)`。
+       测试与后续的票读这两项，别自己再算一份；几何/绘制代码一律不碰比例。 */
+    renderScale: renderScale,
+    MAX_DPR: MAX_DPR,
     /* 可见窗口边界（票 05）：`from` = 窗口首根在已揭示序列里的下标，`visible` = 根数，
        `total` = 已揭示全量。08 画指标线、13 摆标记都按 `index - from` 定横坐标，
        `index < from` 的标记不在窗口里（跳过，别画到图外）。 */
@@ -832,7 +882,8 @@
     }
   };
 
-  /* 窗口尺寸变了就重画（最大/还原；数据不变，不重新取数） */
+  /* 窗口尺寸变了就重画（最大/还原/旋转/地址栏收起；数据不变，不重新取数）。
+     票 05：比例也进这条判据 —— 尺寸没变但比例变了（拖到另一块屏）也算「要重设表面」。 */
   if (typeof ResizeObserver === "function") {
     var observer = new ResizeObserver(function () {
       if (!lastOpts || !lastBars.length) return;
@@ -840,7 +891,8 @@
       if (!wrap) return;
       var w = wrap.clientWidth | 0;
       var h = wrap.clientHeight | 0;
-      if (w === painted.w && h === painted.h) return;
+      var scale = renderScale();
+      if (w === painted.w && h === painted.h && scale === painted.scale) return;
       render(lastBars, lastOpts);
     });
     var observeOnce = function () {
@@ -850,11 +902,41 @@
         observer.__wrap = wrap;
       }
     };
-    JJS.chart.observe = observeOnce;
+    /* 换屏（拖到另一块显示器、系统缩放改了）**只改 `devicePixelRatio`**：CSS 尺寸可以
+       一个像素都不动，`ResizeObserver` 因此不响。能听见的入口只有
+       `matchMedia('(resolution: N dppx)')` —— 比例一变就重挂一条新 query，
+       再按同一条规则重画一次。比例没跨档（2.5 → 3 都被上限按在 2）时 key 不变 = 不重画。 */
+    var mediaWatch = null;
+    var watchResolution = function () {
+      if (typeof window.matchMedia !== "function") return;
+      var dpr = Number(window.devicePixelRatio) || 1;
+      if (mediaWatch && mediaWatch.dpr === dpr) return;
+      if (mediaWatch && mediaWatch.query.removeEventListener) {
+        mediaWatch.query.removeEventListener("change", mediaWatch.onChange);
+      }
+      var query = window.matchMedia("(resolution: " + dpr + "dppx)");
+      var onChange = function () {
+        mediaWatch = null;
+        watchResolution();                        // 先挂到新比例上，别漏掉下一次
+        if (!lastOpts || !lastBars.length) return;
+        render(lastBars, lastOpts);               // key 含比例：真变了才画
+      };
+      if (query.addEventListener) query.addEventListener("change", onChange);
+      else if (query.addListener) query.addListener(onChange);
+      mediaWatch = { query: query, onChange: onChange, dpr: dpr };
+    };
+    JJS.chart.observe = function () {
+      observeOnce();
+      watchResolution();
+    };
     JJS.chart.paint = function () {                 // 进实战屏时调一次
       observeOnce();
+      watchResolution();
       var wrap = host();
-      if (wrap) painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0 };
+      if (wrap) {
+        painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0,
+                    scale: renderScale() };
+      }
       if (lastOpts) render(lastBars, lastOpts);
     };
   }
