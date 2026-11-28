@@ -103,6 +103,27 @@ def pytest_report_header(config: object) -> str:      # noqa: ARG001 - pytest �
         LANE or "（未设）", "开" if _GUARDED else "关", BUNDLE_DIR or "（不落）")
 
 
+# --------------------------------------------------------------------------- 读早了判红
+#
+# `docs/05` §6：发完动作不到 50 ms 就读 DOM，是这半年三条 flake 的共同形状。
+# `uiapp.App` 一直在数（`dom_read_alerts`），但只告警；2026-11-28 收口阶段六处红全是它，
+# 于是把判决权从「人看日志」收回到测试自己：一条用例里只要多出一次，这条用例就红。
+
+@pytest.fixture(autouse=True)
+def _no_early_dom_reads():
+    """用例里出现过「读早了」就判红，并点名读的是哪个控件、隔了多少毫秒。"""
+    from analysis import uiapp
+
+    mark = len(uiapp.EARLY_READS)
+    yield
+    late = uiapp.EARLY_READS[mark:]
+    if late:
+        detail = "、".join("%s(%s) %.0fms" % (item["read"], item["id"], item["gap_ms"])
+                          for item in late[:5])
+        pytest.fail("读早了 %d 次（发完动作 <50 ms 就读 DOM，docs/05 §6）：%s%s"
+                    % (len(late), detail, "…" if len(late) > 5 else ""), pytrace=False)
+
+
 # --------------------------------------------------------------------------- 失败诊断包
 #
 # `docs/05` §6：失败即落 `analysis/reports/fail/<lane>-<stamp>/NN-<slug>/`。

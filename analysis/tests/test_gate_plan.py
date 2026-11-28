@@ -97,9 +97,15 @@ def test_changed_reads_untracked_files(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
 
+    # 从钩子（pre-commit）里跑这条用例时，外层 `git commit` 会导出 `GIT_INDEX_FILE` /
+    # `GIT_DIR` 之类的变量；不清掉它们，这里的 `git init` 会把**外层仓库**当成目标，
+    # 结果把已经 staged 的改动卷进一个 `init` 提交里（2026-11-28 真踩过：
+    # 钩子升级成 docs,fast 之后，第一次真提交变成了 `ca2e821 init`，还多出一个 a.txt）。
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
     def git(*args: str) -> None:
         subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t"] + list(args),
-                       cwd=repo, check=True, capture_output=True)
+                       cwd=repo, check=True, capture_output=True, env=clean_env)
 
     git("init", "-q")
     (repo / "a.txt").write_text("one\n", encoding="utf-8")

@@ -302,6 +302,7 @@ def step_start_blind(g: Gate) -> str:
     # 做空：开着，四向交易要用（docs/00 §6 第 2 条）
     app.click("train.chip.short")
     expect(app.wait_for("train.toggle.short", 30), "点 train.chip.short 后做空面板没展开")
+    app.settle()          # 面板刚展开，开关状态要一拍才写进 DOM（docs/05 §6）
     state = app.attr("train.toggle.short", "aria-pressed")
     if state != "true":
         app.click("train.toggle.short")
@@ -649,8 +650,12 @@ def step_note_reason(g: Gate) -> str:
                       "（data-editing=%r）" % app.attr("note.bubble", "data-editing"))
     reason = "跌破均线减仓"
     app.fill("note.editor", reason)
-    expect(app.value("note.editor") == reason,
-           "note.editor 里的内容：期望 %r，实际 %r" % (reason, app.value("note.editor")))
+    # 先等它落到框里，再拼消息：原来的写法把 `app.value(...)` 放在 expect 的实参里，
+    # 那次读发生在「开始等」之前，正好撞上刚 fill 完的 50 ms（docs/05 §6）。
+    got_note = app.expect(lambda: app.value("note.editor"),
+                          lambda value: value == reason, what="note.editor")
+    expect(got_note == reason,
+           "note.editor 里的内容：期望 %r，实际 %r" % (reason, got_note))
     app.click("note.save")
 
     # ⑤ 落到该笔成交（`adr/0005` 同源）
@@ -1564,6 +1569,7 @@ def step_theme_persist(g: Gate) -> str:
         app.click("theme.tweaks")
     expect(app.wait_until(lambda: app.visible("theme.color.accent"), timeout=30),
            "theme.tweaks：期望调色面板打开")
+    app.settle()          # 面板刚摊开，取色器里的值要一拍才写进去（docs/05 §6）
     before = app.value("theme.color.accent")
     target = "#123456" if str(before).lower() != "#123456" else "#654321"
     def committed() -> bool:
@@ -1650,8 +1656,10 @@ def step_theme_persist(g: Gate) -> str:
     app.click("nav.settings")
     app.click("theme.tweaks")
     app.wait_until(lambda: app.visible("theme.color.accent"), timeout=30)
-    expect(str(app.value("theme.color.accent")).lower() == target,
-           "重起后取色器里的值：期望 %s，实际 %r" % (target, app.value("theme.color.accent")))
+    shown = app.expect(lambda: str(app.value("theme.color.accent")).lower(),
+                       lambda value: value == target, what="theme.color.accent")
+    expect(shown == target,
+           "重起后取色器里的值：期望 %s，实际 %r" % (target, shown))
     app.click("theme.tweaks.close")
     app.click("nav.home")
     return "调色 accent %s → %s：落 theme.json、重起后仍在" % (before, target)
@@ -1859,6 +1867,21 @@ def selfcheck() -> int:
 
 # --------------------------------------------------------------------------- 主流程
 
+def decide(*, product_missing: list[str], env_keys: set[str], fatal: object,
+           early_reads: list[dict[str, Any]]) -> tuple[bool, str]:
+    """门的三态判决：**只有**没缺项、没致命错、没读早了才是绿。
+
+    「读早了」单独成一条否决项，是因为它是这半年三条 flake 的共同形状（`docs/05` §6）：
+    读到的可能是上一帧，这种绿不算绿。它压过 `env`：环境缺东西还能说「下次再跑」，
+    读早了说明这条断言本身不可信。
+    """
+    if product_missing or fatal or early_reads:
+        return False, "red"
+    if env_keys:
+        return False, "env"
+    return True, "green"
+
+
 def run_gate(seed: int | None, keep: bool, json_path: str | None,
              quiet: bool = False, title: str = "accept_v0",
              resource_lib: str | None = None,
@@ -1900,6 +1923,9 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
             report["steps"] = gate.steps
             report["coverage"] = gate.coverage()
             report["artifacts"] = gate.artifacts
+            # 读早了（`docs/05` §6）：这一轮里「发完动作不到 50 ms 就读 DOM」的记录。
+            # 它是这半年来三条 flake 的共同形状，所以不再只当告警：记录进报告，非空即判红。
+            report["early_reads"] = app.early_reads
             if gate.env_failed:
                 report["env_failed"] = sorted(gate.env_failed)
                 report["env_reason"] = next(iter(gate.env_failed.values()))
@@ -1927,9 +1953,17 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
                           "missing": missing}
     env_keys = set(report.get("env_failed") or [])
     product_missing = [key for key in missing if key not in env_keys]
-    report["ok"] = not product_missing and not report.get("fatal")
-    report["verdict"] = ("green" if report["ok"]
-                         else ("env" if not product_missing and env_keys else "red"))
+    early = report.get("early_reads") or []
+    report["ok"], report["verdict"] = decide(product_missing=product_missing,
+                                             env_keys=env_keys,
+                                             fatal=report.get("fatal"),
+                                             early_reads=early)
+    if early:
+        # 门红了要说得清是哪一行：读的是哪个控件、隔了多少毫秒。
+        print("[%s] 读早了 %d 次（发完动作不到 50 ms 就读 DOM，docs/05 §6）：%s" % (
+            title, len(early),
+            "、".join("%s(%s) %sms" % (item["read"], item["id"], item["gap_ms"])
+                     for item in early[:6]) + ("…" if len(early) > 6 else "")), flush=True)
     if only_until:
         # selfcheck 只跑了一段：报告里标出来，别让人误当成一次真门的结果
         report["partial"] = True

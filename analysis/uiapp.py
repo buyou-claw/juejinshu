@@ -37,6 +37,12 @@ from typing import Any, Callable
 from . import cdp
 
 
+#: 进程里所有 `App` 攒下的「读早了」，一条不落（诊断包与 pytest 收尾都读它）。
+#: 每个 `App` 自己也留一份（`App.dom_read_alerts`），这里留全量是为了让测试那一侧
+#: 不必拿到实例也能判红：`conftest` 的收尾钩子只看这个列表的增量。
+EARLY_READS: list[dict[str, Any]] = []
+
+
 class AppError(RuntimeError):
     """门宿主自己的失败：内核没起来、页面没加载。"""
 
@@ -80,8 +86,11 @@ class App:
         self._in_wait = False
         #: 刚刚发完东西就去读 DOM 的次数（`docs/05` §6；告警之外还计数，好让诊断包带上）
         self.dom_read_alerts: list[dict[str, Any]] = []
-
     # -- 生命周期 ---------------------------------------------------
+    @property
+    def early_reads(self) -> list[dict[str, Any]]:
+        """这一局里「发完动作不到 50 ms 就读 DOM」的记录（`docs/05` §6）。"""
+        return list(self.dom_read_alerts)
     def __enter__(self) -> "App":
         # 任何一步抛异常都要把已经拉起来的内核收掉：UI fixture 出错/超时路径上
         # 原来会漏下 `python -m juejinshu serve` 孤儿进程，攒够了会把后面整批测试拖成假红
@@ -272,7 +281,8 @@ class App:
         """刚发完命令/输入不足 50 ms 就读 DOM：记一笔并告警（`docs/05` §6 的便宜守卫）。
 
         一次告警不等于这次一定错（同步改内核的命令，DOM 可能已经对），但它是三条 flake
-        的共同形状。所以只告警 + 计数：判红交给断言，这里提示调用点改用 `expect()`。
+        的共同形状，所以**判红交给上层**：`accept_v0` 把它写进报告并据此判红，pytest 侧由
+        `conftest` 的收尾钩子判红。这里的告警只是让人在日志里一眼看到是哪一行。
 
         两类不告警：① 桩页面（`page=` 传了静态 HTML，没有 4 Hz 轮询，读完就是真值）；
         ② 正在 `wait_until` / `expect` 的多拍轮询里（那本来就是等）。
@@ -284,6 +294,7 @@ class App:
             return
         self.dom_read_alerts.append({"read": verb, "id": ident,
                                      "gap_ms": round(gap * 1000, 1)})
+        EARLY_READS.append(self.dom_read_alerts[-1])
         warnings.warn("发完动作 %.0f ms 就读 %s(%s)：改用 expect() 等终态（docs/05 §6）"
                       % (gap * 1000, verb, ident), UserWarning, stacklevel=3)
 
@@ -343,6 +354,18 @@ class App:
             return False
         finally:
             self._in_wait = previous
+
+    def settle(self, frames: int = 1, timeout: float = 3.0) -> None:
+        """等界面走过 N 拍（4 Hz 轮询一轮，250 ms）。
+
+        `docs/05` §6 的正解是等**可观测终态**（`expect()` / `wait_until`）。少数场合压根没有
+        终态可等：例如「先读当前取色值，再决定往哪个颜色改」，读到的值本身就是下一步的输入。
+        这时用这一条：等下一拍再读，读到的就是界面自己的真值，不是上一帧的残影。
+        它只等一次，不重试断言；不要拿它替代 `expect()`。
+        """
+        started = time.monotonic()
+        budget = 0.25 * max(1, int(frames))
+        self.wait_until(lambda: time.monotonic() - started >= budget, timeout=timeout)
 
     def shot(self, name: str) -> Path:
         target = self._root / "screenshots" / f"{name}.png"
