@@ -67,6 +67,17 @@ body[data-theme="night"]{
   --win-min-w: 1280px;
   --win-min-h: 800px;
 
+  /* 三段式的三级下限（docs/02 §2.1）：主图 280 / 副图 96 / 量窗 44。
+     放不下时图表区**不再缩**（下面的 --chart-min-h），改由 .screen.live 纵向滚动，
+     状态条与操作条 sticky 常驻。四个常数与 chart.js 的 padT/padB、GAPS 对齐。 */
+  --chart-main-min: 280px;
+  --chart-sub-min: 96px;
+  --chart-vol-min: 44px;
+  --chart-gap-total: 28px;             /* 主图↔量窗 10 + 量窗↔副图 18（chart.js GAPS） */
+  --chart-pad-total: 38px;             /* chart.js 的 padT 14 + padB 24 */
+  --chart-min-h: calc(var(--chart-pad-total) + var(--chart-main-min) +
+                      var(--chart-vol-min) + var(--chart-gap-total) + var(--chart-sub-min));
+
   /* 字号 token（docs/02 §1）：正文 14 / 次要 12 / 统计 22 / 标题 24 / 结算主数 40 */
   --fs-body: 14px;
   --fs-sub: 12px;
@@ -123,6 +134,10 @@ button{ font: inherit; color: inherit; }
 
 .app{
   height: 100vh;
+  /* 平板浏览器标签模式下 100vh 取的是**大视口**（地址栏收起时的高度，实测 876），
+     比看得见的 780 高 96 px —— 底部 96 px 会整块被裁掉（adr/0016 的真机读数）。
+     dvh 跟的是**看得见的视口**，两者差多少就少算多少（docs/02 §2.1）。 */
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -141,7 +156,9 @@ button{ font: inherit; color: inherit; }
   overflow: auto;
 }
 .screen[hidden]{ display: none; }
-.screen.live{ overflow: hidden; }
+/* 实战屏：三段式的下限放不下时整屏可滚（docs/02 §2.1）；放得下时没有滚动条，
+   与 `overflow:hidden` 等价。横向一律不滚（图表按宽度自适应）。 */
+.screen.live{ overflow-x: hidden; overflow-y: auto; }
 
 /* ── 2. 顶部状态条 ─────────────────────────────────────────────────────── */
 
@@ -399,6 +416,10 @@ body[data-touch="true"] kbd.key{ display: none; }
 .live-top{
   flex: 0 0 var(--h-top);
   height: var(--h-top);
+  /* 实战屏整体可滚之后，行情这一行常驻在顶部（docs/02 §2.1） */
+  position: sticky;
+  top: 0;
+  z-index: 12;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -524,7 +545,11 @@ body[data-touch="true"] kbd.key{ display: none; }
 
 .live-main{
   flex: 1 1 auto;
-  min-height: 0;
+  /* 图表区的下限（docs/02 §2.1）：三段式的三级下限放不进视口时，**这一块不再缩**，
+     由 .screen.live 纵向滚动。压在这里而不是 .chart-wrap 上，是因为它才是屏幕的
+     直接子项 —— 写在子项上时，多出来的高度只是「溢出到操作条底下」，屏幕不滚、
+     轴就被 sticky 操作条盖住了。 */
+  min-height: var(--chart-min-h);
   display: flex;
   flex-direction: column;
   background: var(--chart-bg);
@@ -693,6 +718,10 @@ body[data-touch="true"] kbd.key{ display: none; }
 .action-bar{
   flex: 0 0 var(--h-action);
   height: var(--h-action);
+  /* 实战屏可滚时操作条常驻在底部（docs/02 §2.1：sticky 而不是 fixed，不占第二份空间） */
+  position: sticky;
+  bottom: 0;
+  z-index: 12;
   display: flex;
   align-items: center;
   gap: 8px;
