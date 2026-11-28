@@ -265,6 +265,16 @@ class App:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
+    def start_kernel_only(self) -> int:
+        """只起内核、**不起浏览器**，返回端口（真机环用：浏览器在那台平板上）。
+
+        `uiapp.App` 是门与两个平板环共用的唯一缝（`tablet-p1` spec §「唯一缝」）。
+        真机环要的正是「内核在 PC、浏览器在平板」这一半，所以这里把内核那一半单独开个口，
+        不去复制 `_start_kernel` 的 25 行环境变量拼装（抄一份就多一个漂移点）。
+        """
+        self._start_kernel()
+        return self.port
+
     def restart_kernel(self) -> None:
         """关内核 → 用**同一个** `JJS_ROOT` 重起 → 页面重新加载。
 
@@ -678,12 +688,40 @@ class App:
                             type="keyUp", modifiers=int(modifiers)))
 
     def fill(self, data_id: str, text: str) -> None:
-        """把输入框清空后换成 `text`：点进去 → Ctrl+A → 打字（与用户手改一致）。"""
-        self._need_cdp().settle(_pick(data_id))
-        self._need_cdp().eval_js(
-            "document.querySelector(%s).focus()" % json.dumps(_pick(data_id)))
+        """把输入框清空后换成 `text`：点进去 → Ctrl+A → 打字（与用户手改一致）。
+
+        真平板（Android Edge）不认 `Ctrl+A`：`modifiers=2` 被忽略，输入框里原有内容留在前面，
+        `insertText` 只能追加。2026-11-28 在 M367FC 上实测一次：数量框从 `2900` 变成 `2900100`，
+        下单被内核判超量、界面顺手把对话框关掉，于是看起来像「点了提交没反应」。
+        所以这里先看选区是否真的全选，没选上就按真实退格键删干净（还是键盘，不是改 `.value`）。
+        """
+        selector = _pick(data_id)
+        conn = self._need_cdp()
+        conn.settle(selector)
+        conn.eval_js("document.querySelector(%s).focus()" % json.dumps(selector))
         self.press("a", modifiers=2)
+        selected = conn.eval_js(
+            "(function(){var el=document.querySelector(%s);"
+            "if(!el) return true;"
+            "var n=(el.value===undefined?'':String(el.value)).length;"
+            "return n===0 || (el.selectionStart===0 && el.selectionEnd===n);})()"
+            % json.dumps(selector))
+        if not selected:
+            current = conn.eval_js(
+                "(function(){var el=document.querySelector(%s);"
+                "return el && el.value!==undefined ? String(el.value).length : 0;})()"
+                % json.dumps(selector))
+            self.press("Backspace", times=int(current or 0))
         self.type_text(data_id, text)
+        # 打完字把焦点放掉（等于用户点了一下别处 / 按了「完成」）。
+        # 为什么必须做：真平板上输入框一聚焦就弹软键盘，**可视视口**比布局视口矮
+        # （2026-11-28 实测 innerH 780 / visualViewport.height 726），而
+        # `Input.dispatchTouchEvent` 的坐标是按可视视口解释的 —— 键盘还开着时，
+        # 按布局坐标算出「提交」的点击会偏 54 px 落到背景上，界面把对话框关掉（送了 order.cancel），
+        # 看起来就是「点了提交没反应」。PC 上没有软键盘，这一步是空转。
+        conn.eval_js("(function(){var el=document.activeElement; if(el&&el.blur) el.blur();"
+                     "return null})()")
+        self.settle(0.2)
 
     def wheel(self, data_id: str, delta: int = -120) -> None:
         """真滚轮：派到元素中心（`Input.dispatchMouseEvent` type=mouseWheel）。"""
@@ -1045,4 +1083,7 @@ _KEY_SPECS: dict[str, dict[str, Any]] = {
                "nativeVirtualKeyCode": 27},
     "Tab": {"key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9,
             "nativeVirtualKeyCode": 9},
+    # 真平板清空输入框用（Android 不认 Ctrl+A，见 `fill` 的说明）
+    "Backspace": {"key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8,
+                  "nativeVirtualKeyCode": 8},
 }

@@ -1,0 +1,19 @@
+ts	phase	decision	why	evidence	result
+2026-11-28T22:26	A-摸底	平板端现状按「P1 已交付、真机零测量」定性	P1 五票全在 PC 上验收（钉视口+假 touch），复盘留了两条待人确认项	git log v0.4-integration e884c06；.scratch/tablet-p1 五票 resolved；report/gate/full 1405 passed	adopted
+2026-11-28T22:31	B-链路	先验证「平板能不能被驱动」再设计机制	整条机制都压在这一条链路上，不通则一切白写	adb reverse 通；Edge 开页、adb forward 9222 拿到 /json/list（EdgA/158.0.4370.33）；screencap 3408x2272	proved
+2026-11-28T22:34	B-视口	真机视口以实测为准，不信票面假设	真机 1363x909 是逻辑值；浏览器标签实测 780，分屏实测 764	probe innerW/H：1363x780（全屏窗口）、1222x764（分屏）、909x1234（竖屏）	adopted
+2026-11-28T22:38	C-首轮	机制第一版直接在真机上跑出假红：首页「没有操作条」、面板 null	首页本就没有图表与操作条，判据未按屏分流	failures 8 条 → 加 require_chart 后 0 条	fixed
+2026-11-28T22:42	C-假红	`data-screen` 是小写 live，抄测试里的 "LIVE" 占位符导致「点了没进训练屏」	占位符 vs 字面量	wait_live 改大小写后开局成功；同一次运行拿到 panes 306/66.3/109.7	fixed
+2026-11-28T22:45	C-交互	真机用触摸事件驱动（Input.dispatchTouchEvent），不用鼠标	平板上的用户用手指；鼠标事件不是真实输入	触摸开局成功；连点三次「下一根」后行情行文本变化	adopted
+2026-11-28T22:46	C-棘轮	触控命中<48 与「划到头够不着」走欠账表，不一次性清空	存量 22 项小控件 + 3 个竖屏够不着，P1 不越界改 UI	allowlist entries 24 条 / deferred 3 条；机制绿 + 3 条 [欠账]	adopted
+2026-11-28T22:47	C-发现	竖屏 909x1234 操作条 11 键塞不下且 overflow-x 没产生滚动宽度	竖屏非基线但功能必须可达（docs/02 §2）	actionBar sw==cw==909；speed.1 hit=covered:SPAN，speed.2/4 inView=false → 开票 small-run#18	ticketed
+2026-11-28T22:50	E-对照	sim 与 device 在同一视口逐项对照，是「PC 模拟可信」的唯一证据	没有对照就是两套自说自话	1363x780：真机 306/66.3/109.7 vs sim 306/66.3/109.7，最大差 0.00 px	proved
+2026-11-28T22:52	E-落盘	机制挂 ui 车道，不新建 gate 车道	gate.py 属门脚本，改它要先开 ADR（review-checklist 第 7 条）；ui 车道已被 pre_merge 与 AGENTS 覆盖	test_tablet_contract 12 passed / 9.3 s；check_docs 370 条 exit 0	adopted
+2026-11-28T23:14	F-复核	几何绿不够，改判「完整一局」	用户指出只点三下「下一根」不是体验；Python 侧已有六条真人旅程，缺的是把它们放到平板条件下跑	analysis/ux/journeys 六条 243 步 / 409 点击；full_cycle 含 300 根/8 周期/指标/画图/大盘/下单/结算	adopted
+2026-11-28T23:19	F-sim	sim 环跑 full_cycle + first_run（钉 1363x909、DPR 2.5）	同一份 json、同一个 run_step，只换设备	first_run 58/58 步 23 点击 6.8 s；full_cycle 78/78 步 337 点击 37.9 s	green
+2026-11-28T23:21	F-假红	几何只在检查点上量，不在每次点击后量	点开下单框时浮层压着操作条是正常态，第一版连撞两屏假红	checkpoint ops = wait_screen/expect_*/probe/shot；撞到的 22 条浮层红归零	fixed
+2026-11-28T23:23	F-真机	fill 的 Ctrl+A 在 Android 不生效 → 数量框 2900 变 2900100	内核判超量、界面关框，表象是「点提交没反应」	state.sent 无 order.submit 只有 order.cancel；qty 值 2900100 → 改退格清空后 100	fixed
+2026-11-28T23:31	F-真机	软键盘挪可视视口：innerH 780 / vvH 726，触摸坐标按可视视口解释	按布局坐标算的「提交」中心偏 54 px 落到背景	hit 命中 order.submit 却送 order.cancel；fill 后 blur 关键盘则成交	fixed
+2026-11-28T23:34	F-真机	真机一局走通：58/58 步、23 次触摸、12.3 s	这是「平板上一局真的能打完」的证据	settle.summary='跨度 313 天 · 持仓 1 天 · 2 笔'；home.stat.sessions='1 局'	green
+2026-11-28T23:36	F-边界	触摸屏没有右键：full_cycle/drawings 在真机上停在 right_click_menu 记 blocked	不是红，是 P2 工具轨要补的入口	两条旅程各 6 处 right_click_menu；sim 环照跑	documented
+2026-11-28T23:38	E-回归	uiapp.fill 改动对 PC 侧无副作用	journey 车道就是 PC 侧的真人路径	--lane journey 6 passed 52.7 s；--lane ui 176 passed 250.8 s；check_docs 371 条 exit 0	green

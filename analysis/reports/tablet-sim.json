@@ -1,0 +1,1384 @@
+{
+ "kind": "tablet-sim",
+ "profiles": [
+  {
+   "name": "full",
+   "why": "平板全屏（`adr/0016` 基线，未来 APK 容器的形状）",
+   "viewport": {
+    "w": 1363,
+    "h": 909
+   },
+   "fit": true
+  },
+  {
+   "name": "tab",
+   "why": "浏览器标签模式：真机 Edge 全屏窗口实测 1363×780",
+   "viewport": {
+    "w": 1363,
+    "h": 780
+   },
+   "fit": true
+  },
+  {
+   "name": "split",
+   "why": "真机分屏实测 1222×764（比 780 还矮 16，仍在「不滚」那一档）",
+   "viewport": {
+    "w": 1222,
+    "h": 764
+   },
+   "fit": true
+  },
+  {
+   "name": "portrait",
+   "why": "竖屏实测 909×1234：非基线，允许滚动，但三级下限与命中要成立",
+   "viewport": {
+    "w": 909,
+    "h": 1234
+   },
+   "fit": false
+  }
+ ],
+ "rows": [
+  {
+   "profile": "full",
+   "why": "平板全屏（`adr/0016` 基线，未来 APK 容器的形状）",
+   "screen": "home",
+   "summary": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": null,
+    "touch": "false",
+    "targets": {
+     "total": 12,
+     "small": [
+      "nav.archive",
+      "nav.settings",
+      "nav.tools",
+      "theme.toggle",
+      "train.advanced",
+      "train.chip.cash",
+      "train.chip.hide",
+      "train.chip.random",
+      "train.chip.short",
+      "train.chip.span"
+     ],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 10 项：nav.archive、nav.settings、nav.tools、theme.toggle、train.advanced、train.chip.cash、train.chip.hide、train.chip.random",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：account.qty、app.toast、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.marker、chart.period.120m、chart.period.15m",
+    "操作按钮文字 14.0px（`docs/02` §2 口径 16px）"
+   ]
+  },
+  {
+   "profile": "tab",
+   "why": "浏览器标签模式：真机 Edge 全屏窗口实测 1363×780",
+   "screen": "home",
+   "summary": {
+    "viewport": {
+     "w": 1363,
+     "h": 780,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 780,
+     "viewport_h": 780
+    },
+    "render_scale": null,
+    "touch": "true",
+    "targets": {
+     "total": 12,
+     "small": [
+      "nav.archive",
+      "nav.settings",
+      "nav.tools",
+      "theme.toggle",
+      "train.advanced",
+      "train.chip.cash",
+      "train.chip.hide",
+      "train.chip.random",
+      "train.chip.short",
+      "train.chip.span"
+     ],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 10 项：nav.archive、nav.settings、nav.tools、theme.toggle、train.advanced、train.chip.cash、train.chip.hide、train.chip.random",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：account.qty、app.toast、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.marker、chart.period.120m、chart.period.15m"
+   ]
+  },
+  {
+   "profile": "split",
+   "why": "真机分屏实测 1222×764（比 780 还矮 16，仍在「不滚」那一档）",
+   "screen": "home",
+   "summary": {
+    "viewport": {
+     "w": 1222,
+     "h": 764,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 764,
+     "viewport_h": 764
+    },
+    "render_scale": null,
+    "touch": "true",
+    "targets": {
+     "total": 12,
+     "small": [
+      "nav.archive",
+      "nav.settings",
+      "nav.tools",
+      "theme.toggle",
+      "train.advanced",
+      "train.chip.cash",
+      "train.chip.hide",
+      "train.chip.random",
+      "train.chip.short",
+      "train.chip.span"
+     ],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 10 项：nav.archive、nav.settings、nav.tools、theme.toggle、train.advanced、train.chip.cash、train.chip.hide、train.chip.random",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：account.qty、app.toast、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.marker、chart.period.120m、chart.period.15m"
+   ]
+  },
+  {
+   "profile": "portrait",
+   "why": "竖屏实测 909×1234：非基线，允许滚动，但三级下限与命中要成立",
+   "screen": "home",
+   "summary": {
+    "viewport": {
+     "w": 909,
+     "h": 1234,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 1234,
+     "viewport_h": 1234
+    },
+    "render_scale": null,
+    "touch": "true",
+    "targets": {
+     "total": 12,
+     "small": [
+      "nav.archive",
+      "nav.settings",
+      "nav.tools",
+      "theme.toggle",
+      "train.advanced",
+      "train.chip.cash",
+      "train.chip.hide",
+      "train.chip.random",
+      "train.chip.short",
+      "train.chip.span"
+     ],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 10 项：nav.archive、nav.settings、nav.tools、theme.toggle、train.advanced、train.chip.cash、train.chip.hide、train.chip.random",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：account.qty、app.toast、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.marker、chart.period.120m、chart.period.15m"
+   ]
+  },
+  {
+   "profile": "full",
+   "why": "平板全屏（`adr/0016` 基线，未来 APK 容器的形状）",
+   "screen": "live",
+   "summary": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 383.4,
+     "vol": 83.07,
+     "sub": 144.53
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 807,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "tab",
+   "why": "浏览器标签模式：真机 Edge 全屏窗口实测 1363×780",
+   "screen": "live",
+   "summary": {
+    "viewport": {
+     "w": 1363,
+     "h": 780,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 306,
+     "vol": 66.3,
+     "sub": 109.7
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 678,
+    "doc": {
+     "h": 780,
+     "viewport_h": 780
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "split",
+   "why": "真机分屏实测 1222×764（比 780 还矮 16，仍在「不滚」那一档）",
+   "screen": "live",
+   "summary": {
+    "viewport": {
+     "w": 1222,
+     "h": 764,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 296.4,
+     "vol": 64.22,
+     "sub": 105.38
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 662,
+    "doc": {
+     "h": 764,
+     "viewport_h": 764
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "portrait",
+   "why": "竖屏实测 909×1234：非基线，允许滚动，但三级下限与命中要成立",
+   "screen": "live:bar-end",
+   "summary": {
+    "viewport": {
+     "w": 909,
+     "h": 1234,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 578.4,
+     "vol": 125.32,
+     "sub": 232.28
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1132,
+    "doc": {
+     "h": 1234,
+     "viewport_h": 1234
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "covered:SPAN"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "portrait",
+   "why": "竖屏实测 909×1234：非基线，允许滚动，但三级下限与命中要成立",
+   "screen": "live",
+   "summary": {
+    "viewport": {
+     "w": 909,
+     "h": 1234,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 578.4,
+     "vol": 125.32,
+     "sub": 232.28
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1132,
+    "doc": {
+     "h": 1234,
+     "viewport_h": 1234
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "covered:SPAN"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "portrait",
+   "why": "竖屏实测 909×1234：非基线，允许滚动，但三级下限与命中要成立",
+   "screen": "live:top",
+   "summary": {
+    "viewport": {
+     "w": 909,
+     "h": 1234,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 578.4,
+     "vol": 125.32,
+     "sub": 232.28
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1132,
+    "doc": {
+     "h": 1234,
+     "viewport_h": 1234
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "covered:SPAN"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [
+    "909x1234：操作按钮 replay.speed.1 点不准（covered:SPAN）",
+    "909x1234：操作按钮 replay.speed.2 不在视口里（点不到）",
+    "909x1234：操作按钮 replay.speed.4 不在视口里（点不到）"
+   ],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "portrait",
+   "why": "竖屏实测 909×1234：非基线，允许滚动，但三级下限与命中要成立",
+   "screen": "live:bottom",
+   "summary": {
+    "viewport": {
+     "w": 909,
+     "h": 1234,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 578.4,
+     "vol": 125.32,
+     "sub": 232.28
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1132,
+    "doc": {
+     "h": 1234,
+     "viewport_h": 1234
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "covered:SPAN"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [
+    "909x1234：操作按钮 replay.speed.1 点不准（covered:SPAN）",
+    "909x1234：操作按钮 replay.speed.2 不在视口里（点不到）",
+    "909x1234：操作按钮 replay.speed.4 不在视口里（点不到）"
+   ],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  },
+  {
+   "profile": "full",
+   "why": "平板全屏（`adr/0016` 基线，未来 APK 容器的形状）",
+   "screen": "live:after-rotation",
+   "summary": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 383.4,
+     "vol": 83.07,
+     "sub": 144.53
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 807,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：app.toast、chart.marker、home.archive.row、mark.hint、mark.hint.cancel、order.price、order.qty、settle.again"
+   ]
+  }
+ ]
+}

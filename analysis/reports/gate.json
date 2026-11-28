@@ -1,17 +1,17 @@
 {
  "version": "1.0",
- "lane": "full",
+ "lane": "ui",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-28T18:10:58+08:00",
- "finished_at": "2026-11-28T18:21:31+08:00",
- "duration_ms": 632475,
+ "started_at": "2026-11-28T23:30:25+08:00",
+ "finished_at": "2026-11-28T23:34:36+08:00",
+ "duration_ms": 250764,
  "git": {
   "branch": "v0.4-integration",
-  "head": "41329a9",
+  "head": "e884c06",
   "dirty": "1",
-  "head_after": "41329a9"
+  "head_after": "e884c06"
  },
  "stale": false,
  "seed": null,
@@ -29,74 +29,22 @@
  },
  "lanes": [
   {
-   "name": "docs",
-   "kind": "docs",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 1982,
-   "passed": 0,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "docs",
-   "report": null,
-   "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（366 条检查）\n"
-  },
-  {
-   "name": "full",
+   "name": "ui",
    "kind": "pytest",
    "ok": true,
    "exit": 0,
-   "duration_ms": 478360,
-   "passed": 1360,
+   "duration_ms": 250644,
+   "passed": 176,
    "failed": 0,
-   "skipped": 2,
+   "skipped": 1,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short",
+   "selector": "analysis/tests -q --tb=short -m ui and not slow",
    "report": null,
    "env_reason": null,
    "failed_ids": [],
-   "output_tail": "........................................................................ [  5%]\n........................................................................ [ 10%]\n........................................................................ [ 15%]\n........................................................................ [ 21%]\n........................................................................ [ 26%]\n........................................................................ [ 31%]\n........................................................................ [ 37%]\n........................................................................ [ 42%]\n........................................................................ [ 47%]\n........................................................................ [ 52%]\n........................................................................ [ 58%]\n........................................................................ [ 63%]\n........................................................................ [ 68%]\n....s................................................................... [ 74%]\n........................................................................ [ 79%]\n........................................................................ [ 84%]\n..................s..................................................... [ 89%]\n........................................................................ [ 95%]\n..................................................................       [100%]\n1360 passed, 2 skipped in 476.63s (0:07:56)\n"
-  },
-  {
-   "name": "e2e",
-   "kind": "accept",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 92061,
-   "passed": 39,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "accept",
-   "report": "analysis/reports/accept_v0.json",
-   "env_reason": null,
-   "output_tail": "着画/擦）\n  ✓ menu.indicator_params    350 ms  右键「指标参数」直达面板；SAR.N：4 → 7\n  ✓ menu.overlay             488 ms  大盘对照 {'index': 'sh000001', 'label': '上证指数', 'covered': False, 'base_index': 0, 'ratios': [], 'pct': [], 'first\n  ✓ menu.chart_settings      173 ms  图表设置可开可改可关（主图 60% · VOL 13% · MACD 27%；线宽 1.5）\n  ✓ menu.draw                603 ms  菜单 18 项（画线 10）；menu.draw.trend 画出 1 条（2 点）→ 撤销回 0 条\n  ✓ tools.trade_history       34 ms  交易记录 4 行 × 8 列：时间/动作/价格/数量/金额/费用/理由/操作（票 10 追加：操作）\n  ✓ tools.journal            229 ms  交易日志 1 行（与 trades[].reason 同源）\n  ✓ csv.export               292 ms  交易记录-20261128-181923.csv：5 行 × 15 列（序号…交易理由）\n  ✓ session.expiry         56759 ms  第 450/450 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）\n  ✓ session.finish           468 ms  三选一 → 结算，phase=reviewing（游标锁在 449）\n  ✓ settle.summary           479 ms  -0.05%｜跨度 450 天 · 持仓 3 天 · 4 笔｜6 项 ['50.00%', '0.072', '-0.05%', '4', '450 天', '447']｜结算页导出 交易记录-20261128-1820\n  ✓ settle.full_stats         94 ms  14 项展开：¥499,767.08 / ¥0.00 / ¥499,767.08 / -¥232.92 / -0.05% / -0.05%\n  ✓ settle.jump              342 ms  点第 2 行 → 第 6 根（session.index 与 markers[].index 同套）\n  ✓ tools.orig_detail         60 ms  原版明细 1 行 × 11 列（只读 · C:\\Users\\Administra）\n  ✓ archive.list             158 ms  首页 1 行存档（'2026-11-28 · 450 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…\n  ✓ archive.resume          1318 ms  重起 472 ms → 续训接上第 449 根 → 放弃回 idle\n  ✓ archive.pack             740 ms  包 B1.zip（3 项）→ 删 → 导入：收益率 -0.0466 一致\n  ✓ archive.delete           302 ms  取消不动、确认才删（1 → 0）\n  ✓ settings.four            179 ms  四段都切过：appearance/training/data/about；费率 0.003 → 0.004\n  ✓ theme.daynight            55 ms  日 rgb(243, 245, 249) → 夜 rgb(11, 18, 32) → 日（只换颜色，屏不变）\n  ✓ theme.persist           1109 ms  调色 accent #e8467c → #123456：落 theme.json、重起后仍在\n  ✓ ui.tablet_buttons       4790 ms  12 个按钮：最小高 68 / 最小宽 104（规格高 68 / 宽 104；docs/00 §6 的下限 64dp）\n[accept_v0] 全绿｜失败 0 步｜覆盖 39/39｜91390 ms｜seed=719115307｜HEAD=41329a9｜报告 E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\accept_v0.json\n"
-  },
-  {
-   "name": "journey",
-   "kind": "journey",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 59920,
-   "passed": 6,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "journey",
-   "report": "analysis/reports/journey.json",
-   "env_reason": null,
-   "output_tail": " 04-zoom-pull-left.png\n  ✓ 36 expect_eval      0 ms  JJS.state.snap.chart.bars.length = 'true'（等 0 ms）\n  ✓ 37 expect_eval      0 ms  JJS.state.snap.chart.zoom.total  = 'true'（等 0 ms）\n  ✓ 38 expect_eval      0 ms  JJS.state.snap.chart.zoom.visibl = 'true'（等 0 ms）\n  ✓ 39 click           64 ms  点 order.buy → 53 ms 生效\n  ✓ 40 fill             9 ms  order.qty ← '100'\n  ✓ 41 click           76 ms  点 order.submit → 52 ms 生效\n  ✓ 42 shot           134 ms  截图 05-position.png\n  ✓ 43 expect_snapshot    28 ms  快照 trades = '...'（等 28 ms）\n  ✓ 44 click           50 ms  点 session.finish → 43 ms 生效\n  ✓ 45 click          106 ms  点 confirm.settle → 93 ms 生效\n  ✓ 46 shot            71 ms  截图 06-settle.png\n  ✓ 47 expect_text      0 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'（等 0 ms）\n  ✓ 48 expect_snapshot    49 ms  快照 trades = '...'（等 49 ms）\n  ✓ 49 expect_text      0 ms  settle.marker.price = '5.87'（等 0 ms）\n  ✓ 50 probe            3 ms  探针：量 369 次 / 跳 0 次 / 发现 17 条\n[journey] intraday 绿｜50 步｜点 32｜5.7s｜量 395 跳 0｜high 0 / medium 5 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen     24 ms  屏幕 home（25 ms）\n  ✓  2 expect_eval      9 ms  document.body.dataset.theme = 'day'（等 9 ms）\n  ✓  3 shot           163 ms  截图 01-home-day.png\n  ✓  4 click           14 ms  点 theme.toggle → 1 ms 生效\n  ✓  5 expect_eval      0 ms  document.body.dataset.theme = 'night'（等 0 ms）\n  ✓  6 expect_eval      0 ms  (getComputedStyle(document.body) = '#0b1220'（等 0 ms）\n  ✓  7 shot           189 ms  截图 02-home-night.png\n  ✓  8 press          232 ms  按 Enter → 216 ms 生效\n  ✓  9 expect_eval      2 ms  document.body.dataset.theme = 'night'（等 2 ms）\n  ✓ 10 shot           127 ms  截图 03-live-night.png\n  ✓ 11 probe            4 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜2.8s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜6/6 条｜243 步｜点 409 次｜59.3s｜high 0 medium 29 low 0｜报告 E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\journey.json\n",
-   "high": 0
+   "output_tail": "........................................................................ [ 40%]\n...................................................................s.... [ 81%]\n.................................                                        [100%]\n============================== warnings summary ===============================\nanalysis/tests/test_accept_host.py: 1 warning\nanalysis/tests/test_canvas_dpr.py: 1 warning\nanalysis/tests/test_cdp_smoke.py: 7 warnings\nanalysis/tests/test_csv_ui.py: 1 warning\nanalysis/tests/test_data_home_section.py: 2 warnings\nanalysis/tests/test_draw_ui.py: 1 warning\nanalysis/tests/test_expiry_ui.py: 1 warning\nanalysis/tests/test_indicators_ui.py: 3 warnings\nanalysis/tests/test_live_ui.py: 1 warning\nanalysis/tests/test_menu_ui.py: 4 warnings\nanalysis/tests/test_minute_lazy_ui.py: 1 warning\nanalysis/tests/test_note_ui.py: 1 warning\nanalysis/tests/test_order_fraction.py: 1 warning\nanalysis/tests/test_order_ui.py: 1 warning\nanalysis/tests/test_replay_ui.py: 1 warning\nanalysis/tests/test_settings_ui.py: 9 warnings\nanalysis/tests/test_settle_ui.py: 1 warning\nanalysis/tests/test_shell_tablet_layout.py: 1 warning\nanalysis/tests/test_shell_ui.py: 3 warnings\nanalysis/tests/test_tablet_contract.py: 2 warnings\nanalysis/tests/test_tools_window.py: 1 warning\nanalysis/tests/test_ui_idle_redraw.py: 1 warning\nanalysis/tests/test_uiapp_reset.py: 1 warning\nanalysis/tests/test_uiapp_smoke.py: 5 warnings\n  E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\cdp.py:241: DeprecationWarning: connect() must be used as a context manager: with connect(...) as websocket: ...; alternatively, use websocket = connect(..., legacy=True) to connect directly\n    self._ws.send(json.dumps({\"id\": msg_id, \"method\": method,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n176 passed, 1 skipped, 1216 deselected, 51 warnings in 249.87s (0:04:09)\n"
   }
  ],
  "failures": [],
@@ -105,8 +53,8 @@
   "显式 --lane"
  ],
  "host": {
-  "python": "3.14.7",
+  "python": "3.12.14",
   "os": "win32",
-  "lane_env": "full"
+  "lane_env": "ui"
  }
 }

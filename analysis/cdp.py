@@ -79,6 +79,9 @@ class CDP:
         self._next_id = 0
         #: `Performance.enable` 只发一次（重复开没有副作用，但会白占一次往返）
         self._perf_enabled = False
+        #: 真机上打开它：`click()` 会派发**触摸**而不是鼠标（`_dispatch_at`）。
+        #: PC 上保持 False —— 门量的是 PC 用户，那边是鼠标（`docs/05` §12.7）。
+        self.touch_mode = False
         #: 连接断掉的原因（`None` = 还活着）；门据此把「环境失败」和「产品红」分开报
         self.broken: str | None = None
         #: 最近一次命中层检查的结论（`ok` 或「谁在上面」），点歪时写进报错与诊断包
@@ -133,6 +136,37 @@ class CDP:
         self._send("Page.enable")
         self._send("Runtime.enable")
         return self
+
+    @classmethod
+    def attach(cls, ws_url: str, *, timeout: float = 30.0) -> "CDP":
+        """连到**已经在跑**的一个页（真机环：`adb forward` 之后拿到的 `webSocketDebuggerUrl`）。
+
+        与 `launch()` 的差别只有三处：不拉进程、不建 profile、`close()` 不杀任何人
+        （`_proc` 是 `None`、`_owns_profile` 是 `False`，`close()` 里那两个分支自动跳过）。
+        同一个 `CDP` 类因此同时服务「PC 上我自己开一个浏览器」与「平板上那个浏览器」，
+        真机环不必再写第二套 CDP 客户端。
+        """
+        if _ws_connect is None:
+            raise CDPError("缺 websockets（pip install websockets）")
+        obj = cls.__new__(cls)
+        obj.edge_path = ""
+        obj.headless = False
+        obj.window_size = (0, 0)
+        obj.timeout = float(timeout)
+        obj.port = 0
+        obj.allowed_ports = ()
+        obj._user_data_dir = None
+        obj._owns_profile = False
+        obj._proc = None
+        obj._next_id = 0
+        obj._perf_enabled = False
+        obj.touch_mode = False
+        obj.broken = None
+        obj.last_hit = "ok"
+        obj._ws = _ws_connect(ws_url, max_size=None, open_timeout=float(timeout))
+        obj._send("Page.enable")
+        obj._send("Runtime.enable")
+        return obj
 
     @property
     def profile_dir(self) -> Path | None:
@@ -479,7 +513,14 @@ class CDP:
         """在视口坐标 `(x, y)` 派发真点击（`count=2` 派真双击）。**不**动重绘闸。
 
         调用方负责按住：`click` / `click_at` 都会，别直接调它。
+
+        `touch_mode=True` 时改派触摸（真机环）：平板上用户用手指，
+        连续点两下就是两下 `tap`，没有「双击」这个手势。
         """
+        if self.touch_mode:
+            for _ in range(max(1, int(count))):
+                self.tap_at(x, y)
+            return
         self._send("Input.dispatchMouseEvent",
                    {"type": "mouseMoved", "x": x, "y": y, "button": "none"})
         for step in range(1, max(1, int(count)) + 1):
@@ -489,6 +530,28 @@ class CDP:
             self._send("Input.dispatchMouseEvent",
                        {"type": "mouseReleased", "x": x, "y": y, "button": "left",
                         "buttons": 0, "clickCount": step})
+
+    def tap(self, selector: str, timeout: float = 5.0) -> None:
+        """在元素中心派发一次**触摸**（`Input.dispatchTouchEvent`），不是鼠标。
+
+        真机环用它：平板上的用户用手指，`click` 那种鼠标事件在那台设备上不是真实输入
+        （Chromium 会把触摸合成为 `click`，所以页面上的 `document.addEventListener("click")`
+        照样收到 —— 2026-11-28 在 M367FC 上实测：夜间切换按钮被触摸点中并生效）。
+        同样按住重绘，理由与 `click` 一模一样。
+        """
+        self._hold(True)
+        try:
+            rect = self.settle(selector, timeout=timeout, hit=True)
+            x, y = self._centre(rect)
+            self.tap_at(x, y)
+        finally:
+            self._hold(False)
+
+    def tap_at(self, x: float, y: float) -> None:
+        """按视口坐标触摸一下（`touchStart` + `touchEnd`）。**不动**重绘闸。"""
+        point = [{"x": float(x), "y": float(y), "radiusX": 8, "radiusY": 8, "force": 1}]
+        self._send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": point})
+        self._send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
     def click_at(self, x: float, y: float, count: int = 1) -> None:
         """按视口坐标点一下（画布取点用）。**派发期间按住重绘**，与 `click` 同一条保险。

@@ -1,0 +1,291 @@
+# -*- coding: utf-8 -*-
+"""平板环 · 完整一局（体验环）：把 `analysis/ux/journeys` 的真人路径放到平板视口下**真跑一遍**。
+
+为什么另起一环（2026-11-28 复核）：几何契约只证明「排得下、点得中」，证明不了「一局真的能走完」。
+用户要的是完整体验 —— 推 300 根、切 8 个周期、开指标、画线、下单、结算、存档、回首页。
+这些路径仓库里已经有（`full_cycle` / `first_run` / `drawings` / `intraday` / `theme_keys` /
+`empty_state`，共 243 步 / 409 次点击），本文件只是把**同一个** `journey.run_step` 放到平板条件下驱动，
+于是「PC 上的完整一局」和「平板上的一局」走的是同一份脚本、同一套断言。
+
+两种模式：
+
+* `--mode sim`（默认）：PC headless Edge，窗口 1363×909、`Emulation.setDeviceMetricsOverride`
+  钉视口 1363×909 与 DPR 2.5、`JJS_CAPABILITIES=touch=1,dpi=2.5`。**每一屏**都顺手量几何契约。
+* `--mode device`：真平板（ADB）。内核在 PC、浏览器在平板、CDP 从 `adb forward` 接管，
+  点击派发成**触摸**（`cdp.CDP.touch_mode`）。触摸屏没有右键，带 `right_click_menu` 的旅程
+  会在这台设备上停在第一步并记成 `blocked`，不是红 —— 那是 P2 工具轨要解决的。
+
+退出码与门同口径：0 全绿 / 1 产品红 / 2 环境不合格。
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Iterator, Sequence
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+for _extra in (str(ROOT), str(HERE)):
+    if _extra not in sys.path:
+        sys.path.insert(0, _extra)
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+
+from analysis import cdp as cdp_mod            # noqa: E402
+from analysis import journey as J              # noqa: E402
+from analysis import tablet_contract as contract  # noqa: E402
+from analysis import tablet_lab as lab         # noqa: E402
+from analysis import uiapp                     # noqa: E402
+from analysis.ux import probe as probe_mod     # noqa: E402
+
+#: 平板基线：逻辑视口 1363×909、DPR 2.5（`adr/0016`；真机同一组数，见 `docs/05` §12.4）。
+VIEW_W, VIEW_H, DPR = 1363, 909, 2.5
+CAPS = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
+REPORT_DEFAULT = HERE / "reports" / "tablet-journey.json"
+#: 默认跑的旅程：完整一局 + 首跑闭环（两局合起来覆盖推 K、切周期、指标、画图、大盘、下单、结算、存档）
+DEFAULT_JOURNEYS = ("full_cycle", "first_run")
+#: 只在**旅程自己声明的检查点**上量几何。
+#: 不在每次 `click` 之后量：点开确认框 / 气泡的那一刻，浮层压着操作条是**正常**的，
+#: 在那上面判「按钮点不准」等于把「用户正在用一个弹窗」当成缺陷（2026-11-28 实测撞了两屏）。
+CHECKPOINT_OPS = frozenset({"wait_screen", "wait_phase", "expect_text", "expect_eval",
+                            "expect_visible", "expect_disabled", "expect_snapshot",
+                            "probe", "shot"})
+
+
+def _allow() -> set[str]:
+    data = json.loads(lab.ALLOWLIST_PATH.read_text(encoding="utf-8"))
+    return set(data["entries"])
+
+
+def _probe(app: uiapp.App) -> dict[str, Any]:
+    return dict(app.eval_js(lab.PROBE_JS + "\n;__jjsProbe({hitMin: %s})" % contract.HIT_MIN) or {})
+
+
+#: 这些屏允许纵向滚动（内容型屏，长短随这一局的情况变）。
+#: 「整屏不滚」是训练屏与首页的口径（三段式要一次看全）；结算屏信息多，滚 42 px 不是缺陷
+#: —— 2026-11-28 真机 1363×780 实测就是 42 px。
+SCROLL_OK = frozenset({"settle"})
+
+
+def _sample(app: uiapp.App, allow: set[str]) -> tuple[dict[str, Any], list[str]]:
+    """一次几何读数。首页没有图表，所以 `require_chart` 跟着屏走。"""
+    probe = _probe(app)
+    screen = (probe.get("screen") or {}).get("name")
+    bad = contract.failures(probe, allow_small=allow,
+                            require_fit=(screen not in SCROLL_OK),
+                            require_chart=(screen == "live"),
+                            require_scale=(screen == "live"))
+    return probe, bad
+
+
+@contextlib.contextmanager
+def _open_sim(lib: Path | None, seed: int, keep: bool) -> Iterator[uiapp.App]:
+    """PC：din 死视口 + 假 touch。窗口给不了 909（Edge 自己吃掉标题栏），所以钉的是视口。"""
+    with uiapp.App(resource_lib=lib, seed=seed, window_size=(VIEW_W, VIEW_H),
+                   timeout=90.0, keep=keep, env=dict(CAPS)) as app:
+        app.cdp.emulate_device(device_scale_factor=DPR, width=VIEW_W, height=VIEW_H)
+        app.wait_until(lambda: app.eval_js("[innerWidth, innerHeight]") == [VIEW_W, VIEW_H],
+                       timeout=15)
+        yield app
+
+
+@contextlib.contextmanager
+def _open_device(lib: Path | None, seed: int, args: argparse.Namespace) -> Iterator[uiapp.App]:
+    """真平板：内核在 PC、浏览器在平板、CDP 经 `adb forward` 接管，点击派发成触摸。"""
+    adb = lab.Adb(lab.find_adb(args.adb))
+    adb.serial = lab.pick_device(adb, args.serial)
+    # 每次一份干净的内核根：旅程从「0 局」开始，存档目录不能跨次累积
+    # （2026-11-28 实测：固定用同一个目录，第二次跑的第一步就红在「home.stat.sessions 实际 1 局」）。
+    root = Path(args.tmp) if args.tmp else Path(tempfile.mkdtemp(prefix="jjs-tablet-journey-"))
+    app = uiapp.App(root=root, resource_lib=lib, seed=seed, env=dict(CAPS), timeout=90.0)
+    port = app.start_kernel_only()
+    url = "http://127.0.0.1:%d/" % port
+    fwd = 0
+    rotation = None
+    try:
+        adb.run("reverse", "tcp:%d" % port, "tcp:%d" % port)
+        fwd = cdp_mod.free_port()
+        adb.run("forward", "tcp:%d" % fwd, "localabstract:chrome_devtools_remote")
+        adb.shell("input keyevent KEYCODE_WAKEUP")
+        rotation = (adb.shell("settings get system accelerometer_rotation").strip(),
+                    adb.shell("settings get system user_rotation").strip())
+        adb.shell("settings put system accelerometer_rotation 0")
+        adb.shell("settings put system user_rotation 1")
+        time.sleep(1.0)
+        adb.shell("am start --windowingMode 1 -a android.intent.action.VIEW -d '%s'" % url)
+        target = lab.wait_target(fwd, url)
+        page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+        page.touch_mode = True                     # 手指，不是鼠标
+        app.cdp = page
+        # 平板上那个标签刚打开：等到应用真的挂上（`train.start` 在 DOM 里）再开跑
+        page.wait_for('[data-id="train.start"]', timeout=40)
+        yield app
+    finally:
+        if rotation:
+            adb.shell("settings put system accelerometer_rotation %s" % rotation[0], check=False)
+            adb.shell("settings put system user_rotation %s" % rotation[1], check=False)
+        if fwd:
+            adb.run("forward", "--remove", "tcp:%d" % fwd, check=False)
+        adb.run("reverse", "--remove", "tcp:%d" % port, check=False)
+        app.close()
+
+
+def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
+            args: argparse.Namespace) -> dict[str, Any]:
+    allow = _allow()
+    started = time.perf_counter()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    result: dict[str, Any] = {
+        "name": spec["name"], "title": spec.get("title", ""), "mode": mode,
+        "ok": False, "blocked": None, "steps": [], "geometry": [],
+        "clicks": 0, "seconds": 0.0, "steps_total": len(spec.get("steps") or []),
+    }
+    opener = (_open_sim(lib, seed, bool(args.keep)) if mode == "sim"
+              else _open_device(lib, seed, args))
+    ctx: dict[str, Any] = {"clicks": 0, "shots": []}
+    last_key: tuple[str | None, tuple[str, ...]] = (None, ())
+    print("[tablet-journey] %-12s %s（%s）" % (spec["name"], spec.get("title", ""), mode))
+    try:
+        with opener as app:
+            probes = probe_mod.Probes(app)
+            for index, step in enumerate(spec.get("steps") or [], 1):
+                op = str(step.get("op"))
+                if mode == "device" and op == "right_click_menu":
+                    result["blocked"] = ("第 %d 步 `%s`：触摸屏没有右键；工具轨是 P2 的范围"
+                                         % (index, step.get("id") or step.get("name") or op))
+                    print("  ⊘ %2d %-12s %s" % (index, op, result["blocked"]))
+                    break
+                touched = time.perf_counter()
+                try:
+                    detail = J.run_step(app, probes, step, ctx)
+                    status, message = "pass", detail
+                except J.EnvFail as exc:
+                    status, message = "env", "环境失败：%s" % exc
+                except J.StepFail as exc:
+                    status, message = "fail", str(exc)
+                except Exception as exc:                       # noqa: BLE001
+                    dead = J._dead_reason(app)
+                    status = "env" if dead else "fail"
+                    message = ("环境失败（%s）：%s: %s" % (dead, type(exc).__name__, exc)
+                               if dead else "%s: %s" % (type(exc).__name__, exc))
+                spent = int((time.perf_counter() - touched) * 1000)
+                result["steps"].append({"n": index, "op": op, "status": status,
+                                        "detail": message, "ms": spent,
+                                        "target": step.get("id") or step.get("test")
+                                        or step.get("name") or step.get("screen") or ""})
+                print("  %s %2d %-12s %5d ms  %s" % (
+                    "✓" if status == "pass" else "✗", index, op, spent, str(message)[:90]))
+                # 检查点上量几何：换屏或这一屏的红变了才记（同屏 4 Hz 重绘不重复付钱）
+                if op in CHECKPOINT_OPS:
+                    probe, bad = _sample(app, allow)
+                    screen = (probe.get("screen") or {}).get("name")
+                    key = (screen, tuple(sorted(bad)))
+                    if key != last_key:
+                        result["geometry"].append({
+                            "step": index, "op": op, "screen": screen,
+                            "summary": contract.summary(probe), "failures": bad})
+                        last_key = key
+                if status != "pass":
+                    try:                       # 现场：与 `journey.py` 同一套诊断包（截图 + 快照）
+                        J._capture_failure(app, ctx, spec, stamp, index)
+                        result["bundle"] = str(J.SHOT_DIR / stamp / spec["name"])
+                    except Exception:          # noqa: BLE001 — 诊断包不能盖掉真正的失败
+                        pass
+                    break
+            result["clicks"] = int(ctx["clicks"])
+            # 旅程自己的体验探针：`high` 与 `journey.py` 同一条口径（medium 记账不翻红）
+            findings = [f.to_dict() for f in probes.findings]
+            result["findings"] = {"total": len(findings),
+                                  "high": [f for f in findings if f.get("severity") == "high"]}
+    except lab.EnvError as exc:
+        result["env"] = str(exc)
+    except Exception as exc:                                   # noqa: BLE001
+        result["fatal"] = "%s: %s" % (type(exc).__name__, exc)
+    finally:
+        result["seconds"] = round(time.perf_counter() - started, 1)
+        geo_bad = [line for row in result["geometry"] for line in row["failures"]]
+        result["geometry_failures"] = geo_bad
+        steps_ok = all(s["status"] == "pass" for s in result["steps"]) and \
+            len(result["steps"]) == result["steps_total"]
+        high = (result.get("findings") or {}).get("high") or []
+        result["ok"] = bool(steps_ok and not geo_bad and not high and not result.get("env")
+                            and not result.get("fatal"))
+    return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="平板环 · 完整一局（真人路径在平板视口/真平板上真跑）")
+    parser.add_argument("--mode", choices=("sim", "device"), default="sim")
+    parser.add_argument("--only", default=None,
+                        help="只跑一条（%s）；缺省跑 %s"
+                             % (" / ".join(sorted(lab_spec_names())),
+                                " + ".join(DEFAULT_JOURNEYS)))
+    parser.add_argument("--all", action="store_true", help="跑全部六条")
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--lib", default=None)
+    parser.add_argument("--json", default=None,
+                        help="报告落点（缺省 analysis/reports/tablet-journey-<mode>.json，"
+                             "两种模式的读数各留一份）")
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--adb", default=None, help="（device）adb 可执行文件")
+    parser.add_argument("--serial", default=None, help="（device）设备序列号")
+    parser.add_argument("--tmp", default=None, help="（device）内核根目录")
+    args = parser.parse_args(argv)
+
+    lib = J.resolve_lib(args.lib)
+    if args.only:
+        names = [args.only]
+    elif args.all:
+        names = [spec["name"] for spec in J.load_specs()]
+    else:
+        names = list(DEFAULT_JOURNEYS)
+    specs = [spec for spec in J.load_specs() if spec["name"] in names]
+    missing = set(names) - {spec["name"] for spec in specs}
+    if missing:
+        print("[tablet-journey] 没有这些旅程：%s" % "、".join(sorted(missing)))
+        return 2
+
+    results = [run_one(spec, mode=args.mode, lib=lib,
+                       seed=args.seed if args.seed is not None else int(spec.get("seed") or 42),
+                       args=args) for spec in specs]
+    env_hit = any(r.get("env") for r in results)
+    red = [r for r in results if not r["ok"] and not r.get("env")]
+    payload = {"kind": "tablet-journey", "mode": args.mode,
+               "profile": {"viewport": {"w": VIEW_W, "h": VIEW_H}, "dpr": DPR},
+               "journeys": results,
+               "verdict": "env" if env_hit else ("fail" if red else "pass")}
+    path = Path(args.json or REPORT_DEFAULT.with_name("tablet-journey-%s.json" % args.mode))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    print("[tablet-journey] %s → %s" % (
+        {"pass": "绿", "fail": "红", "env": "环境不合格"}.get(payload["verdict"]), path))
+    for r in results:
+        line = "  %-12s 步 %d/%d 点 %d 次 %.1f s" % (
+            r["name"], len(r["steps"]), r["steps_total"], r["clicks"], r["seconds"])
+        if r.get("blocked"):
+            line += "  停：%s" % r["blocked"]
+        print(line)
+        for failure in r.get("geometry_failures") or []:
+            print("    [几何] " + failure)
+        for step in r["steps"]:
+            if step["status"] != "pass":
+                print("    [%s] 第 %d 步 %s：%s" % (step["status"], step["n"],
+                                                   step["op"], step["detail"]))
+    return 2 if env_hit else (1 if red else 0)
+
+
+def lab_spec_names() -> list[str]:
+    return [spec["name"] for spec in J.load_specs()]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

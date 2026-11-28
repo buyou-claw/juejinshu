@@ -36,11 +36,13 @@
 |---|---|---|
 | `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
 | `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：跑到 `chart.daily` 故意改坏一条断言，必须变红 | **4–5 秒**（`only_until` 只跑到第 6 步；`--lane teeth` 就是它） |
-| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（1193 条，2026-11-28 评审修复后实测） | docs 1.6 s / fast 60–90 s / ui 170–180 s / e2e 75–90 s |
+| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（1213 条，2026-11-28 加平板机制后实测：1211 passed / 1 skipped / 1 条 `test_shell_launcher` 已知抖动，单独跑 10 passed）；`ui` 车道含**平板契约** 12 条（`docs/05` §12） | docs 1.6 s / fast 60–90 s / ui 176 条 246 s / e2e 75–90 s |
 | `python analysis\gate.py --lane teeth` | **证明门有牙齿**：`accept_v0 --selfcheck` —— 跑到 `chart.daily` 改坏一条断言，门必须红；把 selfcheck 的改坏动作弄失效则必须退 1（双向都实测过）；另跑 `-m "gate and not slow"` 那 13 条轻用例 | **5.4 s**（selfcheck 3.5 + pytest 1.3） |
 | `python analysis\gate.py --lane journey` | **体验旅程**：6 条真人路径（首跑闭环 / 缺库降级 / 换主题+键盘 / **300 根长训**：8 周期 + 指标 + 画图 + 大盘对照 / 画线八项 / 日内 15 分）+ 体验探针；判红只看 `high`，`medium` 记账不翻红；口径见 `docs/07` | **54–57 s**（243 步 / 409 次点击，2026-11-28 连跑七次都 `high 0`；`full_cycle` 一条 35–37 s） |
 | `python analysis\gate.py --lane soak --repeat 3 --seed 42` | **稳定性**：同一 seed 连跑三次 `ui` 车道，比 passed/failed/skipped 与失败集合是否逐条相同 | 3 × 170–203 s |
-| `python analysis\check_docs.py` | **文档与代码对齐**（366 条，2026-11-28 评审修复后实跑；评审读到的 328/365 都是旧数）：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列 + 车道声明（第 7 条）+ 调真门的用例必须带 `slow`（第 11 条），对不上就红并指出改哪个文件 | 1 秒 |
+| `python analysis\tablet_lab.py` | **平板真机环**（改了 `juejinshu/ui/**` 且平板在手边就跑）：ADB 拉平板 Edge + `cdp.CDP.attach`，在真机上量同一份平板契约（4 个真机视口 + 旋转 + 触摸点三下），并与 `analysis/reports/tablet-sim.json` 逐项对照；退出码 0 绿 / 1 产品红 / 2 环境不合格（没 adb、没设备、还在分屏、DPR 不是 2.5）。需要 `set ADB=…` 与 `set ADB_SERIAL=…`；口径见 `docs/05` §12 | **16 s**（2026-11-28 实测；`--no-rotate` 更快） |
+| `python analysis\tablet_journey.py` | **平板环 · 完整一局**（体验环）：把 `analysis/ux/journeys` 的真人路径放到平板条件下真跑 —— `--mode sim`（默认，PC 钉 1363×909 + DPR 2.5）跑 `full_cycle`+`first_run`（推 300 根 / 8 周期 / 指标 / 画图 / 大盘 / 下单 / 结算 / 存档，415 步 / 360 次点击），`--mode device` 在真平板上用**触摸**走完 `first_run`。判据与 `journey.py` 同一套断言 + 检查点几何；口径与三个真机坑见 `docs/05` §13 | sim 44 s / 真机 12 s |
+| `python analysis\check_docs.py` | **文档与代码对齐**（370 条，2026-11-28 加平板机制后实跑；评审读到的 328/365 都旧）：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列 + 车道声明（第 7 条）+ 调真门的用例必须带 `slow`（第 11 条），对不上就红并指出改哪个文件 | 1 秒 |
 | `python analysis\run_tests.py` | 全量用例（`--fast` 已删：旧按钮已无入口，撞上来会指回 `gate.py --lane fast`） | 5–7 分钟 |
 | `python tools\exp.py --check --all` | **体验自检**（不是验收门）：7 个场景各起一次内核 → `/api/snapshot` → 需要开局的再发 `train.start`，退出码 0/1/2；不开窗口 | **4 秒**（实测 4.1–4.3 s，7/7） |
 | `start.cmd` / `python tools\exp.py <场景>` | **体验启动**：定位资源库（含 v1 主 clone 那一跳）+ 场景预设 + 开 Edge 应用窗；场景与排障见 `docs/06` | 起窗即用 |
@@ -124,6 +126,13 @@ v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交�
 ### Domain docs
 
 单上下文：根 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
+
+### 验证技能（怎么把一局打完、证据放哪）
+
+`verify-juejinshu`：驱动真实界面（PC 浏览器 + Android 平板）并出证据，冷启动先读它。
+真身在 `.agents/skills/verify-juejinshu/SKILL.md`，功能地图在同目录 `features/`（首跑闭环 / 完整一局 / 画线 / 平板真机）。
+本仓库的 harness 只认 `.agents/skills/` 这个根（`.cursor/skills`、`.claude/skills`、仓库内 `skills/` 都不加载）；
+要在别的仓库里 `/` 出来，junction 到 `~\.agents\skills\verify-juejinshu`。
 
 ### 多棵树并行
 

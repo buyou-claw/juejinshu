@@ -1,0 +1,542 @@
+{
+ "kind": "tablet-device",
+ "adb": "E:\\ai_project\\redmik20\\tools\\scrcpy-win64-v5.0.1\\adb.exe",
+ "device": {
+  "raw": [
+   "Physical size: 2272x3408",
+   "Physical density: 400",
+   "1",
+   "0",
+   "mInSplitScreen=false",
+   "mAppBounds=Rect(0, 0 - 3408, 2272)",
+   "M367FC",
+   "17"
+  ],
+  "size": "2272x3408",
+  "density": "400",
+  "split": false,
+  "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2272)",
+  "model": "M367FC",
+  "android": "17",
+  "user_rotation": "1"
+ },
+ "steps": [
+  {
+   "at": "home",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 780,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 780,
+     "viewport_h": 780
+    },
+    "render_scale": null,
+    "touch": "true",
+    "targets": {
+     "total": 12,
+     "small": [
+      "nav.archive",
+      "nav.settings",
+      "nav.tools",
+      "theme.toggle",
+      "train.advanced",
+      "train.chip.cash",
+      "train.chip.hide",
+      "train.chip.random",
+      "train.chip.short",
+      "train.chip.span"
+     ],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 10 项：nav.archive、nav.settings、nav.tools、theme.toggle、train.advanced、train.chip.cash、train.chip.hide、train.chip.random",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d"
+   ],
+   "screenshot": ".tmp_tablet\\home.png"
+  },
+  {
+   "at": "live",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 780,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 306,
+     "vol": 66.3,
+     "sub": 109.7
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 679.2,
+    "doc": {
+     "h": 780,
+     "viewport_h": 780
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：state.empty、state.error.retry、train.advanced、train.chip.cash、train.chip.hide、train.chip.random、train.chip.short、train.chip.span"
+   ],
+   "screenshot": ".tmp_tablet\\live.png"
+  },
+  {
+   "at": "tap-next-x3",
+   "ok": true,
+   "before": "GP36484555\n          现价35.30\n          涨跌-0.87\n          涨幅-2.41%\n          开盘36.30\n          最高36.36\n          最低35.30\n        \n        \n          第 1 / 313 个交易日 · 隐藏日期\n          已到期 · 只可平仓\n          \n        \n        \n          资金¥100,000.00\n          持仓0\n          成本—\n          T+10\n          统计\n          \n            当前盈亏\n            浮动盈亏—\n            持仓0\n            成本 · 现价—\n            可用资金¥100,000.00",
+   "after": "GP36484555\n          现价35.37\n          涨跌+0.07\n          涨幅+0.20%\n          开盘35.01\n          最高36.59\n          最低35.00\n        \n        \n          第 2 / 313 个交易日 · 隐藏日期\n          已到期 · 只可平仓\n          \n        \n        \n          资金¥100,000.00\n          持仓0\n          成本—\n          T+10\n          统计\n          \n            当前盈亏\n            浮动盈亏—\n            持仓0\n            成本 · 现价—\n            可用资金¥100,000.00"
+  },
+  {
+   "at": "portrait",
+   "probe": {
+    "viewport": {
+     "w": 909,
+     "h": 1234,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 578.4,
+     "vol": 125.32,
+     "sub": 232.28
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1133.2,
+    "doc": {
+     "h": 1234,
+     "viewport_h": 1234
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "covered:SPAN"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "bar_scroll": {
+    "sw": 909,
+    "cw": 909,
+    "scrollLeft": 0,
+    "scrollable": false
+   },
+   "failures": [],
+   "deferred": [
+    "replay.speed.1（small-run#18 竖屏操作条裁切）",
+    "replay.speed.2（small-run#18 竖屏操作条裁切）",
+    "replay.speed.4（small-run#18 竖屏操作条裁切）"
+   ],
+   "notes": [
+    "触控欠账仍在 22 项：account.qty、chart.indicator.main、chart.indicator.menu、chart.indicator.sub、chart.period.120m、chart.period.15m、chart.period.1M、chart.period.1d",
+    "allowlist 里这些这一屏见不到（换屏或已修，可从表里删）：state.empty、state.error.retry、train.advanced、train.chip.cash、train.chip.hide、train.chip.random、train.chip.short、train.chip.span"
+   ],
+   "screenshot": ".tmp_tablet\\portrait.png"
+  },
+  {
+   "at": "landscape-again",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 780,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 306,
+     "vol": 66.3,
+     "sub": 109.7
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 679.2,
+    "doc": {
+     "h": 780,
+     "viewport_h": 780
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 34,
+     "small": [
+      "account.qty",
+      "chart.indicator.main",
+      "chart.indicator.menu",
+      "chart.indicator.sub",
+      "chart.period.120m",
+      "chart.period.15m",
+      "chart.period.1M",
+      "chart.period.1d",
+      "chart.period.1w",
+      "chart.period.30m",
+      "chart.period.5m",
+      "chart.period.60m",
+      "chart.zoom.in",
+      "chart.zoom.out",
+      "chart.zoom.pct",
+      "nav.archive",
+      "nav.back",
+      "nav.home",
+      "nav.settings",
+      "nav.tools",
+      "status.tools",
+      "theme.toggle"
+     ],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": []
+  }
+ ],
+ "failures": [],
+ "env_failures": [],
+ "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；判红只看几何与命中层，复跑同一条命令可重生成图。",
+ "kernel": {
+  "port": 9887,
+  "url": "http://127.0.0.1:9887/",
+  "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib"
+ },
+ "sim_agreement": {
+  "status": "compared",
+  "viewport": {
+   "w": 1363,
+   "h": 780,
+   "dpr": 2.5
+  },
+  "sim": {
+   "main": 306,
+   "vol": 66.3,
+   "sub": 109.7
+  },
+  "device": {
+   "main": 306,
+   "vol": 66.3,
+   "sub": 109.7
+  },
+  "delta": {
+   "main": 0.0,
+   "vol": 0.0,
+   "sub": 0.0
+  },
+  "worst_px": 0.0,
+  "agree": true
+ },
+ "elapsed_s": 16.4,
+ "verdict": "pass"
+}
