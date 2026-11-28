@@ -23,6 +23,25 @@ git -C <你的树> reset --hard v0.x-integration   # 落后就对齐，动手之
 一条票做完：`git merge v0.x-integration --no-edit` 把集成分支的进展并进来，冲突自己解，
 解完重跑自己的验收。**别把冲突留给集成的人**。
 
+## 别用 `git stash`：栈是全仓库共用的
+
+`refs/stash` 属于仓库，不属于某一棵树。7 棵树并行时谁 `stash` 谁就可能 `pop` 到别人那份。
+2026-11-28 实测撞过一次：票 01 与票 05 同一分钟内各 `stash push` 一次，随后互相 `pop`，
+`chart.js` 的改动跑进了别人的树，两边都以为自己「改动丢了」。
+
+要「临时撤改动、拿一红一绿的证据」，用补丁过一遍，别碰共享栈：
+
+```
+git diff -- juejinshu/ui/chart.js > .tmp_x\before.patch   # 先导出（UTF-8）
+git checkout -- juejinshu/ui/chart.js                     # 撤到基线（只撤自己的文件）
+pytest ... -q                                             # 拿「改动前红」
+git apply .tmp_x\before.patch                             # 贴回来
+```
+
+连带两条同样是「别人的半成品」事故的源头：`git add` 一律按路径点（`git add -A` 会把
+别人的改动与 `analysis/reports/*.json` 扫进你的提交）；`git checkout --` / `git restore`
+只对自己这张票的文件用。
+
 ## 生成物：`merge=ours`
 
 `analysis/reports/*.json` 是每跑一次门就变的生成物。多棵树同时跑门必然互相踩，
