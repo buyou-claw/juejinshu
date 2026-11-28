@@ -105,6 +105,15 @@ def _env_port() -> int:
         return 0
 
 
+def snapshot_payload(ctx: api.KernelContext) -> dict[str, Any]:
+    """要发出去的快照：组装（`api.snapshot`）+ 序列化前的瘦身（`api.slim`）。
+
+    只此一处出口：`GET /api/snapshot` 与 `/api/command` 的回包都走它 —— 界面看到的每一帧
+    精度只有一种（`tablet-p1` 票 02）。命令回包也走，是因为界面会把它直接当下一帧画。
+    """
+    return api.slim(api.snapshot(ctx))
+
+
 def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestHandler]:
     """每个服务器一份 handler 类（把 ctx / ui_dir 挂在类上，不用全局）。"""
 
@@ -144,7 +153,7 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                 self._json(200, {"ok": True, "version": __version__})
                 return
             if path == "/api/snapshot":
-                self._json(200, api.snapshot(ctx), {"Cache-Control": "no-store"})
+                self._json(200, snapshot_payload(ctx), {"Cache-Control": "no-store"})
                 return
             if path == "/":
                 self._serve_static("index.html")
@@ -169,15 +178,15 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                     raise KernelError("BAD_REQUEST", "args 必须是对象")
             except KernelError as exc:
                 self._json(200, {"ok": False, "error": exc.to_dict(),
-                                 "snapshot": api.snapshot(ctx)})
+                                 "snapshot": snapshot_payload(ctx)})
                 return
             try:
                 bridge.dispatch(ctx, cmd, args)
             except KernelError as exc:
                 self._json(200, {"ok": False, "error": exc.to_dict(),
-                                 "snapshot": api.snapshot(ctx)})
+                                 "snapshot": snapshot_payload(ctx)})
                 return
-            self._json(200, {"ok": True, "snapshot": api.snapshot(ctx)})
+            self._json(200, {"ok": True, "snapshot": snapshot_payload(ctx)})
 
         # -- 细节 ---------------------------------------------------
         def _read_json_body(self) -> dict[str, Any]:
