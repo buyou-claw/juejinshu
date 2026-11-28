@@ -1,0 +1,124 @@
+# -*- coding: utf-8 -*-
+"""P2-01 · 触屏手势（单指拖 / 双指捏合 / 长按 600ms / 双击 / `←`）。
+
+判据全是**外部可观察**的那几样：`JJS.chart.pan()`（渲染偏移）、快照里的
+`chart.zoom.visible` 与 `session.index`、`chart.menu` 的可见性、`chart.drawings`。
+不看函数是否被调用、不比像素。
+
+为什么它们能红（改动前）：P2 之前 `juejinshu/ui/` 里 `pointerdown`/`touchstart`/`pinch`
+命中 0，`pan()` 这个 API 也不存在 —— 这些断言一条都过不了。
+"""
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from analysis import uiapp
+
+from v1_golden import LIB_PATH, requires_lib
+
+pytestmark = [requires_lib, pytest.mark.ui, pytest.mark.slow]
+
+CAPS = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
+
+
+@pytest.fixture(scope="module")
+def app(tmp_path_factory):
+    root = tmp_path_factory.mktemp("p2-gesture")
+    with uiapp.App(root=root, resource_lib=LIB_PATH, env=CAPS,
+                   window_size=(1363, 909), seed=20260101) as live:
+        live.cdp.emulate_device(device_scale_factor=2.5, width=1363, height=909)
+        live.wait_until(lambda: live.eval_js("[innerWidth, innerHeight]") == [1363, 909],
+                       timeout=20)
+        live.command("train.start", {"cash": 100000, "span_days": 120})
+        live.wait_until(lambda: live.eval_js("JJS.state.phase") == "training", timeout=30)
+        live.eval_js("JJS.setScreen('live')")
+        live.wait_until(lambda: (live.eval_js(
+            "Number((document.querySelector('svg.chart-svg')||{}).getAttribute"
+            "&&document.querySelector('svg.chart-svg').getAttribute('data-count')) || 0") > 0),
+            timeout=20)
+        live.settle(0.3)
+        yield live
+
+
+def centre(app: uiapp.App) -> tuple[float, float]:
+    box = app.bounding_box("chart.canvas")
+    return box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.32
+
+
+def zoom_in(app: uiapp.App, delta: int = 30) -> None:
+    """缩进去（`visible < total`）：不然平移的钳位区间只有 0，拖多少都是空操作。"""
+    app.command("chart.zoom", {"delta": -delta})
+    app.wait_until(lambda: (lambda z: (z["visible"] or 0) < (z["total"] or 1))(
+        app.snapshot()["chart"]["zoom"]), timeout=10)
+
+
+def test_single_finger_drag_pans_without_moving_the_cursor(app):
+    """单指左拖 = 往更早看：`pan()` 变大，而 `session.index` / `chart.zoom.visible` 一个不动。"""
+    zoom_in(app)
+    before = app.eval_js("JJS.chart.pan()")
+    index_before = app.snapshot()["session"]["index"]
+    visible_before = app.snapshot()["chart"]["zoom"]["visible"]
+    cx, cy = centre(app)
+    app.touch_drag(cx + 160, cy, cx - 160, cy)
+    app.wait_until(lambda: app.eval_js("JJS.chart.pan()") > before, timeout=8)
+    assert app.snapshot()["session"]["index"] == index_before
+    assert app.snapshot()["chart"]["zoom"]["visible"] == visible_before
+
+
+def test_pan_is_a_no_op_when_the_whole_history_is_visible(app):
+    """可见 == 全部已揭示时钳位区间是 0（渲染偏移不能把窗口推出左边界）。"""
+    app.command("chart.zoom", {"delta": 99})          # 恢复 100%
+    app.wait_until(lambda: app.eval_js("JJS.chart.panLimit()") == 0, timeout=10)
+    cx, cy = centre(app)
+    app.touch_drag(cx + 160, cy, cx - 160, cy)
+    assert app.eval_js("JJS.chart.pan()") == 0
+
+
+def test_arrow_key_pans_through_the_same_offset(app):
+    """`←` 与单指拖走同一个偏移（`docs/02` §7.4 那行以前点了没落点）。"""
+    zoom_in(app)
+    before = app.eval_js("JJS.chart.pan()")
+    app.press("ArrowLeft")
+    app.wait_until(lambda: app.eval_js("JJS.chart.pan()") == before + 1, timeout=8)
+
+
+def test_pinch_zooms_without_moving_the_cursor(app):
+    """双指张开 = 放大：`chart.zoom.visible` 变小，`chart.view.index` 不动。"""
+    app.command("chart.zoom", {"delta": 30})
+    app.wait_until(lambda: app.eval_js("JJS.chart.panLimit()") > 0, timeout=10)
+    before = app.snapshot()["chart"]["zoom"]["visible"]
+    view_before = app.snapshot()["chart"]["view"]["index"]
+    cx, cy = centre(app)
+    app.touch_pinch(cx, cy, 120.0, 300.0)
+    app.wait_until(lambda: app.snapshot()["chart"]["zoom"]["visible"] < before, timeout=12)
+    assert app.snapshot()["chart"]["view"]["index"] == view_before
+
+
+def test_long_press_opens_the_same_menu_as_right_click(app):
+    """长按 600ms 出的是**同一份**菜单（`adr/0018` 决定 2、`docs/02` §7.3 的 19 项）。"""
+    assert app.visible("chart.menu") is False
+    cx, cy = centre(app)
+    app.touch_long_press(cx, cy, ms=750)
+    app.wait_until(lambda: app.visible("chart.menu") is True, timeout=8)
+    assert app.count('[data-id="chart.menu"] button') >= 19
+    app.eval_js("JJS.menu.closeAll()")
+
+
+def test_double_tap_finishes_a_polyline(app):
+    """连续线段绘制中双击 = 收尾：`armed` 归空、线留在快照里、顶点数对得上。"""
+    app.eval_js("JJS.draw.arm('polyline')")
+    assert app.eval_js("JJS.draw.isArmed()") is True
+    box = app.bounding_box("chart.canvas")
+    xs = [box["x"] + box["width"] * f for f in (0.30, 0.45, 0.60)]
+    cy = box["y"] + box["height"] * 0.30
+    for x in xs[:2]:
+        app.touch_tap_at(x, cy)
+    app.wait_until(lambda: len(app.snapshot()["chart"]["drawings"]) == 1, timeout=10)
+    app.touch_tap_at(xs[2], cy)                        # 第 3 个顶点
+    app.touch_tap_at(xs[2], cy)                        # 双击的第二下 = 结束
+    app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is False, timeout=8)
+    rows = app.snapshot()["chart"]["drawings"]
+    assert rows and rows[-1]["kind"] == "polyline"
+    assert len(rows[-1]["points"]) == 3

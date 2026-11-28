@@ -1,17 +1,17 @@
 {
  "version": "1.0",
- "lane": "ui",
- "ok": true,
- "exit": 0,
- "verdict": "green",
- "started_at": "2026-11-28T23:30:25+08:00",
- "finished_at": "2026-11-28T23:34:36+08:00",
- "duration_ms": 250764,
+ "lane": "docs,fast",
+ "ok": false,
+ "exit": 1,
+ "verdict": "red",
+ "started_at": "2026-11-29T01:57:21+08:00",
+ "finished_at": "2026-11-29T01:58:29+08:00",
+ "duration_ms": 67782,
  "git": {
-  "branch": "v0.4-integration",
-  "head": "e884c06",
+  "branch": "v0.5-tablet-p2",
+  "head": "c5048f5",
   "dirty": "1",
-  "head_after": "e884c06"
+  "head_after": "c5048f5"
  },
  "stale": false,
  "seed": null,
@@ -29,32 +29,71 @@
  },
  "lanes": [
   {
-   "name": "ui",
-   "kind": "pytest",
+   "name": "docs",
+   "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 250644,
-   "passed": 176,
+   "duration_ms": 2276,
+   "passed": 0,
    "failed": 0,
+   "skipped": 0,
+   "errors": 0,
+   "retries": null,
+   "instances": null,
+   "selector": "docs",
+   "report": null,
+   "env_reason": null,
+   "output_tail": "[ok] 文档与代码对齐（389 条检查）\n"
+  },
+  {
+   "name": "fast",
+   "kind": "pytest",
+   "ok": false,
+   "exit": 1,
+   "duration_ms": 65444,
+   "passed": 1218,
+   "failed": 2,
    "skipped": 1,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short -m ui and not slow",
+   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
    "report": null,
    "env_reason": null,
-   "failed_ids": [],
-   "output_tail": "........................................................................ [ 40%]\n...................................................................s.... [ 81%]\n.................................                                        [100%]\n============================== warnings summary ===============================\nanalysis/tests/test_accept_host.py: 1 warning\nanalysis/tests/test_canvas_dpr.py: 1 warning\nanalysis/tests/test_cdp_smoke.py: 7 warnings\nanalysis/tests/test_csv_ui.py: 1 warning\nanalysis/tests/test_data_home_section.py: 2 warnings\nanalysis/tests/test_draw_ui.py: 1 warning\nanalysis/tests/test_expiry_ui.py: 1 warning\nanalysis/tests/test_indicators_ui.py: 3 warnings\nanalysis/tests/test_live_ui.py: 1 warning\nanalysis/tests/test_menu_ui.py: 4 warnings\nanalysis/tests/test_minute_lazy_ui.py: 1 warning\nanalysis/tests/test_note_ui.py: 1 warning\nanalysis/tests/test_order_fraction.py: 1 warning\nanalysis/tests/test_order_ui.py: 1 warning\nanalysis/tests/test_replay_ui.py: 1 warning\nanalysis/tests/test_settings_ui.py: 9 warnings\nanalysis/tests/test_settle_ui.py: 1 warning\nanalysis/tests/test_shell_tablet_layout.py: 1 warning\nanalysis/tests/test_shell_ui.py: 3 warnings\nanalysis/tests/test_tablet_contract.py: 2 warnings\nanalysis/tests/test_tools_window.py: 1 warning\nanalysis/tests/test_ui_idle_redraw.py: 1 warning\nanalysis/tests/test_uiapp_reset.py: 1 warning\nanalysis/tests/test_uiapp_smoke.py: 5 warnings\n  E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\cdp.py:241: DeprecationWarning: connect() must be used as a context manager: with connect(...) as websocket: ...; alternatively, use websocket = connect(..., legacy=True) to connect directly\n    self._ws.send(json.dumps({\"id\": msg_id, \"method\": method,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n176 passed, 1 skipped, 1216 deselected, 51 warnings in 249.87s (0:04:09)\n"
+   "failed_ids": [
+    "analysis/tests/test_kernel_bridge.py::test_contract_commands_are_known",
+    "analysis/tests/test_tablet_contract_logic.py::test_allowlist_file_is_wellformed"
+   ],
+   "output_tail": "............................................................ [ 35%]\n........................................................................ [ 41%]\n........................................................................ [ 47%]\n...............F........................................................ [ 53%]\n........................................................................ [ 58%]\n........................................................................ [ 64%]\n.............................................................s.......... [ 70%]\n........................................................................ [ 76%]\n........................................................................ [ 82%]\n........................................................................ [ 88%]\n................................................F....................... [ 94%]\n.....................................................................    [100%]\n================================== FAILURES ===================================\n______________________ test_contract_commands_are_known _______________________\nanalysis\\tests\\test_kernel_bridge.py:51: in test_contract_commands_are_known\n    assert set(COMMANDS) == set(bridge.KNOWN_COMMANDS)\nE   AssertionError: assert {'archive.del...ve.save', ...} == {'archive.del...ve.save', ...}\nE     \nE     Extra items in the right set:\nE     'draw.vertex'\nE     Use -v to get more diff\n______________________ test_allowlist_file_is_wellformed ______________________\nanalysis\\tests\\test_tablet_contract_logic.py:172: in test_allowlist_file_is_wellformed\n    assert entries, \"欠账表空了：要么真还清了，要么被误删\"\nE   AssertionError: 欠账表空了：要么真还清了，要么被误删\nE   assert {}\n=========================== short test summary info ===========================\nFAILED analysis/tests/test_kernel_bridge.py::test_contract_commands_are_known\nFAILED analysis/tests/test_tablet_contract_logic.py::test_allowlist_file_is_wellformed\n2 failed, 1218 passed, 1 skipped, 203 deselected in 63.57s (0:01:03)\n"
   }
  ],
- "failures": [],
+ "failures": [
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_kernel_bridge.py::test_contract_commands_are_known",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_tablet_contract_logic.py::test_allowlist_file_is_wellformed",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  }
+ ],
  "artifacts_failed": 0,
  "notes": [
   "显式 --lane"
  ],
  "host": {
-  "python": "3.12.14",
+  "python": "3.14.7",
   "os": "win32",
-  "lane_env": "ui"
+  "lane_env": "docs,fast"
  }
 }

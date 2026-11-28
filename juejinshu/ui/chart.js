@@ -50,6 +50,13 @@
   var lastKey = "";
   /* 最近一次画的可见窗口：`{from, visible, total}`（08/13 按 index 摆放时读它） */
   var lastWindow = { from: 0, visible: 0, total: 0 };
+  /* 票 P2-01：**平移偏移**（本地渲染态，单位「根」）。默认 0 = 最新一根贴右；正数 = 往更早看。
+     它不是快照字段、不是内核状态：`chart.zoom.visible` / `chart.view` / `session.index`
+     一个都不动（`adr/0012` 的两条游标仍分开）。钳位区间只有 `0 … total − visible`，
+     所以「可见 == 全部已揭示」时平移是空操作。 */
+  var panOffset = 0;
+  /* 平移的锚（周期 + 第一根）：换了它就把偏移归 0（见 `renderSnapshot`） */
+  var panAnchor = "";
   var painted = { w: 0, h: 0 };
   /* 最近一次画的几何（命中要把屏幕坐标换算成「第几根 / 什么价」） */
   var geom = null;
@@ -114,6 +121,8 @@
             opts.stop == null ? "" : opts.stop,
             overlay.covered ? "on" : "off", overlay.last == null ? "" : overlay.last,
             opts.lineWidth || 1,
+            /* 票 P2-01：平移偏移也进判据（数据与设置都没变，只是窗口往左挪了几根） */
+            "pan=" + panOffset,
             /* 票 10：买卖点标记也进重画判据（理由改了、展开态变了、下标变了都要重摆） */
             markerKey(opts.markers),
             /* 票 11：画线（八项 + 删除 + 撤销都改这一项） */
@@ -293,8 +302,12 @@
     svg.setAttribute("preserveAspectRatio", "none");
 
     var visible = o.visible > 0 ? Math.min(o.visible | 0, all.length) : all.length;
-    var from = all.length - visible;
-    var data = all.slice(from);
+    /* 平移偏移在这里钳一次（数据变短/缩放变大都会把偏移顶出区间）：偏移不许把窗口推出左边界 */
+    var panMax = Math.max(0, all.length - visible);
+    if (panOffset > panMax) panOffset = panMax;
+    if (panOffset < 0) panOffset = 0;
+    var from = Math.max(0, all.length - visible - panOffset);
+    var data = all.slice(from, from + visible);
     /* 可见窗口的边界：08/13 要按 index 摆放线条/标记时读这一份（别自己再算一遍） */
     lastWindow = { from: from, visible: visible, total: all.length };
     /* 08 递进来的线：整段已揭示就给整段，这里取尾部与可见窗口对齐；已经只给可见段也认
@@ -678,8 +691,11 @@
       node.classList.toggle("has-reason", !!m.has_reason);
       node.classList.toggle("expanded", !m.collapsed);
       node.title = m.has_reason ? String(m.reason || "") : "添加理由";
-      node.style.left = (x - 12) + "px";
-      node.style.top = (y - 12) + "px";
+      /* P2-07：触摸下标记盒子是 48×48（命中垫），三角仍在正中；桌面仍是 24×24。
+         盒子和偏移必须同一处算，否则标记会从落点上偏 12px。 */
+      var half = document.body.dataset.touch === "true" ? 24 : 12;
+      node.style.left = (x - half) + "px";
+      node.style.top = (y - half) + "px";
       wrap.appendChild(node);
       drawn += 1;
     });
@@ -757,6 +773,11 @@
       segs.push([pts[0].x, geo.padT, pts[0].x, geo.padT + geo.innerH]);
     } else if (kind === "segment" && pts.length >= 2) {
       segs.push([pts[0].x, pts[0].y, pts[1].x, pts[1].y]);
+    } else if (kind === "polyline" && pts.length >= 2) {
+      /* P2-04：连续线段 —— 相邻顶点逐段连起来，开口不闭合。顶点 ≥2 才成形（内核已校验） */
+      for (var pi = 1; pi < pts.length; pi++) {
+        segs.push([pts[pi - 1].x, pts[pi - 1].y, pts[pi].x, pts[pi].y]);
+      }
     } else if ((kind === "ray" || kind === "trend") && pts.length >= 2) {
       var hit = clipLine(pts[0].x, pts[0].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y,
                          geo.box, kind === "ray");
@@ -883,12 +904,44 @@
        `total` = 已揭示全量。08 画指标线、13 摆标记都按 `index - from` 定横坐标，
        `index < from` 的标记不在窗口里（跳过，别画到图外）。 */
     windowInfo: function () {
-      return { from: lastWindow.from, visible: lastWindow.visible, total: lastWindow.total };
+      return { from: lastWindow.from, visible: lastWindow.visible,
+               total: lastWindow.total, pan: panOffset };
     },
     RATIO: RATIO,                          // docs/02 §4 的 60/13/27（测试与 05 都读它）
     markers: paintMarkers,                 // 票 10：买卖点标记（`chart.markers[]`）
-    crosshair: function (/* on */) { /* 05：十字光标 */ },
+    crosshair: function (/* on */) { /* 05：十字光标（P2 由 `draw.js` 接管，读数在 DOM 上） */ },
     ruler: function (/* on, mode */) { /* 13：尺子 */ },
+    /* ── 票 P2-01：平移（渲染偏移，不是契约）─────────────────────────
+       `pan()` 读当前偏移（根）；`panBy(delta)` 正数往更早看；`panLimit()` 是上限
+       （= 全部已揭示 − 可见根数，为 0 时平移是空操作）；`panReset()` 回最新一根。 */
+    pan: function () { return panOffset; },
+    panLimit: function () {
+      var total = lastWindow.total;
+      var visible = (lastOpts && lastOpts.visible > 0)
+        ? Math.min(lastOpts.visible | 0, total) : total;
+      return Math.max(0, total - visible);
+    },
+    panBy: function (delta) {
+      var next = Math.min(Math.max(0, panOffset + Math.round(Number(delta) || 0)),
+                          JJS.chart.panLimit());
+      if (next === panOffset) return panOffset;
+      panOffset = next;
+      if (lastOpts && lastBars.length) render(lastBars, lastOpts);
+      return panOffset;
+    },
+    panReset: function () {
+      if (!panOffset) return 0;
+      panOffset = 0;
+      if (lastOpts && lastBars.length) render(lastBars, lastOpts);
+      return 0;
+    },
+    /* 覆盖层（P2：准星/橡皮筋/选中手柄画在这一层）。它是**独立**的 `<svg>`，
+       `render()` 不碰它 —— 4 Hz 重绘换的是 `svg.chart-svg` 的 innerHTML，覆盖层与
+       pointer 拖拽都不受影响（`cdp.click_at` 记的 40/40 丢事件就是换节点导致的）。 */
+    overlay: function () {
+      var wrap = host();
+      return wrap ? wrap.querySelector("svg.chart-overlay") : null;
+    },
     indexAt: indexAt,
     priceAt: priceAt,
     yOf: yOf,
@@ -900,6 +953,15 @@
       var session = (snapshot && snapshot.session) || {};
       var indicators = chart.indicators || {};
       var account = (snapshot && snapshot.account) || {};
+      /* 票 P2-01：换周期 / 换票（第一根不同）就把平移偏移归 0 —— 偏移是「这一段数据」上的位置，
+         换了一段数据它没有意义。推进新根（末根变）**不**归 0：用户在看过去就别把他拽回右边。 */
+      var bars0 = chart.bars || [];
+      var firstT = bars0.length ? String(bars0[0] && bars0[0].t) : "";
+      var periodKey = String(chart.period || "") + "|" + firstT;
+      if (periodKey !== panAnchor) {
+        panAnchor = periodKey;
+        panOffset = 0;
+      }
       /* 线宽是「图表设置」的本地状态（票 13 的 `JJS.menu.chartLineWidth()`），不在快照里；
          这里是唯一调用点，所以在这一处取，别让 screens.live 再拼一份 opts。 */
       var lineWidth = (JJS.menu && JJS.menu.chartLineWidth) ? JJS.menu.chartLineWidth() : 1;

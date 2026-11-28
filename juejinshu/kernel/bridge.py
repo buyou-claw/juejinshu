@@ -30,6 +30,8 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "order.plan",
     # 票 11 增补（`adr/0014` 画线八项 + 删除 + 撤销栈 20）
     "draw.add", "draw.delete", "draw.undo",
+    # P2-04 增补（`adr/0018` 决定 4）：连续线段的顶点加/改（撤销仍走 `draw.undo`）
+    "draw.vertex",
     "archive.list", "archive.save", "archive.resume", "archive.delete",
     "archive.export", "archive.import",
     "csv.export",

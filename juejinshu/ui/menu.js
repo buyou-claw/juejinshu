@@ -43,9 +43,9 @@
   /* 票 11：画线八项 + 删除 + 撤销（`adr/0014`）。八项的 kind 是**内核认的字面值**
      （`chart.drawings[].kind`），点数是那一项要用户点几下取够点。 */
   var DRAW_NEED = { horizontal: 1, vertical: 1, segment: 2, ray: 2, trend: 2,
-                    channel: 3, rect: 2, golden: 2 };
+                    channel: 3, rect: 2, golden: 2, polyline: 2 };
   var DRAW_ITEMS = ["horizontal", "vertical", "segment", "ray", "trend", "channel",
-                    "rect", "golden"];
+                    "rect", "golden", "polyline"];
   DRAW_ITEMS.forEach(function (kind) { MENU_ITEMS.push("menu.draw." + kind); });
   MENU_ITEMS.push("menu.draw.delete", "menu.draw.undo");
   var TOOL_NAMES = ["trade_history", "journal", "orig_detail"];
@@ -264,10 +264,22 @@
 
   /* 图表上的点击：按当前模式取点 */
   function onChartClick(ev) {
-    if (!mode || !JJS.chart) return;
+    if (!JJS.chart) return;
     var index = JJS.chart.indexAt(ev.clientX);
     var price = JJS.chart.priceAt(ev.clientY);
     if (index == null || price == null) return;
+    /* P2：触摸的取点归 `draw.js` —— 手势层在 `pointerup` 里提交，浏览器随后还会补一个合成
+       `click`；不挡住的话「一下点出两个顶点 / 一条线画两次」。装填态之外的模式（标注/尺子/止损）
+       仍走这条 click 路，PC 一律不受影响。 */
+    if (document.body.dataset.touch === "true"
+        && JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed()) return;
+    /* P2：装填态归 `draw.js`（右键层与工具轨共用一台机器）。鼠标这条路上没有手势层，
+       取点就从这里喂给它 —— 与触摸那一路是同一个 `feedPoint`，不写第二套。 */
+    if (JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed()) {
+      JJS.draw.feedPoint(index, price);
+      return;
+    }
+    if (!mode) return;
     if (mode.kind === "annotation") {
       openEditor(ev.clientX, ev.clientY, index);
       return;
@@ -398,8 +410,11 @@
 
   function actDraw(tool) {
     var kind = String(tool || "");
-    if (!DRAW_NEED[kind]) return;
     closeMenu();
+    /* P2：装填状态只有一份，在 `draw.js`（工具轨与右键层共用一台机器，`adr/0018` 决定 1）。
+       它没装（脚本没加载）时才退回本文件这套取点态 —— 别把 PC 的画线一起赔进去。 */
+    if (JJS.draw && JJS.draw.arm) { JJS.draw.arm(kind); return; }
+    if (!DRAW_NEED[kind]) return;
     arm({ kind: "draw", tool: kind, need: DRAW_NEED[kind] }, HINTS.draw);
   }
 
@@ -1045,9 +1060,15 @@
     /* 取点只认画布本身：点在它的浮层（菜单/输入框/提示条/设置）上不算点 K 线 */
     var canvas = document.querySelector("svg.chart-svg");
     if (canvas) canvas.addEventListener("click", onChartClick);
-    /* 票 10：双击标记 = 进编辑（PC 的规矩；平板是长按 600ms，本期只写 PC 分支） */
+    /* 票 10：双击标记 = 进编辑（PC 的规矩；平板是长按 600ms，走 `gesture.js`）。
+       P2：装填中双击图表 = 结束连续线段 / 退出装填（`adr/0018` 决定 4）。 */
     if (wrap) {
       wrap.addEventListener("dblclick", function (ev) {
+        if (JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed()) {
+          ev.preventDefault();
+          JJS.draw.finish();
+          return;
+        }
         var marker = ev.target && ev.target.closest
           ? ev.target.closest(MARKER) : null;
         if (!marker) return;
@@ -1089,7 +1110,8 @@
         closeNote();
         return;
       }
-      var hot = menuOpen() || modeOpen() || editIndex != null
+      var drawArmed = !!(JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed());
+      var hot = menuOpen() || modeOpen() || editIndex != null || drawArmed
         || (($(SETTINGS) || {}).hidden === false) || toolsOpen;
       if (!hot) return;
       ev.preventDefault();
@@ -1098,6 +1120,7 @@
       closeMenu();
       var panel = $(SETTINGS);
       if (panel && !panel.hidden) { panel.hidden = true; return; }
+      if (drawArmed) { JJS.draw.disarm(); return; }   // P2：装填态归 `draw.js`
       disarm();
       if (toolsOpen) closeTools();
     }, true);
@@ -1259,12 +1282,22 @@
     notePayload: notePayload,
     renderNote: renderNote,
     confirm: function (/* opts */) { /* 04/09：screens.live.js 会接上 */ },
-    /* 票 13 的公开面（门与别的票按名字用） */
-    arms: function () { return mode ? mode.kind : null; },
+    /* 票 13 的公开面（门与别的票按名字用）。P2：装填态搬到 `draw.js` 之后，
+       这几个读数仍在这里答 —— 门问的是「现在是不是在取点」，不是「状态存在谁那儿」。 */
+    arms: function () {
+      if (JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed()) return "draw";
+      return mode ? mode.kind : null;
+    },
     pending: function () { return pending ? { index: pending.index, price: pending.price } : null; },
     /* 票 11 的公开面：已取到几个画线点（门用它验「多点工具在等第二下」） */
-    drawPoints: function () { return drawPoints.slice(); },
-    drawTool: function () { return mode && mode.kind === "draw" ? mode.tool : null; },
+    drawPoints: function () {
+      if (JJS.draw && JJS.draw.pendingPoints) return JJS.draw.pendingPoints();
+      return drawPoints.slice();
+    },
+    drawTool: function () {
+      if (JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed()) return JJS.draw.armedTool();
+      return mode && mode.kind === "draw" ? mode.tool : null;
+    },
     stopPrompt: function () { return stopPrompt ? { price: stopPrompt.price } : null; },
     csvMessage: csvMessage,
     chartLineWidth: function () { return lineWidth; },

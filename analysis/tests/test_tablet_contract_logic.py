@@ -166,13 +166,23 @@ def test_notes_flag_allowlist_entries_that_disappeared():
 
 
 def test_allowlist_file_is_wellformed():
-    """欠账表每一条都要有理由与归属，否则半年后没人敢删。"""
+    """欠账表的**结构**要对：每条有理由与归属；P2 之后允许（并且期望）是空的。
+
+    空表不是「被误删」，是完工判据（`docs/05` §12.5）：清空那天 `entries` 与 `deferred`
+    只剩 `_doc`。所以这里只验形状与口径，空不空交给 `test_tablet_hit_targets.py` 与
+    真机/模拟两环去判 —— 把「必须非空」写成硬断言，就成了「不许还清」。
+    """
     data = json.loads(ALLOWLIST.read_text(encoding="utf-8"))
     entries = data["entries"]
-    assert entries, "欠账表空了：要么真还清了，要么被误删"
+    assert isinstance(entries, dict), entries
     for name, item in entries.items():
         assert item.get("why"), "%s 没写理由" % name
         assert item.get("size"), "%s 没记录实测尺寸" % name
+    deferred = data.get("deferred") or {}
+    assert isinstance(deferred, dict), deferred
+    for name, item in deferred.items():
+        assert item.get("why"), "%s 没写理由" % name
+        assert item.get("ticket"), "%s 没写票号" % name
     assert int(data["_hit_min"]) == int(contract.HIT_MIN)
 
 

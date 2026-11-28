@@ -1,4 +1,4 @@
-"""命令分发（`docs/03` §4/§5）：未知命令与未实现命令是两种错误码；单锁串行。"""
+﻿"""命令分发（`docs/03` §4/§5）：未知命令与未实现命令是两种错误码；单锁串行。"""
 from __future__ import annotations
 
 import threading
@@ -26,7 +26,7 @@ COMMANDS = [
     # 票 09 增补：按档位算可下股数（只算不改，结果进快照 `dialogs.plan`；同上）
     "order.plan",
     # 票 11 增补：画线八项 + 删除 + 撤销栈 20（`adr/0014`；同上，只增不改）
-    "draw.add", "draw.delete", "draw.undo",
+    "draw.add", "draw.delete", "draw.undo", "draw.vertex",
     "archive.save", "archive.resume", "archive.delete", "archive.export",
     "archive.import", "csv.export", "theme.toggle", "theme.set", "theme.reset",
     "theme.export", "theme.import", "settings.update", "data.import_pack",
@@ -148,3 +148,4 @@ def test_register_rejects_unknown_command():
     with pytest.raises(KernelError) as exc:
         bridge.register("nope.nope", lambda ctx, args: None)
     assert exc.value.code == "UNKNOWN_CMD"
+

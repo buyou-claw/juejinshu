@@ -1217,3 +1217,103 @@ body[data-touch="true"]{ font-size: calc(15px * var(--fs)); }
 @media (prefers-reduced-motion: reduce){
   *{ transition: none !important; animation: none !important; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   P2 · 平板触屏层（`adr/0018` / `docs/02` §7.6）
+   命中口径：`docs/02` §2「触控命中 ≥48px」。做法是**把盒子抬到 48（视觉尺寸尽量不动）**，
+   不是重做布局；清空 `analysis/tablet_allowlist.json` 是这一批的机械判据（`docs/05` §12.5）。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 工具轨（48 宽，6 个 48×48，间距 8）──────────────────────────────── */
+.draw-rail{
+  position: absolute; left: 0; top: 0; bottom: 0; width: 48px; z-index: 9;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0;
+  background: var(--panel); border-right: 1px solid var(--line);
+}
+.draw-rail[hidden]{ display: none; }
+.draw-rail button{
+  width: 48px; height: 48px; padding: 0; appearance: none; cursor: pointer;
+  border: 1px solid transparent; border-radius: 10px; background: transparent;
+  color: var(--muted); display: flex; align-items: center; justify-content: center;
+}
+.draw-rail button svg{ width: 20px; height: 20px; }
+.draw-rail button:hover{ color: var(--fg); }
+.draw-rail button.on{ color: var(--accent); border-color: var(--accent); background: var(--panel2); }
+/* 工具轨在场时图表让出 48（不遮 K 线，`adr/0018` 决定 1） */
+body[data-rail="on"] .live-main .chart-wrap{ margin-left: 48px; }
+
+/* ── 覆盖层与准星 ────────────────────────────────────────────────────── */
+.chart-overlay{ position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+body[data-touch="true"] .chart-wrap{ touch-action: none; }
+.chart-crosshair{ position: absolute; inset: 0; pointer-events: none; border-left: 0; }
+.chart-crosshair[hidden]{ display: none; }
+.chart-crosshair .ch-h{ position: absolute; height: 0; border-top: 1px dashed var(--muted); }
+.chart-crosshair .ch-v{ position: absolute; width: 0; border-left: 1px dashed var(--muted); }
+.chart-crosshair[data-snap="1"] .ch-h{ border-top: 1px solid var(--accent); }
+.chart-crosshair[data-snap="1"] .ch-v{ border-left: 1px solid var(--accent); }
+.chart-crosshair .ch-price,
+.chart-crosshair .ch-idx{
+  position: absolute; padding: 1px 5px; border-radius: 4px; white-space: nowrap;
+  background: var(--panel); border: 1px solid var(--line); color: var(--fg);
+  font-family: var(--num); font-size: 11px;
+}
+.chart-crosshair[data-snap="1"] .ch-price{ border-color: var(--accent); color: var(--accent); }
+
+/* ── 误画兜底 snackbar（4 s）与选中浮动条 ───────────────────────────── */
+.draw-snackbar{
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--h-action) + 14px); z-index: 30;
+  display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: var(--shadow); font-size: calc(13px * var(--fs));
+}
+.draw-snackbar[hidden]{ display: none; }
+.draw-snackbar button{ min-height: 48px; min-width: 96px; }
+.draw-selbar{
+  position: absolute; z-index: 11; display: flex; gap: 6px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: var(--shadow);
+}
+.draw-selbar[hidden]{ display: none; }
+.draw-selbar button{ min-height: 48px; min-width: 96px; }
+
+/* ── 命中 ≥48 的存量清账（棘轮清零的那一批）──────────────────────────
+   一律「抬盒子」：字号、视觉尺寸、间距不变，只是可点区域变大。 */
+body[data-touch="true"] .chart-toolbar{ height: 48px; flex-basis: 48px; }
+body[data-touch="true"] .periods button,
+body[data-touch="true"] .ind-chips button,
+body[data-touch="true"] .zoombar button{ min-height: 48px; min-width: 48px; }
+body[data-touch="true"] .zoombar{ padding: 0 2px; }
+body[data-touch="true"] .nav-actions .ghost{ min-height: 48px; min-width: 48px; }
+body[data-touch="true"] .acct .ghost{ min-height: 48px; min-width: 48px; }
+body[data-touch="true"] .chip{ min-height: 48px; min-width: 48px; }
+body[data-touch="true"] .chart-hint{ min-height: 48px; align-items: center; }
+body[data-touch="true"] .chart-hint button{ min-height: 48px; min-width: 48px; }
+body[data-touch="true"] .inp{ min-height: 48px; }
+body[data-touch="true"] .app-toast,
+body[data-touch="true"] [data-id="app.toast"]{ min-height: 48px; }
+/* 提示条是**只读**的一条字：它不该吃掉它盖上来的那一下点击（真机上它正压在操作条上方，
+   探针用 `elementFromPoint` 量命中时会被它判成「按钮被盖住」）。 */
+[data-id="app.toast"]{ pointer-events: none; }
+body[data-touch="true"] [data-id="settle.stats.toggle"],
+body[data-touch="true"] [data-id="settle.marker.row"],
+body[data-touch="true"] [data-id="home.archive.row"],
+body[data-touch="true"] [data-id="train.advanced"],
+body[data-touch="true"] [data-id="state.error.retry"]{ min-height: 48px; min-width: 48px; }
+/* 操作按钮口径：高 68 / 宽 ≥104（`docs/02` §2 平板列） */
+body[data-touch="true"] [data-id="train.start"],
+body[data-touch="true"] [data-id="settle.replay"],
+body[data-touch="true"] [data-id="settle.again"],
+body[data-touch="true"] [data-id="settle.csv"]{ min-height: 68px; min-width: 104px; }
+/* 图上买卖点：盒子 48×48、三角仍是 12（`chart.js` 按同一尺寸摆位） */
+body[data-touch="true"] .marker{ width: 48px; height: 48px; }
+/* 竖屏操作条真的能横向滚：**按钮与速度组不许被压扁**（压扁就会被 `overflow:hidden` 裁掉一枚
+   `1x/2x/4x`），而中间的弹性组照旧可以收缩 —— 1222×764 这种「差 14px」的档位靠它把整条塞满，
+   909 竖屏则真的溢出、真的滚出一屏（`small-run#18` 的判据是 `bar_reachable`，不是「一眼全在」）。 */
+body[data-touch="true"] .action-bar{ flex-wrap: nowrap; padding: 0 6px; gap: 4px; }
+body[data-touch="true"] .action-bar .act,
+body[data-touch="true"] .action-bar .speed,
+body[data-touch="true"] .action-bar .speed button,
+/* 速度组所在的那个弹性组不许收缩：一收缩，组里的 `.speed` 就溢出到「结束并结算」底下
+   （真机竖屏实测：`replay.speed.1` 的中心被 `.act.end` 的 span 盖住，点不着） */
+body[data-touch="true"] .action-bar .act-group.grow{ flex: 0 0 auto; }

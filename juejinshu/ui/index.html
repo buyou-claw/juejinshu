@@ -175,7 +175,7 @@
         </div>
         <div class="acct">
           <span class="acct-cell"><i>资金</i><b class="num" data-test="account.cash">—</b></span>
-          <span class="acct-cell"><i>持仓</i><b class="num" data-id="account.qty" data-test="account.qty">0</b></span>
+          <span class="acct-cell"><i>持仓</i><b class="num" data-test="account.qty">0</b></span>
           <span class="acct-cell"><i>成本</i><b class="num" data-test="account.cost">—</b></span>
           <span class="acct-cell"><i>T+1</i><b class="num" data-test="account.t1">—</b></span>
           <button class="ghost" data-id="status.tools" aria-expanded="false" title="当前盈亏">统计</button>
@@ -227,9 +227,40 @@
       </div>
 
       <div class="live-main">
+        <!-- P2-02：平板工具轨（`adr/0018`）。只在 training + 触摸时显示；PC 不渲染这一条。
+             六键：四个高频工具 + 更多（同一份 19 项右键层）+ 撤销。48×48,间距 8。 -->
+        <div class="draw-rail" data-id="draw.rail" hidden>
+          <button data-id="draw.rail.polyline" title="连续线段" aria-label="连续线段" aria-pressed="false">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15 L8 7 L12 12 L17 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>
+          </button>
+          <button data-id="draw.rail.h" title="水平线" aria-label="水平线" aria-pressed="false">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10 L17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <button data-id="draw.rail.golden" title="黄金分割" aria-label="黄金分割" aria-pressed="false">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6 L17 6 M3 10 L17 10 M3 14 L17 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+          <button data-id="draw.rail.rect" title="矩形" aria-label="矩形" aria-pressed="false">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="6" width="12" height="8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          </button>
+          <button data-id="draw.rail.more" title="更多画线（右键层同一份菜单）" aria-label="更多画线" aria-pressed="false">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/></svg>
+          </button>
+          <button data-id="draw.rail.undo" title="撤销上一步画线" aria-label="撤销画线">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 6 L4 10 L8 14 M4 10 L13 10 a4 4 0 0 1 0 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <!-- P2-06：误画兜底（4 s，一次点击回滚；走 `draw.undo`，栈仍 20） -->
+        <div class="draw-snackbar" data-id="draw.snackbar" hidden>
+          <span data-test="draw.snackbar.text">—</span>
+          <button data-id="draw.snackbar.undo">撤销</button>
+        </div>
         <div class="state-slot" data-slot="live"></div>
         <div class="chart-wrap" data-id="chart.canvas">
           <svg class="chart-svg" data-role="kline" aria-hidden="true"></svg>
+          <!-- P2：覆盖层（准星/橡皮筋/选中手柄）。独立一层：`chart.js` 的 4 Hz 重绘只换上面那层，
+               这一层不参与重绘，拖拽期间不会被换掉节点（否则 pointerup 会丢）。 -->
+          <svg class="chart-overlay" aria-hidden="true"></svg>
           <div class="chart-legend">
             <span data-test="chart.bars">—</span>
             <span data-test="chart.ruler"></span>
@@ -243,7 +274,18 @@
           </div>
           <!-- 07 号票：分钟缺口提示（`chart.minute_note` 原样印；无缺口/日线周期时收起） -->
           <div class="chart-note" data-test="chart.minute_note" hidden></div>
-          <div class="chart-crosshair" data-id="chart.crosshair" hidden></div>
+          <div class="chart-crosshair" data-id="chart.crosshair" hidden>
+            <i class="ch-h"></i><i class="ch-v"></i>
+            <b class="ch-price" data-test="chart.crosshair.readout">—</b>
+            <b class="ch-idx" data-test="chart.crosshair.index">—</b>
+          </div>
+          <!-- P2-05：选中即编辑的浮动条（删除 / 撤销 / 完成）。挂在 `.chart-wrap` 里：
+               它的 `left/top` 与 `draw.js` 算的「宿主内坐标」是同一套，摆在图表上方不会偏。 -->
+          <div class="draw-selbar" data-id="draw.sel.bar" hidden>
+            <button data-id="draw.sel.delete">删除</button>
+            <button data-id="draw.sel.undo">撤销</button>
+            <button data-id="draw.sel.done">完成</button>
+          </div>
 
           <!-- 13 号票：右键层。8 项 = docs/02 §7.3（没有画线工具） -->
           <div class="ctx-menu" data-id="chart.menu" hidden>
@@ -270,6 +312,7 @@
               <button data-id="menu.draw.channel">通道线</button>
               <button data-id="menu.draw.rect">矩形</button>
               <button data-id="menu.draw.golden">黄金分割</button>
+              <button data-id="menu.draw.polyline">连续线段</button>
               <div class="sep"></div>
               <button data-id="menu.draw.delete">删除画线</button>
               <button data-id="menu.draw.undo">撤销</button>
@@ -749,5 +792,7 @@
 <script src="ui/screens.settle.js" defer></script>
 <script src="ui/screens.settings.js" defer></script>
 <script src="ui/menu.js" defer></script>
+<script src="ui/draw.js" defer></script>
+<script src="ui/gesture.js" defer></script>
 </body>
 </html>

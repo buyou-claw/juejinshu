@@ -912,10 +912,10 @@ def step_menu_draw(g: Gate) -> str:
         "Array.from(document.querySelectorAll('[data-id=\"chart.menu\"] button[data-id]'))"
         ".map(function (el) { return el.getAttribute('data-id'); })")
     draws = [item for item in items if str(item).startswith("menu.draw.")]
-    expect(len(draws) == 10,
-           "chart.menu 的画线项：期望 10（八项工具 + 删除 + 撤销），实际 %d：%r"
+    expect(len(draws) == 11,
+           "chart.menu 的画线项：期望 11（九项工具 + 删除 + 撤销；`adr/0018` 加连续线段），实际 %d：%r"
            % (len(draws), items))
-    expect(len(items) == 18, "chart.menu 项数：期望 18（原 8 项 + 画线 10），实际 %d：%r"
+    expect(len(items) == 19, "chart.menu 项数：期望 19（原 8 项 + 画线 11，`docs/02` §7.3），实际 %d：%r"
            % (len(items), items))
     app.press("Escape")
     expect(app.wait_until(lambda: not app.visible("chart.menu"), timeout=10),
@@ -2010,3 +2010,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

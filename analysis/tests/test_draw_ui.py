@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """票 11 · 右键层的画线八项（真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 4 条里的 1 条 + `docs/08` §6 的风险条目）：
@@ -32,11 +32,12 @@ EIGHTEEN = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure", "menu.st
             "menu.indicator.params", "menu.overlay", "menu.chart.settings", "menu.csv",
             "menu.draw.horizontal", "menu.draw.vertical", "menu.draw.segment",
             "menu.draw.ray", "menu.draw.trend", "menu.draw.channel",
-            "menu.draw.rect", "menu.draw.golden", "menu.draw.delete", "menu.draw.undo"]
+            "menu.draw.rect", "menu.draw.golden", "menu.draw.polyline",
+            "menu.draw.delete", "menu.draw.undo"]
 DRAW_IDS = EIGHTEEN[8:]
 #: 八项 + 删除 + 撤销 = 10；这是 `menu.draw.*` 那一族的完整名单
 DRAW_TOOLS = ("horizontal", "vertical", "segment", "ray", "trend", "channel",
-              "rect", "golden")
+              "rect", "golden", "polyline")
 
 
 def sel(data_id: str) -> str:
@@ -271,9 +272,9 @@ def test_eight_tools_are_all_listed_and_each_arms_its_own_hint(app):
         "Array.from(document.querySelectorAll('%s button[data-id^=\"menu.draw.\"]'))"
         ".map(function(b){return b.textContent.trim().split(' ')[0];})" % MENU)
     # 十项：八种线 + 删除 + 撤销（标签的文字就是用户看到的那几个字）
-    assert labels[:8] == ["水平线", "垂直线", "线段", "射线", "趋势线", "通道线",
-                          "矩形", "黄金分割"], labels
-    assert labels[8:] == ["删除画线", "撤销"], labels
+    assert labels[:9] == ["水平线", "垂直线", "线段", "射线", "趋势线", "通道线",
+                          "矩形", "黄金分割", "连续线段"], labels
+    assert labels[9:] == ["删除画线", "撤销"], labels
 
     for tool in DRAW_TOOLS:
         open_menu(app)
@@ -290,3 +291,6 @@ def test_eight_tools_are_all_listed_and_each_arms_its_own_hint(app):
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(pytest.main([__file__, "-q", "-s"]))
+
+
+

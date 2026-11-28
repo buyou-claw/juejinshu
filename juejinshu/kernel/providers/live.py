@@ -88,13 +88,16 @@ LOAD_MS_ATTR = "_jjs_minute_load_ms"
 DRAWINGS_ATTR = "_jjs_drawings"
 
 #: 八项画线的种类名（与右键菜单一一对应；快照 `chart.drawings[].kind` 就是这些字面值）
+#: P2（`adr/0018` 决定 4）新增第九项 `polyline`：只增不改，八项的语义一个字不动。
 DRAW_KINDS: tuple[str, ...] = ("horizontal", "vertical", "segment", "ray", "trend",
-                               "channel", "rect", "golden")
+                               "channel", "rect", "golden", "polyline")
 #: 每种线要几个点（`adr/0014`：水平/垂直单击；线段/射线/趋势/矩形两点；通道三点；黄金两点）
 DRAW_POINT_COUNT: dict[str, int] = {
     "horizontal": 1, "vertical": 1, "segment": 2, "ray": 2, "trend": 2,
     "channel": 3, "rect": 2, "golden": 2,
 }
+#: 点数**下限**（只给顶点数可变的那几种）：`polyline` 是开口折线，≥2 才成形（`adr/0018` 决定 4）
+DRAW_MIN_POINTS: dict[str, int] = {"polyline": 2}
 #: 黄金分割的五档（`adr/0014`）。价位 = 起点价 + (终点价 - 起点价) × 比例，
 #: 即**起→终方向**：0.236 最靠近起点，1.0 就是终点（涨跌方向由两个价自己定）。
 GOLDEN_RATIOS: tuple[float, ...] = (0.236, 0.382, 0.5, 0.618, 1.0)
@@ -519,18 +522,24 @@ def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
 
 
 def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
-    """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定），记进撤销栈。"""
+    """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定；`polyline` 只查下限），记进撤销栈。"""
     kind = str(args.get("kind") or "").strip()
-    if kind not in DRAW_POINT_COUNT:
+    if kind not in DRAW_POINT_COUNT and kind not in DRAW_MIN_POINTS:
         raise KernelError("BAD_REQUEST",
                           f"没有这种画线：{kind or '（空）'}；只有 " + " / ".join(DRAW_KINDS))
     raw = args.get("points")
     if not isinstance(raw, (list, tuple)):
         raise KernelError("BAD_REQUEST", f"draw.add 要 points 列表（{kind} 要 "
-                          f"{DRAW_POINT_COUNT[kind]} 个点）")
-    want = DRAW_POINT_COUNT[kind]
-    if len(raw) != want:
-        raise KernelError("BAD_REQUEST", f"{kind} 要 {want} 个点，收到 {len(raw)} 个")
+                          f"{DRAW_MIN_POINTS.get(kind) or DRAW_POINT_COUNT[kind]} 个点）")
+    if kind in DRAW_MIN_POINTS:
+        floor = DRAW_MIN_POINTS[kind]
+        if len(raw) < floor:
+            raise KernelError("BAD_REQUEST",
+                              f"连续线段至少要 {floor} 个顶点，收到 {len(raw)} 个")
+    else:
+        want = DRAW_POINT_COUNT[kind]
+        if len(raw) != want:
+            raise KernelError("BAD_REQUEST", f"{kind} 要 {want} 个点，收到 {len(raw)} 个")
     points = [_draw_point(item) for item in raw]
     store = _draw_store(ctx)
     store["seq"] = int(store.get("seq") or 0) + 1
@@ -562,7 +571,7 @@ def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
 
 
 def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
-    """撤销上一步（加一条 / 删一条）；空栈报 `BAD_REQUEST`，不静默。"""
+    """撤销上一步（加一条 / 删一条 / 加顶点 / 改顶点）；空栈报 `BAD_REQUEST`，不静默。"""
     store = _draw_store(ctx)
     if not store["undo"]:
         raise KernelError("BAD_REQUEST", "没有可撤销的画线操作")
@@ -571,9 +580,67 @@ def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
     if action.get("op") == "add":
         store["items"] = [row for row in items if row["id"] != action.get("id")]
         return
+    # P2-04：顶点级的两步（`adr/0018` 决定 4 的「先删最后一个顶点、删完顶点才撤销整条」）
+    if action.get("op") in ("vertex.add", "vertex.move"):
+        row = next((r for r in items if r["id"] == action.get("id")), None)
+        if row is not None:
+            at = int(action.get("at") or 0)
+            points = row.get("points") or []
+            if action.get("op") == "vertex.add":
+                if 0 <= at < len(points):
+                    points.pop(at)
+            elif 0 <= at < len(points):
+                points[at] = dict(action.get("from") or points[at])
+            row["prices"] = [point["price"] for point in points]
+        return
     row = dict(action.get("drawing") or {})
     at = min(max(int(action.get("at") or 0), 0), len(items))
     items.insert(at, row)
+
+
+def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
+    """P2-04：连续线段的顶点操作（`adr/0018` 决定 4）。
+
+    `op="add"` 追加一个顶点；`op="move"` 改第 `at` 个顶点。两步都压进撤销栈，
+    `draw.undo` 反向执行 —— 于是「撤销」按用户画它的顺序回退：先退最后一个顶点，
+    顶点退到 2 个之后再撤一步就整条消失（栈里那条 `add` 负责），与决定 4 逐字一致。
+    只对 `kind=="polyline"` 有效：别的七项形状是定的，改点等于换一种线。
+    """
+    store = _draw_store(ctx)
+    items = store["items"]
+    try:
+        wanted = int(args.get("id"))
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", "画线的 id 要是整数") from None
+    row = next((r for r in items if r["id"] == wanted), None)
+    if row is None:
+        raise KernelError("BAD_REQUEST", f"没有这条画线：{wanted}")
+    if row.get("kind") != "polyline":
+        raise KernelError("BAD_REQUEST", "只有连续线段能改顶点")
+    op = str(args.get("op") or "").strip()
+    raw = args.get("point")
+    if raw is None:
+        raise KernelError("BAD_REQUEST", "draw.vertex 要 point={index, price}")
+    point = _draw_point(raw)
+    points = row.setdefault("points", [])
+    if op == "add":
+        points.append(point)
+        row["prices"] = [item["price"] for item in points]
+        _push_undo(store, {"op": "vertex.add", "id": row["id"], "at": len(points) - 1})
+        return
+    if op == "move":
+        try:
+            at = int(args.get("at"))
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", "op=move 要给 at（第几个顶点）") from None
+        if at < 0 or at >= len(points):
+            raise KernelError("BAD_REQUEST", f"这条折线没有第 {at} 个顶点（共 {len(points)} 个）")
+        old = dict(points[at])
+        points[at] = point
+        row["prices"] = [item["price"] for item in points]
+        _push_undo(store, {"op": "vertex.move", "id": row["id"], "at": at, "from": old})
+        return
+    raise KernelError("BAD_REQUEST", f"draw.vertex 的 op 只有 add / move，收到 {op or '（空）'}")
 
 
 def _drawings_payload(ctx: Any) -> tuple[list[dict[str, Any]], int]:
@@ -1662,6 +1729,8 @@ def install() -> None:
     bridge.register("draw.add", _cmd_draw_add)
     bridge.register("draw.delete", _cmd_draw_delete)
     bridge.register("draw.undo", _cmd_draw_undo)
+    # P2-04（`adr/0018` 决定 4）：连续线段的顶点加/改
+    bridge.register("draw.vertex", _cmd_draw_vertex)
     # 票 07（下单框与成交）
     bridge.register("order.open", _cmd_order_open)
     bridge.register("order.submit", _cmd_order_submit)

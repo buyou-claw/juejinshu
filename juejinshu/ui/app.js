@@ -1325,6 +1325,14 @@
       var map = { " ": "replay.next", ArrowUp: "chart.zoom.in", ArrowDown: "chart.zoom.out",
                   ArrowLeft: "chart.pan.left", ArrowRight: "chart.pan.right" };
       var combo = map[ev.key];
+      if (combo === "chart.pan.left" || combo === "chart.pan.right") {
+        /* P2-01：平移是渲染偏移（不是命令）。`docs/02` §7.4 早就写了 `← → 平移`，
+           但原来 `byId("chart.pan.left")` 拿到 null、按下去什么都不发 —— 这里给它落点。 */
+        if (state.screen !== "live" || !JJS.chart || !JJS.chart.panBy) return;
+        ev.preventDefault();
+        JJS.chart.panBy(combo === "chart.pan.left" ? 1 : -1);
+        return;
+      }
       if (combo) {
         var target = byId(combo);
         /* 这几个键只在实战屏有意义：在首页按 ↑/空格 不该发命令（会弹一条错误提示）；

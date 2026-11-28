@@ -553,6 +553,65 @@ class CDP:
         self._send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": point})
         self._send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
+    # ── P2：一次完整的手势（按下 → 移动 → 抬起 / 双指捏合 / 长按）──────────
+    # 单点 `tap_at` 只能证明「点得中」；手势要的是一串事件。这一组只负责派发，
+    # 「按住重绘 / 等终态」仍由调用方（`uiapp.App` 的封装）负责。
+    def touch_enable(self, *, points: int = 5) -> None:
+        """打开浏览器的触摸仿真（模拟环必须有：合成触摸要让页面收到 `pointerType=touch`）。"""
+        if getattr(self, "_touch_ready", False):
+            return
+        try:
+            self._send("Emulation.setTouchEmulationEnabled",
+                       {"enabled": True, "maxTouchPoints": int(points)})
+        except CDPError:
+            pass
+        self._touch_ready = True
+
+    @staticmethod
+    def _touch_point(x: float, y: float, ident: int = 0) -> dict[str, float]:
+        return {"x": float(x), "y": float(y), "id": int(ident),
+                "radiusX": 8, "radiusY": 8, "force": 1}
+
+    def touch_press(self, x: float, y: float) -> None:
+        self.touch_enable()
+        self._send("Input.dispatchTouchEvent",
+                   {"type": "touchStart", "touchPoints": [self._touch_point(x, y)]})
+
+    def touch_move(self, x: float, y: float) -> None:
+        self._send("Input.dispatchTouchEvent",
+                   {"type": "touchMove", "touchPoints": [self._touch_point(x, y)]})
+
+    def touch_release(self) -> None:
+        self._send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    def touch_drag(self, x0: float, y0: float, x1: float, y1: float,
+                   *, steps: int = 8) -> None:
+        """单指从 `(x0,y0)` 拖到 `(x1,y1)`：按下 → 若干中点 → 抬起。"""
+        self.touch_press(x0, y0)
+        for step in range(1, max(1, int(steps)) + 1):
+            ratio = step / float(max(1, int(steps)))
+            self.touch_move(x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio)
+        self.touch_release()
+
+    def touch_long_press(self, x: float, y: float, *, ms: int = 700) -> None:
+        """按住不动 `ms` 毫秒再抬起（长按 600ms 的判据要靠这个）。"""
+        self.touch_press(x, y)
+        time.sleep(max(0, int(ms)) / 1000.0)
+        self.touch_release()
+
+    def touch_pinch(self, cx: float, cy: float, d0: float, d1: float,
+                    *, steps: int = 8) -> None:
+        """双指以 `(cx,cy)` 为中点，指间距从 `d0` 变到 `d1`（变大 = 放大）。"""
+        self.touch_enable()
+        half0 = max(2.0, float(d0) / 2.0)
+        pts = [self._touch_point(cx - half0, cy, 1), self._touch_point(cx + half0, cy, 2)]
+        self._send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": pts})
+        for step in range(1, max(1, int(steps)) + 1):
+            half = half0 + (max(2.0, float(d1) / 2.0) - half0) * (step / float(max(1, int(steps))))
+            pts = [self._touch_point(cx - half, cy, 1), self._touch_point(cx + half, cy, 2)]
+            self._send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": pts})
+        self._send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
     def click_at(self, x: float, y: float, count: int = 1) -> None:
         """按视口坐标点一下（画布取点用）。**派发期间按住重绘**，与 `click` 同一条保险。
 

@@ -772,6 +772,70 @@ class App:
         with self._frozen():
             self._overlay_retry(lambda: self._double_click_unfrozen(selector_or_id))
 
+    # ── P2：触摸手势（模拟环用；真机环走同一个 `cdp` 接口，只是没有合成这一步）──
+    # 一条手势 = 一串 `Input.dispatchTouchEvent`。整套都**按住重绘**：4 Hz 重绘会在
+    # 「按下」与「抬起」之间换掉 `svg.chart-svg` 的 innerHTML，pointerup 就丢了
+    # （`cdp.click_at` 的注释记着鼠标那次的 40/40 丢）。手势层把捕获挂在宿主上，
+    # 这里再按住一道，两处一起保证「一次拖拽从头到尾是一串连续事件」。
+    def touch_press(self, x: float, y: float) -> None:
+        """按住（`touchStart`）。与 `touch_move`/`touch_release` 配套：读「按住时的准星读数」要用它。"""
+        self._note("touch_press", "%s,%s" % (round(x, 1), round(y, 1)))
+        page = self._need_cdp()
+        page._hold(True)
+        page.touch_press(x, y)
+
+    def touch_move(self, x: float, y: float) -> None:
+        """按住时移动（`touchMove`）。"""
+        self._need_cdp().touch_move(x, y)
+
+    def touch_release(self) -> None:
+        """抬起（`touchEnd`）并把重绘闸松开（松开那一拍会补画一帧）。"""
+        page = self._need_cdp()
+        try:
+            page.touch_release()
+        finally:
+            page._hold(False)
+
+    def touch_tap_at(self, x: float, y: float) -> None:
+        """在视口坐标轻点一下（真触摸，不是鼠标）。"""
+        self._note("touch_tap", "%s,%s" % (round(x, 1), round(y, 1)))
+        page = self._need_cdp()
+        page._hold(True)
+        try:
+            page.tap_at(x, y)
+        finally:
+            page._hold(False)
+
+    def touch_drag(self, x0: float, y0: float, x1: float, y1: float, *, steps: int = 8) -> None:
+        """单指从 `(x0,y0)` 拖到 `(x1,y1)`（平移 / 画线取点 / 拖手柄都用它）。"""
+        self._note("touch_drag", "%s,%s→%s,%s" % (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)))
+        page = self._need_cdp()
+        page._hold(True)
+        try:
+            page.touch_drag(x0, y0, x1, y1, steps=steps)
+        finally:
+            page._hold(False)
+
+    def touch_pinch(self, cx: float, cy: float, d0: float, d1: float, *, steps: int = 8) -> None:
+        """双指以 `(cx,cy)` 为中点，指间距 `d0 → d1`（变大 = 放大）。"""
+        self._note("touch_pinch", "%s,%s %s→%s" % (round(cx, 1), round(cy, 1), d0, d1))
+        page = self._need_cdp()
+        page._hold(True)
+        try:
+            page.touch_pinch(cx, cy, d0, d1, steps=steps)
+        finally:
+            page._hold(False)
+
+    def touch_long_press(self, x: float, y: float, *, ms: int = 700) -> None:
+        """按住不动 `ms` 毫秒（长按 600ms 那条判据）。"""
+        self._note("touch_long", "%s,%s %sms" % (round(x, 1), round(y, 1), ms))
+        page = self._need_cdp()
+        page._hold(True)
+        try:
+            page.touch_long_press(x, y, ms=ms)
+        finally:
+            page._hold(False)
+
     def _double_click_unfrozen(self, selector_or_id: str) -> None:
         x, y = self._need_cdp().aim(_pick(selector_or_id))
         self.click_xy(x, y, count=2)
@@ -1077,6 +1141,12 @@ _KEY_SPECS: dict[str, dict[str, Any]] = {
                 "nativeVirtualKeyCode": 38},
     "ArrowDown": {"key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40,
                   "nativeVirtualKeyCode": 40},
+    # P2：`← →` 是平移（`docs/02` §7.4 / §7.1）。以前只登记了上下，横向两键按不了 ——
+    # 门里要证明「平板单指拖」与「PC 按 ←」走的是同一个渲染偏移。
+    "ArrowLeft": {"key": "ArrowLeft", "code": "ArrowLeft", "windowsVirtualKeyCode": 37,
+                  "nativeVirtualKeyCode": 37},
+    "ArrowRight": {"key": "ArrowRight", "code": "ArrowRight", "windowsVirtualKeyCode": 39,
+                   "nativeVirtualKeyCode": 39},
     "Enter": {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
               "nativeVirtualKeyCode": 13, "text": "\r", "unmodifiedText": "\r"},
     "Escape": {"key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27,

@@ -105,6 +105,9 @@ def _probe(app: uiapp.App) -> dict:
 
 def _measure(app: uiapp.App, profile: Profile, screen: str) -> tuple[dict, list[str]]:
     _pin(app, profile)
+    # 先等能力位落定（`body[data-touch]` 由第一帧快照写入）：P2 的 48 命中全挂在
+    # `body[data-touch="true"]` 上，早量一拍量到的是 PC 尺寸 —— 那不是缺陷，是还没换挡。
+    app.wait_until(lambda: app.eval_js("document.body.dataset.touch") == "true", timeout=20)
     _show(app, screen)
     probe = _probe(app)
     bad = contract.failures(probe, allow_small=_allow(),
