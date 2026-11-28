@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import json
+import platform
 import random
 import re
 import struct
@@ -39,6 +40,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -73,6 +75,14 @@ BAR_KEYS = ("o", "h", "l", "c", "v")
 NUMBER_RE = re.compile(r"-?\d+(?:\.(\d+))?(?:[eE][-+]?\d+)?$")
 #: 直接扫文本用的（只在「夹具真的有长浮点」这类体检上用）
 TEXT_NUMBER_RE = re.compile(r"-?\d+\.(\d+)")
+
+#: gzip 侧**不随数据走、随 zlib 构建走**：同一份文本换个 Python/zlib 就是另一个字节数
+#: （2026-11-28 实测：3.12.14 + zlib 1.3.2 是 69558 B；3.14.7 + zlib 1.3.1.zlib-ng 是 71286 B，
+#: 各自连跑两次都稳定 —— 差的是**压缩实现**，不是我们这份文本）。只作票 03 的量级参考，不是判据。
+GZIP_SAMPLES: tuple[dict[str, Any], ...] = (
+    {"python": "3.12.14", "zlib": "1.3.2", "gzip_after_bytes": 69558},
+    {"python": "3.14.7", "zlib": "1.3.1.zlib-ng", "gzip_after_bytes": 71286},
+)
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -408,11 +418,16 @@ def test_worst_case_raw_bytes_stay_within_the_budget(worst):
 # ---------------------------------------------------------------- 报告（不在 pytest 里跑）
 
 def measure_worst_case() -> dict[str, Any]:
-    """最坏情况的一份实测（收敛前 / 收敛后 / 帧曲线 / 参考 gzip），给 `analysis/reports/snapshot_size.json`。
+    """最坏情况的一份实测（收敛前 / 收敛后 / 帧曲线 / gzip 参考），给 `analysis/reports/snapshot_size.json`。
 
-    夹具根目录用**固定名字**（`tempfile.gettempdir()/jjs-snapshot-size-fixture`）：
-    `records_dir` 这类绝对路径会进快照，随机后缀会让 gzip 那一列的字节数抖 1–3 B，
-    那样这份报告就不是「逐字节可复现」的了。代价是同一台机上不能并行跑两份本测量（罕见，重跑即得）。
+    可复现性的口径（2026-11-28 订正，t03 实测踩到）：
+
+    * **raw 侧**（`before` / `after` / `frames` / `decimals`）只取决于数据与小数位，
+      同一夹具、同一解释器逐字节可复现；夹具根目录因此用**固定名字**
+      （`tempfile.gettempdir()/jjs-snapshot-size-fixture`）—— `records_dir` 这类绝对路径会进快照，
+      随机后缀会让字节数跟着抖。代价是同一台机上不能并行跑两份本测量（罕见，重跑即得）。
+    * **gzip 侧随 zlib 构建浮动**（同一份文本：zlib 1.3.2 → 69558 B，zlib-ng 1.3.1 → 71286 B），
+      所以它只作票 03 的量级参考，判据只看 raw；`environment` 记下这一次是谁压的。
     """
     import gzip
     import shutil
@@ -447,8 +462,11 @@ def measure_worst_case() -> dict[str, Any]:
     indicator_tokens = [token for _path, token in _number_tokens(doc["chart"]["indicators"])]
     integral_volumes = sum(1 for key, token in bar_tokens
                            if key == "v" and _is_integral(token))
+    gzip_after = len(gzip.compress(text.encode("utf-8"), 6))
+    gzip_before = len(gzip.compress(raw_text.encode("utf-8"), 6))
+    known = sorted({sample["gzip_after_bytes"] for sample in GZIP_SAMPLES} | {gzip_after})
     return {
-        "version": "1.0",
+        "version": "1.1",
         "name": "snapshot_size",
         "ok": best["raw_bytes"] <= RAW_BUDGET_BYTES and length <= RAW_BUDGET_BYTES,
         "budget": {"raw_bytes": RAW_BUDGET_BYTES, "raw_kib": RAW_BUDGET_BYTES / 1024},
@@ -468,8 +486,15 @@ def measure_worst_case() -> dict[str, Any]:
         "ratio": round(length / before, 4),
         "worst_frame_bytes": best["raw_bytes"],
         "frames": frames,
-        "gzip_after_bytes": len(gzip.compress(text.encode("utf-8"), 6)),
-        "gzip_before_bytes": len(gzip.compress(raw_text.encode("utf-8"), 6)),
+        "gzip_after_bytes": gzip_after,
+        "gzip_before_bytes": gzip_before,
+        "gzip": {
+            "after_bytes": gzip_after,
+            "before_bytes": gzip_before,
+            "spread_bytes": [known[0], known[-1]],
+            "samples": [dict(sample) for sample in GZIP_SAMPLES],
+            "reproducible": "raw 侧逐字节可复现（同一份数据 + 同一套小数位）；gzip 侧随 zlib 构建浮动",
+        },
         "decimals": {
             "limit": DECIMALS,
             "bar_tokens": len(bar_tokens),
@@ -478,9 +503,18 @@ def measure_worst_case() -> dict[str, Any]:
             "indicator_max": max(_decimals(token) for token in indicator_tokens),
             "integral_volume_tokens": integral_volumes,
         },
+        "environment": {
+            "python": platform.python_version(),
+            "implementation": platform.python_implementation(),
+            "sys_version": sys.version.splitlines()[0].strip(),
+            "zlib": zlib.ZLIB_VERSION,
+            "zlib_runtime": getattr(zlib, "ZLIB_RUNTIME_VERSION", ""),
+        },
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "note": "只放可复现的读数：墙钟与绝对路径不进库（评审 A6）；gzip 那一列是"
-                "票 03 落地前的参考估算，不是线上行为",
+        "note": "raw 侧（before/after/frames/decimals）只取决于数据与小数位，同一夹具逐字节可复现；"
+                "gzip 侧（gzip_after_bytes / gzip_before_bytes）随 zlib 构建浮动，"
+                "区间见 gzip.spread_bytes，只作票 03 落地前的量级参考，不是线上行为。"
+                "墙钟与绝对路径不进库（评审 A6）。",
     }
 
 

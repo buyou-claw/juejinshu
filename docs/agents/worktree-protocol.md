@@ -56,6 +56,25 @@ git apply .tmp_x\before.patch                             # 贴回来
 - 提交信息前缀照 `docs/agents/issue-tracker.md` 那张表：`<NN>: ` / `merge: ` / `v0: ` / `评审 <编号>: ` / `accept_v0: `。
   写错前缀会被 `commit-msg` 钩子挡回来。
 
+## 合并门比提交门窄一档：改了界面的票要自己补 `--lane e2e`
+
+`.githooks` 里只有 `commit-msg` 与 `pre-commit`，**没有 `pre-merge-commit`**，所以库里任何
+`git merge` 都不会自动跑门；而 `fast` 车道是 `-m "not ui and not slow"`，**39 步验收根本不在里面**。
+
+2026-11-28 的实测代价：票 04 的静止帧短路把「`pinned` 松开后切回相位屏」一起短路掉了，
+`fast` 全绿、它自己的 ui 用例也全绿，合并之后 `accept_v0` 22 步红、`--lane e2e` 300 s 超时 ——
+四棵树各自都绿，坏在没有任何一道门看这一刀。
+
+所以合并前按改动面自己补一条，并把它写进合并回报：
+
+| 改动面 | 合并前必须跑 |
+|---|---|
+| `juejinshu/ui/**`（尤其 `app.js` 的路由/轮询） | `python analysis\gate.py --lane e2e`（39 步） |
+| `juejinshu/kernel/**` | `python analysis\gate.py --lane e2e` 或至少 `--lane fast` + 该票新用例 |
+| 只改文档 / `.scratch/**` | `python analysis\gate.py --lane docs` |
+
+merge 提交本身不走 `pre-commit`，所以**手动补跑**，别指望钩子。
+
 ## 跑门之前先清残留
 
 并行跑 UI 门会攒 headless Edge 与孤儿内核，攒够了下一次旅程会假超时：
