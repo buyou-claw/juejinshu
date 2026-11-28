@@ -14,3 +14,5 @@ ts	phase	decision	why	evidence	result
 2026-11-28T09:52	评审 4	浏览器进程树 + 门内两处读早了	全量门里 journey 卡死 240 s（现象 2/4 趟）	根因：cdp.close 只 terminate 主进程，GPU/renderer 子进程存活（一次 2 个，一轮 16 个）；改 taskkill /T 先行（顺序反了会踩 PID 复用打死隔壁内核）；副作用修掉 2 条读早了	green
 2026-11-28T10:41	full#1	收口第 1 趟	规格 §4 段 5：gate --lane full 退出 0	docs 绿 / pytest 1327 passed 0 failed / accept 39/39 74.4 s / journey 6/6 49.7 s	424.4 s green
 2026-11-28T10:46	full#2	收口第 2 趟（连跑）	判据要能连跑，不是碰一次运气	docs 绿 / pytest 1327 passed 0 failed / accept 39/39 82.6 s / journey 6/6 52.6 s	439.1 s green
+2026-11-28T10:58	评审 4 追补	孤儿判据按 profile 数进程 + journey 兜底 600 s	全量门里 journey 偶发卡到 240 s（2/4 趟），根因不是卡死而是 299 连点被慢机拖长	cdp.close 改成 taskkill /T 先行（顺序反了会踩 PID 复用打死隔壁内核）；孤儿用例改成按 profile 目录计数，docstring 如实写「它是护栏不是复现」	green
+2026-11-28T11:04	full#3	收口终跑（HEAD cb77ec3）	收口提交之后的 HEAD 上再验一趟	docs 绿 / pytest 1327 passed 0 failed 300.2 s / accept 39/39 93.1 s / journey 6/6 68.2 s	463.1 s green
