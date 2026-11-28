@@ -2,10 +2,14 @@
 
 - 端口默认 0（随机 loopback）；`JJS_PORT` 可指定；
 - 起好后若有 `JJS_READY_FILE`，把**实际端口**写进去（门靠它拿到地址）；
-- 静态目录默认 `juejinshu/ui/`（票 02 产）；目录还没有时 `/` 回 404，内核照活。
+- 静态目录默认 `juejinshu/ui/`（票 02 产）；目录还没有时 `/` 回 404，内核照活；
+- 只有 `/api/snapshot` 认 `Accept-Encoding`（`tablet-p1` 票 03）：客户端要了才压，
+  不要就逐字节回原文。`/api/health`、`/api/command` 与静态文件一律不压 —— 静态文件
+  本来就走浏览器缓存，最大的那一包（每帧 264.6 KiB 的图数据）才值得付压缩的 CPU。
 """
 from __future__ import annotations
 
+import gzip
 import json
 import mimetypes
 import os
@@ -35,6 +39,51 @@ MIME_OVERRIDES = {
 def _mime(path: Path) -> str:
     return MIME_OVERRIDES.get(path.suffix.lower()) or \
         (mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+
+
+#: `/api/snapshot` 的压缩级别（`tablet-p1` 票 03）。级别是拿实测曲线挑的，不是默认值：
+#: 1902 根的最长训练态、同一份 270972 B 的帧，本机实测 ——
+#:
+#:   level 1: 112.5 KiB  p95 2.1 ms   （超 100 KiB 的预算，弃）
+#:   level 3:  73.6 KiB  p95 5.0 ms
+#:   level 4:  72.0 KiB  p95 6.1 ms   ← 用这个
+#:   level 6:  69.6 KiB  p95 10–18 ms （只多省 2.4 KiB，机器一忙就顶到 15 ms 的判据线上）
+#:   level 9:  65.3 KiB  p95 21.8 ms  （违反本票的耗时判据）
+#:
+#: 一帧 4 Hz（播放 10 Hz）的路径上，省 2.4 KiB 不值多花一倍 CPU。
+#: 改这个常量要先重测：`analysis/tests/test_kernel_server_gzip.py` 用 `GZIP_LEVEL` 量 p95。
+GZIP_LEVEL = 4
+
+#: 同一份快照有两种线形态（原文 / gzip），中间层缓存必须按这个请求头分键。
+ACCEPT_ENCODING_VARY = "Accept-Encoding"
+
+#: 认的 gzip 名字：`gzip` 是浏览器发的，`x-gzip` 是历史别名，`*` 是「别的都行」。
+GZIP_TOKENS = frozenset({"gzip", "x-gzip", "*"})
+
+
+def accepts_gzip(header: str | None) -> bool:
+    """`Accept-Encoding` 里有没有能用的 gzip（`q=0` 视为明确拒绝，不猜客户端意图）。
+
+    只在 `/api/snapshot` 上问这一句：`Accept-Encoding: gzip, deflate, br` 是浏览器的默认头，
+    认 `br` / `deflate` 就要多引编码实现，本票只用标准库 gzip（`spec.md` 的「不做」）。
+    """
+    if not header:
+        return False
+    for chunk in header.split(","):
+        name, _, params = chunk.partition(";")
+        if name.strip().lower() not in GZIP_TOKENS:
+            continue
+        quality = 1.0
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    quality = float(value.strip())
+                except ValueError:
+                    quality = 1.0
+        if quality > 0:
+            return True
+    return False
 
 
 class KernelServer:
@@ -137,9 +186,23 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                 self.wfile.write(payload)
 
         def _json(self, status: int, data: Any,
-                  extra: dict[str, str] | None = None) -> None:
+                  extra: dict[str, str] | None = None,
+                  *, compressible: bool = False) -> None:
+            """JSON 回包。`compressible=True` 时才看 `Accept-Encoding`（只有 `/api/snapshot`）。
+
+            两种形态的**响应体语义完全一致**：解压后与原文逐字节相等（同一份 `json.dumps`）。
+            `Vary` 两种情况都发 —— 不压的那一路也要发，否则中间层会把 gzip 那份发给不要压缩的
+            客户端（票 03 的判据 5）。
+            """
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self._send(status, body, "application/json; charset=utf-8", extra)
+            headers = dict(extra or {})
+            if compressible:
+                headers["Vary"] = ACCEPT_ENCODING_VARY
+                if accepts_gzip(self.headers.get("Accept-Encoding")):
+                    # mtime=0：同一帧压出来的字节每次都一样，体积判据与回滚比对才可复现
+                    body = gzip.compress(body, GZIP_LEVEL, mtime=0)
+                    headers["Content-Encoding"] = "gzip"
+            self._send(status, body, "application/json; charset=utf-8", headers)
 
         def _text(self, status: int, text: str) -> None:
             self._send(status, text.encode("utf-8"), "text/plain; charset=utf-8")
@@ -153,7 +216,9 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                 self._json(200, {"ok": True, "version": __version__})
                 return
             if path == "/api/snapshot":
-                self._json(200, snapshot_payload(ctx), {"Cache-Control": "no-store"})
+                # 唯一认 Accept-Encoding 的端点（票 03）：客户端要了才压，不要就逐字节照旧
+                self._json(200, snapshot_payload(ctx), {"Cache-Control": "no-store"},
+                           compressible=True)
                 return
             if path == "/":
                 self._serve_static("index.html")
