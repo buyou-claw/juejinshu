@@ -140,15 +140,29 @@ class CDP:
             pass
         self._ws = None
         if self._proc is not None:
-            try:
-                self._proc.terminate()
-                self._proc.wait(timeout=5)
-            except Exception:
+            proc = self._proc
+            self._proc = None
+            # Windows 上 `terminate()` 只打死浏览器主进程，GPU / renderer / utility 子进程会留下来。
+            # 实测：关一次浏览器留 2 个孤儿，一轮 `--lane full` 攒到 16 个，随后把下一段的启动
+            # 拖慢到 4 倍（journey 从 55 s 胀到 240 s 撞超时）。
+            # 收法：**趁进程还活着**用 `taskkill /T` 连子树一起收。顺序不能反 —— 先 terminate
+            # 再 taskkill 会踩到 PID 复用（第一次就是这么把隔壁测试的内核打死了，三个
+            # `test_replay_ui` 报 ConnectionRefused）。
+            if proc.poll() is None and os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if proc.poll() is None:
                 try:
-                    self._proc.kill()
+                    proc.terminate()
                 except Exception:
                     pass
-            self._proc = None
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         if self._owns_profile and self._user_data_dir is not None:
             shutil.rmtree(self._user_data_dir, ignore_errors=True)
             self._user_data_dir = None

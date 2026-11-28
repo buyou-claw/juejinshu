@@ -103,8 +103,11 @@ def test_a_gap_ticket_prints_the_note_on_the_chart(app):
     assert got["chart"]["minute_note"] == GAP_TEXT, "内核先说清楚（票 06 的字段）"
     snap = to_period(app, "15m")
     assert snap["chart"]["minute_note"] == GAP_TEXT, "切周期不改这条提示"
+    # 切周期是内核状态先到位、界面下一帧才重画（4 Hz），所以这里等**界面终态**再断言，
+    # 不是发完立刻读 DOM（docs/05 §6）。等的是「状态到达」，判定只有一次。
+    assert wait(app, lambda: note_state(app)["visible"] is True, 6), \
+        "缺口票切到分钟周期，提示条必须上屏"
     state = note_state(app)
-    assert state["visible"] is True, "缺口票切到分钟周期，提示条必须上屏"
     assert state["text"] == GAP_TEXT, "文案逐字照印：%r" % (state["text"],)
 
 
@@ -125,8 +128,11 @@ def test_a_complete_ticket_has_no_note_at_all(app):
     assert got["chart"]["minute_note"] is None
     snap = to_period(app, "15m")
     assert snap["chart"]["minute_note"] is None
+    # 上一条用例把缺口票的提示条留在了节点里；这一局换票之后要等界面重画完再断言，
+    # 否则读到的是上一局的残影（不是产品错，是读早了）。
+    assert wait(app, lambda: note_state(app)["visible"] is False, 6), \
+        "完整票不许出现提示条"
     state = note_state(app)
-    assert state["visible"] is False, "完整票不许出现提示条"
     assert state["text"] == "", "没有提示时节点里也不许留字"
 
 
@@ -136,7 +142,8 @@ def test_switching_back_to_daily_hides_the_note(app):
     """判据 3：缺口票切回日线，提示消失（日线不看分钟缺口）。"""
     open_ticket(app, GAP_CODE)
     to_period(app, "15m")
-    assert note_state(app)["visible"] is True
+    assert wait(app, lambda: note_state(app)["visible"] is True, 6), \
+        "缺口票切到分钟周期，提示条必须上屏"
     to_period(app, "1d")
     assert wait(app, lambda: note_state(app)["visible"] is False, 6), \
         "切回日线后提示条还在"

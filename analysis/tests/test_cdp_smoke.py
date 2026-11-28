@@ -5,6 +5,10 @@
 """
 from __future__ import annotations
 
+import os
+import subprocess
+import time
+
 import pytest
 
 from analysis import cdp
@@ -101,3 +105,32 @@ def test_launch_accepts_overrides(page_url):
         assert abs(b.eval_js("window.innerWidth") - 800) <= 40  # 视口随窗口，不抠像素
     finally:
         b.close()
+
+
+def _edge_count() -> int:
+    """本机 msedge.exe 的进程数；非 Windows 返回 -1（这条用例只在 Windows 上判）。"""
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq msedge.exe", "/FO", "CSV"],
+                         capture_output=True, text=True).stdout
+    return sum(1 for line in out.splitlines() if line.lower().startswith('"msedge.exe"'))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="孤儿进程统计只在 Windows 上做")
+def test_closing_the_browser_kills_the_whole_process_tree(page_url):
+    """关浏览器要连子进程一起收（票 17）。
+
+    实测：`terminate()` 只打死浏览器主进程，GPU / renderer / utility 会留下来；一轮
+    `--lane full` 攒下 16 个 msedge 孤儿之后，下一段的启动从 55 s 胀到 240 s 超时。
+    这条用例就是那个现场的牙齿：关掉之后进程数必须回到开之前的基线。
+    """
+    before = _edge_count()
+    for round_no in range(1, 6):
+        b = cdp.CDP(headless=True, window_size=(1024, 768))
+        b.launch()
+        b.navigate(page_url)
+        assert _edge_count() > before, "第 %d 轮：浏览器没真的起进程，这条判据无意义" % round_no
+        b.close()
+        deadline = time.time() + 10
+        while time.time() < deadline and _edge_count() > before:
+            time.sleep(0.2)
+        left = _edge_count() - before
+        assert left <= 0, "第 %d 轮关掉之后还剩 %d 个 msedge 孤儿" % (round_no, left)
