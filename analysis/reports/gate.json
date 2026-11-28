@@ -1,12 +1,12 @@
 {
  "version": "1.0",
  "lane": "docs,fast",
- "ok": false,
- "exit": 1,
- "verdict": "red",
- "started_at": "2026-11-29T01:57:21+08:00",
- "finished_at": "2026-11-29T01:58:29+08:00",
- "duration_ms": 67782,
+ "ok": true,
+ "exit": 0,
+ "verdict": "green",
+ "started_at": "2026-11-29T01:59:37+08:00",
+ "finished_at": "2026-11-29T02:00:37+08:00",
+ "duration_ms": 60032,
  "git": {
   "branch": "v0.5-tablet-p2",
   "head": "c5048f5",
@@ -33,7 +33,7 @@
    "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 2276,
+   "duration_ms": 1504,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
@@ -48,11 +48,11 @@
   {
    "name": "fast",
    "kind": "pytest",
-   "ok": false,
-   "exit": 1,
-   "duration_ms": 65444,
-   "passed": 1218,
-   "failed": 2,
+   "ok": true,
+   "exit": 0,
+   "duration_ms": 58473,
+   "passed": 1221,
+   "failed": 0,
    "skipped": 1,
    "errors": 0,
    "retries": null,
@@ -60,33 +60,11 @@
    "selector": "analysis/tests -q --tb=short -m not ui and not slow",
    "report": null,
    "env_reason": null,
-   "failed_ids": [
-    "analysis/tests/test_kernel_bridge.py::test_contract_commands_are_known",
-    "analysis/tests/test_tablet_contract_logic.py::test_allowlist_file_is_wellformed"
-   ],
-   "output_tail": "............................................................ [ 35%]\n........................................................................ [ 41%]\n........................................................................ [ 47%]\n...............F........................................................ [ 53%]\n........................................................................ [ 58%]\n........................................................................ [ 64%]\n.............................................................s.......... [ 70%]\n........................................................................ [ 76%]\n........................................................................ [ 82%]\n........................................................................ [ 88%]\n................................................F....................... [ 94%]\n.....................................................................    [100%]\n================================== FAILURES ===================================\n______________________ test_contract_commands_are_known _______________________\nanalysis\\tests\\test_kernel_bridge.py:51: in test_contract_commands_are_known\n    assert set(COMMANDS) == set(bridge.KNOWN_COMMANDS)\nE   AssertionError: assert {'archive.del...ve.save', ...} == {'archive.del...ve.save', ...}\nE     \nE     Extra items in the right set:\nE     'draw.vertex'\nE     Use -v to get more diff\n______________________ test_allowlist_file_is_wellformed ______________________\nanalysis\\tests\\test_tablet_contract_logic.py:172: in test_allowlist_file_is_wellformed\n    assert entries, \"欠账表空了：要么真还清了，要么被误删\"\nE   AssertionError: 欠账表空了：要么真还清了，要么被误删\nE   assert {}\n=========================== short test summary info ===========================\nFAILED analysis/tests/test_kernel_bridge.py::test_contract_commands_are_known\nFAILED analysis/tests/test_tablet_contract_logic.py::test_allowlist_file_is_wellformed\n2 failed, 1218 passed, 1 skipped, 203 deselected in 63.57s (0:01:03)\n"
+   "failed_ids": [],
+   "output_tail": "........................................................................ [  5%]\n........................................................................ [ 11%]\n........................................................................ [ 17%]\n........................................................................ [ 23%]\n........................................................................ [ 29%]\n........................................................................ [ 35%]\n........................................................................ [ 41%]\n........................................................................ [ 47%]\n........................................................................ [ 53%]\n........................................................................ [ 58%]\n........................................................................ [ 64%]\n..............................................................s......... [ 70%]\n........................................................................ [ 76%]\n........................................................................ [ 82%]\n........................................................................ [ 88%]\n........................................................................ [ 94%]\n......................................................................   [100%]\n1221 passed, 1 skipped, 203 deselected in 57.00s\n"
   }
  ],
- "failures": [
-  {
-   "lane": "fast",
-   "test": "analysis/tests/test_kernel_bridge.py::test_contract_commands_are_known",
-   "key": null,
-   "status": "fail",
-   "retries": 0,
-   "bundle": null,
-   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
-  },
-  {
-   "lane": "fast",
-   "test": "analysis/tests/test_tablet_contract_logic.py::test_allowlist_file_is_wellformed",
-   "key": null,
-   "status": "fail",
-   "retries": 0,
-   "bundle": null,
-   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
-  }
- ],
+ "failures": [],
  "artifacts_failed": 0,
  "notes": [
   "显式 --lane"

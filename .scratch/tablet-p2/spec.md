@@ -245,13 +245,14 @@ P1 把「放在平板上还成不成立」的**几何**与**每帧成本**解决
 
 | 文件 | 判据（选摘） | 车道 |
 |---|---|---|
-| `analysis/tests/test_tablet_gesture.py` | 先缩进去（`visible < total`）再单指拖 120px → 渲染窗口左移且 `session.index` 不变；捏合 → `chart.zoom.visible` 变小且 `chart.view.index` 不变；长按 650ms → `chart.menu` 可见；双击 → 装填退出；`ArrowLeft` → 与单指拖同一个偏移 | `ui`+`slow` |
-| `analysis/tests/test_tablet_draw_rail.py` | 六键可见且 ≥48×48、PC 上不生成、`更多` 弹出 19 项菜单、装填提示行文案、准星读数与落点（`chart.drawings[0].points[0]` 与准星读到的 index/price 一致）、磁吸（`data-snap="1"` 时价格落在 K 线四价之一） | `ui`+`slow` |
-| `analysis/tests/test_tablet_polyline.py` | 3 点成形（`kind=polyline`、`points.length==3`）、`draw.vertex add` 后 +1、`draw.undo` 后 −1、撤到 2 点再撤 → 整条消失、双击结束装填、`prices` 与顶点一一对应 | `ui`+`slow` |
-| `analysis/tests/test_tablet_select_edit.py` | 点线 → 选中（加粗 + 手柄出现 + 浮动条可见）；手柄 ±11dp 命中、±13dp 不命中；拖手柄 → `points[at]` 变化且 `undo_depth` +1；点空白 → 取消选中且画线数不变 | `ui`+`slow` |
-| `analysis/tests/test_tablet_hit_targets.py` | 四视口（1363×909 / 1363×780 / 1222×764 / 909×1234）+ touch：`tablet_contract.failures()` 为空、`entries`/`deferred` 为空、`notes()` 里没有「欠账」也没有「可以从表里删」；`train.start` 与结算三键 68 高 | `ui`+`slow` |
-| `analysis/tests/test_kernel_draw_polyline.py` | `polyline` 1 点 → `BAD_REQUEST`；`draw.vertex` 对非 polyline → `BAD_REQUEST`；`move` 改的是第 `at` 个；撤销栈 20 的上限不变；结算/换局/切票清空 | `domain`（进 `fast`） |
-| `analysis/ux/journeys/drawings_touch.json` | 工具轨画水平线 → 连续线段 3 点 → 双击完成 → 选中 → 拖手柄 → snackbar 撤销 → 删除 → 图例读数逐次对齐 | `journey`（sim + device） |
+| `analysis/tests/test_tablet_gesture.py`（6 条） | 先缩进去（`visible < total`）再单指拖 120px → 渲染窗口左移且 `session.index` 不变；100% 可见时平移是空操作；捏合 → `chart.zoom.visible` 变小且 `chart.view.index` 不变；长按 650ms → `chart.menu` 可见（19 项）；双击 → 折线 3 顶点收尾；`ArrowLeft` → 与单指拖同一个偏移 | `ui`+`slow` |
+| `analysis/tests/test_tablet_draw_touch.py`（11 条） | 六键 48×48 + 命中自身；能力关掉工具轨消失；`更多` → 19 项；装填提示；准星读数 = 落点；磁吸（`data-snap="1"` 时落点就是 K 线价）；3 点成形与逐顶点撤销；选中 + 浮动条；手柄 ±11dp 命中 / ±13dp 不命中；拖手柄只改第 at 个；点空白只取消选中；snackbar 撤销与 4 s 过期 | `ui`+`slow` |
+| `analysis/tests/test_tablet_hit_targets.py`（6 条） | 四视口 × 两屏 `contract.failures()` 为空、`entries`/`deferred` 两段为空、`notes()` 无「欠账」；`train.start` 68×104 与结算三键的 68/104 口径 | `ui`+`slow` |
+| `analysis/tests/test_kernel_draw_polyline.py`（8 条） | `polyline` 1 点 → `BAD_REQUEST`；`draw.vertex` 对非 polyline → `BAD_REQUEST`；`move` 改第 `at` 个；撤销逐顶点、退到 2 后整条消失；栈 20；换局清空 | `domain`（进 `fast`） |
+| `analysis/ux/journeys/drawings_touch.json` | 工具轨画水平线 → 连续线段 3 点 → 双击完成 → 选中 → 拖手柄 → snackbar 撤销 → 删除 → 图例读数逐次对齐 | `journey`（**票 09 未完**） |
+
+> 落地时合并成三个 UI 文件而不是规格原先列的五个：手势、画线（工具轨/准星/连续线段/选中/兜底）、
+> 命中清账各自是「一台 App + 一个主题」，拆得更细只会让每条用例重复起一次内核与浏览器。
 
 **先例**：`test_tablet_contract*.py`（探针 + 合同 + 棘轮）、`test_shell_tablet_layout.py`（几何断言）、
 `journey.py` 的 `drawings` / `full_cycle`（画线路径）、`accept_v0` 的 `chart.drawings` 读法。
