@@ -49,6 +49,12 @@
 合计 55–90 s）；装钩子：`git config core.hooksPath .githooks`（本机已装）。钩子墙钟超过 90 s 就退回
 `docs` 一级 —— 慢钩子的下场是 `--no-verify` 常态化，比没有钩子更糟。
 `commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
+`git merge` 造合并提交前跑 `.githooks/pre-merge-commit` → `python analysis\pre_merge.py`：按改动面
+选车道（改了 `juejinshu/ui/**` 就补 `--lane e2e`，因为 `fast` 是 `-m "not ui and not slow"`，
+39 步验收不在里面）。快进合并不造提交，不经过它。
+
+评审（`code-review` 的 Standards 轴）另读 `docs/agents/review-checklist.md`：那七条是只有人能判的
+（判据必须能红、证据不许说过头、数字要带分母……），机械可判的都已进钩子或门。
 
 车道、入口、判决口径与失败诊断包见 `docs/05-测试框架.md`（第 1 步 marker 化已落：76 个文件声明层、
 车道守卫、`check_docs` 第 7 条与第 11 条；`run_tests.py --fast` 已删，选车道只有 `gate.py` 一份真值）。
@@ -62,6 +68,8 @@
 
 本机 `python` 的 stdio 默认 cp936，脚本打印中文或 `✓/✗` 会崩在打印阶段，看起来像业务失败。
 门一律在模块顶部 `sys.stdout.reconfigure(encoding="utf-8")`。
+用 `pwsh` 调 native 命令（`git` / `python`）时先 `[Console]::OutputEncoding=[Text.Encoding]::UTF8`，
+否则中文按 GBK 解成乱码、看起来像文件坏了（2026-11-28 读 `AGENTS.md` 就这么读错过一次）。
 
 ### T2 资源库在仓库外
 

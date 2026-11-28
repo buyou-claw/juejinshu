@@ -1,0 +1,14 @@
+#!/bin/sh
+# 合并门：`git merge` 造合并提交之前跑它（2026-11-28 加）。
+#
+# 之前 `.githooks` 只有 `commit-msg` 与 `pre-commit`，**任何 merge 都不跑门**；而
+# `--lane fast` 是 `-m "not ui and not slow"`，39 步验收不在里面。代价见票 04：
+# 四棵树各自全绿，合并后 `accept_v0` 22 步红、`--lane e2e` 300 s 超时。
+#
+# 判据写在 `analysis/pre_merge.py` 的文档里（按改动面选车道），这里是薄壳。
+# 快进合并（`--ff`）不造提交，所以不经过这里 —— 那种情况本来也没有「合并结果」要验。
+set -e
+
+cd "$(git rev-parse --show-toplevel)"
+
+python analysis/pre_merge.py
