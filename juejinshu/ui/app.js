@@ -337,13 +337,21 @@
   function setScreen(name, opts) {
     if (SCREENS.indexOf(name) < 0) return;
     var pin = !opts || opts.pin !== false;
-    if (state.screen !== name && pin) navStack.push(state.screen);
+    var switched = state.screen !== name;
+    if (switched && pin) navStack.push(state.screen);
     state.screen = name;
     document.body.dataset.screen = name;
     $$(".screen").forEach(function (el) {
       el.hidden = el.getAttribute("data-screen") !== name;
     });
     if (pin) state.pinned = name;
+    /* 换屏从顶上开始（docs/02 §2.1）：实战屏能滚之后，上一屏的滚动位置会被带过来，
+       看起来像「跳一下」，也会把图表顶端藏在状态条后面。只有换屏才复位 —— 同一屏
+       上的重绘（4 Hz 轮询会走到这里）不许把用户滚到的位置弹回去。 */
+    if (switched) {
+      var node = $('.screen[data-screen="' + name + '"]');
+      if (node) node.scrollTop = 0;
+    }
     layoutState();
   }
 
@@ -997,18 +1005,48 @@
   var snapSeq = 0;
   var appliedSeq = 0;
 
+  /* 「画上去的是哪一帧」的指纹（票 04，tablet-p1）：最近一次**真画过**的那份快照的
+     序列化文本。它不参与任何读数 —— 数据只有 `state.snap` 一份，这里只回答
+     「这一帧和上一帧是不是同一份」。文本完全相同就只换内部状态、一个 `render*` 都不调
+     （静止的 4 Hz 轮询在 2.5 倍 DPR 的屏上是纯发热）；文本一变就走完整重绘。
+     不许拿它当「脏标记」用：判「画什么」仍然只读 `state.snap`（见 `applySnapshot`）。 */
+  var lastSnapText = null;
+
   function nextSnapSeq() {
     snapSeq += 1;
     return snapSeq;
   }
 
-  function applySnapshot(snap, seq) {
+  /* 快照的序列化文本。`JSON.stringify` 对同一份内容稳定（键序来自内核的 dict 拼装顺序），
+     所以它可以当「同一帧」的判据；万一序列化不了（循环引用之类）就返回 null，
+     那一帧照常重绘 —— 宁可多画一次，也别把该画的吞掉。 */
+  function snapshotText(snap) {
+    try {
+      return JSON.stringify(snap);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* `opts.force`：这次是「用户刚动过手」的那一帧（命令响应），一律重绘，不参与短路。 */
+  function applySnapshot(snap, seq, opts) {
     if (!snap || typeof snap !== "object") return;
     if (seq !== undefined && seq !== null) {
       if (seq < appliedSeq) return;      /* 比已经画上去的那份还旧：丢掉 */
       appliedSeq = seq;
     }
+    var force = !!(opts && opts.force);
+    var text = snapshotText(snap);
+    if (!force && text !== null && lastSnapText !== null && text === lastSnapText) {
+      /* 静止帧：只更新内部状态，不调任何 `render*`（票 04；轮询频率不变，只是没有新数据的
+         那一帧不重画）。`state.snap` 照样换成最新这一份 —— 短路的是「画」，不是「收」：
+         用户点下去时界面照的必须是新数据，否则就成了「点了没反应」的错觉。 */
+      state.snap = snap;
+      state.phase = snap.phase || "idle";
+      return;
+    }
     state.snap = snap;
+    lastSnapText = text;
     var phase = snap.phase || "idle";
     var changed = phase !== state.phase;
     state.phase = phase;
@@ -1030,7 +1068,10 @@
     renderArchiveConfirm(snap);
     renderKernelToast(snap);
   }
-  JJS.applySnapshot = applySnapshot;
+  /* 门 / 排障用：注入一份快照**并强制重绘**。与轮询那条路分开 —— 只有轮询（和按住重绘后
+     补画的那一拍）才走「文本相同就短路」的比较；注入意味着「照这一份画一次」
+     （`test_shell_ui` / `test_live_ui` / `test_replay_ui` 靠它把造出来的帧画上去）。 */
+  JJS.applySnapshot = function (snap, seq) { applySnapshot(snap, seq, { force: true }); };
   JJS.applyThemeName = function (name) { applyThemeName(name); syncTweaks(); };
   JJS.applyCapabilities = function (caps) { applyCapabilities(caps || {}); };
   JJS.applyTokens = function (tokens) { applyTokens(tokens); };
@@ -1061,7 +1102,10 @@
           code: (data && data.error && data.error.code) || "",
           text: (data && data.error && data.error.text) || "" });
         if (state.sent.length > 50) state.sent.shift();
-        if (data && data.snapshot) applySnapshot(data.snapshot, seq);
+        /* 命令响应是「用户刚动过手」的那一帧：一律重绘（票 04 的三条不短路路径之一）。
+           它和轮询抢的是同一份快照文本 —— 用户点了「下一根 / 买 / 切主题 / 缩放」，
+           画上去的必须是这一发的结果，不能等下一拍轮询，也不能被「与上一帧相同」挡掉。 */
+        if (data && data.snapshot) applySnapshot(data.snapshot, seq, { force: true });
         if ((!data || data.ok !== true) && !quiet) {
           var err = (data && data.error) || {};
           toast(err.text || "命令没有生效：" + cmd);
@@ -1076,7 +1120,8 @@
   }
   JJS.send = send;
 
-  /* 按住 / 松开重绘（门在派发真实输入时用；`state.hold` 可嵌套，最后一个松手的人触发补画） */
+  /* 按住 / 松开重绘（门在派发真实输入时用；`state.hold` 可嵌套，最后一个松手的人触发补画）。
+     松手补画的是**轮询**的那一帧，所以仍走短路比较：按住期间内核没变过就不必白画一次。 */
   JJS.holdRender = function (on) {
     if (on) state.hold += 1;
     else state.hold = Math.max(0, state.hold - 1);
@@ -1104,6 +1149,7 @@
           state.pendingSnap = { snap: snap, seq: seq };
           return;
         }
+        /* 轮询这一条路走「文本与上一帧相同就短路」（票 04）：静止时只收数据、不重画。 */
         applySnapshot(snap, seq);
       })
       .catch(function () {
