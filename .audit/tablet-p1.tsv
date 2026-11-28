@@ -1,0 +1,7 @@
+ts	phase	decision	why	evidence	result
+2026-11-27T22:10	t01	视口自适应（1363×909 / 780 / 1024×600 三级）	三段式吃满高度、日期轴不再被裁（票面 6 条）	几何实测 687 高：主/量/副 250.2/54.2/84.6 → 280/44/96；1024×600 图表区 368→486 并纵向滚动；pytest test_shell_tablet_layout 7 passed；e2e 39/39（114.0 s）	green
+2026-11-28T00:40	t02	快照浮点收敛到 3 位（序列化前的纯函数）	单帧 raw 从 562.5 KiB 收到 264.6 KiB，最坏 ≤400 KiB（票面 6 条）	1902 根 / MA+MACD：576040 → 270996 B（47.0%），bar/indicator 最大 3 位；pytest test_snapshot_precision 全绿；fast 1185 passed	green
+2026-11-28T01:20	t03	/api/snapshot 支持 gzip（标准库，level 4）	最坏帧 gzip ≤100 KiB，且不带头时逐字节不变（票面 6 条）	raw 270980 B / gzip 73691 B；同帧 0.2719（护栏 0.30）、对收敛前 0.1279（0.20）；p95 6.1 ms ≤15 ms；e2e 39/39	green
+2026-11-28T02:30	t04	静止帧不重绘（快照文本相同只换内部状态）	2.5 倍屏上 4 Hz 轮询不再纯发热，且该画的三条路照画（票面 6 条）	静止 1 s 增量 8/8 → 0/0；下一根 4/13、4× 播放 16/23、切主题 3/12、改窗口 2/4；test_ui_idle_redraw 9 passed	green
+2026-11-28T03:40	t05	图表 DPR 上限 2（SVG 上的可观察产物）+ 比例进重画判据	2.5 倍屏读数 2、3 倍屏被按在 2 且一次不重画（票面 6 条；证据落偏离说明）	dpr 2.5 scale=2 / 1 倍 scale=1；2.5→3 paints=0，换屏 paints=1；坐标逐字节不变；test_canvas_dpr 7 passed	green
+2026-11-28T18:00	review	评审清单收口：12 should-fix + 7 nit 全修，1 blocker 带牙齿	跨票评审指出的两份真值/自证循环/恒真断言/口径打架（不属于任何一张票）	B1 拿掉修复即红、贴回即绿；S4 golden 270800 B + sha256（夹具根钉死）；S5/S6 改读 486/44；S9 静态判据进 fast；S10 口径「同一数据根下」；S11 报告 level 4；docs 366 条；fast 1193 passed / e2e 39/39 / docs green；延迟 0（S3 按任务只改文档、N6 票里注明截图已不可复验）	green

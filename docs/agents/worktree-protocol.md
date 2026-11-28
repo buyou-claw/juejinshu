@@ -20,8 +20,13 @@ git -C <你的树> status --porcelain              # 必须干净（脏了就说
 git -C <你的树> reset --hard v0.x-integration   # 落后就对齐，动手之前做
 ```
 
-一条票做完：`git merge v0.x-integration --no-edit` 把集成分支的进展并进来，冲突自己解，
-解完重跑自己的验收。**别把冲突留给集成的人**。
+一条票做完：`git merge -m "merge: <NN> <标题>" v0.x-integration` 把集成分支的进展并进来，
+冲突自己解，解完重跑自己的验收。**别把冲突留给集成的人**。
+
+**别用 `--no-edit`**：它产出 `Merge branch 'v0.x-integration' into ticket/…`，不在
+`issue-tracker.md` 的五种前缀里 —— 2026-11-28 的 17 条 `Merge branch …` 就是这么来的，
+`commit-msg` 钩子放行、记录却不合规。前缀表**不为 Merge 开豁免**：`merge: <NN> <标题>`
+本来就是给合并提交准备的（见 `issue-tracker.md` 第 2 行），手写标题只是把它用起来。
 
 ## 别用 `git stash`：栈是全仓库共用的
 
