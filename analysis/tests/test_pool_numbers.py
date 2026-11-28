@@ -61,3 +61,21 @@ def test_the_real_tree_agrees_with_the_real_pool():
     if expected is None:
         pytest.skip("这台机器上没有资源库，算不出真实池子数")
     assert check_docs.pool_findings(check_docs.ROOT, expected) == []
+
+
+def test_a_wrong_excluded_number_is_a_finding(tmp_path):
+    """「排除 N 只」对着 `pool.json` 的 `excluded` 条数查：它现算不出来，只能读生成物。"""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "pool.json").write_text(
+        json.dumps({"codes": [{"code": "sh600004"}],
+                    "excluded": [{"code": "sh600000"}, {"code": "sz000002"}]},
+                   ensure_ascii=False), encoding="utf-8")
+    _docs(tmp_path, "被排除的 1147 只不是坏了，是分钟不全；\n")
+    assert check_docs.pool_excluded(tmp_path) == 2
+    assert check_docs.pool_excluded_claims(tmp_path) == [("docs/08-规格.md", 1, 1147)]
+
+
+def test_excluded_claims_skip_a_historical_line(tmp_path):
+    _docs(tmp_path, "被排除的 1147 只（粗测，作废）\n")
+    assert check_docs.pool_excluded_claims(tmp_path) == []

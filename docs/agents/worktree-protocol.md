@@ -10,7 +10,8 @@ E:\ai_project\juejinshu-wt\_integration   集成分支（v0.x-integration），�
 E:\ai_project\juejinshu-wt\tNN     一张票一棵树，分支名同目录名
 ```
 
-开树：`git worktree add E:\ai_project\juejinshu-wt\t07 -b t07 v0.2-integration`。
+开树：`git worktree add E:\ai_project\juejinshu-wt\t07 -b ticket/07-<slug> v0.2-integration`。
+目录名用 `t<NN>` 图短，分支名照 `issue-tracker.md` 的 `ticket/<NN>-<slug>`；两者靠这条约定对上。
 
 开工前先对齐基线，别在落后两天的树上写代码：
 
@@ -50,5 +51,6 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
 
 ## 收票
 
-一张票做完，在票文件里勾选项、`**状态：**` 改成 `resolved`，末尾追加「交付证据」：
-命令 + 关键数字 + commit sha。集成分支收口时再把这些证据汇总进 `.audit/`。
+一张票做完，按 `docs/agents/issue-tracker.md` 的「Ticket format」与「收尾」：勾选项改 `[x]`、
+状态行改 `resolved`、末尾追加「交付证据」（命令 + 关键数字 + commit sha）。字段名以那份文档为准，
+不要在这里另立一套。集成分支收口时再把这些证据汇总进 `.audit/`。

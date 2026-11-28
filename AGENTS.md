@@ -45,9 +45,9 @@
 | `python tools\exp.py --check --all` | **体验自检**（不是验收门）：7 个场景各起一次内核 → `/api/snapshot` → 需要开局的再发 `train.start`，退出码 0/1/2；不开窗口 | **4 秒**（实测 4.1–4.3 s，7/7） |
 | `start.cmd` / `python tools\exp.py <场景>` | **体验启动**：定位资源库（含 v1 主 clone 那一跳）+ 场景预设 + 开 Edge 应用窗；场景与排障见 `docs/06` | 起窗即用 |
 
-提交时 `.githooks/pre-commit` 只跑 `python analysis\gate.py --lane docs`（**1.7–2.8 s**）；装钩子：
-`git config core.hooksPath .githooks`（本机已装）。2d-2 的 `--lane docs,fast` 写在钩子注释里，等 fast
-转绿再开（fast 塞进钩子的下场是每次提交被拒，然后 `--no-verify` 绕过，钩子等于没有）。
+提交时 `.githooks/pre-commit` 跑 `python analysis\gate.py --lane docs,fast`（docs 约 2 s + fast 约 60 s，
+合计 55–90 s）；装钩子：`git config core.hooksPath .githooks`（本机已装）。钩子墙钟超过 90 s 就退回
+`docs` 一级 —— 慢钩子的下场是 `--no-verify` 常态化，比没有钩子更糟。
 `commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
 
 车道、入口、判决口径与失败诊断包见 `docs/05-测试框架.md`（第 1 步 marker 化已落：76 个文件声明层、

@@ -42,6 +42,9 @@ from . import cdp
 #: 不必拿到实例也能判红：`conftest` 的收尾钩子只看这个列表的增量。
 EARLY_READS: list[dict[str, Any]] = []
 
+#: `App.settle()` 等的那一拍：界面每 250 ms 轮询一次内核（`docs/05` §6）。
+SETTLE_SECONDS = 0.25
+
 
 class AppError(RuntimeError):
     """门宿主自己的失败：内核没起来、页面没加载。"""
@@ -355,17 +358,16 @@ class App:
         finally:
             self._in_wait = previous
 
-    def settle(self, frames: int = 1, timeout: float = 3.0) -> None:
-        """等界面走过 N 拍（4 Hz 轮询一轮，250 ms）。
+    def settle(self, timeout: float = 3.0) -> None:
+        """等界面走过一拍（4 Hz 轮询一轮，250 ms）。
 
         `docs/05` §6 的正解是等**可观测终态**（`expect()` / `wait_until`）。少数场合压根没有
         终态可等：例如「先读当前取色值，再决定往哪个颜色改」，读到的值本身就是下一步的输入。
-        这时用这一条：等下一拍再读，读到的就是界面自己的真值，不是上一帧的残影。
+        这时用这一条：等一拍再读，读到的就是界面自己的真值，不是上一帧的残影。
         它只等一次，不重试断言；不要拿它替代 `expect()`。
         """
         started = time.monotonic()
-        budget = 0.25 * max(1, int(frames))
-        self.wait_until(lambda: time.monotonic() - started >= budget, timeout=timeout)
+        self.wait_until(lambda: time.monotonic() - started >= SETTLE_SECONDS, timeout=timeout)
 
     def shot(self, name: str) -> Path:
         target = self._root / "screenshots" / f"{name}.png"

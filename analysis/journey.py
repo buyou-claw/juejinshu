@@ -415,7 +415,10 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
             if every:
                 time.sleep(every)
         if check is not None:
-            waited = wait_predicate(app, until, ms, "点 %s ×%d 之后" % (ident, times))
+            # 连点 N 下之后的等待预算按点击数给：慢机上一次点击 1.2 s 的话，299 下本身就要 6 分钟，
+            # 用固定的 240 s 会把「慢」判成「没到位」（2026-11-28 的 full_cycle 就这么红过）。
+            wait_ms = max(ms, times * 1.5)
+            waited = wait_predicate(app, until, wait_ms, "点 %s ×%d 之后" % (ident, times))
             return "点 %s ×%d → %.1fs 到位" % (ident, times, waited)
         return "点 %s ×%d" % (ident, times)
 

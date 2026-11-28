@@ -1,17 +1,17 @@
 {
  "version": "1.0",
- "lane": "docs,fast",
+ "lane": "teeth",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-28T12:31:22+08:00",
- "finished_at": "2026-11-28T12:32:26+08:00",
- "duration_ms": 63905,
+ "started_at": "2026-11-28T12:54:08+08:00",
+ "finished_at": "2026-11-28T12:54:15+08:00",
+ "duration_ms": 6452,
  "git": {
   "branch": "v0.3-retro",
-  "head": "612f56f",
+  "head": "0cb623b",
   "dirty": "1",
-  "head_after": "612f56f"
+  "head_after": "0cb623b"
  },
  "stale": false,
  "seed": null,
@@ -29,39 +29,39 @@
  },
  "lanes": [
   {
-   "name": "docs",
-   "kind": "docs",
+   "name": "teeth",
+   "kind": "selfcheck",
    "ok": true,
    "exit": 0,
-   "duration_ms": 1425,
+   "duration_ms": 4002,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "docs",
+   "selector": "selfcheck",
    "report": null,
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（360 条检查）\n"
+   "output_tail": "[selfcheck] 把 status.price 的期望改成「末根收盘 +1」，门必须变红、退出码 1\n[selfcheck] seed=1 资源库=E:\\ai_project\\trader-pratice\\resource_lib 临时根=C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-accept-ep40o55j\n  ✓ start.entry              526 ms  首页就绪，唯一入口 train.start 可点（资源库就绪 · 正在读取行情清单…）\n  ✓ start.params              88 ms  资金 500000 生效；高级设置可展开（5 项 chip 就位）\n  ✓ start.span                66 ms  跨度 334 个交易日（300–500 自定义，≥300 判据成立）\n  ✓ start.blind              365 ms  双盲两开关独立可关可开（'日期 · 名称' → '名称' → 回来）；做空已开启\n  ✓ shell.route              136 ms  四屏路由：home→settings→home / archive / tools（首页收起 nav.home，设置屏出现）\n  ✓ flow.random_start        357 ms  随机开局 183 ms：跨度 334 交易日、假名 GP26203562、正文无日期/代码\n  ✗ chart.daily               94 ms  status.price：期望 6.60（末根收盘+1，selfcheck 故意改坏），实际 '5.60'（真值 5.60）\n[selfcheck] 红：chart.daily、chart.periods、chart.indicators、trade.four_way、live.position、replay.play、chart.zoom、session.expiry…｜失败 33 步｜覆盖 6/39｜3542 ms｜seed=1｜HEAD=0cb623b｜报告 C:\\Users\\Administrator\\AppData\\Local\\Temp\\jjs-selfcheck.json\n[selfcheck] 退出码 1，失败 1 步：chart.daily\n[selfcheck] ✓ 门有牙齿：一条断言改坏就红\n"
   },
   {
-   "name": "fast",
+   "name": "teeth",
    "kind": "pytest",
    "ok": true,
    "exit": 0,
-   "duration_ms": 62384,
-   "passed": 1159,
+   "duration_ms": 2353,
+   "passed": 41,
    "failed": 0,
-   "skipped": 1,
+   "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
+   "selector": "analysis/tests -q --tb=short -m gate and not slow",
    "report": null,
    "env_reason": null,
    "failed_ids": [],
-   "output_tail": "........................................................................ [  6%]\n........................................................................ [ 12%]\n........................................................................ [ 18%]\n........................................................................ [ 24%]\n........................................................................ [ 31%]\n........................................................................ [ 37%]\n........................................................................ [ 43%]\n........................................................................ [ 49%]\n........................................................................ [ 55%]\n........................................................................ [ 62%]\n........................................................................ [ 68%]\n...........................s............................................ [ 74%]\n........................................................................ [ 80%]\n........................................................................ [ 86%]\n........................................................................ [ 93%]\n........................................................................ [ 99%]\n........                                                                 [100%]\n1159 passed, 1 skipped, 144 deselected in 60.67s (0:01:00)\n"
+   "output_tail": ".........................................                                [100%]\n41 passed, 1265 deselected in 1.58s\n"
   }
  ],
  "failures": [],
@@ -72,6 +72,6 @@
  "host": {
   "python": "3.14.7",
   "os": "win32",
-  "lane_env": "docs,fast"
+  "lane_env": "teeth"
  }
 }

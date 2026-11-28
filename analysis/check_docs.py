@@ -59,6 +59,8 @@ POOL_CLAIMS = (
     re.compile(r"训练池[^。\n|]{0,14}?([0-9][0-9,]{2,5})\s*只"),
     re.compile(r"当前\s*([0-9][0-9,]{2,5})\s*只"),
 )
+#: 「排除了几只」的说法。它只在 `pool.json` 存在时才查（`excluded` 现算不出来）。
+POOL_EXCLUDED = re.compile(r"(?:被)?排除的?\s*([0-9][0-9,]{2,5})\s*只")
 POOL_SKIP = ("作废", "粗测", "校正", "对不上", "→")
 
 
@@ -90,12 +92,41 @@ def pool_size(root: Path) -> int | None:
         if lib is None:
             return None
         return len(pool_mod.codes(ResourceLibrary(lib)))
-    except Exception:                                        # noqa: BLE001 - 没库/接口变了都算「算不出来」
+    except (Exception, SystemExit):                          # noqa: BLE001 - 没库时那条路会 sys.exit
+        # `resolve_resource_lib` 在四条路都不通时是 `SystemExit`，不是 Exception；
+        # 只捕 Exception 的话，没装资源库的机器上整个 docs 车道会崩、提交钩子会把每次提交拒掉。
         return None
+
+
+def pool_excluded(root: Path) -> int | None:
+    """`pool.json` 里被排除的只数；没有生成物就是 None（现算不出来，只能读文件）。"""
+    import json
+
+    from juejinshu.core import paths
+
+    for path in (root / "cache" / "pool.json", paths.pool_path()):
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        excluded = payload.get("excluded")
+        if isinstance(excluded, list):
+            return len(excluded)
+    return None
 
 
 def pool_claims(root: Path) -> list[tuple[str, int, int]]:
     """文档里「训练池 N 只 / 当前 N 只」的当前口径说法：(相对路径, 行号, 数)。"""
+    return _scan_claims(root, POOL_CLAIMS)
+
+
+def pool_excluded_claims(root: Path) -> list[tuple[str, int, int]]:
+    """文档里「排除 N 只」的当前口径说法。"""
+    return _scan_claims(root, (POOL_EXCLUDED,))
+
+
+def _scan_claims(root: Path, patterns: tuple[re.Pattern[str], ...]
+                 ) -> list[tuple[str, int, int]]:
     found: list[tuple[str, int, int]] = []
     doc_paths = sorted((root / "docs").rglob("*.md"))
     glossary = root / "GLOSSARY.md"
@@ -109,7 +140,7 @@ def pool_claims(root: Path) -> list[tuple[str, int, int]]:
         for line_no, line in enumerate(text.splitlines(), 1):
             if any(marker in line for marker in POOL_SKIP):
                 continue
-            for pattern in POOL_CLAIMS:
+            for pattern in patterns:
                 for match in pattern.finditer(line):
                     value = int(match.group(1).replace(",", ""))
                     found.append((str(path.relative_to(root)).replace("\\", "/"), line_no, value))
@@ -465,6 +496,20 @@ def main() -> int:
                     "%d 处与真实池子数 %d 不一致，见上面逐条" % (len(wrong), expected_pool))
         check(f"第12条 %d 处池子说法都是 %d 只" % (len(claims), expected_pool),
               bool(claims) and not wrong, pool_fix)
+
+        # 「排除了几只」只在有 `pool.json` 时查：`excluded` 名单现算不出来。
+        expected_excluded = pool_excluded(ROOT)
+        if expected_excluded is not None:
+            out_claims = pool_excluded_claims(ROOT)
+            out_wrong = [item for item in out_claims if item[2] != expected_excluded]
+            for rel, line, value in out_wrong:
+                check(f"第12条 {rel}:{line} 的排除数 = {expected_excluded}", False,
+                      f"把这一行的 {value} 改成 {expected_excluded}"
+                      "（`pool.json` 的 `excluded` 条数；历史粗测要标「作废/粗测」才跳过）")
+            check(f"第12条 %d 处排除数说法都是 %d 只" % (len(out_claims), expected_excluded),
+                  not out_wrong,
+                  "%d 处与 `pool.json` 的 excluded 条数不一致" % len(out_wrong) if out_wrong
+                  else "")
 
     # ---- 结果 -------------------------------------------------------------
     if problems:
