@@ -77,6 +77,8 @@ class CDP:
         self._proc: subprocess.Popen | None = None
         self._ws: Any = None
         self._next_id = 0
+        #: `Performance.enable` 只发一次（重复开没有副作用，但会白占一次往返）
+        self._perf_enabled = False
         #: 连接断掉的原因（`None` = 还活着）；门据此把「环境失败」和「产品红」分开报
         self.broken: str | None = None
         #: 最近一次命中层检查的结论（`ok` 或「谁在上面」），点歪时写进报错与诊断包
@@ -222,6 +224,26 @@ class CDP:
                 raise CDPError(f"{method} 失败：{message['error']}")
             return dict(message.get("result") or {})
         raise CDPError(f"{method} 超时（{self.timeout}s）")
+
+    # -- 性能指标 ---------------------------------------------------
+    def metrics(self) -> dict[str, float]:
+        """`Performance.getMetrics` 的一次读数（`name → value`）。
+
+        `LayoutCount` / `RecalcStyleCount` 是「这一帧到底重没重排/重算样式」的唯一可观察判据
+        （`tablet-p1` 票 04）。两个都是**累计值**：判增量由调用方前后各取一次相减，
+        这里不替它记基线 —— 省一次往返，也免得两次读数之间混进别的动作。
+        """
+        if not self._perf_enabled:
+            self._send("Performance.enable")
+            self._perf_enabled = True
+        payload = self._send("Performance.getMetrics")
+        out: dict[str, float] = {}
+        for item in payload.get("metrics") or []:
+            try:
+                out[str(item["name"])] = float(item["value"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
 
     # -- 页面 -------------------------------------------------------
     def navigate(self, url: str) -> None:

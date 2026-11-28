@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import dataclasses
+import gzip
 import json
 import os
 import subprocess
@@ -48,6 +50,39 @@ SETTLE_SECONDS = 0.25
 
 class AppError(RuntimeError):
     """门宿主自己的失败：内核没起来、页面没加载。"""
+
+
+@dataclasses.dataclass(frozen=True)
+class SnapshotWire:
+    """一次 `/api/snapshot` 的**线上字节**（`tablet-p1` 票 02/03 的量尺）。
+
+    体积、编码、压缩比只能问线上字节：解析成 dict 再看就丢掉了「17 位浮点」与 gzip 的差别，
+    而那正是要收敛的东西（票 02/03 的判据要求里写死了这一条）。
+    """
+
+    status: int
+    headers: dict[str, str]
+    wire: bytes
+    elapsed_ms: float
+
+    @property
+    def content_encoding(self) -> str:
+        return (self.headers.get("content-encoding") or "").strip().lower()
+
+    @property
+    def length(self) -> int:
+        """线上字节数：压缩过就是压缩后的大小。"""
+        return len(self.wire)
+
+    def body(self) -> bytes:
+        """解压后的字节：认 `Content-Encoding: gzip`，其他编码原样回。"""
+        if self.content_encoding == "gzip":
+            return gzip.decompress(self.wire)
+        return self.wire
+
+    def text(self) -> str:
+        """解压后的 JSON 文本（正则扫小数位、逐字节比对都用它）。"""
+        return self.body().decode("utf-8")
 
 
 class App:
@@ -274,6 +309,31 @@ class App:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             return json.loads(exc.read() or b"{}")
+
+    def snapshot_wire(self, accept_encoding: str | None = "gzip") -> SnapshotWire:
+        """按指定 `Accept-Encoding` 拉一次 `/api/snapshot`：线上字节 + 响应头 + 耗时。
+
+        `accept_encoding=None` = 一个 `Accept-Encoding` 头都不带，拿「改动前那一份」的基线字节
+        （票 03 的回归断言、票 02 的体积对比都从这一条取）。压缩与否由响应头说话，
+        这里不猜：要看解压后的东西就调 `SnapshotWire.body()/text()`。
+        """
+        headers = {} if accept_encoding is None else {"Accept-Encoding": accept_encoding}
+        request = urllib.request.Request(self.url + "api/snapshot", headers=headers)
+        started = time.monotonic()
+        with urllib.request.urlopen(request, timeout=10) as resp:
+            wire = resp.read()
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            got = {str(key).lower(): str(value) for key, value in resp.headers.items()}
+            return SnapshotWire(status=int(resp.status), headers=got, wire=wire,
+                                elapsed_ms=elapsed_ms)
+
+    def cdp_metrics(self) -> dict[str, float]:
+        """`Performance.getMetrics` 的读数（`LayoutCount` / `RecalcStyleCount` 等）。
+
+        全是**累计值**：判「这一秒有没有重画」= 前后各取一次相减（票 04）。不在这里记基线，
+        免得两次读数之间混进别的动作还说成是轮询的锅。
+        """
+        return self._need_cdp().metrics()
 
     # -- 界面动作 ---------------------------------------------------
     # -- 界面动作 ---------------------------------------------------
