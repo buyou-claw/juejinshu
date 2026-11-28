@@ -1,0 +1,63 @@
+{
+ "version": "1.0",
+ "name": "snapshot_size",
+ "ok": true,
+ "budget": {
+  "raw_bytes": 409600,
+  "raw_kib": 400.0
+ },
+ "fixture": {
+  "seed": 20260101,
+  "lib": "fake-float32（真资源库的 <5f 精度）",
+  "symbol": "sh600000",
+  "span_days": 1902,
+  "bars_on_chart": 1902,
+  "window_days": 1780,
+  "indicators": "MA+MACD",
+  "hide_date": true
+ },
+ "before": {
+  "raw_bytes": 576040,
+  "raw_kib": 562.5
+ },
+ "after": {
+  "raw_bytes": 270996,
+  "raw_kib": 264.6
+ },
+ "ratio": 0.4704,
+ "worst_frame_bytes": 270996,
+ "frames": [
+  {
+   "bars": 123,
+   "raw_bytes": 27869
+  },
+  {
+   "bars": 568,
+   "raw_bytes": 89026
+  },
+  {
+   "bars": 1013,
+   "raw_bytes": 149793
+  },
+  {
+   "bars": 1457,
+   "raw_bytes": 210262
+  },
+  {
+   "bars": 1902,
+   "raw_bytes": 270996
+  }
+ ],
+ "gzip_after_bytes": 69558,
+ "gzip_before_bytes": 224151,
+ "decimals": {
+  "limit": 3,
+  "bar_tokens": 9510,
+  "bar_max": 3,
+  "indicator_tokens": 16845,
+  "indicator_max": 3,
+  "integral_volume_tokens": 1902
+ },
+ "generated_at": "2026-11-28T15:22:18+0800",
+ "note": "只放可复现的读数：墙钟与绝对路径不进库（评审 A6）；gzip 那一列是票 03 落地前的参考估算，不是线上行为"
+}
