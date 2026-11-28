@@ -1,21 +1,14 @@
 #!/bin/sh
 # 提交前门（`git config core.hooksPath .githooks` 之后生效）。
 #
-# 只跑 `gate.py --lane docs` 一条（约 1 s）：文档与代码对齐（六条口径 + 车道声明 + 卫生）。
+# 跑 `gate.py --lane docs,fast`（docs 约 2 s + fast 约 60 s）：文档与代码对齐 + 全量快用例。
 # 为什么不再直接调 `check_docs.py`：判决要统一口径与尾行（docs/05 §1、§3），
-# 而 `gate.json` 也要留下这一次的结论。为什么不在钩子里跑快车道：fast 现在是红的
-# （并行复盘重构，docs/03 §14 已改、产品未跟上），塞进来等于每次提交被拒，
-# 最后一定被 `--no-verify` 绕过，钩子等于没有。
+# 而 `gate.json` 也要留下这一次的结论。
 #
-# 2d-2（**未启用**，别急着打开）：fast 车道转绿之后，把下面这一行
-#     python analysis/gate.py --lane docs
-# 换成
-#     python analysis/gate.py --lane docs,fast
-# 触发条件全部满足才换：
-#   1. `python analysis/gate.py --lane fast` 退出 0（今天 902 passed / 5 failed，红）；
-#   2. 换完实测钩子墙钟 ≤90 s（今天 docs 1 s + fast 约 50–85 s，取决于机器忙闲）；
-#   3. 先在本地跑三次 `git commit --no-verify` 之外的真提交，确认没有偶发红。
-# 任一条不满足就维持 docs 一级；慢钩子的下场是 `--no-verify` 常态化，比没有钩子更糟。
+# 2026-11-28 启用（2d-2）：触发条件当时全部满足 —— fast 车道 `1140 passed 0 failed 55 s`；
+# 加进钩子之后实测一次真提交约 70–90 s；并且先跑过三次不带 `--no-verify` 的真提交，没有偶发红。
+# 为什么值得多花这 60 s：那一轮 56 次提交全走 `--no-verify`，27 条 pytest 红没有一次被拦住，
+# 全靠人记得跑。慢钩子的下场是绕过常态化，所以上限写死在这里：**钩子总时长超过 90 s 就退回 docs**。
 set -e
 
 cd "$(git rev-parse --show-toplevel)"
@@ -26,4 +19,4 @@ if git diff --cached --name-only | grep -qxE '\.tmp/.*|cache/.*'; then
     exit 1
 fi
 
-python analysis/gate.py --lane docs
+python analysis/gate.py --lane docs,fast
