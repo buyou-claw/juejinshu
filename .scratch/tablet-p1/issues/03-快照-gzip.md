@@ -109,6 +109,17 @@ pytest analysis/tests/test_kernel_server_gzip.py -q   18 passed                 
 python analysis\gate.py --lane docs                   verdict=green                            3.5 s
 python analysis\gate.py --lane fast                   verdict=green  1185 passed 0 failed 1 skipped  103.5 s
 python analysis\gate.py --lane e2e                    verdict=green  39 passed 0 failed 0 skipped   77.2 s
+```
+
+集成分支随后又落了 `f765817 v0: docs/03 §4 补静止帧不重绘四条路与快照体积契约（票 02/03/04）` ——
+那是把本票的契约（gzip + `Content-Encoding` + `Vary`、不带头逐字节相同）写进 `docs/03` §4 的那一条，
+于是再合一次（**`d97097e`**），四条门在同一个 HEAD 上复跑：
+
+```
+pytest analysis/tests/test_kernel_server_gzip.py -q   18 passed                                 3.27 s
+python analysis\gate.py --lane docs                   verdict=green                            1.8 s
+python analysis\gate.py --lane fast                   verdict=green  1185 passed 0 failed 1 skipped   76.2 s
+python analysis\gate.py --lane e2e                    verdict=green  39 passed 0 failed 0 skipped    77.0 s
 git diff v0.4-integration..HEAD --stat                只剩本票 3 个文件（server.py / 新用例 / 本票）
 ```
 
@@ -132,4 +143,6 @@ git diff v0.4-integration..HEAD --stat                只剩本票 3 个文件�
 **平板真机**：按票面「可后置」留给批次收口做目视确认；PC 侧 39 步在合并前后各验过（两连绿 + 修复后 77.2 s）。
 
 **提交**：`dff6694`（实现 + 用例）→ `2760a72`（收票）→ `b33daac`（merge 01/04 批次）→
-`4557f8a`（收票订正：判据 4 的两个分母）→ `e3ecd01`（merge 票 04 修复后的集成分支，e2e 39/39）。不 push。
+`4557f8a`（收票订正：判据 4 的两个分母）→ `e3ecd01`（merge 票 04 修复后的集成分支）→
+`7ade90d`（收口证据写进工单）→ `d97097e`（merge `f765817`：`docs/03` §4 的票 03 契约条文）。
+不 push。
