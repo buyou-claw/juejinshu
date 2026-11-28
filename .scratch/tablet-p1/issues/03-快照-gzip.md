@@ -92,27 +92,44 @@ level 9:  65.3 KiB  p95 21.8 ms  （违反本票的耗时判据）
 
 **门**（cwd = 本树，解释器 = PATH 上的 `python` 3.14.7）：
 
+合入集成分支**之前**（HEAD `dff6694`：票 02 基线 + 本票改动）：
+
 ```
-pytest analysis/tests/test_kernel_server_gzip.py -q      18 passed，连跑 8 次全绿（2.6–3.3 s / 次）
-python analysis\gate.py --lane docs                      verdict=green  1.6–2.7 s
-python analysis\gate.py --lane fast                      verdict=green  1185 passed 0 failed 1 skipped 78.6 s
-                                                         （pre-commit 里同一车道 63.9–67.1 s）
-python analysis\gate.py --lane e2e                       39 passed 0 failed 79.9 s / 84.3 s（两连绿）
+pytest analysis/tests/test_kernel_server_gzip.py -q   18 passed   连跑 8 次全绿（2.6–3.3 s / 次）
+python analysis\gate.py --lane docs                   verdict=green  1.6–2.7 s
+python analysis\gate.py --lane fast                   verdict=green  1185 passed 0 failed 1 skipped 78.6 s
+python analysis\gate.py --lane e2e                    39 passed 0 failed 0 skipped  79.9 s / 84.3 s（两连绿）
 ```
 
-第一次 `--lane e2e` 红过一趟：`trade.four_way` 31023 ms「提交后 order.dialog 没关（内核拒绝原因为空）」，
-之后 18 步全被前置失败带成 fail/skip —— 是负载下的点击丢帧（`docs/05` §10 记过同一形状），
-不是压缩弄坏的：紧接着两次 39/39 全绿，且 `theme.*` / `settings.four` / `ui.tablet_buttons`
-这些要读快照的步骤在红的那一趟里也是绿的。
+合入**票 04 修复后**的集成分支（merge `e3ecd01`，集成 tip `f03b307`；链条 `911d594` →
+`74350a1`（`merge: 04 静止帧不重绘`，含解钉路由修复）→ `f03b307`）：
+
+```
+pytest analysis/tests/test_kernel_server_gzip.py -q   18 passed                                 4.70 s
+python analysis\gate.py --lane docs                   verdict=green                            3.5 s
+python analysis\gate.py --lane fast                   verdict=green  1185 passed 0 failed 1 skipped  103.5 s
+python analysis\gate.py --lane e2e                    verdict=green  39 passed 0 failed 0 skipped   77.2 s
+git diff v0.4-integration..HEAD --stat                只剩本票 3 个文件（server.py / 新用例 / 本票）
+```
+
+**两次中途红都不算产品红，也没为它们改用例**：
+
+- 合并前一趟 `trade.four_way` 31023 ms（「提交后 order.dialog 没关」，内核拒绝原因为空）→ 之后
+  18 步被前置失败带成 fail/skip。那是负载下的点击丢帧（`docs/05` §10 记过同一形状），紧接着两次
+  39/39 全绿；红的那一趟里 `theme.*` / `settings.four` / `ui.tablet_buttons` 这些要读快照的步骤也是绿的。
+- 合并后（`b33daac`，含 `399e46f`）一趟 `--lane e2e` 300 s 兜底 `exit=2 verdict=env` —— 这是**票 04 的
+  已知回归**（评审通告 2026-11-28：`app.js` 的静止帧短路把「`pinned=null` 后切回相位屏」一起短路掉，
+  `accept_v0` 22/39 红）。票 04 修完后即上表那趟 **39/39 / 77.2 s**。
 
 **红→绿**：撤掉 `server.py` 的改动跑同一份用例 → **16 failed / 2 passed**（那 2 条正是判据 2/3 的回归
 护栏，它们改动前后都绿）；贴回补丁 → **18 passed**。极性见模块文档「哪几条是红→绿的」。
 
-**附带发现（不在本票范围，留给批次收口）**：`analysis/reports/snapshot_size.json` 里的
-`gzip_after_bytes: 69558` 是票 02 那套 zlib 下的读数 —— 今天用同一夹具重跑得 **71286**，
-不可复现（本票一律按实测）。那份报告由票 02 的 `measure_worst_case()` 生成，收口跑一趟
-`--lane full` 前重跑一次即可对齐。
+**附带发现（已由票 02 收口，不在本票范围）**：`analysis/reports/snapshot_size.json` 原先的
+`gzip_after_bytes: 69558` 今天不可复现（同夹具重跑 71286，zlib 构建差异）。已转票 02，
+其证据订正 `b705dbf` 已随集成分支并进来：现在写 `71286` + `gzip.spread_bytes` 区间，并注明
+「raw 侧逐字节可复现、gzip 侧随 zlib 构建浮动，只作票 03 落地前的量级参考」。本票没改那份报告。
 
-**平板真机**：按票面「可后置」留给批次收口做目视确认；PC 侧 39 步已两连绿。
+**平板真机**：按票面「可后置」留给批次收口做目视确认；PC 侧 39 步在合并前后各验过（两连绿 + 修复后 77.2 s）。
 
-**提交**：`dff6694`（实现 + 用例）→ 本收票提交。
+**提交**：`dff6694`（实现 + 用例）→ `2760a72`（收票）→ `b33daac`（merge 01/04 批次）→
+`4557f8a`（收票订正：判据 4 的两个分母）→ `e3ecd01`（merge 票 04 修复后的集成分支，e2e 39/39）。不 push。
