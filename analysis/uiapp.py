@@ -335,6 +335,18 @@ class App:
         """
         return self._need_cdp().metrics()
 
+    def emulate_device(self, **kwargs: Any) -> dict[str, Any]:
+        """模拟另一块屏：改 CSS 视口与 `devicePixelRatio`（票 05 的 2.5 倍屏）。
+
+        转一层 `cdp.CDP.emulate_device`（`Emulation.setDeviceMetricsOverride`）；
+        为什么不能靠内核的 `JJS_CAPABILITIES=dpi=2.5`，见那边的说明。
+        """
+        return self._need_cdp().emulate_device(**kwargs)
+
+    def clear_emulation(self) -> None:
+        """撤掉 `emulate_device` 的覆盖（回到窗口自己的视口与 DPR）。"""
+        self._need_cdp().clear_emulation()
+
     # -- 界面动作 ---------------------------------------------------
     # -- 界面动作 ---------------------------------------------------
     #: 发完东西不到这么久就读 DOM = 「读早了」的形状（一次 4 Hz 轮询往返的量级）
