@@ -66,10 +66,11 @@
 E:\ai_project\juejinshu\.venv\Scripts\python.exe -m pytest analysis/tests/test_canvas_dpr.py -q
 → 7 failed in 60.68s（读数实得 scale=None / apiScale=None / cap=None；DPR 1→2.5 重画 0 次）
   抽三条的原文：「2.5 倍屏上的表面（读数应为 '2'）：实得 {… 'scale': None, 'apiScale': None, 'cap': None}」
+  复跑一次同形（4 failed / 3 deselected，同一条倍屏读数红）——两次都是同一条根因。
 
-# 2) 改动后全绿
+# 2) 改动后全绿（多次）
 python -m pytest analysis/tests/test_canvas_dpr.py -q      # PATH python 3.14
-→ 7 passed, 1 warning in 17.49s（另一次 18.11s）
+→ 7 passed in 17.49s / 16.03s / 15.27s / 16.45s（四次）
 
 # 3) 关键实测（PATH python 3.14；图在 .tmp_t05/shots/，按 .gitignore 不入库）
 dpr 1  : data-render-scale=1  CTM 1.0  rect=attr=viewBox=wrap=1363×707  整页 PNG 1363×909
@@ -80,12 +81,18 @@ dpr 3  : data-render-scale=2（上限）  2.5→3 重画 0 次
 resize 909→780 : paints=1（6/6），LayoutCount 增量 2（空操作对照 0）
 只换 DPR       : paints=1（改动前 0），几何与 path 不变
 
-# 4) 门（PATH python 3.14，与本机钩子同一套解释器）
-python analysis\gate.py --lane fast   → 1161 passed 0 failed 1 skipped  92.0s  exit 0
-python analysis\gate.py --lane e2e    → accept 39/39                     84.7s  exit 0
-python analysis\gate.py --lane ui     → 148 passed 0 failed 1 skipped   319.5s  exit 0（.venv 3.12 跑）
-                                       PATH python 3.14 跑 → 147 passed + 1 条
-                                       test_order_fraction（单跑 3 passed 7.6s，撞车型 env 红）
+# 4) 1 Hz 看门狗的代价（静止 5 s × 3 轮，页面里的 MutationObserver + Performance.getMetrics）
+round 0: layout 0  recalc 0  script 11.0ms/5s  task 71.4ms/5s  DOM 变更 0
+round 1: layout 0  recalc 0  script  9.0ms/5s  task 58.4ms/5s  DOM 变更 0
+round 2: layout 0  recalc 0  script  8.4ms/5s  task 57.3ms/5s  DOM 变更 0
+→ 每拍只有两次读数（document.hidden、window.devicePixelRatio）+ 一次数值比较，**不碰 DOM**；
+  跨档才调 render()。票 04 的静止帧判据没有被顶红：
+  python -m pytest analysis/tests/test_ui_idle_redraw.py -q → 8 passed in 42.83s
+
+# 5) 门（PATH python 3.14，与本机钩子同一套解释器）
+python analysis\gate.py --lane fast   → 1167 passed 0 failed 1 skipped  61.0 / 68.1 / 73.2s  exit 0
+python analysis\gate.py --lane e2e    → accept 39/39  92.0s（合并 01/02/04 之前）/ 84.7s  exit 0
+python analysis\gate.py --lane ui     → 148 passed 0 failed 1 skipped 319.5s（.venv 3.12 跑）exit 0
 ```
 
 **人工目视（不进门的红绿）**：`.tmp_t05/shots/dpr10-full.png`（1363×909）、
@@ -94,4 +101,19 @@ python analysis\gate.py --lane ui     → 148 passed 0 failed 1 skipped   319.5s
 `dpr10-clip.png` / `dpr25-clip.png`（220×120 CSS 画布区域）。
 结论：2.5 倍屏上 K 线/影线边缘是**实心核 + 单列抗锯齿**，不发虚、不毛边；与 1 倍屏相比只是每 CSS 像素多了 1.5 个设备像素的采样，没有重采样痕迹。
 
-**Commit**：`05: 图表表面按设备像素比读数（min(dpr,2) 单一真值 + 换屏重设一次）`（sha 见本条提交）。
+### 合并后状态（2026-11-28，集成分支含 01 + 02 + 04）
+
+- `chart.js` 与票 01 **自动合并、无冲突**：01 的三级下限（`PRICE_MIN/SUB_MIN/VOL_MIN`，行 312–334）
+  与 `rect[data-pane]`（行 365–371）、`axisY = Math.min(…, h - 6)`（行 591）都在；我的
+  `MAX_DPR/renderScale/surfaceSize`（行 74–83）、`data-render-scale`、`paintKey(…, surface)`、
+  `watchRatio` 也在。`paintKey` 的签名变了（多一个 `surface` 参数），调用点只有 `render()` 一处，
+  01 没有改它；01 改的是 `render()` 里的版面量与 `axisY`，两块相邻但不相交。
+- 合并后同时跑绿：`test_canvas_dpr.py` 7 passed（16.45s）、`test_shell_tablet_layout.py` 7 passed（11.23s）、
+  `test_ui_idle_redraw.py` 8 passed（42.83s）、`--lane fast` 1167 passed。
+- **`accept_v0` 在合并后 22 步红，根因不在本票**：`nav.back` 报「解钉之后没回实战屏（screen='settings'）」，
+  后面 21 步全是被它连坐。原因是票 04 的快照短路（`app.js:1040-1047`，commit `d20fe7d`）
+  在无新数据时提前 `return`，把后面的 `if (changed) state.pinned = null;
+  if (!state.pinned) setScreen(screenForPhase(phase), …)`（`app.js:1060-1061`，2026-11-21 的旧码）
+  一起跳过了 —— 而「解钉」是界面本地状态、不改变快照文本。已在回报里点给 lead，归票 04。
+  本票的 39/39 证据取合并前的两次（92.0s / 84.7s），合并后由 04 修完再复跑。
+
