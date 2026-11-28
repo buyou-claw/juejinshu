@@ -159,6 +159,7 @@ def test_the_last_bar_stops_the_run_and_never_settles_itself(app):
         timeout=6), "到期徽标没出现"
     assert "已到期 · 只可平仓" in app.eval_js(
         "document.querySelector('[data-id=\"status.expired\"]').textContent")
+    app.settle()          # 到期徽标刚出现，状态条与播放标签要一拍才换字（docs/05 §6）
     assert progress_day(app) == total, "进度停在终点那一根"
     # 推进与播放按钮在到期态置灰并写明原因（docs/03 §11 的 disabled + title）
     for cid in ("replay.next", "replay.play"):

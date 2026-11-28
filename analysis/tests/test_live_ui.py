@@ -125,22 +125,19 @@ def test_next_bar_adds_one_candle_and_one_day_of_progress(app):
     after = app.snapshot()
     # 内核状态先到、界面下一帧才重画（4 Hz）：状态条这几十毫秒里还是上一根，等它走完再读
     # （docs/05 §6「发完动作不许立刻读 DOM」；2026-11-28 的 `--lane full` 这么红过一次）。
-    assert app.wait_until(
-        lambda: int(app.text("status.progress").split("/")[0].split()[-1]) == day + 1,
-        timeout=6), "状态条的进度没跟着走：%r" % app.text("status.progress")
-    day2 = int(app.text("status.progress").split("/")[0].split()[-1])
+    # 用 `expect()` 拿值，别在 `wait_until` 之后再读一次 —— 那一次读又落在 50 ms 里了。
+    day2 = app.expect(lambda: int(app.text("status.progress").split("/")[0].split()[-1]),
+                      lambda value: value == day + 1, what="status.progress")
     assert day2 == day + 1
     assert after["session"]["index"] == snap["session"]["index"] + 1
-    assert app.wait_until(
-        lambda: int(app.eval_js(
-            "document.querySelector('svg.chart-svg').getAttribute('data-count')")) == count + 1,
-        timeout=6), "SVG 里画的根数没跟上"
-    drawn = int(app.eval_js(
-        "document.querySelector('svg.chart-svg').getAttribute('data-count')"))
+    drawn = app.expect(lambda: int(app.eval_js(
+        "document.querySelector('svg.chart-svg').getAttribute('data-count')")),
+        lambda value: value == count + 1, what="chart data-count")
     assert drawn == count + 1, "SVG 里画的根数与快照不一致"
     want_price = "{:.2f}".format(after["chart"]["bars"][-1]["c"])
-    assert app.wait_until(lambda: app.text("status.price") == want_price, timeout=6), \
-        "状态条的价格没跟上：%r != %r" % (app.text("status.price"), want_price)
+    shown = app.expect(lambda: app.text("status.price"), lambda value: value == want_price,
+                       what="status.price")
+    assert shown == want_price
 
 
 # ---------------------------------------------------------------- 双盲
