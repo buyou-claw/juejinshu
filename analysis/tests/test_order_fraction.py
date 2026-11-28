@@ -184,10 +184,13 @@ def test_the_same_keys_outside_the_box_stay_playback_speed(app):
     app.click("order.buy")
     assert wait(app, lambda: visible(app, "order.dialog"), 6)
     app.fill("order.qty", "500")
+    # 填完要等它真的落到框里（4 Hz 重画 + 预估迟到一拍都可能把这次输入盖回去），
+    # 读一次就断言等于「测的是输入框」，不是在测渲染时序（docs/05 §6）。
+    assert wait(app, lambda: value_of(app, "order.qty") == "500", 6), \
+        "数量框没吃下 500：%r" % value_of(app, "order.qty")
     app.click("order.cancel")
     assert wait(app, lambda: not visible(app, "order.dialog"), 6)
     before = value_of(app, "order.qty")
-    assert before == "500", before
     app.eval_js("JJS.state.sent.length = 0")
     focus_body(app)
 
