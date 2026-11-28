@@ -1,0 +1,16 @@
+ts	phase	decision	why	evidence	result
+2026-11-27T23:52	t01	文档登记清零	gate --lane docs 必须退出 0（规格 §4 第 0 段）	check_docs 16 条 NO → 0（328 条检查）；products 零改动	green
+2026-11-28T00:00	t02	settings/shell_ids 收尾	口径差改断言不改功能（票面 3 条）	4 红 → 42 passed；删一个控件仍会变红（牙齿验证）	green
+2026-11-28T00:16	t03	训练池按分钟完整性过滤	池子 2641、excluded 带 reason（票面 4 条）	实测 2632（2641 = last>=20260109 的计数）；1157 排除（1025/126/6/0）；20 局 0 违规；accept 39/39 99 s	green
+2026-11-28T01:05	t04	数据用例动态挑样本	17/20 条红转绿、挑不到就红（票面 3 条）	20 红 → 0；fast 车道 1061 passed 0 failed 119.2 s	green
+2026-11-28T00:52	t05	小规模池 10 只	20 局都在 smoke.json、换 seed 可复现（票面 3 条）	seed42 10 只；SHA 94B44C2C…；JJS_POOL 开关默认 full；accept 39/39 133 s	green
+2026-11-28T02:00	t06	视图游标与交易游标分离	15 分连按 5 次只推视图游标（票面 4 条）	view.index 0→5 / session.index 0；越末根 session+1 且 view 归零；pytest 1232 passed；journey 5/5	green
+2026-11-28T02:50	t07	分钟懒加载与缺口提示	缩到最左还能拉、缺口照实说（票面 4 条）	465→945 根；真库 load_ms 60 / 慢库 630>500；缺口票有文案、完整票 null；pytest 1252；accept 39/39	green
+2026-11-28T03:10	t08	日内体验旅程	journey 全绿且不出「部分」（票面 3 条）	intraday 50 步/32 点/5.36 s；六条旅程 243 步 409 点 54.2 s；pytest 1259	green
+2026-11-28T01:20	t09	仓位算量后端	四档×买卖×冻结与手算逐条相符（票面 3 条）	买 2400/4900/7400/9900；卖 200/500/700/1000；平空 100/300/400/600；75 条新用例；accept 39/39	green
+2026-11-28T01:55	t10	仓位四档键位	框内两键与手算一致、框外仍是播放速度（票面 3 条）	框内 1→2400、4→9900；框外 4→1 速度、qty 不动；可卖 0 四档置灰 + 原因；journey 5/5；accept 39/39	green
+2026-11-28T02:35	t11	画线八项	画四种/撤一次/删一次对得上、键仍 39（票面 4 条）	菜单 18 项两列（720p 装得下）；黄金五档 0.236…1；撤销栈 20；menu.draw 换掉 no_linetool；accept 39/39	green
+2026-11-28T04:30	评审 1-3	两轴评审修复 + 测试确定性	评审 10 条硬违规必须逐条修；判断题落成票	A1–A10 全修（DataPack 单一取数入口、ADR 0015、docs/00 例外段、time.sleep 换成等终态、报告不留墙钟等）；判断题 → 票 13–17；draw_ui 竞态根因 = 画布重画期间 click_xy 没按住重绘（修派发层）	green
+2026-11-28T09:52	评审 4	浏览器进程树 + 门内两处读早了	全量门里 journey 卡死 240 s（现象 2/4 趟）	根因：cdp.close 只 terminate 主进程，GPU/renderer 子进程存活（一次 2 个，一轮 16 个）；改 taskkill /T 先行（顺序反了会踩 PID 复用打死隔壁内核）；副作用修掉 2 条读早了	green
+2026-11-28T10:41	full#1	收口第 1 趟	规格 §4 段 5：gate --lane full 退出 0	docs 绿 / pytest 1327 passed 0 failed / accept 39/39 74.4 s / journey 6/6 49.7 s	424.4 s green
+2026-11-28T10:46	full#2	收口第 2 趟（连跑）	判据要能连跑，不是碰一次运气	docs 绿 / pytest 1327 passed 0 failed / accept 39/39 82.6 s / journey 6/6 52.6 s	439.1 s green
