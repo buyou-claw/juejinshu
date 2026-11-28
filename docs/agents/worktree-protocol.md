@@ -1,0 +1,54 @@
+# Worktree protocol：多棵树并行做同一批票
+
+这一页写给「一批票、几个 agent 同时动手」的场合。单线程改一个文件的活儿用不上它。
+
+## 一张票一棵树
+
+```
+E:\ai_project\juejinshu            主克隆，停在主线分支（v0.1-base）
+E:\ai_project\juejinshu-wt\_integration   集成分支（v0.x-integration），所有票往这里并
+E:\ai_project\juejinshu-wt\tNN     一张票一棵树，分支名同目录名
+```
+
+开树：`git worktree add E:\ai_project\juejinshu-wt\t07 -b t07 v0.2-integration`。
+
+开工前先对齐基线，别在落后两天的树上写代码：
+
+```
+git -C <你的树> status --porcelain              # 必须干净（脏了就说明有别人的半成品）
+git -C <你的树> reset --hard v0.x-integration   # 落后就对齐，动手之前做
+```
+
+一条票做完：`git merge v0.x-integration --no-edit` 把集成分支的进展并进来，冲突自己解，
+解完重跑自己的验收。**别把冲突留给集成的人**。
+
+## 生成物：`merge=ours`
+
+`analysis/reports/*.json` 是每跑一次门就变的生成物。多棵树同时跑门必然互相踩，
+所以 `.gitattributes` 把它们标成 `merge=ours`（`git config merge.ours.driver true` 一次即可）：
+合并时一律取集成分支那份，最后由收口那一趟 `--lane full` 重新生成。
+
+## 提交真相
+
+- 提交前门是 `gate --lane docs,fast`（见 `.githooks/pre-commit`）。**它红了就修，不要 `--no-verify`**。
+- `--no-verify` 只在两种场合：钩子本身还没装好（新 clone 第一次），或者你正在改钩子那一条。
+  用了几次要能在交付说明里说清为什么。
+- 提交信息前缀照 `docs/agents/issue-tracker.md` 那张表：`<NN>: ` / `merge: ` / `v0: ` / `评审 <编号>: ` / `accept_v0: `。
+  写错前缀会被 `commit-msg` 钩子挡回来。
+
+## 跑门之前先清残留
+
+并行跑 UI 门会攒 headless Edge 与孤儿内核，攒够了下一次旅程会假超时：
+
+```
+Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+    Where-Object { $_.CommandLine -match 'juejinshu serve' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+迭代顺序（单文件 → `fast` → `journey`/`accept` → `full`）见 `docs/05-测试框架.md` §3。
+
+## 收票
+
+一张票做完，在票文件里勾选项、`**状态：**` 改成 `resolved`，末尾追加「交付证据」：
+命令 + 关键数字 + commit sha。集成分支收口时再把这些证据汇总进 `.audit/`。

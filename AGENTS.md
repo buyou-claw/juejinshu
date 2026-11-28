@@ -113,4 +113,8 @@ v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交�
 
 单上下文：根 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
 
+### 多棵树并行
+
+一批票几个 agent 同时动手时（worktree/分支/生成物 `merge=ours`/`--no-verify` 的时点/清残留/收票），See `docs/agents/worktree-protocol.md`.
+
 
