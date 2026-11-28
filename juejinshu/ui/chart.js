@@ -305,6 +305,11 @@
     };
     var digits = o.decimals == null ? 2 : o.decimals;
     var lw = Math.max(0.6, Number(o.lineWidth) || 1);
+    /* 三段式的三级下限（`docs/02` §2.1）：主图 280 / 副图 96 / 量窗 44。
+       放不下时**先压主图**（60% 让到 280），再让副图退到 96，量窗最后退到 44；
+       三级都放不下时这里仍按 280 画，由 `styles.css` 的 `--chart-min-h` 保证
+       图表区不再缩（改让 `.screen.live` 纵向滚动），所以这个分支只是兜底。 */
+    var PRICE_MIN = 280, SUB_MIN = 96, VOL_MIN = 44;
     var padL = 10, padR = 62, padT = 14, padB = 24;
     var innerW = Math.max(40, w - padL - padR);
     var innerH = Math.max(60, h - padT - padB);
@@ -312,11 +317,19 @@
     var bodyW = Math.max(1.6, Math.min(18, step * 0.58));
 
     /* ── 版面：主图 60% / 量窗 13% / 副图 27%（docs/02 §4） ─────────────── */
-    var priceH = innerH * RATIO.price;
-    var volH = innerH * RATIO.vol;
     var gap1 = GAPS.priceVol;
     var gap2 = GAPS.volSub;
-    var subH = Math.max(28, innerH - priceH - volH - gap1 - gap2);
+    var priceH = innerH * RATIO.price;
+    var volH = Math.max(VOL_MIN, innerH * RATIO.vol);
+    var subH = innerH - priceH - volH - gap1 - gap2;    /* 副图拿余量（27% 减两道间隙） */
+    if (subH < SUB_MIN) {                               /* 副图到底了：主图先让位 */
+      subH = SUB_MIN;
+      priceH = innerH - volH - subH - gap1 - gap2;
+    }
+    if (priceH < PRICE_MIN) {                           /* 主图也到底了：量窗退到下限 */
+      priceH = PRICE_MIN;
+      volH = Math.max(VOL_MIN, innerH - priceH - subH - gap1 - gap2);
+    }
     var volY = padT + priceH + gap1;
     var subY = volY + volH + gap2;
 
@@ -347,6 +360,15 @@
              minP: minP, maxP: maxP };
     var out = [];
     out.push('<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="' + colors.bg + '"/>');
+    /* 三段式的三个面板框（`docs/02` §2.1）：只报几何、不画（`fill="none"`）。
+       「副图还剩多高」是版面规则的一部分，得能从 DOM 量出来 —— 不然只能靠眼睛。 */
+    out.push('<g data-role="panes">' +
+      '<rect data-pane="main" x="' + padL + '" y="' + padT + '" width="' + innerW +
+      '" height="' + priceH + '" fill="none"/>' +
+      '<rect data-pane="vol" x="' + padL + '" y="' + volY + '" width="' + innerW +
+      '" height="' + volH + '" fill="none"/>' +
+      '<rect data-pane="sub" x="' + padL + '" y="' + subY + '" width="' + innerW +
+      '" height="' + subH + '" fill="none"/></g>');
 
     /* ── 主图：网格 + 右侧价格轴 ─────────────────────────────────────────── */
     var g, v, y;
@@ -565,15 +587,17 @@
 
     /* ── 横轴：T-N（隐藏日期）或 MM-DD；只在能放下的密度上标 ─────────────── */
     // 索引按**已揭示序列的绝对下标**给（`from + i`），缩放后 T-1 仍是当前根（票 05）
-    var axisY = padT + priceH + volH + gap2 + subH + 14;
+    // 钳位（`docs/02` §2.1）：标签行永远留在画布内，不许被画到宿主外面去
+    var axisY = Math.min(padT + priceH + volH + gap2 + subH + 14, h - 6);
     var everyN = Math.max(1, Math.ceil(data.length / 8));
     for (var i = 0; i < data.length; i += everyN) {
-      out.push('<text x="' + xC(i) + '" y="' + axisY + '" fill="' + colors.muted +
+      out.push('<text data-role="axis" x="' + xC(i) + '" y="' + axisY + '" fill="' + colors.muted +
         '" font-size="10" text-anchor="middle" font-family="Bahnschrift,sans-serif">' +
         esc(tickLabel(data[i], from + i, all.length, !!o.hideDate)) + "</text>");
     }
     if ((data.length - 1) % everyN !== 0) {
-      out.push('<text x="' + xC(data.length - 1) + '" y="' + axisY + '" fill="' + colors.muted +
+      out.push('<text data-role="axis" x="' + xC(data.length - 1) + '" y="' + axisY +
+        '" fill="' + colors.muted +
         '" font-size="10" text-anchor="end" font-family="Bahnschrift,sans-serif">' +
         esc(tickLabel(last, all.length - 1, all.length, !!o.hideDate)) + "</text>");
     }
