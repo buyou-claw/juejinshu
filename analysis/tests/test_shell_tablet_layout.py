@@ -38,9 +38,11 @@ VIEW_720 = (1280, 720)
 VIEW_TINY = (1024, 600)
 DPR_TABLET = 2.5
 CAPS_TABLET = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
-#: `docs/02` §2 的三个下限（票面判据）：主图 280 / 副图 96
+#: `docs/02` §2.1 的三个下限（票面判据）：主图 280 / 副图 96 / 量窗 44。
+#: 这是**第三个**下限（评审 S6）：原来只比 `vol > 0`，量窗被压到 1px 也绿。
 MAIN_MIN = 280
 SUB_MIN = 96
+VOL_MIN = 44
 
 #: 一次 eval 拿全 —— 4 Hz 轮询会重绘，分几次读会被换掉（`docs/05` §6 / T5）
 _GEOMETRY = r"""
@@ -70,6 +72,7 @@ _GEOMETRY = r"""
       axis.bottom = Math.max(axis.bottom, r.bottom);
     });
   }
+  const region = document.querySelector('.live-main');
   return {
     innerW: innerWidth, innerH: innerHeight,
     docScrollW: doc.scrollWidth, docClientW: doc.clientWidth,
@@ -80,6 +83,12 @@ _GEOMETRY = r"""
     screenBottom: screen ? rect(screen).bottom : null,
     chart: rect(host), axis: axis, panes: panes,
     bars: svg ? svg.getAttribute('data-count') : null,
+    /* 图表区下限的真值在 CSS：`--chart-min-h`（= 留白 38 + 280 + 44 + 间隙 28 + 96 = 486）
+       压的是 `.live-main` 的 `min-height`（不是 `.chart-wrap`）。用 computed `min-height`
+       读它 —— `getPropertyValue('--chart-min-h')` 拿到的是没求值的 `calc(…)`，parseFloat 是 NaN。
+       用例读这一个数，不另抄一个 486（评审 S5）。 */
+    chartRegion: rect(region),
+    chartMinH: region ? parseFloat(getComputedStyle(region).minHeight) : null,
     topbar: rect(document.querySelector('.topbar')),
     actionBar: rect(document.querySelector('.screen:not([hidden]) .action-bar')),
   };
@@ -230,7 +239,8 @@ def test_squeezed_viewports_keep_pane_floors(app):
             "%s：主图只剩 %.1f（应 ≥%d）" % (tag, g["panes"]["main"], MAIN_MIN))
         assert g["panes"]["sub"] >= SUB_MIN - 0.5, (
             "%s：副图只剩 %.1f（应 ≥%d）" % (tag, g["panes"]["sub"], SUB_MIN))
-        assert g["panes"]["vol"] > 0, "%s：量窗没了（%s）" % (tag, g["panes"]["vol"])
+        assert g["panes"]["vol"] >= VOL_MIN - 0.5, (
+            "%s：量窗只剩 %.1f（应 ≥%d）" % (tag, g["panes"]["vol"], VOL_MIN))
         # 状态条常驻：任何滚动位置都在视口顶部；操作条 sticky 在底部
         for where in ("top", "bottom"):
             _scroll_to(app, where)
@@ -256,8 +266,14 @@ def test_short_viewport_turns_into_page_scroll(app):
     assert g["screenScrollH"] > g["screenClientH"] + 1, (
         "下限放不下却没滚动：scrollHeight %s ≤ clientHeight %s"
         % (g["screenScrollH"], g["screenClientH"]))
-    assert g["chart"]["height"] >= MAIN_MIN + SUB_MIN + 100, (
-        "图表区被压到 %.1f（下限放不下时应保住下限、让屏幕滚）" % g["chart"]["height"])
+    # 图表区下限 = CSS 的 `--chart-min-h`（486 = 38 + 280 + 44 + 28 + 96，压的是 `.live-main`
+    # 的 min-height），不是 476：原来写成 `MAIN_MIN + SUB_MIN + 100`，比真值低 10 px，
+    # 掉 10 px 仍绿（评审 S5）。量的也必须是 `.live-main` —— `.chart-wrap` 是它的子项，
+    # 图内留白算不到 `.chart-wrap` 头上。
+    assert g["chartMinH"], "读不到 `.live-main` 的 computed `min-height`（样式表没加载？）"
+    assert g["chartRegion"]["height"] >= g["chartMinH"] - 0.5, (
+        "图表区被压到 %.1f（下限 %.1f 放不下时应保住下限、让屏幕滚）"
+        % (g["chartRegion"]["height"], g["chartMinH"]))
     # 滚动之后，页面没有任何一处几何是「被裁掉」的：轴与操作条都在滚动内容里
     _scroll_to(app, "bottom")
     bottom = _geom(app)

@@ -78,10 +78,11 @@
     if (!isFinite(d) || d <= 0) d = 1;
     return Math.min(d, MAX_DPR);
   }
-  /* 表面尺寸：**唯一**把 CSS 像素换成设备像素的地方（绘制坐标不过这里）。 */
-  function surfaceSize(w, h) {
-    var scale = renderScale();
-    return { w: Math.round(w * scale), h: Math.round(h * scale), scale: scale };
+  /* 表面比例：唯一把 `devicePixelRatio` 收到上限之下的地方。
+     设备像素的 w/h **没有消费者**（这个渲染器没有 backing store，见上面那段），所以这里只给
+     `scale`（评审 N1）；`paintKey` 里也只留它一份，不再把同一维度记两次。 */
+  function surfaceScale() {
+    return renderScale();
   }
 
   /* 重画判据：数据尾/根数/可见根数/隐藏日期/主题/表面比例/画布尺寸/周期/指标与参数，
@@ -90,7 +91,7 @@
       bars 是「只追加、末根可被替换」，这几项足够覆盖真实变化（改指标参数会改 series）。
      票 05：**表面比例进 key** —— 换屏只改 DPR 时 CSS 尺寸一个像素都不动，
       尺寸项全是旧值，比例项才是唯一会变的那个。 */
-  function paintKey(all, opts, w, h, surface) {
+  function paintKey(all, opts, w, h, scale) {
     var first = all[0] || {};
     var last = all[all.length - 1] || {};
     var sig = (opts.lines || []).map(function (line) {
@@ -103,7 +104,7 @@
     }).join(",");
     var overlay = opts.overlay || {};
     var ruler = opts.ruler || {};
-    return [w, h, surface.w, surface.h, surface.scale,
+    return [w, h, scale,
             document.body.dataset.theme || "", opts.hideDate ? 1 : 0,
             opts.visible || 0, all.length, first.t, first.c, last.t, last.c,
             opts.period || "", opts.mainKey || "", opts.subKey || "",
@@ -133,6 +134,13 @@
   function cssv(name, fallback) {
     var v = getComputedStyle(document.body).getPropertyValue(name).trim();
     return v || fallback;
+  }
+
+  /* CSS 长度 token → 数值（`280px` → 280）。读不到就是 0（= 没有下限）：
+     这些下限的真值只在 `styles.css` 一处，这里**不再写第二份数字**（评审 S1）。 */
+  function cssPx(name) {
+    var value = parseFloat(cssv(name, ""));
+    return isFinite(value) ? value : 0;
   }
 
   /* 宿主里那张 svg：没有就建一张（样式用 inline，styles.css 由票 02 拥有） */
@@ -254,13 +262,13 @@
     lastOpts = o;
     var w = Math.max(240, wrap.clientWidth | 0);
     var h = Math.max(120, wrap.clientHeight | 0);
-    var surface = surfaceSize(w, h);
-    painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0, scale: surface.scale };
+    var scale = surfaceScale();
+    painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0, scale: scale };
     if (JJS.chart && JJS.chart.observe) JJS.chart.observe();
-    if (wrap.getAttribute("data-render-scale") !== String(surface.scale)) {
-      wrap.setAttribute("data-render-scale", String(surface.scale));
+    if (wrap.getAttribute("data-render-scale") !== String(scale)) {
+      wrap.setAttribute("data-render-scale", String(scale));
     }
-    var key = paintKey(all, o, w, h, surface);
+    var key = paintKey(all, o, w, h, scale);
     if (!all.length) {
       lastKey = key;
       svg.setAttribute("viewBox", "0 0 " + w + " " + h);
@@ -277,7 +285,7 @@
     /* 绘制坐标系 = CSS 像素：`viewBox` 与 `width/height` 都是 CSS 尺寸（两者相等，
        所以 `preserveAspectRatio="none"` 也不缩放）。**这里不写设备像素** ——
        这个 SVG 的属性就是布局尺寸（把它设成 2 倍，盒子当场变成 2 倍、溢出宿主），
-       光栅化由浏览器按真实设备比例做。比例只在 `surfaceSize()` 与 `data-render-scale`
+       光栅化由浏览器按真实设备比例做。比例只在 `surfaceScale()` 与 `data-render-scale`
        里出现，绘制代码从头到尾只写 CSS 像素。 */
     svg.setAttribute("viewBox", "0 0 " + w + " " + h);
     svg.setAttribute("width", w);
@@ -305,11 +313,15 @@
     };
     var digits = o.decimals == null ? 2 : o.decimals;
     var lw = Math.max(0.6, Number(o.lineWidth) || 1);
-    /* 三段式的三级下限（`docs/02` §2.1）：主图 280 / 副图 96 / 量窗 44。
+    /* 三段式的三级下限（`docs/02` §2.1）：主图 280 / 副图 96 / 量窗 44。数值**只在
+       `styles.css` 一处**（`--chart-main-min` / `--chart-sub-min` / `--chart-vol-min`），
+       这里只读（评审 S1：三个数曾在这里和 CSS 各写一份，改一处另一处就对不上）。
        放不下时**先压主图**（60% 让到 280），再让副图退到 96，量窗最后退到 44；
-       三级都放不下时这里仍按 280 画，由 `styles.css` 的 `--chart-min-h` 保证
-       图表区不再缩（改让 `.screen.live` 纵向滚动），所以这个分支只是兜底。 */
-    var PRICE_MIN = 280, SUB_MIN = 96, VOL_MIN = 44;
+       三级都放不下时图表区由 `styles.css` 的 `--chart-min-h` 保证不再缩
+       （改让 `.screen.live` 纵向滚动），所以下面的分支只是兜底。 */
+    var PRICE_MIN = cssPx("--chart-main-min"),
+        SUB_MIN = cssPx("--chart-sub-min"),
+        VOL_MIN = cssPx("--chart-vol-min");
     var padL = 10, padR = 62, padT = 14, padB = 24;
     var innerW = Math.max(40, w - padL - padR);
     var innerH = Math.max(60, h - padT - padB);
@@ -588,7 +600,12 @@
     /* ── 横轴：T-N（隐藏日期）或 MM-DD；只在能放下的密度上标 ─────────────── */
     // 索引按**已揭示序列的绝对下标**给（`from + i`），缩放后 T-1 仍是当前根（票 05）
     // 钳位（`docs/02` §2.1）：标签行永远留在画布内，不许被画到宿主外面去
-    var axisY = Math.min(padT + priceH + volH + gap2 + subH + 14, h - 6);
+    /* 横轴刻度行的两个外扩量（评审 N2，原来是一个裸 `+14` 与 `h - 6`）：
+       `AXIS_LABEL_H` = 基线在副图底边往下多少（给 10px 字高留行距），
+       `AXIS_BOTTOM_PAD` = 整行离画布底边至少留多少，保证标签不被裁。 */
+    var AXIS_LABEL_H = 14, AXIS_BOTTOM_PAD = 6;
+    var axisY = Math.min(padT + priceH + volH + gap2 + subH + AXIS_LABEL_H,
+                         h - AXIS_BOTTOM_PAD);
     var everyN = Math.max(1, Math.ceil(data.length / 8));
     for (var i = 0; i < data.length; i += everyN) {
       out.push('<text data-role="axis" x="' + xC(i) + '" y="' + axisY + '" fill="' + colors.muted +
