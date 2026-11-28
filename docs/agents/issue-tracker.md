@@ -1,7 +1,8 @@
 # Issue tracker: Local Markdown
 
 票据与规格都是本仓库自己的 markdown 文件，放在 `.scratch/`；不使用 GitHub Issues / Pull Requests。
-（仓库还没有远端；将来建了 GitHub 也只用于备份，票据仍留在本地。）
+（远端 `origin` = `git@github.com:buyou-claw/juejinshu.git` 已存在，只当备份用：票据仍留在本地，
+推送要人明确点头——见 `AGENTS.md` 硬规矩 10「不自动提交、不自动 push」。）
 
 ## 生命周期
 
