@@ -4,14 +4,14 @@
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-28T13:21:39+08:00",
- "finished_at": "2026-11-28T13:29:30+08:00",
- "duration_ms": 470881,
+ "started_at": "2026-11-28T13:30:35+08:00",
+ "finished_at": "2026-11-28T13:37:48+08:00",
+ "duration_ms": 432372,
  "git": {
   "branch": "v0.3-retro",
-  "head": "906d998",
+  "head": "bb8c3b2",
   "dirty": "1",
-  "head_after": "906d998"
+  "head_after": "bb8c3b2"
  },
  "stale": false,
  "seed": null,
@@ -33,7 +33,7 @@
    "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 1176,
+   "duration_ms": 1197,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
@@ -50,7 +50,7 @@
    "kind": "pytest",
    "ok": true,
    "exit": 0,
-   "duration_ms": 316194,
+   "duration_ms": 298975,
    "passed": 1305,
    "failed": 0,
    "skipped": 1,
@@ -61,14 +61,14 @@
    "report": null,
    "env_reason": null,
    "failed_ids": [],
-   "output_tail": "........................................................................ [  5%]\n........................................................................ [ 11%]\n........................................................................ [ 16%]\n........................................................................ [ 22%]\n........................................................................ [ 27%]\n........................................................................ [ 33%]\n........................................................................ [ 38%]\n........................................................................ [ 44%]\n........................................................................ [ 49%]\n........................................................................ [ 55%]\n........................................................................ [ 60%]\n........................................................................ [ 66%]\n........................................................................ [ 71%]\n........................................................................ [ 77%]\n........................................................................ [ 82%]\n...................................................s.................... [ 88%]\n........................................................................ [ 93%]\n........................................................................ [ 99%]\n..........                                                               [100%]\n1305 passed, 1 skipped in 314.79s (0:05:14)\n"
+   "output_tail": "........................................................................ [  5%]\n........................................................................ [ 11%]\n........................................................................ [ 16%]\n........................................................................ [ 22%]\n........................................................................ [ 27%]\n........................................................................ [ 33%]\n........................................................................ [ 38%]\n........................................................................ [ 44%]\n........................................................................ [ 49%]\n........................................................................ [ 55%]\n........................................................................ [ 60%]\n........................................................................ [ 66%]\n........................................................................ [ 71%]\n........................................................................ [ 77%]\n........................................................................ [ 82%]\n...................................................s.................... [ 88%]\n........................................................................ [ 93%]\n........................................................................ [ 99%]\n..........                                                               [100%]\n1305 passed, 1 skipped in 297.56s (0:04:57)\n"
   },
   {
    "name": "e2e",
    "kind": "accept",
    "ok": true,
    "exit": 0,
-   "duration_ms": 101942,
+   "duration_ms": 81231,
    "passed": 39,
    "failed": 0,
    "skipped": 0,
@@ -78,14 +78,14 @@
    "selector": "accept",
    "report": "analysis/reports/accept_v0.json",
    "env_reason": null,
-   "output_tail": "t.stop 跟着画/擦）\n  ✓ menu.indicator_params    211 ms  右键「指标参数」直达面板；SAR.N：4 → 7\n  ✓ menu.overlay             291 ms  大盘对照 {'index': 'sh000001', 'label': '上证指数', 'covered': False, 'base_index': 0, 'ratios': [], 'pct': [], 'first\n  ✓ menu.chart_settings       86 ms  图表设置可开可改可关（主图 60% · VOL 13% · MACD 27%；线宽 1.5）\n  ✓ menu.draw                357 ms  菜单 18 项（画线 10）；menu.draw.trend 画出 1 条（2 点）→ 撤销回 0 条\n  ✓ tools.trade_history       34 ms  交易记录 4 行 × 8 列：时间/动作/价格/数量/金额/费用/理由/操作（票 10 追加：操作）\n  ✓ tools.journal            105 ms  交易日志 1 行（与 trades[].reason 同源）\n  ✓ csv.export               175 ms  交易记录-20261128-132713.csv：5 行 × 15 列（序号…交易理由）\n  ✓ session.expiry         57000 ms  第 454/454 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）\n  ✓ session.finish           315 ms  三选一 → 结算，phase=reviewing（游标锁在 453）\n  ✓ settle.summary           236 ms  -0.03%｜跨度 454 天 · 持仓 3 天 · 4 笔｜6 项 ['0.00%', '0.000', '-0.03%', '4', '454 天', '451']｜结算页导出 交易记录-20261128-13281\n  ✓ settle.full_stats         97 ms  14 项展开：¥499,870.10 / ¥0.00 / ¥499,870.10 / -¥129.90 / -0.03% / -0.03%\n  ✓ settle.jump              248 ms  点第 2 行 → 第 5 根（session.index 与 markers[].index 同套）\n  ✓ tools.orig_detail         46 ms  原版明细 1 行 × 11 列（只读 · C:\\Users\\Administra）\n  ✓ archive.list             117 ms  首页 1 行存档（'2026-11-28 · 454 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…\n  ✓ archive.resume          1038 ms  重起 371 ms → 续训接上第 453 根 → 放弃回 idle\n  ✓ archive.pack           20757 ms  包 B1.zip（3 项）→ 删 → 导入：收益率 -0.026 一致\n  ✓ archive.delete           383 ms  取消不动、确认才删（1 → 0）\n  ✓ settings.four            196 ms  四段都切过：appearance/training/data/about；费率 0.003 → 0.004\n  ✓ theme.daynight            43 ms  日 rgb(243, 245, 249) → 夜 rgb(11, 18, 32) → 日（只换颜色，屏不变）\n  ✓ theme.persist           1078 ms  调色 accent #e8467c → #123456：落 theme.json、重起后仍在\n  ✓ ui.tablet_buttons       2764 ms  12 个按钮：最小高 68 / 最小宽 104（规格高 68 / 宽 104；docs/00 §6 的下限 64dp）\n[accept_v0] 全绿｜失败 0 步｜覆盖 39/39｜101481 ms｜seed=1951658352｜HEAD=906d998｜报告 E:\\ai_project\\juejinshu-wt\\v03\\analysis\\reports\\accept_v0.json\n"
+   "output_tail": "  ✓ menu.indicator_params    110 ms  右键「指标参数」直达面板；SAR.N：4 → 7\n  ✓ menu.overlay             190 ms  大盘对照 {'index': 'sh000001', 'label': '上证指数', 'covered': False, 'base_index': 0, 'ratios': [], 'pct': [], 'first\n  ✓ menu.chart_settings       90 ms  图表设置可开可改可关（主图 60% · VOL 13% · MACD 27%；线宽 1.5）\n  ✓ menu.draw                246 ms  菜单 18 项（画线 10）；menu.draw.trend 画出 1 条（2 点）→ 撤销回 0 条\n  ✓ tools.trade_history       21 ms  交易记录 4 行 × 8 列：时间/动作/价格/数量/金额/费用/理由/操作（票 10 追加：操作）\n  ✓ tools.journal             41 ms  交易日志 1 行（与 trades[].reason 同源）\n  ✓ csv.export               150 ms  交易记录-20261128-133547.csv：5 行 × 15 列（序号…交易理由）\n  ✓ session.expiry         42680 ms  第 341/341 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）\n  ✓ session.finish           236 ms  三选一 → 结算，phase=reviewing（游标锁在 340）\n  ✓ settle.summary           231 ms  -0.02%｜跨度 341 天 · 持仓 3 天 · 4 笔｜6 项 ['0.00%', '0.000', '-0.02%', '4', '341 天', '338']｜结算页导出 交易记录-20261128-13363\n  ✓ settle.full_stats        161 ms  14 项展开：¥499,892.41 / ¥0.00 / ¥499,892.41 / -¥107.59 / -0.02% / -0.02%\n  ✓ settle.jump              160 ms  点第 2 行 → 第 5 根（session.index 与 markers[].index 同套）\n  ✓ tools.orig_detail         34 ms  原版明细 1 行 × 11 列（只读 · C:\\Users\\Administra）\n  ✓ archive.list              79 ms  首页 1 行存档（'2026-11-28 · 341 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…\n  ✓ archive.resume           843 ms  重起 352 ms → 续训接上第 340 根 → 放弃回 idle\n  ✓ archive.pack           20666 ms  包 B1.zip（3 项）→ 删 → 导入：收益率 -0.021599999999999998 一致\n  ✓ archive.delete           377 ms  取消不动、确认才删（1 → 0）\n  ✓ settings.four            215 ms  四段都切过：appearance/training/data/about；费率 0.003 → 0.004\n  ✓ theme.daynight            37 ms  日 rgb(243, 245, 249) → 夜 rgb(11, 18, 32) → 日（只换颜色，屏不变）\n  ✓ theme.persist           1078 ms  调色 accent #e8467c → #123456：落 theme.json、重起后仍在\n  ✓ ui.tablet_buttons       2295 ms  12 个按钮：最小高 68 / 最小宽 104（规格高 68 / 宽 104；docs/00 §6 的下限 64dp）\n[accept_v0] 全绿｜失败 0 步｜覆盖 39/39｜80783 ms｜seed=2083158173｜HEAD=bb8c3b2｜报告 E:\\ai_project\\juejinshu-wt\\v03\\analysis\\reports\\accept_v0.json\n"
   },
   {
    "name": "journey",
    "kind": "journey",
    "ok": true,
    "exit": 0,
-   "duration_ms": 51283,
+   "duration_ms": 50857,
    "passed": 6,
    "failed": 0,
    "skipped": 0,
@@ -95,7 +95,7 @@
    "selector": "journey",
    "report": "analysis/reports/journey.json",
    "env_reason": null,
-   "output_tail": "118 ms  截图 04-zoom-pull-left.png\n  ✓ 36 expect_eval      0 ms  JJS.state.snap.chart.bars.length = 'true'（等 0 ms）\n  ✓ 37 expect_eval      0 ms  JJS.state.snap.chart.zoom.total  = 'true'（等 0 ms）\n  ✓ 38 expect_eval      0 ms  JJS.state.snap.chart.zoom.visibl = 'true'（等 0 ms）\n  ✓ 39 click           58 ms  点 order.buy → 46 ms 生效\n  ✓ 40 fill             9 ms  order.qty ← '100'\n  ✓ 41 click           74 ms  点 order.submit → 48 ms 生效\n  ✓ 42 shot           133 ms  截图 05-position.png\n  ✓ 43 expect_snapshot    37 ms  快照 trades = '...'（等 37 ms）\n  ✓ 44 click           32 ms  点 session.finish → 24 ms 生效\n  ✓ 45 click           82 ms  点 confirm.settle → 74 ms 生效\n  ✓ 46 shot            50 ms  截图 06-settle.png\n  ✓ 47 expect_text      0 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'（等 0 ms）\n  ✓ 48 expect_snapshot    24 ms  快照 trades = '...'（等 24 ms）\n  ✓ 49 expect_text      0 ms  settle.marker.price = '5.87'（等 0 ms）\n  ✓ 50 probe            2 ms  探针：量 369 次 / 跳 0 次 / 发现 17 条\n[journey] intraday 绿｜50 步｜点 32｜4.8s｜量 395 跳 0｜high 0 / medium 5 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen      0 ms  屏幕 home（1 ms）\n  ✓  2 expect_eval      0 ms  document.body.dataset.theme = 'day'（等 0 ms）\n  ✓  3 shot           165 ms  截图 01-home-day.png\n  ✓  4 click           14 ms  点 theme.toggle → 1 ms 生效\n  ✓  5 expect_eval      0 ms  document.body.dataset.theme = 'night'（等 0 ms）\n  ✓  6 expect_eval      0 ms  (getComputedStyle(document.body) = '#0b1220'（等 0 ms）\n  ✓  7 shot           169 ms  截图 02-home-night.png\n  ✓  8 press          180 ms  按 Enter → 176 ms 生效\n  ✓  9 expect_eval      0 ms  document.body.dataset.theme = 'night'（等 0 ms）\n  ✓ 10 shot           119 ms  截图 03-live-night.png\n  ✓ 11 probe            3 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜2.4s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜6/6 条｜243 步｜点 409 次｜50.9s｜high 0 medium 28 low 0｜报告 E:\\ai_project\\juejinshu-wt\\v03\\analysis\\reports\\journey.json\n",
+   "output_tail": " 90 ms  截图 04-zoom-pull-left.png\n  ✓ 36 expect_eval      0 ms  JJS.state.snap.chart.bars.length = 'true'（等 0 ms）\n  ✓ 37 expect_eval      0 ms  JJS.state.snap.chart.zoom.total  = 'true'（等 0 ms）\n  ✓ 38 expect_eval      0 ms  JJS.state.snap.chart.zoom.visibl = 'true'（等 0 ms）\n  ✓ 39 click           35 ms  点 order.buy → 29 ms 生效\n  ✓ 40 fill            12 ms  order.qty ← '100'\n  ✓ 41 click           75 ms  点 order.submit → 54 ms 生效\n  ✓ 42 shot           105 ms  截图 05-position.png\n  ✓ 43 expect_snapshot    35 ms  快照 trades = '...'（等 35 ms）\n  ✓ 44 click           38 ms  点 session.finish → 28 ms 生效\n  ✓ 45 click           83 ms  点 confirm.settle → 66 ms 生效\n  ✓ 46 shot            69 ms  截图 06-settle.png\n  ✓ 47 expect_text      0 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'（等 0 ms）\n  ✓ 48 expect_snapshot    36 ms  快照 trades = '...'（等 36 ms）\n  ✓ 49 expect_text      0 ms  settle.marker.price = '5.87'（等 0 ms）\n  ✓ 50 probe            3 ms  探针：量 369 次 / 跳 0 次 / 发现 17 条\n[journey] intraday 绿｜50 步｜点 32｜5.3s｜量 395 跳 0｜high 0 / medium 5 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen      6 ms  屏幕 home（6 ms）\n  ✓  2 expect_eval      0 ms  document.body.dataset.theme = 'day'（等 0 ms）\n  ✓  3 shot           170 ms  截图 01-home-day.png\n  ✓  4 click           14 ms  点 theme.toggle → 1 ms 生效\n  ✓  5 expect_eval      0 ms  document.body.dataset.theme = 'night'（等 0 ms）\n  ✓  6 expect_eval      0 ms  (getComputedStyle(document.body) = '#0b1220'（等 0 ms）\n  ✓  7 shot           231 ms  截图 02-home-night.png\n  ✓  8 press          198 ms  按 Enter → 191 ms 生效\n  ✓  9 expect_eval      0 ms  document.body.dataset.theme = 'night'（等 0 ms）\n  ✓ 10 shot           131 ms  截图 03-live-night.png\n  ✓ 11 probe            5 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜2.6s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜6/6 条｜243 步｜点 409 次｜50.4s｜high 0 medium 28 low 0｜报告 E:\\ai_project\\juejinshu-wt\\v03\\analysis\\reports\\journey.json\n",
    "high": 0
   }
  ],
