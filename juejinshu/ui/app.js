@@ -337,13 +337,21 @@
   function setScreen(name, opts) {
     if (SCREENS.indexOf(name) < 0) return;
     var pin = !opts || opts.pin !== false;
-    if (state.screen !== name && pin) navStack.push(state.screen);
+    var switched = state.screen !== name;
+    if (switched && pin) navStack.push(state.screen);
     state.screen = name;
     document.body.dataset.screen = name;
     $$(".screen").forEach(function (el) {
       el.hidden = el.getAttribute("data-screen") !== name;
     });
     if (pin) state.pinned = name;
+    /* 换屏从顶上开始（docs/02 §2.1）：实战屏能滚之后，上一屏的滚动位置会被带过来，
+       看起来像「跳一下」，也会把图表顶端藏在状态条后面。只有换屏才复位 —— 同一屏
+       上的重绘（4 Hz 轮询会走到这里）不许把用户滚到的位置弹回去。 */
+    if (switched) {
+      var node = $('.screen[data-screen="' + name + '"]');
+      if (node) node.scrollTop = 0;
+    }
     layoutState();
   }
 
