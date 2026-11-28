@@ -54,6 +54,67 @@ DOCS = {
 problems: list[str] = []
 checked = 0
 
+#: 「当前状态」口径的池子说法：只认这两种写法，历史粗测（带 `作废` / `粗测` / `→` 的行）不认。
+POOL_CLAIMS = (
+    re.compile(r"训练池[^。\n|]{0,14}?([0-9][0-9,]{2,5})\s*只"),
+    re.compile(r"当前\s*([0-9][0-9,]{2,5})\s*只"),
+)
+POOL_SKIP = ("作废", "粗测", "校正", "对不上", "→")
+
+
+def pool_size(root: Path) -> int | None:
+    """训练池的真实只数：先读生成物 `pool.json`，没有就现算（0.3 s）；资源库不在则 None。
+
+    为什么允许现算：`pool.json` 是运行期生成物（`cache/`，不进库），每个 worktree 第一次跑
+    之前都没有它。只读生成物的话，这条判据在大多数树上会静默跳过 —— 跳过等于没有。
+    """
+    import json
+
+    from juejinshu.core import paths
+
+    candidates = [root / "cache" / "pool.json", paths.pool_path()]
+    for path in candidates:
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        codes = payload.get("codes")
+        if isinstance(codes, list):
+            return len(codes)
+    try:
+        from analysis.accept_v0 import resolve_resource_lib   # noqa: PLC0415 - 四跳探测的单一真源
+        from juejinshu.data.resource import ResourceLibrary
+        from juejinshu.domain import pool as pool_mod
+
+        lib = resolve_resource_lib(None)
+        if lib is None:
+            return None
+        return len(pool_mod.codes(ResourceLibrary(lib)))
+    except Exception:                                        # noqa: BLE001 - 没库/接口变了都算「算不出来」
+        return None
+
+
+def pool_claims(root: Path) -> list[tuple[str, int, int]]:
+    """文档里「训练池 N 只 / 当前 N 只」的当前口径说法：(相对路径, 行号, 数)。"""
+    found: list[tuple[str, int, int]] = []
+    doc_paths = sorted((root / "docs").rglob("*.md"))
+    glossary = root / "GLOSSARY.md"
+    if glossary.is_file():
+        doc_paths.append(glossary)
+    for path in doc_paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if any(marker in line for marker in POOL_SKIP):
+                continue
+            for pattern in POOL_CLAIMS:
+                for match in pattern.finditer(line):
+                    value = int(match.group(1).replace(",", ""))
+                    found.append((str(path.relative_to(root)).replace("\\", "/"), line_no, value))
+    return found
+
 
 def read(rel: str) -> str:
     return io.open(ROOT / rel, encoding="utf-8-sig").read()
@@ -252,6 +313,11 @@ def scan_gate_calls(text: str) -> tuple[list[str], list[str]]:
             [name for _line, name in sorted(unslow)])
 
 
+def pool_findings(root: Path, expected: int) -> list[tuple[str, int, int]]:
+    """文档里与真实池子数不一致的说法：(相对路径, 行号, 错的那个数)。"""
+    return [item for item in pool_claims(root) if item[2] != expected]
+
+
 def main() -> int:
     d01, d03, d04 = read(DOCS["01"]), read(DOCS["03"]), read(DOCS["04"])
 
@@ -379,6 +445,26 @@ def main() -> int:
         fix = ("一条 `run_gate`/`selfcheck` 调用都没扫到，这道防线已经空转（入口改名了？）"
                " → 先确认 accept_v0 的入口名，再回来看 scan_gate_calls")
     check("第11条 调真门的 %d 条用例都带 slow" % len(called), bool(called) and not unslow, fix)
+
+    # ---- 12 池子数字与生成物一致 -------------------------------------------
+    # 2026-11-28：`2641` 从票 03 一路写进 `docs/08`，真实是 `2632`；ADR 的校正表也留着旧数。
+    # 三处互相矛盾，最后靠评审逐份读文档才发现。数字有唯一真值（`pool.json`），就该机械查。
+    # `pool.json` 是运行期生成物，干净 clone 上还没有 —— 那时这条跳过，不制造假红。
+    expected_pool = pool_size(ROOT)
+    if expected_pool is None:
+        check("第12条 池子数字（无 pool.json，跳过）", True, "")
+    else:
+        claims = pool_claims(ROOT)
+        wrong = pool_findings(ROOT, expected_pool)
+        for rel, line, value in wrong:
+            check(f"第12条 {rel}:{line} 的池子数字 = {expected_pool}", False,
+                  f"把这一行的 {value} 改成 {expected_pool}"
+                  "（`python tools\\pool_build.py` 的实数；历史粗测要标「作废/粗测」才跳过）")
+        pool_fix = ("一条池子说法都没扫到，这条防线已经空转（写法变了？）"
+                    " → 先确认文档里的口径句，再回来看 POOL_CLAIMS") if not claims else (
+                    "%d 处与真实池子数 %d 不一致，见上面逐条" % (len(wrong), expected_pool))
+        check(f"第12条 %d 处池子说法都是 %d 只" % (len(claims), expected_pool),
+              bool(claims) and not wrong, pool_fix)
 
     # ---- 结果 -------------------------------------------------------------
     if problems:
