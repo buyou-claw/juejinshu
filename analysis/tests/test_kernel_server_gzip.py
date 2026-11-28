@@ -23,11 +23,19 @@
 
 **比值怎么读**（票面「体积比要用同一帧分别取两种编码来算」）：
 
-- **同帧**：`gzip_bytes / raw_bytes`，raw = 同一帧**不带头的线上字节**（实测 73691/270980 =
-  0.2719）→ 护栏 0.30；
+- **同帧**：`gzip_bytes / raw_bytes`，raw = 同一帧**不带头的线上字节**（实测 73592/270800 =
+  0.2718）→ 护栏 0.30；
 - **对收敛前基线**：`gzip / len(json.dumps(api.snapshot(ctx)))` —— 票 02 瘦身**前**那一份
-  （实测 73691/576024 = 0.1279）→ 护栏 0.20，也就是 `spec.md`「再 gzip 67.9 KiB（12.1%）」
+  （实测 73592/575482 = 0.1279）→ 护栏 0.20，也就是 `spec.md`「再 gzip 67.9 KiB（12.1%）」
   那个数。
+
+**为什么夹具的根目录是钉死的**（评审 S4/S10）：快照里有**四处**根目录派生的绝对路径串
+（`home.records_dir` / `settings.records_dir` / `settings.theme_export_default` /
+`tools.orig_detail.path`，2026-11-28 逐字段 diff 过），用 `tmp_path` 的话线上字节会随 pytest
+临时目录的长度漂 —— 2026-11-28 的四份读数 270956 / 270972 / 270980 / 270996 差的就是这几处
+（`records_dir` 从 34 到 79 字符）。所以 `worst` 夹具把根钉成 `C:/jjs-tablet-p1/worst`
+（`records_dir` 34 字符），下面那两个 golden 常量才是可比的；**同一根目录下逐字节可复现**，
+换目录只改变这几处字符串。代价：同一台机上不能并行跑两份这个文件（罕见，重跑即得）。
 
 票面写的 `<= 0.20` 只对着后一个分母成立：票 02 已把 raw 收到约 271 KB，gzip 约 72 KB 除以它是
 0.272；要同帧做到 0.20 得把这份 JSON 再压掉 26%（约 54 KB），那是换算法（bz2/xz）才有的增量，
@@ -40,9 +48,11 @@ zlib 的读数：今天用同一夹具重跑得 71286，本票一律按实测。
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import math
 import random
+import shutil
 import statistics
 import struct
 import time
@@ -79,6 +89,15 @@ LATENCY_SAMPLES = 20
 #: 最小值才是「这段代码要多少 CPU」的估计（`docs/05` §10 `test_speeds` 的同一条思路：先修量具）
 REPEATS_PER_SAMPLE = 5
 P95_DELTA_LIMIT_MS = 15.0
+
+#: 夹具根目录**钉死**（评审 S4/S10）：快照里的 `settings.records_dir` 是绝对路径串，
+#: 换成 `tmp_path` 就会随临时目录长度漂（见模块文档）。`records_dir` 因此固定 34 字符。
+FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
+#: 「最坏帧」的 golden（评审 S4）：**不再**用 `server.snapshot_payload` 现算期望
+#: （那是自证循环 —— 序列化改了它也一起改，换成 stub 一样绿）。这两个数在钉死的
+#: `records_dir` 下逐字节可复现；不是从产品代码算出来的，改了产品就必须重测并更新这里。
+GOLDEN_RAW_BYTES = 270800
+GOLDEN_RAW_SHA256 = "1fd92a9487fcf562c8d075ac6f1656d061bf4d60df954369f11500d3b77cc2f7"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -216,11 +235,6 @@ def _preslim_bytes(ctx: api.KernelContext) -> int:
     return len(json.dumps(api.snapshot(ctx), ensure_ascii=False).encode("utf-8"))
 
 
-def _served_bytes(ctx: api.KernelContext) -> int:
-    """同一帧**收敛后**的字节数：与内核发原文时用的是同一份序列化（`snapshot_payload`）。"""
-    return len(json.dumps(server.snapshot_payload(ctx), ensure_ascii=False).encode("utf-8"))
-
-
 def _p95(values: list[float]) -> float:
     """nearest-rank p95（20 个样本 → 第 19 个），不插值。"""
     ordered = sorted(values)
@@ -235,8 +249,13 @@ def worst(tmp_path_factory):
     """最长训练态：跨度填满整条库 → 1902 根 K 线、MA + MACD、推到末根，真内核 Online。
 
     模块级：这一局是只读的（夹具里只发 GET，不再下命令），八条判据共用一次开局。
+    根目录**钉死**在 `FIXTURE_ROOT`（不是 `tmp_path`）：`records_dir` 会进快照，
+    golden 常量只有在同一个路径下才有意义（评审 S4/S10）。跑前清一次，免得上一趟的
+    `config.json` / `theme.json` 漏进来改变字节。
     """
-    root = tmp_path_factory.mktemp("gzip-worst")
+    root = FIXTURE_ROOT
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True, exist_ok=True)
     ctx = _context(root / "run")
     _open(ctx)
     _advance_to_end(ctx)
@@ -284,9 +303,12 @@ def test_the_gzip_body_decompresses_to_exactly_the_uncompressed_bytes(worst):
         f"gzip {got.length} B 不比原文 {raw.length} B 小，压了个寂寞"
     assert got.body() == raw.wire, "解压后的字节与未压缩版不相等（压缩路径改了内容）"
     assert got.text() == raw.text(), "解压后的文本与原文不相等"
-    assert got.text() == json.dumps(server.snapshot_payload(worst.ctx),
-                                    ensure_ascii=False), \
-        "解压出来的不是 `snapshot_payload` 那一份（有谁在压缩前改了字段或精度）"
+    # 期望值是 golden，不由产品代码现算（评审 S4）：`snapshot_payload` 现算等于自证循环。
+    assert len(got.body()) == GOLDEN_RAW_BYTES, (
+        f"解压出来的字节数 {len(got.body())} ≠ golden {GOLDEN_RAW_BYTES}："
+        f"快照形状或精度变了（夹具根是钉死的，`records_dir` 不会造成这个偏差）")
+    assert hashlib.sha256(got.body()).hexdigest() == GOLDEN_RAW_SHA256, \
+        "解压后的字节与 golden sha256 不符（压缩前的内容被改过）"
 
 
 def test_health_and_static_files_stay_uncompressed_even_when_asked(tmp_path):
@@ -322,9 +344,19 @@ def test_health_and_static_files_stay_uncompressed_even_when_asked(tmp_path):
     ("gzip;q=0", False),                # 明确拒绝
     ("*", True),                        # 「别的都行」
     ("x-gzip", True),                   # 历史别名
+    # 评审 N3：显式条目压过 `*`（RFC 9110 §12.5.3 的最精确匹配）
+    ("gzip;q=0, *", False),             # 显式拒绝 gzip，`*` 不许把它翻回来
+    ("gzip;q=0, *;q=1", False),
+    ("*;q=0, gzip", True),              # 反过来：`*` 拒绝、显式 gzip 接受
+    ("*;q=0", False),
+    ("x-gzip;q=0, *", False),           # 别名也算显式条目
 ])
 def test_only_gzip_requests_are_compressed(header, expected):
-    """`Accept-Encoding` 的判读只有一处（`server.accepts_gzip`）：没要、拒绝、要别的都不压。"""
+    """`Accept-Encoding` 的判读只有一处（`server.accepts_gzip`）：没要、拒绝、要别的都不压。
+
+    最后五条是评审 N3 的回归：显式 `gzip` / `x-gzip`（含 `q=0` 的拒绝）优先，没有显式条目
+    时才轮到 `*`。原来的写法让 `gzip;q=0, *` 返回 True，与 docstring 和 RFC 都相反。
+    """
     assert server.accepts_gzip(header) is expected
 
 
@@ -335,11 +367,14 @@ def test_a_client_that_asks_for_nothing_still_gets_the_bytes_ticket_02_shipped(w
         f"没带 Accept-Encoding 却回了 Content-Encoding={raw.content_encoding!r}"
     assert raw.headers.get("content-type", "").startswith("application/json"), \
         f"原文的 Content-Type 变了：{raw.headers.get('content-type')!r}"
-    assert raw.length == _served_bytes(worst.ctx), \
-        f"原文 {raw.length} B ≠ 改动前的序列化 {_served_bytes(worst.ctx)} B（原文这条路被动了）"
-    assert raw.wire == json.dumps(server.snapshot_payload(worst.ctx),
-                                  ensure_ascii=False).encode("utf-8"), \
-        "原文的字节与 `snapshot_payload` 的序列化不一致"
+    # 期望值是 golden（评审 S4）：原来拿 `server.snapshot_payload` 现算，等于用同一段代码
+    # 证明自己 —— 换成 stub 也绿。这里只认钉死夹具下测到的字节数与 sha256。
+    assert raw.length == GOLDEN_RAW_BYTES, (
+        f"原文 {raw.length} B ≠ golden {GOLDEN_RAW_BYTES} B（原文这条路被动了："
+        f"字段、精度或 `records_dir` 换了）")
+    assert hashlib.sha256(raw.wire).hexdigest() == GOLDEN_RAW_SHA256, (
+        f"原文的 sha256 与 golden 不符（期望 {GOLDEN_RAW_SHA256}，"
+        f"实得 {hashlib.sha256(raw.wire).hexdigest()}）")
 
 
 # ---------------------------------------------------------------- 判据 4：体积与比值

@@ -42,7 +42,10 @@ def _mime(path: Path) -> str:
 
 
 #: `/api/snapshot` 的压缩级别（`tablet-p1` 票 03）。级别是拿实测曲线挑的，不是默认值：
-#: 1902 根的最长训练态、同一份 270972 B 的帧，本机实测 ——
+#: 1902 根的最长训练态、同一份 270972 B 的帧（**同一数据根下**逐字节可复现 —— 快照里有四处
+#: 根目录派生的绝对路径串（`home.records_dir` / `settings.records_dir` /
+#: `settings.theme_export_default` / `tools.orig_detail.path`），换个根目录就换字节：四份历史
+#: 读数 270956 / 270972 / 270980 / 270996 差的就是它们，评审 S10），本机实测 ——
 #:
 #:   level 1: 112.5 KiB  p95 2.1 ms   （超 100 KiB 的预算，弃）
 #:   level 3:  73.6 KiB  p95 5.0 ms
@@ -57,32 +60,55 @@ GZIP_LEVEL = 4
 #: 同一份快照有两种线形态（原文 / gzip），中间层缓存必须按这个请求头分键。
 ACCEPT_ENCODING_VARY = "Accept-Encoding"
 
-#: 认的 gzip 名字：`gzip` 是浏览器发的，`x-gzip` 是历史别名，`*` 是「别的都行」。
-GZIP_TOKENS = frozenset({"gzip", "x-gzip", "*"})
+#: 认的 gzip 名字：`gzip` 是浏览器发的，`x-gzip` 是历史别名；`*` 是「别的都行」。
+GZIP_TOKENS = frozenset({"gzip", "x-gzip"})
+#: 「别的都行」那条通配；只在**没有**显式 `gzip` / `x-gzip` 条目时才轮到它（评审 N3）。
+WILDCARD_TOKEN = "*"
+
+
+def _quality(params: str) -> float:
+    """`Accept-Encoding` 条目里 `;q=0.5` 的值；没有 q、或写坏了就按 RFC 的默认 1.0。"""
+    quality = 1.0
+    for param in params.split(";"):
+        key, _, value = param.partition("=")
+        if key.strip().lower() == "q":
+            try:
+                quality = float(value.strip())
+            except ValueError:
+                quality = 1.0
+    return quality
 
 
 def accepts_gzip(header: str | None) -> bool:
     """`Accept-Encoding` 里有没有能用的 gzip（`q=0` 视为明确拒绝，不猜客户端意图）。
+
+    优先级照 RFC 9110 §12.5.3 的「最精确匹配」：显式的 `gzip` / `x-gzip` 条目压过 `*`
+    —— `gzip;q=0, *` 是**拒绝** gzip，不能走 `*` 那条分支返回 True（评审 N3：原来的写法
+    与 docstring 和 RFC 都相反）。同一 token 写了两遍时认第一条（浏览器不发这种头，
+    真发了也没有「哪条为准」的共识，不猜）。
 
     只在 `/api/snapshot` 上问这一句：`Accept-Encoding: gzip, deflate, br` 是浏览器的默认头，
     认 `br` / `deflate` 就要多引编码实现，本票只用标准库 gzip（`spec.md` 的「不做」）。
     """
     if not header:
         return False
+    explicit: float | None = None
+    wildcard: float | None = None
     for chunk in header.split(","):
         name, _, params = chunk.partition(";")
-        if name.strip().lower() not in GZIP_TOKENS:
+        token = name.strip().lower()
+        if token not in GZIP_TOKENS and token != WILDCARD_TOKEN:
             continue
-        quality = 1.0
-        for param in params.split(";"):
-            key, _, value = param.partition("=")
-            if key.strip().lower() == "q":
-                try:
-                    quality = float(value.strip())
-                except ValueError:
-                    quality = 1.0
-        if quality > 0:
-            return True
+        quality = _quality(params)
+        if token == WILDCARD_TOKEN:
+            if wildcard is None:
+                wildcard = quality
+        elif explicit is None:
+            explicit = quality
+    if explicit is not None:
+        return explicit > 0
+    if wildcard is not None:
+        return wildcard > 0
     return False
 
 

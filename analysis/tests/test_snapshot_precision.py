@@ -78,10 +78,13 @@ TEXT_NUMBER_RE = re.compile(r"-?\d+\.(\d+)")
 
 #: gzip 侧**不随数据走、随 zlib 构建走**：同一份文本换个 Python/zlib 就是另一个字节数
 #: （2026-11-28 实测：3.12.14 + zlib 1.3.2 是 69558 B；3.14.7 + zlib 1.3.1.zlib-ng 是 71286 B，
-#: 各自连跑两次都稳定 —— 差的是**压缩实现**，不是我们这份文本）。只作票 03 的量级参考，不是判据。
+#: 各自连跑两次都稳定 —— 差的是**压缩实现**，不是我们这份文本）。
+#: 这三条都是 **level 6**（当时报告写死 6）；线上是 `server.GZIP_LEVEL = 4`，所以它们只用来
+#: 展示「换 zlib 构建会差几千字节」这件事，报告主体（`after_bytes` / `before_bytes`）走线上级别
+#: （评审 S11：原来报告用 6、线上用 4，两个数并列极易误读）。
 GZIP_SAMPLES: tuple[dict[str, Any], ...] = (
-    {"python": "3.12.14", "zlib": "1.3.2", "gzip_after_bytes": 69558},
-    {"python": "3.14.7", "zlib": "1.3.1.zlib-ng", "gzip_after_bytes": 71286},
+    {"python": "3.12.14", "zlib": "1.3.2", "level": 6, "gzip_after_bytes": 69558},
+    {"python": "3.14.7", "zlib": "1.3.1.zlib-ng", "level": 6, "gzip_after_bytes": 71286},
 )
 
 
@@ -426,8 +429,14 @@ def measure_worst_case() -> dict[str, Any]:
       同一夹具、同一解释器逐字节可复现；夹具根目录因此用**固定名字**
       （`tempfile.gettempdir()/jjs-snapshot-size-fixture`）—— `records_dir` 这类绝对路径会进快照，
       随机后缀会让字节数跟着抖。代价是同一台机上不能并行跑两份本测量（罕见，重跑即得）。
-    * **gzip 侧随 zlib 构建浮动**（同一份文本：zlib 1.3.2 → 69558 B，zlib-ng 1.3.1 → 71286 B），
-      所以它只作票 03 的量级参考，判据只看 raw；`environment` 记下这一次是谁压的。
+    * **gzip 侧随 zlib 构建浮动**（同一份文本：zlib 1.3.2 → 69558 B，zlib-ng 1.3.1 → 71286 B，
+      都是 level 6 的旧读数，只作构建差异的对照），所以它只作量级参考，判据只看 raw。
+      报告主体现在用**线上同一级别** `server.GZIP_LEVEL`（评审 S11：原来写死 6，与线上 4
+      并列会让人把 72.0 KiB 读成线上的数）。
+    * **可复现的口径 = 「同一数据根下逐字节可复现」**（评审 S10）：快照里有四处根目录派生的
+      绝对路径串（`home.records_dir` / `settings.records_dir` / `settings.theme_export_default` /
+      `tools.orig_detail.path`），换根目录就换字节 —— 四份历史读数 270956 / 270972 / 270980 /
+      270996 差的就是它们。报告因此记下这一次的 `records_dir` 长度（34–79 字符量级）。
     """
     import gzip
     import shutil
@@ -462,9 +471,12 @@ def measure_worst_case() -> dict[str, Any]:
     indicator_tokens = [token for _path, token in _number_tokens(doc["chart"]["indicators"])]
     integral_volumes = sum(1 for key, token in bar_tokens
                            if key == "v" and _is_integral(token))
-    gzip_after = len(gzip.compress(text.encode("utf-8"), 6))
-    gzip_before = len(gzip.compress(raw_text.encode("utf-8"), 6))
-    known = sorted({sample["gzip_after_bytes"] for sample in GZIP_SAMPLES} | {gzip_after})
+    gzip_after = len(gzip.compress(text.encode("utf-8"), server.GZIP_LEVEL))
+    gzip_before = len(gzip.compress(raw_text.encode("utf-8"), server.GZIP_LEVEL))
+    # spread 只用**同一级别（6）**的样本算：把 level 4 的读数混进来就变成「级别差」冒充
+    # 「zlib 构建差」（评审 S11 的同一类误读）。
+    known = sorted({sample["gzip_after_bytes"] for sample in GZIP_SAMPLES})
+    records_dir = str(ctx.root / "records")
     return {
         "version": "1.1",
         "name": "snapshot_size",
@@ -480,6 +492,8 @@ def measure_worst_case() -> dict[str, Any]:
             "indicators": f"{doc['chart']['indicators']['main']}+"
                           f"{doc['chart']['indicators']['sub']}",
             "hide_date": bool(doc["session"]["hide_date"]),
+            # 评审 S10：字节数随这个绝对路径串的长度走，记下来别人才能对上
+            "records_dir_len": len(records_dir),
         },
         "before": {"raw_bytes": before, "raw_kib": round(before / 1024, 1)},
         "after": {"raw_bytes": length, "raw_kib": round(length / 1024, 1)},
@@ -489,11 +503,16 @@ def measure_worst_case() -> dict[str, Any]:
         "gzip_after_bytes": gzip_after,
         "gzip_before_bytes": gzip_before,
         "gzip": {
+            "level": server.GZIP_LEVEL,
             "after_bytes": gzip_after,
             "before_bytes": gzip_before,
             "spread_bytes": [known[0], known[-1]],
+            "spread_level": 6,
             "samples": [dict(sample) for sample in GZIP_SAMPLES],
-            "reproducible": "raw 侧逐字节可复现（同一份数据 + 同一套小数位）；gzip 侧随 zlib 构建浮动",
+            "reproducible": "raw 侧：同一数据根下逐字节可复现（根目录派生的四处绝对路径串会进快照，"
+                            "换根就换字节）；gzip 侧随 zlib 构建浮动；"
+                            f"after/before 用线上同一级别（level {server.GZIP_LEVEL}）压，"
+                            "samples/spread_bytes 是同一 level 6 下的构建对照",
         },
         "decimals": {
             "limit": DECIMALS,
@@ -511,10 +530,13 @@ def measure_worst_case() -> dict[str, Any]:
             "zlib_runtime": getattr(zlib, "ZLIB_RUNTIME_VERSION", ""),
         },
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "note": "raw 侧（before/after/frames/decimals）只取决于数据与小数位，同一夹具逐字节可复现；"
-                "gzip 侧（gzip_after_bytes / gzip_before_bytes）随 zlib 构建浮动，"
-                "区间见 gzip.spread_bytes，只作票 03 落地前的量级参考，不是线上行为。"
-                "墙钟与绝对路径不进库（评审 A6）。",
+        "note": "raw 侧（before/after/frames/decimals）在**同一数据根**下逐字节可复现"
+                "（根目录派生的四处绝对路径串会进快照：home.records_dir / settings.records_dir /"
+                " settings.theme_export_default / tools.orig_detail.path；长度记在 "
+                "fixture.records_dir_len，换根会差几十到上百字节）；"
+                "gzip 侧（gzip_after_bytes / gzip_before_bytes）用线上同一级别 level "
+                f"{server.GZIP_LEVEL} 压、随 zlib 构建浮动，"
+                "samples/spread_bytes 是 level 6 的旧对照。墙钟与绝对路径不进库（评审 A6）。",
     }
 
 
