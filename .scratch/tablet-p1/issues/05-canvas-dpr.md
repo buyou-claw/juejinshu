@@ -47,7 +47,11 @@
 
 1. **唯一真值**：`chart.js` 的 `renderScale()` = `min(devicePixelRatio, MAX_DPR)`，`MAX_DPR = 2` 只定义一次；读数挂在宿主 `data-render-scale` 上（依赖 `window.devicePixelRatio` 只有两处：算比例 + 挂换屏监听）。
 2. **比例进重画判据**：`paintKey` 与 `ResizeObserver` 都带上比例 →
-   - 只改 DPR（换屏/系统缩放，CSS 尺寸一点不动、`ResizeObserver` 不响）走 `matchMedia('(resolution: N dppx)')`，**重设一次**（实测 paints=1，改动前是 0）；
+   - 只改 DPR（换屏/系统缩放，CSS 尺寸一点不动）在**静止页面**上没有浏览器事件可听：实测
+     `matchMedia('(resolution)')` 的 change、`ResizeObserver` 的 `device-pixel-content-box`、
+     `window.resize` **三个都不响**（Chromium 只在重算样式/布局时顺带通知，票 04 之后静止帧不重算）。
+     所以主信号是 **1 Hz 看门狗**（一次数值比较，跨档才重画），`matchMedia` 当快路径：
+     **重设一次**（实测 paints=1，改动前是 0）；
    - 2.5 → 3 比例被上限按住 → **一次都不重画**（paints=0）——这是「成本封顶」唯一可观察到的后果；
    - 视口变化仍走 `ResizeObserver`，同一个尺寸只重画一次（paints=1，6/6）。
 3. **坐标不含比例**：1 倍与 2.5 倍屏下 `JJS.chart.geometry()` 与首条 `<path>` 的 `d` 逐字节相同（用例 4 钉住）。

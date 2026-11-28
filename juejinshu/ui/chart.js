@@ -903,9 +903,22 @@
       }
     };
     /* 换屏（拖到另一块显示器、系统缩放改了）**只改 `devicePixelRatio`**：CSS 尺寸可以
-       一个像素都不动，`ResizeObserver` 因此不响。能听见的入口只有
-       `matchMedia('(resolution: N dppx)')` —— 比例一变就重挂一条新 query，
-       再按同一条规则重画一次。比例没跨档（2.5 → 3 都被上限按在 2）时 key 不变 = 不重画。 */
+       一个像素都不动。2026-11-28 实测（合并 04 之后）：页面**静止**时
+       `matchMedia('(resolution: …)')` 的 `change`、`ResizeObserver` 的
+       `device-pixel-content-box`、`window.resize` **一个都不响** —— Chromium 只在
+       重算样式/布局时顺带通知，而静止帧（票 04）本来就不重算。
+       所以主信号是一条 **1 Hz 看门狗**：一次数值比较，跨档才重画（且只画一次）；
+       能听见的 `matchMedia` 当快路径。两条最终都落回 `render()`，key 含比例 → 真变了才画。 */
+    var ratioTimer = 0;
+    var watchRatio = function () {
+      if (ratioTimer) return;
+      ratioTimer = window.setInterval(function () {
+        if (document.hidden) return;                    // 后台不干活
+        if (!lastOpts || !lastBars.length) return;
+        if (renderScale() === painted.scale) return;     // 没跨档：只花掉一次比较
+        render(lastBars, lastOpts);
+      }, 1000);
+    };
     var mediaWatch = null;
     var watchResolution = function () {
       if (typeof window.matchMedia !== "function") return;
@@ -928,10 +941,12 @@
     JJS.chart.observe = function () {
       observeOnce();
       watchResolution();
+      watchRatio();
     };
     JJS.chart.paint = function () {                 // 进实战屏时调一次
       observeOnce();
       watchResolution();
+      watchRatio();
       var wrap = host();
       if (wrap) {
         painted = { w: wrap.clientWidth | 0, h: wrap.clientHeight | 0,
