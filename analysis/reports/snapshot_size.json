@@ -1,5 +1,5 @@
 {
- "version": "1.0",
+ "version": "1.1",
  "name": "snapshot_size",
  "ok": true,
  "budget": {
@@ -48,8 +48,29 @@
    "raw_bytes": 270996
   }
  ],
- "gzip_after_bytes": 69558,
- "gzip_before_bytes": 224151,
+ "gzip_after_bytes": 71286,
+ "gzip_before_bytes": 223458,
+ "gzip": {
+  "after_bytes": 71286,
+  "before_bytes": 223458,
+  "spread_bytes": [
+   69558,
+   71286
+  ],
+  "samples": [
+   {
+    "python": "3.12.14",
+    "zlib": "1.3.2",
+    "gzip_after_bytes": 69558
+   },
+   {
+    "python": "3.14.7",
+    "zlib": "1.3.1.zlib-ng",
+    "gzip_after_bytes": 71286
+   }
+  ],
+  "reproducible": "raw 侧逐字节可复现（同一份数据 + 同一套小数位）；gzip 侧随 zlib 构建浮动"
+ },
  "decimals": {
   "limit": 3,
   "bar_tokens": 9510,
@@ -58,6 +79,13 @@
   "indicator_max": 3,
   "integral_volume_tokens": 1902
  },
- "generated_at": "2026-11-28T15:22:18+0800",
- "note": "只放可复现的读数：墙钟与绝对路径不进库（评审 A6）；gzip 那一列是票 03 落地前的参考估算，不是线上行为"
+ "environment": {
+  "python": "3.14.7",
+  "implementation": "CPython",
+  "sys_version": "3.14.7 (tags/v3.14.7:823f032, Aug  5 2026, 10:51:32) [MSC v.1944 64 bit (AMD64)]",
+  "zlib": "1.3.1.zlib-ng",
+  "zlib_runtime": "1.3.1.zlib-ng"
+ },
+ "generated_at": "2026-11-28T16:33:01+0800",
+ "note": "raw 侧（before/after/frames/decimals）只取决于数据与小数位，同一夹具逐字节可复现；gzip 侧（gzip_after_bytes / gzip_before_bytes）随 zlib 构建浮动，区间见 gzip.spread_bytes，只作票 03 落地前的量级参考，不是线上行为。墙钟与绝对路径不进库（评审 A6）。"
 }
