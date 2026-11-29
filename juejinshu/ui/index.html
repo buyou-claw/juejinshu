@@ -279,12 +279,15 @@
             <b class="ch-price" data-test="chart.crosshair.readout">—</b>
             <b class="ch-idx" data-test="chart.crosshair.index">—</b>
           </div>
-          <!-- P2-05：选中即编辑的浮动条（删除 / 撤销 / 完成）。挂在 `.chart-wrap` 里：
-               它的 `left/top` 与 `draw.js` 算的「宿主内坐标」是同一套，摆在图表上方不会偏。 -->
+          <!-- P2-05：选中即编辑的浮动条（撤销 / 完成 / 删除）。挂在 `.chart-wrap` 里：
+               它的 `left/top` 与 `draw.js` 算的「宿主内坐标」是同一套，摆在图表上方不会偏。
+               键序就是 DOM 顺序，不要用 CSS `order` 换位：读屏与 Tab 序跟 DOM 走，
+               用 `order` 会把「删除」留成视觉上在右边、辅助技术里却是第一个的键。
+               破坏性动作放最右，是给拇指「一摸就中」留出距离。 -->
           <div class="draw-selbar" data-id="draw.sel.bar" hidden>
-            <button data-id="draw.sel.delete">删除</button>
             <button data-id="draw.sel.undo">撤销</button>
             <button data-id="draw.sel.done">完成</button>
+            <button data-id="draw.sel.delete">删除</button>
           </div>
 
           <!-- 13 号票：右键层。8 项 = docs/02 §7.3（没有画线工具） -->
