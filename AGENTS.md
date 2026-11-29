@@ -26,7 +26,7 @@
 | 5 | **双主题只换 token**：布局、字号、间距只有一份，日间/夜间只差颜色 | 出现两套布局代码或两套字号 |
 | 6 | **买卖点理由 = 交易理由**：图上气泡、CSV、存档共用同一字段 | 出现第二份备注数据 |
 | 7 | 跑过的才算数：`accept_v0` 没建之前，任何「做完了」都不成立 | 汇报有结论、仓库里没有门 |
-| 8 | **阶段按 P1–P4 推进**：**P1**（尺寸基线 / DPR 上限 2 / 静止帧不重绘 / 快照体积）已交付；**P2** = 触摸手势 + 工具轨，**P3** = APK 容器，**P4** = 数据包 + `accept_tablet` 真机门。P1 里不写触摸/容器/数据包的实现（`adr/0016`、`docs/02` §12） | 在 P1 范围内出现平板专用实现或两套布局；或把 P2–P4 的东西当成已做完 |
+| 8 | **阶段按 P1–P4 推进**：**P1**（尺寸基线 / DPR 上限 2 / 静止帧不重绘 / 快照体积）已交付；**P2**（触摸手势 + 工具轨 + 连续线段）已交付；**P3** 拆两半 —— **P3a** 调试壳已交付、**P3b** 内嵌 CPython 待做；**P4** = 数据包 + `accept_tablet` 真机门。P1 里不写触摸/容器/数据包的实现（`adr/0016`、`docs/02` §12） | 在 P1 范围内出现平板专用实现或两套布局；或把 P3b/P4 的东西当成已做完（**壳绿 ≠ P3 完成**） |
 | 9 | **两端契约先定稿再改**：状态快照、事件、`DataPack`、存档包、token、控件编号只增不改；改要写 ADR | 平板阶段需要改契约才能接上 |
 | 10 | 不自动提交、不自动 push | `git log` 出现未经确认的提交 |
 
@@ -36,18 +36,18 @@
 |---|---|---|
 | `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
 | `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：跑到 `chart.daily` 故意改坏一条断言，必须变红 | **4–5 秒**（`only_until` 只跑到第 6 步；`--lane teeth` 就是它） |
-| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（**1229 条**，2026-11-29 实测：1228 passed / 0 failed / 1 skipped；票 03 把 `test_shell_launcher` 的「关窗收摊」改成等到关之后，那条已知抖动不再出现 —— 合并 `01`/`03` 的 pre-merge 跑 `docs,fast,e2e` 三条全绿，合并 commit `e2b054b` 上单跑 `--lane fast` 62.2 s 绿）；`ui` 车道含**平板契约** 12 条 + P2 触摸层 24 条（手势 6 / 画线 12 / 命中清账 6；`docs/05` §12–13） | docs 1.6 s / fast 60–90 s / ui 201 条 420 s（别的树并行时）/ e2e 75–90 s |
+| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（**1283 条**，2026-11-29 实测：1282 passed / 0 failed / 1 skipped，63.4 s；本批 `--apk` 的两组纯函数用例 16 + 38 条进了这条车道；`test_shell_launcher` 的「关窗收摊」已在票 03 改成等到关之后，那条已知抖动不再出现）；`ui` 车道含**平板契约** 12 条 + P2 触摸层 24 条（手势 6 / 画线 12 / 命中清账 6；`docs/05` §12–13） | docs 1.6 s / fast 60–90 s / ui 201 条 420 s（别的树并行时）/ e2e 75–90 s |
 | `python analysis\gate.py --lane teeth` | **证明门有牙齿**：`accept_v0 --selfcheck` —— 跑到 `chart.daily` 改坏一条断言，门必须红；把 selfcheck 的改坏动作弄失效则必须退 1（双向都实测过）；另跑 `-m "gate and not slow"` 那 60 条轻用例 | **10.5 s**（2026-11-29 实测：selfcheck 5.4 + pytest 4.7，60 passed） |
 | `python analysis\gate.py --lane journey` | **体验旅程**：6 条真人路径（首跑闭环 / 缺库降级 / 换主题+键盘 / **300 根长训**：8 周期 + 指标 + 画图 + 大盘对照 / 画线八项 / 日内 15 分）+ 体验探针；判红只看 `high`，`medium` 记账不翻红；口径见 `docs/07`。**第七条 `drawings_touch`（P2 触摸画线）带 `requires_touch`，这一环会跳过它并打印一行提示** —— 跑它的是下面那行的 `tablet_journey.py`（工具轨在 PC 上不渲染）。P2-10 起这一步后面还跟一步**平板 780 档**（`tablet_journey --only drawings_touch --viewport 1363x780`，36 步 / ≈5 s）：909 有 16px 余量、挡住不矮视口的事故 | **54–57 s + ≈5 s**（243 步 / 409 次点击，2026-11-28 连跑七次都 `high 0`；`full_cycle` 一条 35–37 s） |
 | `python analysis\gate.py --lane soak --repeat 3 --seed 42` | **稳定性**：同一 seed 连跑三次 `ui` 车道，比 passed/failed/skipped 与失败集合是否逐条相同 | 3 × 170–203 s |
-| `python analysis\tablet_lab.py` | **平板真机环**（改了 `juejinshu/ui/**` 且平板在手边就跑）：ADB 拉平板 Edge + `cdp.CDP.attach`，在真机上量同一份平板契约（4 个真机视口 + 旋转 + 触摸点三下），并与 `analysis/reports/tablet-sim.json` 逐项对照；退出码 0 绿 / 1 产品红 / 2 环境不合格（没 adb、没设备、还在分屏、DPR 不是 2.5）；**平板锁屏也是 2**（`--serial` 指到锁屏机器时 `[环境] 30s 内平板上没出现 http://127.0.0.1:PORT/`）。「连点三次下一根」三次之间留 **350 ms**（背靠背会让 Edge 地址栏收起、视觉视口位移 129 px），判据读 **`session.index` 差值 = 3** | **16 s**（2026-11-28 实测；`--no-rotate` 更快） |
-| `python analysis\tablet_journey.py` | **平板环 · 完整一局**（体验环）：把 `analysis/ux/journeys` 的真人路径放到平板条件下真跑 —— `--mode sim`（默认，PC 钉 1363×909 + DPR 2.5）跑 `full_cycle`+`first_run`+`drawings_touch`（推 300 根 / 8 周期 / 指标 / 画图 / 大盘 / 下单 / 结算 / 存档 + P2 的工具轨/准星/连续线段/选中/兜底，493 步 / 372 次点击），`--mode device` 在真平板上用**触摸**跑同样三条（`right_click_menu` 自动改长按，不再 `blocked`）。`--only` 支持逗号列表，`--viewport WxH` 换档（`1363x780` 是真机标签态那一档，见 `docs/05` §14）。判据与 `journey.py` 同一套断言 + 检查点几何；口径与四个真机坑见 `docs/05` §13 | sim 50 s / 真机 12–40 s |
-| `python analysis\check_docs.py` | **文档与代码对齐**（**389 条**，2026-11-29 实测；更早的 328/365/366/370 都旧）：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列 + 车道声明（第 7 条）+ 调真门的用例必须带 `slow`（第 11 条），对不上就红并指出改哪个文件 | 1 秒 |
+| `python analysis\tablet_lab.py` | **平板真机环**（改了 `juejinshu/ui/**` 且平板在手边就跑）：ADB 拉平板 Edge + `cdp.CDP.attach`，在真机上量同一份平板契约（4 个真机视口 + 旋转 + 触摸点三下），并与 `analysis/reports/tablet-sim.json` 逐项对照；退出码 0 绿 / 1 产品红 / 2 环境不合格（没 adb、没设备、还在分屏、DPR 不是 2.5）；**平板锁屏也是 2**（`--serial` 指到锁屏机器时 `[环境] 30s 内平板上没出现 http://127.0.0.1:PORT/`）。「连点三次下一根」三次之间留 **350 ms**（背靠背会让 Edge 地址栏收起、视觉视口位移 129 px），判据读 **`session.index` 差值 = 3**。`--apk` 把同一个环放进**调试壳**（`android/`）；`--window`（六条窗口语义）与 `--container`（四条容器复核）**只在 `--apk` 下成立**，各自另落 `tablet-device-window.json` / `tablet-device-container.json`。**这一族不是门**：只在平板在手边时跑，不进任何车道（门仍以 sim 为主；陷阱 T8–T11） | Edge 环 **16 s**（2026-11-28 实测；`--no-rotate` 更快）；壳里：装 APK 四步见 `docs/05` §12.7（装完 **30 s** 内可判启动）、量（几何 + `--window`）**82.1 s**、复核（几何 + `--container`）**30.9 s**（2026-11-29 实测） |
+| `python analysis\tablet_journey.py` | **平板环 · 完整一局**（体验环）：把 `analysis/ux/journeys` 的真人路径放到平板条件下真跑 —— `--mode sim`（默认，PC 钉 1363×909 + DPR 2.5）跑 `full_cycle`+`first_run`+`drawings_touch`（推 300 根 / 8 周期 / 指标 / 画图 / 大盘 / 下单 / 结算 / 存档 + P2 的工具轨/准星/连续线段/选中/兜底，493 步 / 372 次点击），`--mode device` 在真平板上用**触摸**跑同样三条（`right_click_menu` 自动改长按，不再 `blocked`）。`--only` 支持逗号列表，`--viewport WxH` 换档（`1363x780` 是真机标签态那一档，见 `docs/05` §14）。判据与 `journey.py` 同一套断言 + 检查点几何；口径与四个真机坑见 `docs/05` §13。`--apk` 把 `--mode device` 放进调试壳（`--only drawings,first_run`：**36/36 · 21.8 s** + **58/58 · 11.5 s**，2026-11-29 实测），同样**不是门** | sim 50 s / 真机 12–40 s |
+| `python analysis\check_docs.py` | **文档与代码对齐**（**391 条**，2026-11-29 实测；更早的 328/365/366/370/389 都旧）：命令/控件编号/覆盖键/存档 8 键/CSV 15 列/11 列 + 车道声明（第 7 条）+ 调真门的用例必须带 `slow`（第 11 条），对不上就红并指出改哪个文件 | 1 秒 |
 | `python analysis\run_tests.py` | 全量用例（`--fast` 已删：旧按钮已无入口，撞上来会指回 `gate.py --lane fast`） | 5–7 分钟 |
 | `python tools\exp.py --check --all` | **体验自检**（不是验收门）：7 个场景各起一次内核 → `/api/snapshot` → 需要开局的再发 `train.start`，退出码 0/1/2；不开窗口 | **4 秒**（实测 4.1–4.3 s，7/7） |
 | `start.cmd` / `python tools\exp.py <场景>` | **体验启动**：定位资源库（含 v1 主 clone 那一跳）+ 场景预设 + 开 Edge 应用窗；场景与排障见 `docs/06` | 起窗即用 |
 
-**表里的数字只在收口提交里更新一次**：`fast` 1229 条 / `ui` 201 条 / `check_docs` 389 条 / `drawings_touch` 36 步都是收口那一跑的读数 —— 平时跑门**不改文档**（每加一条用例都要改三处，改本身就成了新的不一致源）；要判「文档旧了还是门漏了」，看这一次实跑的尾行，别看表。
+**表里的数字只在收口提交里更新一次**：`fast` 1283 条 / `ui` 201 条 / `check_docs` 391 条 / `drawings_touch` 36 步都是收口那一跑的读数 —— 平时跑门**不改文档**（每加一条用例都要改三处，改本身就成了新的不一致源）；要判「文档旧了还是门漏了」，看这一次实跑的尾行，别看表。
 
 提交时 `.githooks/pre-commit` 跑 `python analysis\gate.py --lane docs,fast`（docs 约 2 s + fast 约 60 s，
 合计 55–90 s）；装钩子：`git config core.hooksPath .githooks`（本机已装）。钩子墙钟超过 90 s 就退回
@@ -114,6 +114,30 @@ v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交�
 外层看到「窗口马上关了」，就会把内核收掉，剩下一个白屏窗口。产品容器用
 `<JJS_ROOT>\container\edge-profile`，体验启动器特意用 `edge-profile-exp` —— 两个可以同时开，
 新写容器时别复用别人的 profile。
+
+### T8 装 APK 要亮屏（灭屏 / 锁屏时安装会被判「用户取消」）
+
+`adb install` 在屏幕灭着或锁着时会被系统当成「用户取消」：装不上，也不给你原因。装之前先唤醒
+（`adb shell input keyevent KEYCODE_WAKEUP`）并解锁，装完再起环；壳自己的错误页与 `pidof` 读数
+都看不出这一层 —— 它们只会说「APK 没装」。
+
+### T9 WebView 的调试通道比浏览器慢一个量级
+
+同一张 3408×2190 的截图在 WebView 的 socket 上要走几 MB base64：**30 s 会超时**；带截图跑
+`drawings` 一趟 **101 s**（Edge 真机 15 s、sim 6 s）。所以壳上是**证据**不是门 —— 门仍以 sim 为主，
+截图只留证、失败不判红（`journey.run_step` 的 `shot`），`--lane journey` 也不跑壳。
+
+### T10 锁屏时 WebView 不 ack 触摸
+
+壳的 Activity 起得来、页面也加载、探针照样读得到，但平板在锁屏上时 `Input.dispatchTouchEvent`
+一次都不 ack（第一下 tap 就是 30 s 超时，表象与「headless Edge 掉线」一模一样）。`tablet_lab --apk`
+把这条报成退出 2 + 「先用指纹/密码解锁」；`report.device.keyguard` 留读数。
+
+### T11 `--window` 与 `--container` 同跑会让 adb 整条卡死
+
+窗口环密集 `uiautomator dump`（这台机器每次都打 `[writeDump] write ERROR: Broken pipe`）是诱因：
+`window.error-page` 绿之后 `adb reverse --remove` 先超时，接着 `dumpsys window` 30 s 不回，整跑落到
+退出 2（环境不合格）。分开跑各一条命令就都绿 —— 别为了省一次起窗把两个开关并起来。
 
 ## Agent skills
 

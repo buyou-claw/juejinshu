@@ -14,8 +14,8 @@
 
 ## How to get to it (user POV)
 
-平板上用浏览器打开应用地址（或等 P3 的 APK 容器），横屏看一眼三段式，
-转成竖屏再转回来，然后把一局点完。
+平板上用浏览器打开应用地址，或装上**调试壳**（P3a：`com.juejinshu.shell`，内核仍在 PC，`adb reverse` 到
+`127.0.0.1:PORT`），横屏看一眼三段式，转成竖屏再转回来，然后把一局点完。
 
 ## Driving it with verify-juejinshu
 
@@ -25,17 +25,23 @@ set ADB_SERIAL=192.168.31.244:5555
 & $py analysis\tablet_lab.py --doctor                      # 值得驱动吗（0/2）
 & $py analysis\tablet_lab.py --shots .tmp_tablet           # 几何 + 旋转 + 与 sim 对照（约 16 s）
 & $py analysis\tablet_journey.py --mode device --only first_run   # 触摸一局（约 12 s）
+& $py analysis\tablet_lab.py --apk --window                # 壳：六条窗口语义（约 82 s，报告落 -window.json）
+& $py analysis\tablet_journey.py --mode device --apk --only drawings,first_run   # 壳里两条旅程（约 33 s）
 & $py analysis\tablet_journey.py --mode sim                # PC 上先跑同一批（约 45 s）
 ```
 
-读数：`analysis/reports/tablet-device.json`（几何）、`tablet-journey-device.json`（一局）、
+读数：`analysis/reports/tablet-device.json`（几何）、`tablet-device-window.json`（壳的窗口语义）、
+`tablet-device-container.json`（壳的容器复核）、`tablet-journey-device.json`（壳里一局）、
 `tablet-sim.json` / `tablet-journey-sim.json`（PC 侧对照）。
 
 ## Gotchas
 
 - 开页要 `am start --windowingMode 1`，否则分屏下的窗口是 1222 宽，量到的不是基线。
+- 壳要先用 `android/` 构建并装 APK（四步见 `docs/05` §12.7）；**装之前先唤醒并解锁** ——
+  灭屏/锁屏时 `adb install` 会被判「用户取消」（`AGENTS.md` T8）。
 - CDP 端点来自平板 Edge 的抽象 socket（`localabstract:chrome_devtools_remote`），
-  不是另起浏览器；`cdp.CDP.attach()` 接管，`touch_mode=True` 让点击变成触摸。
+  不是另起浏览器；`cdp.CDP.attach()` 接管，`touch_mode=True` 让点击变成触摸。壳里那条叫
+  `localabstract:webview_devtools_remote_<pid>`（`--apk` 自动按 pid 挑）。
 - 环境不合格（没 adb、没设备、还在分屏、DPR 不是 2.5）走退出码 2，与产品红分开。
 - 竖屏下有 3 个速度键够不着（`deferred`，票 `small-run#18`），这是登记的欠账不是新红；
   但**新**冒出来的够不着照样红。
