@@ -15,7 +15,7 @@ P3b 的平板要断网开局，就得把一个**单文件包**装进应用私有
 2. **能续写**：`<out>.part` 是数据区，`<out>.part.state.json` 记每票两块的长度 / 校验 /
    索引条目；`--resume` 读 state 跳过已完成的票、从文件尾接着写。中断最多重做
    `CHECKPOINT` 票（25 只，~4 s）。
-3. **格式一字不改**：包里每个字节都由 `juejinshu/data/filepack.py` 的常量与 `format.md`
+3. **格式一字不改**：包里每个字节都由 `juejinshu/data/filepack.py` 的常量与 `docs/adr/0017-数据包格式与自足APK口径.md` 的字段表
    决定；本文件只负责**写**，不另记一套数值（`adr/0017` §1.3）。
 
 为什么是「先写数据区、再组装」两次写
@@ -26,7 +26,7 @@ P3b 的平板要断网开局，就得把一个**单文件包**装进应用私有
 写出 `<out>.build`，fsync 后 `os.replace` 成 `<out>`（`core/store.replace_with_retry`
 的忙等重试，`AGENTS.md` T6：一次 `WinError 5` 不是永久失败）。
 
-这样最终文件的四段与 `format.md` §0 完全一致（段与段之间没有补零、没有预留洞），续写只碰
+这样最终文件的四段与 `adr/0017` §1 的四段完全一致（段与段之间没有补零、没有预留洞），续写只碰
 数据区；代价是数据要多读一遍（`part` → `build`，实测全量约 10 s）。**不做**「在数据区前
 预留一段索引空间」那一套：那会在包里留下一个洞，而洞不是格式的一部分。
 
@@ -38,7 +38,7 @@ P3b 的平板要断网开局，就得把一个**单文件包**装进应用私有
 
 幂等：同一版资源库、同一批票、同一个 `--since`，两次打出来的包除文件头 `built_at`
 （偏移 16..24）**与随它变的 `file_digest`（偏移 128..160）**外字节一致 —— 索引顺序、块切法、
-压缩级别都不依赖时钟或随机数。`built_at` 是「打包完成时间」（`format.md` §1），所以不同次打包它会变，
+压缩级别都不依赖时钟或随机数。`built_at` 是「打包完成时间」（`adr/0017` §1.1），所以不同次打包它会变，
 而整体摘要覆盖它，两者必须一起抹掉再比（票 04 实测：50 只票一次打完 vs `--resume` 续完，
 抹掉这两段后逐字节相等；`adr/0017` §1.2 记了这条口径）。
 
@@ -61,7 +61,7 @@ python tools\\pack_build.py --check --out E:\\...\\full.jjspack   # 只校验不
 约定
 ----
 * 只用标准库；T1（控制台 GBK）靠模块顶部 `sys.stdout.reconfigure`。
-* **单进程**：一票一票顺序写（`format.md` §8 的 `--jobs` 本轮不做 —— 打包是 IO 与内存受限，
+* **单进程**：一票一票顺序写（本模块 docstring 的「单进程」那条；`--jobs` 本轮不做 —— 打包是 IO 与内存受限，
   多进程只会把峰值内存乘以进程数，而全量的瓶颈在压缩与读盘）。
 * 生成物不进 git：缺省落 `<仓库>\\.tmp_pack\\`（`.gitignore` 的 `.tmp*` 覆盖）；全量包写仓库外
   （本批落 `E:\\ai_project\\juejinshu-wt\\_shared\\full.jjspack`）。
@@ -143,7 +143,7 @@ def _fit(text: Any, size: int) -> bytes:
 
 
 def _chunks(bars: Sequence[Bar], chunk_size: int) -> list[list[Bar]]:
-    """按 `chunk_size` 切块，**只切在日边界上**（同一交易日的根不许跨 chunk，`format.md` §4）。"""
+    """按 `chunk_size` 切块，**只切在日边界上**（同一交易日的根不许跨 chunk，`adr/0017` §1.2）。"""
     size = max(1, int(chunk_size))
     out: list[list[Bar]] = []
     current: list[Bar] = []
@@ -158,7 +158,7 @@ def _chunks(bars: Sequence[Bar], chunk_size: int) -> list[list[Bar]]:
 
 
 def _pack_chunk(chunk: Sequence[Bar]) -> bytes:
-    """一个 chunk 的**未压**载荷：`u32 n | n × 36 B`（`format.md` §4）。
+    """一个 chunk 的**未压**载荷：`u32 n | n × 36 B`（`adr/0017` §1.2）。
 
     快路 `pack(*bar)` 一次装完一根（`Bar` 是 9 元组）；库里读出来的字段本来就是
     `int` / `float`，慢路只在替身给了 `int` 价时兜底。
@@ -184,7 +184,7 @@ def _pack_block(bars: Sequence[Bar], chunk_size: int) -> bytes:
     chunks = _chunks(bars, chunk_size)
     for chunk in chunks:
         raw = _pack_chunk(chunk)
-        blob = zlib.compress(raw, 6)
+        blob = zlib.compress(raw, filepack.ZLIB_LEVEL)
         frames += filepack.CHUNK_FRAME_STRUCT.pack(int(chunk[0].date), len(blob), len(raw))
         payload += blob
     return (filepack.BLOCK_HEAD_STRUCT.pack(len(chunks), max(1, int(chunk_size)))
@@ -199,10 +199,10 @@ def _chunk_count(block: bytes) -> int:
 
 
 def _pack_calendar(days: Iterable[int]) -> bytes:
-    """`zlib.compress(u32 n | n × u32 date)`（`format.md` §2）。"""
+    """`zlib.compress(u32 n | n × u32 date)`（`adr/0017` §1 的日历段）。"""
     flat = [int(day) for day in days]
     payload = struct.pack(">I", len(flat)) + b"".join(struct.pack(">I", day) for day in flat)
-    return zlib.compress(payload, 6)
+    return zlib.compress(payload, filepack.ZLIB_LEVEL)
 
 
 def _absolute(offset: int, length: int, base: int) -> int:
@@ -211,7 +211,7 @@ def _absolute(offset: int, length: int, base: int) -> int:
 
 
 def _pack_index(entries: Sequence[dict[str, Any]], base: int) -> bytes:
-    """`zlib.compress(u32 n | n × 112 B)`（`format.md` §3）；`base` 是数据区起点。"""
+    """`zlib.compress(u32 n | n × 112 B)`（`adr/0017` §5）；`base` 是数据区起点。"""
     body = bytearray(struct.pack(">I", len(entries)))
     for row in entries:
         body += filepack.INDEX_STRUCT.pack(
@@ -227,7 +227,7 @@ def _pack_index(entries: Sequence[dict[str, Any]], base: int) -> bytes:
             _absolute(row["minute_offset"], row["minute_length"], base),
             int(row["minute_length"]), int(row["minute_chunks"]),
             0, 0)
-    return zlib.compress(bytes(body), 6)
+    return zlib.compress(bytes(body), filepack.ZLIB_LEVEL)
 
 
 # ---------------------------------------------------------------- 取数
@@ -250,30 +250,13 @@ def _spans(getter: Any) -> dict[str, tuple[int, int]]:
 
 
 def _latest_trade_day(lib: Any) -> int:
-    """与 `pool.latest_trade_day()` 同口径：日历末日 与 `trade_day` 末日**取大者**。"""
-    days: list[int] = []
-    try:
-        values = list(lib.calendar_values() or ())
-    except Exception:                                    # noqa: BLE001
-        values = []
-    for value in (values[-1] if values else None,):
-        if value is not None:
-            try:
-                days.append(int(value))
-            except (TypeError, ValueError):
-                pass
-    getter = getattr(lib, "trade_day_last", None)
-    if callable(getter):
-        try:
-            got = getter()
-        except Exception:                                # noqa: BLE001
-            got = None
-        if got is not None:
-            try:
-                days.append(int(got))
-            except (TypeError, ValueError):
-                pass
-    return max(days) if days else 0
+    """文件头里的「最新交易日」= `pool.latest_trade_day()` 的口径，**一行都不自己算**。
+
+    口径唯一（`domain/pool.py`：`calendar.json` 末日与 `coverage.db.trade_day` 末日取大者；
+    评审 R1 · F4 之前这里抄了第二份）。本函数只补一个形状：池子给 `None`（假库 / 空库）时
+    写 `0` —— 头部那个字段是 `u32`，`None` 塞不进去（`_date_text(0)` 也把 0 显示成「—」）。
+    """
+    return int(pool.latest_trade_day(lib) or 0)
 
 
 def _span_of(bars: Sequence[Bar]) -> tuple[int, int]:
@@ -464,7 +447,7 @@ class PackWriter:
     def _entry(self, code: str, row: dict[str, Any], daily: Sequence[Bar],
                minute: Sequence[Bar], daily_block: bytes, minute_block: bytes,
                daily_rows: int, minute_rows: int) -> dict[str, Any]:
-        """一条索引记录（`format.md` §3 的 18 个字段 + 偏移/长度/chunk 数）。"""
+        """一条索引记录（`adr/0017` §5 的 18 个字段 + 偏移/长度/chunk 数）。"""
         base = self.data_bytes
         span = self._daily_spans.get(code)
         daily_first, daily_last = (span if span and span[0] and span[1] else _span_of(daily))
@@ -573,7 +556,7 @@ class PackWriter:
         tmp = self.out.with_name(self.out.name + BUILD_SUFFIX)
         built_at = int(time.time())
         # 头里**除摘要以外**的字段先定稿：`file_digest` 是「整个文件，本字段按 32 个 0x00 参与」
-        # （`format.md` §1），所以先写一个摘要为 0 的头、边写边哈希，最后只补那 32 B。
+        # （`adr/0017` §1.1），所以先写一个摘要为 0 的头、边写边哈希，最后只补那 32 B。
         header = self._header(cal_blob, index_blob, data_offset, file_length, built_at,
                               bytes(filepack.DIGEST_LEN))
         digest = self._write_build(tmp, header, cal_blob, index_blob, data_offset, file_length)
@@ -641,7 +624,7 @@ class PackWriter:
                      data_offset: int, file_length: int) -> bytes:
         """顺序写「头（摘要位是 0）+ 日历 + 索引 + 数据区」，顺手算 `file_digest`。
 
-        `file_digest` = sha256(整个文件，本字段按 32 个 0x00 参与)（`format.md` §1）：
+        `file_digest` = sha256(整个文件，本字段按 32 个 0x00 参与)（`adr/0017` §1.1）：
         写进去的头除了末尾 32 B 摘要之外**已经是最终值**，所以边写边算就是它，不必写完之后
         再扫一遍整个包（全量 4 GB，多扫一遍约 10–20 s）。票 02 那条最小路径先写全 0 的头、
         最后才补 `built_at` / 长度等字段，于是哈希覆盖的是「0 头 + 后面三段」，`--check`

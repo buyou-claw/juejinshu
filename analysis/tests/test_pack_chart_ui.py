@@ -3,7 +3,7 @@
 
 ## 判据
 
-* `data.source == "pack"`：这一局的数据源就是数据包（`format.md` §7 的唯一那条缝）；
+* `data.source == "pack"`：这一局的数据源就是数据包（`adr/0017` §6 的唯一那条缝）；
 * 8 个周期按钮（`chart.period.5m` … `chart.period.1M`）真点下去都切得动，`chart.bars` 都有读数；
 * **每一根显示出来的数就是包里那根数**：拿包里同一时间戳的 `Bar`（`periods.wire(FilePack)`
   在测试进程里现读）逐字段对照 —— 图上读数只可能来自包，不来自目录。

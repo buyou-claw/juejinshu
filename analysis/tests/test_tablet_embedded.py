@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -243,3 +244,58 @@ def test_device_driver_right_click_is_a_long_press_on_touch(tmp_path):
     app.right_click("chart.canvas")
     assert ("long", 10.0, 20.0, 700) in calls
     assert not any(call[0] == "mouse" for call in calls)
+
+
+# --------------------------------------------------------------------------- 落盘（评审 R1 · F2）
+
+def _fake_adb_subprocess(payload: bytes):
+    """`_pull` 只碰 `subprocess.run` 一处：换成一个「设备上就是这段字节」的假进程。"""
+    import subprocess
+    import types
+
+    class _Proc:
+        returncode = 0
+        stdout = payload
+
+    return types.SimpleNamespace(run=lambda *a, **k: _Proc(),
+                                 TimeoutExpired=subprocess.TimeoutExpired)
+
+
+def test_pull_writes_the_mirror_through_the_shared_replace(tmp_path, monkeypatch):
+    """镜像落盘走 `core/store.replace_with_retry`，不在这里手抄退避循环（评审 R1 · F2）。
+
+    判据不是「文件落地了」（手抄的循环也落地），而是**那次 `os.replace` 由共享函数发出** ——
+    `AGENTS.md` T6 的忙等判据（哪些 `winerror` 算共享冲突、退避多久、试几次）只有一份，
+    `core/store.py` 的 docstring 写着「落盘逻辑只有这一处，别在调用点手抄一份重试循环」。
+
+    红的样子（修前）：`analysis/device_app.py` 自己 `for attempt in range(5)` + `os.replace`，
+    spy 一次都不会被叫到。
+    """
+    payload = "序号,代码\n1,sh000001\n".encode("utf-8")
+    app = device_app.DeviceApp(adb=_FakeAdb(), mirror_root=tmp_path / "mirror")
+    monkeypatch.setattr(device_app, "subprocess", _fake_adb_subprocess(payload))
+    seen: list[tuple[str, str]] = []
+
+    def spy(tmp_file, target, tries=6):
+        seen.append((Path(tmp_file).name, str(target)))
+        os.replace(tmp_file, target)          # 真落盘：断言不建立在「其实没写」的假绿上
+
+    monkeypatch.setattr(device_app.store_mod, "replace_with_retry", spy)
+    local = tmp_path / "mirror" / "records" / "history.ini"
+    assert app._pull(DEVICE_ROOT + "/records/history.ini", local) is True
+    assert seen == [("history.ini.part", str(local))], "镜像不是走共享那一条落的盘"
+    assert local.read_bytes() == payload
+
+
+def test_pull_reports_false_when_the_target_stays_busy(tmp_path, monkeypatch):
+    """共享函数重试仍失败 → `_pull` 返回 False（路径桥的降级口），不把一次共享冲突升级成异常。"""
+    app = device_app.DeviceApp(adb=_FakeAdb(), mirror_root=tmp_path / "mirror")
+    monkeypatch.setattr(device_app, "subprocess", _fake_adb_subprocess(b"x"))
+
+    def busy(tmp_file, target, tries=6):
+        raise PermissionError(13, "拒绝访问", str(target))
+
+    monkeypatch.setattr(device_app.store_mod, "replace_with_retry", busy)
+    local = tmp_path / "mirror" / "records" / "history.ini"
+    assert app._pull(DEVICE_ROOT + "/records/history.ini", local) is False
+    assert not local.exists()

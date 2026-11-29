@@ -7,6 +7,7 @@ import pytest
 
 from juejinshu.core import paths
 from juejinshu.kernel import api
+from juejinshu.kernel.providers import home
 
 pytestmark = pytest.mark.kernel
 
@@ -57,7 +58,7 @@ def test_data_section_without_resource_lib_says_so(tmp_path, monkeypatch):
     assert data["error"]["title"] == "还没有行情数据"
     assert data["error"]["hint"] == "装好行情数据后就能开始训练"
     _assert_keys(data["minute_pack"], {"state", "path", "years"}, "data.minute_pack")
-    # 只增字段（`format.md` §7 第 3 条）：数据来源与包路径如实报，没有就说没有
+    # 只增字段（`adr/0017` §6 第 3 条）：数据来源与包路径如实报，没有就说没有
     assert (data["source"], data["pack_path"]) == ("none", None)
 
 
@@ -73,7 +74,43 @@ def test_data_section_ready_when_resource_found(tmp_path, monkeypatch):
     assert data["ready"] is True
     assert data["error"] is None
     assert data["resource_path"] == str(lib)
-    assert (data["source"], data["pack_path"]) == ("directory", str(lib))
+    # 目录模式**没有包**：`pack_path` 是 `null`（`adr/0017` §6 第 3 条；评审 R1 · F1）。
+    # 报库路径会让人以为那儿有个包，而 `resource_path` 已经说了库在哪。
+    assert (data["source"], data["pack_path"]) == ("directory", None)
+
+
+def test_recheck_flips_source_along_with_ready(tmp_path, monkeypatch):
+    """数据晚被发现时，`source` 必须与 `ready` **同一拍**翻成 `directory`（评审 R1 · F1）。
+
+    修前的样子：`_recheck()` 只把 `ctx.resource` 挂回去，而 `source` / `pack_path` 是启动时
+    抄的一份缓存 —— 于是快照出现 `ready=true` + `source="none"` + `pack_path=null` 这种
+    自相矛盾的一帧（`adr/0017` §6 第 3 条：「说清」是排障的入口）。
+
+    判据只看快照：同一个 `ctx`，装数据前后各读一次 `/api/snapshot` 的 `data`。
+    """
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_PACK", raising=False)
+    monkeypatch.setattr(paths, "resource_lib_candidates", lambda: ())
+    ctx = api.KernelContext(root=tmp_path / "root")
+
+    before = api.snapshot(ctx)["data"]
+    assert (before["ready"], before["source"], before["pack_path"]) == (False, "none", None)
+
+    # 数据装好了：四跳指到刚建好的库，并把 0.5 s 的重探节流清掉（等价于「等了一拍」）
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "coverage.db").write_bytes(b"")
+    (lib / "stocks.json").write_text("[]", encoding="utf-8")
+    (lib / "calendar.json").write_text("[20000104]", encoding="utf-8")
+    monkeypatch.setattr(paths, "resource_lib_candidates", lambda: (lib,))
+    monkeypatch.setattr(ctx, home._RESOLVE_ATTR, 0.0)
+
+    after = api.snapshot(ctx)["data"]
+    assert after["ready"] is True, "数据装好了却没翻成 ready（`_recheck` 没挂回去）"
+    assert (after["source"], after["pack_path"]) == ("directory", None), (
+        "ready 翻了、`data.source` 没翻：两个字段各说一套（评审 R1 · F1）")
+    assert after["resource_path"] == str(lib)
 
 
 def test_home_and_start_sections(ctx):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """打包器产品化（`tools/pack_build.py`，票 04）：子集 / 起点 / 续写 / 摘要 / `.sha256`。
 
-判据来自票面九条与 `.scratch/tablet-p3b/format.md` §8，全部落在**外部可观察**的东西上：
+判据来自票面九条与 `tools/pack_build.py` 的模块 docstring（命令行与落盘口径的真值），全部落在**外部可观察**的东西上：
 
 * `--codes`：包里的索引只认点名的票，别的票问出来是 `[]` / `None`（不是坏包）；
 * `--since`：**只裁分钟**，日线一根不少；索引如实报裁过的起点（`adr/0015` 的真相口径），
@@ -131,14 +131,14 @@ def _build(fake: FakeLib, out: Path, codes=None, **kwargs) -> dict:
 
 
 def _f32(value: float) -> float:
-    """一个浮点投影到 f32（`>f`）—— 包里的位型就是它（`format.md` §4、`adr/0017` §1.2）。"""
+    """一个浮点投影到 f32（`>f`）—— 包里的位型就是它（`adr/0017` §1.2）。"""
     return struct.unpack(">f", struct.pack(">f", float(value)))[0]
 
 
 def _rows(rows) -> list[tuple]:
     """逐根的外部可观察字段；价与量按 **f32 投影**再逐位比。
 
-    这不是容差：包里存的就是 f32（`format.md` §4），拿目录读出来的 double 去要求「位级相等」
+    这不是容差：包里存的就是 f32（`adr/0017` §1.2），拿目录读出来的 double 去要求「位级相等」
     是在断言格式从未承诺过的精度。先投影再比，1e-7 的差照样红 —— 与 `test_pack_file._same_bars`
     同一个口径（票 02 已经踩过这一条）。
     """
@@ -401,8 +401,55 @@ def test_main_packs_the_smoke_list_when_asked_for_it(tmp_path, fake, monkeypatch
     assert set(expected) <= set(fake.codes())
 
 
-# ---------------------------------------------------------------- 真库：`--since` 只裁分钟
+# ---------------------------------------------------------------- 压缩级别（评审 R1 · F3）
 
+def test_the_compression_level_is_defined_once_in_the_data_layer(tmp_path, fake, monkeypatch):
+    """压缩级别的唯一定义在 `data/filepack.py`（评审 R1 · F3 / `adr/0017` §1.3）。
+
+    `adr/0017` §1.3 写着「压缩级别定义在 `data/filepack.py`」，而修前那里没有这个常量、
+    打包器自己写了三处 `zlib.compress(…, 6)` —— 改级别要改四处，漏一处就是「同一批包
+    压缩级别不一致」。判据是**行为**的：把 `filepack.ZLIB_LEVEL` 改成 0（不压），
+    打出来的包必须跟着变大 —— 说明三处（日历 / 块 / 索引）都读同一个常量，没有第二份字面量。
+    """
+    assert filepack.ZLIB_LEVEL == 6, "压缩级别固定在 6（`adr/0017` §1.2：不为省 CPU 换级别）"
+
+    monkeypatch.setattr(pack_build, "_find_lib", lambda explicit: fake)
+    tight = tmp_path / "tight.jjspack"
+    assert pack_build.main(["--lib", str(tmp_path), "--out", str(tight),
+                            "--codes", "sh600000"]) == 0
+
+    monkeypatch.setattr(filepack, "ZLIB_LEVEL", 0)
+    loose = tmp_path / "loose.jjspack"
+    assert pack_build.main(["--lib", str(tmp_path), "--out", str(loose),
+                            "--codes", "sh600000"]) == 0
+
+    assert loose.stat().st_size > tight.stat().st_size, (
+        "改了 `filepack.ZLIB_LEVEL` 包字节没变：打包器还写着自己的那份数字")
+    # 读侧仍然解得开（级别是打包器的自由，格式不变）
+    assert filepack.FilePack(tight).bars("sh600000", "1d") == \
+        filepack.FilePack(loose).bars("sh600000", "1d")
+
+
+# ---------------------------------------------------------------- 「最新交易日」（评审 R1 · F4）
+
+def test_the_builder_latest_trade_day_comes_from_the_pool_rule(monkeypatch):
+    """文件头里的 `latest_trade_day` 就是 `pool.latest_trade_day()`（评审 R1 · F4）。
+
+    修前 `tools/pack_build.py` 有一个同名私有实现（日历末日与 `trade_day_last` 取大者），
+    与 `domain/pool.py` 的那条口径一字不差 —— 两份实现，改口径要改两处。判据不看数字
+    对不对，而是**打包器会不会跟着池子走**：把那一条规则换掉，打包器必须跟着换。
+
+    `0` 是本文件对外的形状（头部字段是 `u32`，`None` 写不进去）—— 这是它唯一比池子多的东西。
+    """
+    lib = FakeLib(calendar=[20250102, 20250106])
+    assert pack_build._latest_trade_day(lib) == 20250106
+    monkeypatch.setattr(pack_build.pool, "latest_trade_day", lambda resource: 20991231)
+    assert pack_build._latest_trade_day(lib) == 20991231, "打包器没走池子那条口径"
+    monkeypatch.setattr(pack_build.pool, "latest_trade_day", lambda resource: None)
+    assert pack_build._latest_trade_day(lib) == 0
+
+
+# ---------------------------------------------------------------- 真库：`--since` 只裁分钟
 @requires_lib
 def test_since_on_a_real_library_clips_minutes_only(tmp_path):
     """真库一只票：`--since` 之后分钟从起点开始、日线一根不少，两种读法逐根相等。"""

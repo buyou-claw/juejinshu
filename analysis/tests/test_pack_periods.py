@@ -206,7 +206,7 @@ def _build(lib, out: Path, codes=None, **kwargs) -> Path:
 
 
 def _ctx(tmp_path: Path, pack: Path, monkeypatch, name: str = "run"):
-    """按 `JJS_PACK` 起一个内核（`format.md` §7 唯一那条缝），等探测线程读完包摘要。"""
+    """按 `JJS_PACK` 起一个内核（`adr/0017` §6 唯一那条缝），等探测线程读完包摘要。"""
     monkeypatch.setenv("JJS_PACK", str(pack))
     context = api.KernelContext(root=tmp_path / name, seed=20260101)
     api.snapshot(context)                       # 起探测线程（`_data_section` 里那次）
@@ -397,7 +397,7 @@ def test_the_pool_agrees_with_the_directory_on_every_packed_code(real):
 # ---------------------------------------------------------------- 4 minute_pack
 
 def test_pack_catalog_answers_the_two_raw_reads(tmp_path):
-    """`PackCatalog.daily_bars` / `minute_bars`（`format.md` §6 的两个方法）与包自己一致。"""
+    """`PackCatalog.daily_bars` / `minute_bars`（`adr/0017` §5 末段那两个口）与包自己一致。"""
     fake = _pool_lib()
     out = _build(fake, tmp_path / "catalog.jjspack")
     packed = filepack.FilePack(out)
