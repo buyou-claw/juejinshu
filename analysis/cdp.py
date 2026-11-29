@@ -538,14 +538,58 @@ class CDP:
         （Chromium 会把触摸合成为 `click`，所以页面上的 `document.addEventListener("click")`
         照样收到 —— 2026-11-28 在 M367FC 上实测：夜间切换按钮被触摸点中并生效）。
         同样按住重绘，理由与 `click` 一模一样。
+
+        **落点要复核**（2026-11-29 真机红的那一条）：Edge 的地址栏在连续快速点击时收起/展开，
+        视觉视口整体位移，而触摸坐标按视觉视口解释 —— 读到（或刚刚还对的）坐标可能已经偏了
+        129 px。所以派发前隔一拍再读一次盒子：还在动就继续等（最多三次），落定之后才派发，
+        并用带触摸半径的采样确认落点归属（`_landing`）。慢 30 ms/次，只在触摸路径上付。
         """
         self._hold(True)
         try:
             rect = self.settle(selector, timeout=timeout, hit=True)
-            x, y = self._centre(rect)
+            for attempt in range(3):
+                x, y = self._centre(rect)
+                time.sleep(0.03)                       # 让「地址栏收起 / 滚动落定」先发生
+                again = self._rect(selector)            # 只读盒子：复核「还在动吗」不必再走一遍 settle
+                ax, ay = self._centre(again)
+                if abs(ax - x) <= 1 and abs(ay - y) <= 1:
+                    x, y = ax, ay
+                    break
+                rect = again
+            else:
+                raise CDPError("落点在读与派发之间一直在动：%s" % selector)
+            stolen = self._landing(selector, x, y)
+            if stolen:
+                raise CDPError("落点被 %s 占着：%s @ (%.1f, %.1f)" % (stolen, selector, x, y))
             self.tap_at(x, y)
         finally:
             self._hold(False)
+
+    def _landing(self, selector: str, x: float, y: float, radius: float = 8.0) -> str:
+        """`(x, y)` 这个触点归谁：空串 = 就是目标，否则返回「谁在上面」。
+
+        采样**带半径**：Chromium 的触摸命中按触点圆盘算，`elementFromPoint` 的点命中会漏掉
+        「按钮边离触点 1.7 px」这种贴边情形（2026-11-29 在 780 高的视口上实测：DOM 说
+        `rect`，派发出去的 `pointerdown` 落在 `draw.sel.delete` 上）。
+        """
+        script = """(() => {
+            const el = document.querySelector(%s);
+            if (!el) return 'selector-missing';
+            const pts = [[%f,%f],[%f,%f],[%f,%f],[%f,%f],[%f,%f]];
+            for (const [x, y] of pts) {
+                const top = document.elementFromPoint(x, y);
+                if (!top) return 'viewport-outside';
+                if (top === el || el.contains(top)) continue;
+                const own = top.closest && top.closest('[data-id]');
+                return own ? (own.getAttribute('data-id') || own.tagName) : top.tagName;
+            }
+            return '';
+        })()""" % (json.dumps(selector),
+                    x, y, x, y - radius, x, y + radius, x - radius, y, x + radius, y)
+        try:
+            return str(self.eval_js(script) or "")
+        except CDPError:
+            return ""                                  # 读不到就不挡：`settle(hit=True)` 已经查过点命中了
 
     def tap_at(self, x: float, y: float) -> None:
         """按视口坐标触摸一下（`touchStart` + `touchEnd`）。**不动**重绘闸。"""
@@ -653,7 +697,20 @@ class CDP:
     def screenshot(self, path: str | Path) -> Path:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        data = self._send("Page.captureScreenshot", {"format": "png"})
+        # 一张 3408×2190 的 PNG 在 WebView 的 socket 上比 Edge 慢一个量级（数 MB 走 base64）：
+        # 只截可见面 + 编码优先速度，并把这一发的等待预算放宽（2026-11-29 实测 30 s 会断）。
+        budget = self.timeout
+        self.timeout = max(budget, 90.0)
+        try:
+            try:
+                data = self._send("Page.captureScreenshot",
+                                  {"format": "png", "fromSurface": False,
+                                   "optimizeForSpeed": True,
+                                   "captureBeyondViewport": False})
+            except CDPError:
+                data = self._send("Page.captureScreenshot", {"format": "png"})
+        finally:
+            self.timeout = budget
         target.write_bytes(base64.b64decode(data["data"]))
         return target
 

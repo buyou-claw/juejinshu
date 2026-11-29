@@ -139,8 +139,10 @@ def test_plan_fast_narrows_by_markers_from_changed():
 
 def test_plan_full_expands_to_docs_all_tests_and_gate():
     steps = gate.plan(gate.selection_of("full")).steps
-    assert [step.kind for step in steps] == ["docs", "pytest", "accept", "journey"], (
-        "full 收工前还要过体验旅程（docs/07）：功能在不在问 accept，顺不顺手问 journey")
+    assert [step.kind for step in steps] == ["docs", "pytest", "accept", "journey",
+                                            "tablet_journey"], (
+        "full 收工前还要过体验旅程（docs/07）：功能在不在问 accept，顺不顺手问 journey；"
+        "平板 780 那一档的画线旅程也是 full 的一部分（909 的 sim 环会把它挡住）")
     assert steps[1].expr == "", "full 的 pytest 步不许带 -m（1000 条一条不少）"
 
 

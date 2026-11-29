@@ -32,6 +32,7 @@
     {"op": "click_chart", "rx": 0.525, "ry": 0.28, "dy": -56},
     {"op": "expect_eval", "js": "!!JJS.draw.selection()", "equals": "true", "ms": 8000},
     {"op": "expect_visible", "id": "draw.sel.bar"},
+    {"op": "expect_eval", "js": "(() => { const bar = Array.from(document.querySelectorAll('[data-id]')).find(e => e.dataset.id === 'draw.sel.bar'); if (!bar) return 'no-bar'; const b = bar.getBoundingClientRect(); if (!b.width) return 'hidden'; const R = 20; for (const h of document.querySelectorAll('[data-role=handle]')) { const r = h.getBoundingClientRect(); const cx = r.left + r.width / 2; const cy = r.top + r.height / 2; if (b.left < cx + R && b.right > cx - R && b.top < cy + R && b.bottom > cy - R) return 'overlap@' + h.getAttribute('data-at'); } return 'true'; })()", "equals": "true", "ms": 4000},
 
     {"op": "touch_drag", "from_js": "(() => {const d = JJS.state.snap.chart.drawings[1]; const p = d.points[1]; return [JJS.chart.barX(p.index), JJS.chart.yOf(p.price)];})()", "dx1": 0, "dy1": 18},
     {"op": "expect_eval", "js": "JJS.state.snap.chart.undo_depth >= 4", "equals": "true", "ms": 8000},

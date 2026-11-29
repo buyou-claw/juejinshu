@@ -1321,3 +1321,10 @@ body[data-touch="true"] .action-bar .speed button,
 /* 速度组所在的那个弹性组不许收缩：一收缩，组里的 `.speed` 就溢出到「结束并结算」底下
    （真机竖屏实测：`replay.speed.1` 的中心被 `.act.end` 的 span 盖住，点不着） */
 body[data-touch="true"] .action-bar .act-group.grow{ flex: 0 0 auto; }
+
+/* 触摸下别让系统长按弹「复制/搜索」把 600 ms 长按菜单顶掉（P3a 容器复核：
+   WebView 与 Edge 的 touch-callout 都比 PC 积极）。输入框保持可选中，否则改理由没法选字。 */
+body[data-touch="true"]{ -webkit-touch-callout: none; }
+body[data-touch="true"] .app{ -webkit-user-select: none; user-select: none; }
+body[data-touch="true"] input,
+body[data-touch="true"] textarea{ -webkit-user-select: text; user-select: text; }

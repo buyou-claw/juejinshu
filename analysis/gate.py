@@ -65,6 +65,9 @@ TESTS = "analysis/tests"
 CHECKS = "analysis/check_docs.py"
 GATE = "analysis/accept_v0.py"
 JOURNEY = "analysis/journey.py"
+TABLET_JOURNEY = "analysis/tablet_journey.py"
+#: 780 那一档的平板旅程报告：与 909 的 sim 报告分开落盘，两条档位互不覆盖。
+TABLET_780_JSON = "analysis/reports/tablet-journey-780.json"
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
@@ -204,6 +207,7 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
             PlannedStep("pytest", "full", timeout_s),             # 不过滤 = 1000 条
             PlannedStep("accept", "e2e", 300),
             PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S),  # 六条旅程，见下
+            PlannedStep("tablet_journey", "tablet780", 240),       # 平板 780 那一档的画线旅程
         ), tuple(notes))
 
     steps: list[PlannedStep] = []
@@ -226,6 +230,9 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         # 体验旅程：真人路径 + 探针，判红只看 high。和 e2e 分开成一条车道，
         # 因为「功能在不在」与「顺不顺手」是两件事（docs/07）。
         steps.append(PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S))
+        # 平板 780 档（真机 Edge 标签态的形状）：只跑画线那条。909 的 sim 环把它挡住了，
+        # 而 780 下浮动条会撞上「上方放不下」的钳位 —— 2026-11-29 就是这么漏过一条真缺陷的。
+        steps.append(PlannedStep("tablet_journey", "tablet780", 240))
     if "teeth" in lanes:
         # 牙齿 = selfcheck（改坏一条断言必须红）+ 门那一层的轻用例（花名册 / 报告形状 /
         # 诊断包规则）。真跑门的两条带 `slow`，不在这里陪跑，否则 `teeth` 从 5 s 变成 5 分钟。
@@ -269,6 +276,10 @@ def _step_argv(step: PlannedStep) -> tuple[str, ...]:
         return (PY, GATE, "--selfcheck")
     if step.kind == "journey":
         return (PY, JOURNEY)
+    if step.kind == "tablet_journey":
+        # 只跑一条、钉 780：真机那台平板的浏览器标签态就是这个高度（`docs/05` §12.2 `tab`）。
+        return (PY, TABLET_JOURNEY, "--mode", "sim", "--only", "drawings_touch",
+                "--viewport", "1363x780", "--json", TABLET_780_JSON)
     argv: list[str] = [PY, "-m", "pytest"]
     argv += list(step.files) if step.files else [TESTS]
     argv += ["-q", "--tb=short"]

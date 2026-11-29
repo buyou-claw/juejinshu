@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">掘金鼠双盲测试</string>
+    <string name="back_busy">这一局还在进行</string>
+    <string name="back_finish">结束并结算</string>
+    <string name="back_keep">继续训练</string>
+</resources>

@@ -20,3 +20,9 @@ analysis/reports/journey/
 # 界面审核图库的中间件（design/ui-audit/shots/*.png 是成品，raw 可重跑）
 design/ui-audit/shots/raw/
 design/ui-audit/shots/
+
+# 调试壳（P3a）：Gradle 的产物与本机 SDK 路径不入库
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

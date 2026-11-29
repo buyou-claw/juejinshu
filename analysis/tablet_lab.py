@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -187,6 +188,55 @@ def probe(page: cdp_mod.CDP, hit_min: float) -> dict[str, Any]:
     return dict(page.eval_js(PROBE_JS + "\n;__jjsProbe({hitMin: %s})" % hit_min) or {})
 
 
+# --------------------------------------------------------------------------- 调试壳（P3a）
+
+#: 调试壳的包名与启动组件。壳只装一个 WebView，界面指向 PC 上的内核（`adr/0016` 决定 1 的开发形态）。
+APK_PKG = "com.juejinshu.shell"
+APK_ACT = "com.juejinshu.shell/.MainActivity"
+#: WebView 的 devtools socket 名：`@webview_devtools_remote_<pid>`（Edge 那条叫 `chrome_devtools_remote`）
+APK_SOCKET_RE = r"@(webview_devtools_remote_\d+)"
+
+
+def wait_webview_socket(adb: Adb, timeout: float = 30.0) -> str:
+    """等壳把 WebView 的 devtools socket 开出来，返回不带 `@` 的名字。
+
+    壳里 `setWebContentsDebuggingEnabled(true)` 之后 /proc/net/unix 才有这一条；
+    读不到只有三种原因：APK 没装、进程没起来、调试开关没开。
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        hit = re.search(APK_SOCKET_RE, adb.shell("cat /proc/net/unix", check=False) or "")
+        if hit:
+            return hit.group(1)
+        time.sleep(0.4)
+    raise EnvError("%.0fs 内没等到 %s：APK 装了吗（`adb install -r` 那个 app-debug.apk）？"
+                   "壳起来了吗（`am start -n %s`）？" % (timeout, APK_SOCKET_RE, APK_ACT))
+
+
+def open_window(adb: Adb, url: str, *, apk: bool = False,
+                timeout: float = 30.0) -> tuple[int, dict[str, Any], cdp_mod.CDP]:
+    """把窗口开出来并接管 CDP，返回 `(forward_port, target, page)`。
+
+    两条路的**唯一**区别是「谁在跑那个页面」：
+    - Edge：`am start -a VIEW -d URL` → `localabstract:chrome_devtools_remote`；
+    - 调试壳：`am start -n PKG/.MainActivity -e url URL` → `localabstract:webview_devtools_remote_<pid>`。
+    `adb forward` / `wait_target` / `CDP.attach` 一模一样 —— 所以设备环换容器不用换驱动。
+    """
+    if apk:
+        adb.shell("am force-stop " + APK_PKG, check=False)
+        adb.shell("am start -n %s -e url '%s'" % (APK_ACT, url))
+        sock = wait_webview_socket(adb, timeout=timeout)
+    else:
+        adb.shell("am start --windowingMode 1 -a android.intent.action.VIEW -d '%s'" % url)
+        sock = "chrome_devtools_remote"
+    forward_port = cdp_mod.free_port()
+    adb.run("forward", "tcp:%d" % forward_port, "localabstract:%s" % sock)
+    target = wait_target(forward_port, url, timeout=timeout)
+    page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+    page.touch_mode = True                 # 平板上手指就是手指：点击一律派发成触摸
+    return forward_port, target, page
+
+
 def wait_live(page: cdp_mod.CDP, timeout: float = 40.0) -> bool:
     """等训练屏出现。`data-screen` 的值是小写 `live`（`test_shell_tablet_layout.py` 里的
     `"LIVE"` 是模板占位符，别照抄成字面量 —— 这一行最初就抄错，导致「点了没进训练屏」的假红）。"""
@@ -287,6 +337,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--shots", default=None, help="截图目录（缺省不留图）")
     parser.add_argument("--json", default=str(DEVICE_REPORT), help="报告路径")
     parser.add_argument("--keep", action="store_true", help="收尾不关平板上那个标签")
+    parser.add_argument("--apk", action="store_true",
+                        help="走调试壳（P3a）：`am start -n %s -e url …`，CDP 接 "
+                             "`webview_devtools_remote_<pid>`；量到的视口应当是 1363×909（无地址栏）"
+                             % APK_ACT)
     args = parser.parse_args(argv)
     if args.doctor:
         return doctor(args)
@@ -321,18 +375,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["kernel"] = {"port": port, "url": url, "resource_lib": str(lib)}
 
         adb.run("reverse", "tcp:%d" % port, "tcp:%d" % port)
-        forward_port = cdp_mod.free_port()
-        adb.run("forward", "tcp:%d" % forward_port,
-                "localabstract:chrome_devtools_remote")
         adb.shell("input keyevent KEYCODE_WAKEUP")
         rotation_before = (adb.shell("settings get system accelerometer_rotation").strip(),
                            adb.shell("settings get system user_rotation").strip())
         adb.shell("settings put system accelerometer_rotation 0")
         adb.shell("settings put system user_rotation 1")   # 横屏基线
         time.sleep(1.0)
-        adb.shell("am start --windowingMode 1 -a android.intent.action.VIEW -d '%s'" % url)
-        target = wait_target(forward_port, url)
-        page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+        forward_port, target, page = open_window(adb, url, apk=bool(getattr(args, "apk", False)))
 
         # 设备侧的前提：全屏、2.5 倍、触摸。不成立就是环境问题，不是产品问题。
         facts = device_facts(adb)
@@ -375,18 +424,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             report["sim_agreement"] = _compare_with_sim(live)
 
             # 真的点得动：连点三次「下一根」
-            read = ("(function(){var el=document.querySelector('.live-top');"
-                    "return el ? el.textContent.trim() : ''})()")
-            before = page.eval_js(read)
+            # ① 三次之间留 350 ms：背靠背连点会让 Edge 的地址栏在三次之间收起，
+            #    视觉视口位移 129 px，后两下按旧坐标落到别处（2026-11-29 实测）；
+            # ② 判据读**交易游标**而不是 `.live-top` 的整段文本：文本比较说不出「丢了几下」。
+            tap_index = ("(function(){var s=(window.JJS&&JJS.state&&JJS.state.snap)||{};"
+                         "return (s.session&&s.session.index!=null)?s.session.index:null})()")
+            before = page.eval_js(tap_index)
             for _ in range(3):
                 page.tap('[data-id="replay.next"]')
-            time.sleep(0.6)
-            after = page.eval_js(read)
-            played = bool(before) and bool(after) and before != after
+                time.sleep(0.35)
+            time.sleep(0.4)
+            after = page.eval_js(tap_index)
+            played = (before is not None and after is not None
+                      and int(after) - int(before) == 3)
             report["steps"].append({"at": "tap-next-x3", "ok": played,
-                                    "before": before, "after": after})
+                                    "index_before": before, "index_after": after})
             if not played:
-                report["failures"].append("连点三次「下一根」行情行没变（触摸/键盘路径在那台平板上不走）")
+                if before is None or after is None:
+                    report["failures"].append(
+                        "连点三次「下一根」读不到交易游标（%r → %r）：快照形状变了或页面没挂上"
+                        % (before, after))
+                else:
+                    report["failures"].append(
+                        "连点三次「下一根」只推进了 %d 根（应为 3）：触摸落点在那台平板上丢了"
+                        % (int(after) - int(before)))
 
             if not args.no_rotate:
                 adb.shell("settings put system user_rotation 0")
@@ -427,7 +488,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "旋转回来视口宽度变了：%s → %s" % (landscape_viewport.get("w"),
                                                        (back.get("vp") or {}).get("w")))
         if not args.keep:
-            adb.shell("am force-stop com.microsoft.emmx", check=False)
+            adb.shell("am force-stop %s" % (APK_PKG if getattr(args, "apk", False)
+                                            else "com.microsoft.emmx"), check=False)
     except EnvError as exc:
         report["env_failures"].append(str(exc))
     finally:

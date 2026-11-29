@@ -114,18 +114,14 @@ def _open_device(lib: Path | None, seed: int, args: argparse.Namespace) -> Itera
     rotation = None
     try:
         adb.run("reverse", "tcp:%d" % port, "tcp:%d" % port)
-        fwd = cdp_mod.free_port()
-        adb.run("forward", "tcp:%d" % fwd, "localabstract:chrome_devtools_remote")
         adb.shell("input keyevent KEYCODE_WAKEUP")
         rotation = (adb.shell("settings get system accelerometer_rotation").strip(),
                     adb.shell("settings get system user_rotation").strip())
         adb.shell("settings put system accelerometer_rotation 0")
         adb.shell("settings put system user_rotation 1")
         time.sleep(1.0)
-        adb.shell("am start --windowingMode 1 -a android.intent.action.VIEW -d '%s'" % url)
-        target = lab.wait_target(fwd, url)
-        page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
-        page.touch_mode = True                     # 手指，不是鼠标
+        # Edge 与调试壳（P3a）只差「谁在跑那个页面」，接管方式同一套（`lab.open_window`）
+        fwd, target, page = lab.open_window(adb, url, apk=bool(getattr(args, "apk", False)))
         app.cdp = page
         # 平板上那个标签刚打开：等到应用真的挂上（`train.start` 在 DOM 里）再开跑
         page.wait_for('[data-id="train.start"]', timeout=40)
@@ -221,9 +217,13 @@ def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    global VIEW_W, VIEW_H
     parser = argparse.ArgumentParser(
         description="平板环 · 完整一局（真人路径在平板视口/真平板上真跑）")
     parser.add_argument("--mode", choices=("sim", "device"), default="sim")
+    parser.add_argument("--viewport", default=None,
+                        help="（sim）逻辑视口 WxH，缺省 1363x909（`adr/0016` 基线）；"
+                             "1363x780 是真机 Edge 标签态那一档（`docs/05` §12.2 的 `tab`）")
     parser.add_argument("--only", default=None,
                         help="跑这几条（逗号分隔，如 drawings_touch,first_run）；可跑：%s；缺省跑 %s"
                              % (" / ".join(sorted(lab_spec_names())),
@@ -238,7 +238,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--adb", default=None, help="（device）adb 可执行文件")
     parser.add_argument("--serial", default=None, help="（device）设备序列号")
     parser.add_argument("--tmp", default=None, help="（device）内核根目录")
+    parser.add_argument("--apk", action="store_true",
+                        help="（device）走调试壳（P3a）：`am start -n %s -e url …`，"
+                             "CDP 接 `webview_devtools_remote_<pid>`" % lab.APK_ACT)
     args = parser.parse_args(argv)
+
+    if args.viewport:
+        try:
+            raw_w, raw_h = str(args.viewport).lower().split("x")
+            VIEW_W, VIEW_H = int(raw_w), int(raw_h)
+        except ValueError:
+            print("[tablet-journey] --viewport 要写成 1363x780 这样：%r" % args.viewport)
+            return 2
+        if VIEW_W < 600 or VIEW_H < 480:
+            print("[tablet-journey] --viewport 太小，量不出平板形状：%dx%d" % (VIEW_W, VIEW_H))
+            return 2
 
     lib = J.resolve_lib(args.lib)
     if args.only:

@@ -537,7 +537,12 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         return "按 %s" % key
 
     if op == "shot":
-        path = app.shot(str(step["name"]))
+        # 截图**只留证、不当判据**（docs/05 §6）。WebView 上截一张 3408×2190 的图可能超时，
+        # 那不该把整条旅程判成环境失败 —— 记一句，接着走（2026-11-29 真机壳实测）。
+        try:
+            path = app.shot(str(step["name"]))
+        except Exception as exc:                               # noqa: BLE001
+            return "截图失败（只留证，不判红）：%s: %s" % (type(exc).__name__, exc)
         ctx["shots"].append(Path(path))
         probes.screen()
         return "截图 %s" % Path(path).name

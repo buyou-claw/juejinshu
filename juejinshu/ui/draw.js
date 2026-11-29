@@ -521,6 +521,50 @@
     placeSelBar();
   }
 
+  /* 浮动条要**让开顶点**，而「离顶点 16px」是一条配方：它只在「上方放得下」时成立。
+     780 高的视口下最上面那个顶点离图表顶只有 63.7px，`max(4, my-74)` 直接把它钉到 4，
+     条底（+58）反而压在手柄上 —— 触摸半径 8 的圆盘一碰就命中「删除」（`drawings_touch`
+     在 1363×780 下第 26 步红就是这条）。所以改成**不变式**：
+     条的矩形不许与任何手柄的触摸盒相交（手柄命中半径 12 + 触摸半径 8 = 20）。
+     候选按「离用户最近」排序，逐个验；都不干净才退到角上。 */
+  var BAR_GAP = 24;        // 条与顶点之间至少留这么多（> 20 的触摸盒半径）
+  var BAR_EDGE = 4;        // 离图表边缘的留白
+  var BAR_TOUCH = HANDLE_R + 8;
+
+  function barSlotHits(rect, pts) {
+    return pts.some(function (p) {
+      return rect.x < p.x + BAR_TOUCH && rect.x + rect.w > p.x - BAR_TOUCH
+          && rect.y < p.y + BAR_TOUCH && rect.y + rect.h > p.y - BAR_TOUCH;
+    });
+  }
+
+  function bestBarSlot(pts, size, W, H) {
+    var xs = pts.map(function (p) { return p.x; });
+    var ys = pts.map(function (p) { return p.y; });
+    var mx = xs.reduce(function (s, v) { return s + v; }, 0) / xs.length;
+    var top = Math.min.apply(null, ys), bottom = Math.max.apply(null, ys);
+    var clampX = function (x) { return Math.max(BAR_EDGE, Math.min(x, W - size.w - BAR_EDGE)); };
+    var near = clampX(mx - size.w / 2);
+    var slots = [
+      { dock: "above", x: near, y: top - BAR_GAP - size.h },
+      { dock: "below", x: near, y: bottom + BAR_GAP },
+      { dock: "above-left", x: BAR_EDGE, y: top - BAR_GAP - size.h },
+      { dock: "above-right", x: W - size.w - BAR_EDGE, y: top - BAR_GAP - size.h },
+      { dock: "below-left", x: BAR_EDGE, y: bottom + BAR_GAP },
+      { dock: "below-right", x: W - size.w - BAR_EDGE, y: bottom + BAR_GAP },
+      { dock: "corner-tr", x: W - size.w - BAR_EDGE, y: BAR_EDGE },
+      { dock: "corner-bl", x: BAR_EDGE, y: H - size.h - BAR_EDGE }
+    ];
+    for (var i = 0; i < slots.length; i++) {
+      var s = slots[i];
+      s.y = Math.round(s.y);
+      if (s.y < BAR_EDGE || s.y + size.h > H - BAR_EDGE) continue;
+      if (barSlotHits({ x: s.x, y: s.y, w: size.w, h: size.h }, pts)) continue;
+      return s;
+    }
+    return { dock: "corner-tr", x: W - size.w - BAR_EDGE, y: BAR_EDGE };
+  }
+
   function placeSelBar() {
     var bar = byId("draw.sel.bar");
     var box = wrapBox();
@@ -528,13 +572,13 @@
     if (!selected || !box) { bar.hidden = true; return; }
     var pts = (selected.points || []).map(function (p) { return toLocal(p.index, p.price); }).filter(Boolean);
     if (!pts.length) { bar.hidden = true; return; }
-    var mx = pts.reduce(function (s, p) { return s + p.x; }, 0) / pts.length;
-    var my = Math.min.apply(null, pts.map(function (p) { return p.y; }));
     bar.hidden = false;
-    bar.style.left = Math.max(4, Math.min(mx - 80, box.width - 172)) + "px";
-    /* 浮动条要**让开顶点**：条高 58，若只抬 52 就把最上面那个手柄盖住了 ——
-       手指按在手柄上会先命中条上的按钮（`drawings_touch` 旅程实测：拖手柄变成了点「撤销」）。 */
-    bar.style.top = Math.max(4, my - 74) + "px";
+    /* 尺寸按**量出来的**走：三个键最小 96 宽、padding 4、border 1 —— 写死 310/58 会和样式脱钩 */
+    var size = { w: bar.offsetWidth || 310, h: bar.offsetHeight || 58 };
+    var slot = bestBarSlot(pts, size, box.width, box.height);
+    bar.style.left = Math.round(slot.x) + "px";
+    bar.style.top = slot.y + "px";
+    bar.dataset.dock = slot.dock;
   }
 
   /** 单指轻点（非装填）：选中线 / 取消选中 / 交给别的层（标记气泡）。 */
@@ -576,6 +620,8 @@
       busy = false;
       if (!(res && res.ok)) toastErr(res, "顶点没改上");
       paintOverlay();
+      /* 顶点动了，条跟着重挑位置：否则条会留在旧位置上压住挪过来的手柄 */
+      placeSelBar();
       return res;
     });
   }
