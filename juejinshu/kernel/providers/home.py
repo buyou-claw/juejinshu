@@ -4,6 +4,15 @@
 daily_start/daily_end/minute_pack` 全部填真值，探测在**后台线程**里跑（`ResourceProbe`），
 请求线程只读状态 —— 票面判据「读取 < 2 s 且不阻塞界面线程」。
 
+## 没有行情数据时（`tablet-p3b` 票 05）
+
+`data.ready === false` 是**产品态**，不是错误态：首页照常渲染，「开始训练」置灰，原因由界面
+写在页面上一行（`还没有行情数据`）。`data.error` 仍然给（`RESOURCE_ERROR` 也换成同一句话），
+但界面不再拿它当错误块渲染 —— 那一层留给「连不上内核」。
+
+数据**装好就能用**：`ctx.resource` 为空时按四跳每 0.5 s 重探一次（`_recheck`），探到就挂回去、
+起探测线程，不必重启进程（P4 的装数据界面直接吃这一条）。
+
 票 11 接首页存档列表、4 项统计与 `archive.*` 六条命令（`docs/03` §5）：
 `list / save / resume / delete / export / import`。默认值即 `docs/03` §7。
 
@@ -24,6 +33,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,12 +48,17 @@ from . import live as live_provider
 
 RESOURCE_ERROR = {
     "code": "RESOURCE_MISSING",
-    "title": "找不到行情资源库",
-    "hint": "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁",
+    "title": "还没有行情数据",
+    "hint": "装好行情数据后就能开始训练",
 }
 
 # 分钟包至少这么多年才算「全量历史」（否则只是近 N 年包）
 FULL_PACK_YEARS = 10
+
+#: 「还没装数据」时多久按四跳重探一次：`find()` 是四次 `is_file()`（微秒级），
+#: 但 4 Hz 的快照路径上也不该每拍都摸盘；0.5 s 一次意味着「装好之后一眼就看见」。
+RESOLVE_INTERVAL = 0.5
+_RESOLVE_ATTR = "_jjs_resource_retry"
 
 _PROBE_ATTR = "_jjs_data_probe"
 DEFAULT_MINUTE_PACK = {"state": "none", "path": None, "years": FULL_PACK_YEARS}
@@ -94,8 +109,30 @@ def _minute_pack(summary: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _recheck(ctx: Any) -> Any:
+    """`ctx.resource` 还是空的时候，按同一套四跳再探一次（`tablet-p3b` 票 05）。
+
+    为什么要有它：内核启动那一刻 `find_resource_lib()` 找不到库就返回 `None`，而这个
+    `None` 会一直钉在 `ctx` 上 —— 数据后来装好了，界面却要重启才认。产品口径是
+    「数据就位后提示消失、训练可点，**不用重启**」（P4 的装数据界面直接吃这一条）。
+
+    只在「还没有库」时探，且最多每 `RESOLVE_INTERVAL` 秒跳一次：探到就挂回
+    `ctx.resource`，下一拍 `_probe()` 自动起探测线程，`data.ready` 随之翻转。
+    """
+    now = time.monotonic()
+    if now - float(getattr(ctx, _RESOLVE_ATTR, 0.0) or 0.0) < RESOLVE_INTERVAL:
+        return None
+    setattr(ctx, _RESOLVE_ATTR, now)
+    found = resource.find_resource_lib()
+    if found is not None:
+        ctx.resource = found
+    return found
+
+
 def _data_section(ctx: Any) -> dict[str, Any]:
     lib = getattr(ctx, "resource", None)
+    if lib is None:
+        lib = _recheck(ctx)
     found = bool(lib is not None and lib.ready)
     if not found:
         return {

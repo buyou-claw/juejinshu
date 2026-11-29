@@ -417,16 +417,10 @@
       showState("loading", { slot: state.screen === "home" ? "home" : state.screen, text: "存档加载中…" });
       return;
     }
-    var data = snap.data || {};
-    if (data.ready === false) {
-      var err = data.error || {};
-      showState("error", {
-        slot: state.screen === "home" ? "home" : state.screen,
-        title: err.title || "找不到行情资源库",
-        hint: err.hint || "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
-      });
-      return;
-    }
+    /* 没有行情数据**不是错误态**（`tablet-p3b` 票 05、docs/02 §8）：首页照常渲染，
+       原因只写在「开始训练」下面那一行（`renderStartGate`）。所以这里不再把
+       `data.error` 摆成错误块 —— 那一层 + `state.error.retry` 留给「连不上内核」
+       （轮询失败，见 `poll()` 的 catch）与将来别的真错误。 */
     if (state.screen === "home") {
       var archives = (snap.home && snap.home.archives) || [];
       if (!archives.length) {
@@ -477,13 +471,19 @@
 
   function renderDataSummary(snap) {
     // 首页数据条（03 号票）：真值来自快照 `data` 分区，探测中就是探测中，不编数。
-    // 前缀「资源库就绪 / 资源库未就绪」是票 02 界面门钉着的（别改），后面接 03 的真值。
+    // 有数据时那句「资源库就绪 · …」是 `accept_v0` 第 1 步钉着的（别改），后面接 03 的真值。
+    // **没数据时整条不摆**（`tablet-p3b` 票 05）：原来这里报「找不到行情资源库 + 设置
+    // YF_RESOURCE_LIB」，平板上既看不懂、又和「开始训练」那一句重复 —— 同一件事只说一次。
     var data = (snap && snap.data) || {};
+    var bar = $(".data-bar");
+    var missing = data.ready === false;
+    if (bar) bar.hidden = missing;
+    if (missing) {
+      setText('[data-test="data.summary"]', "—");
+      return;
+    }
     var text;
-    if (data.ready === false) {
-      text = "资源库未就绪 · 找不到行情资源库"
-        + " · 设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁";
-    } else if (!data.ready) {
+    if (!data.ready) {
       text = "资源库状态未知 · 正在重试";
     } else if (!data.symbols || !data.daily_start || !data.daily_end) {
       // 库在位、清单还没读完（后台探测线程 200~500 ms）→ 说「探测中」，别显示 0 只
@@ -502,10 +502,15 @@
     if (!btn) return;
     var ready = !!(snap && snap.data && snap.data.ready);
     btn.disabled = !ready;
+    /* 置灰原因写在页面上一行固定提示里（`tablet-p3b` 票 05）：那一行的文字就是唯一
+       的文案源，`title` 也用它 —— 平板上手指看不到悬停提示，不能只有 title。 */
+    var hint = $('[data-test="start.hint"]');
     if (!ready) {
-      var err = (snap && snap.data && snap.data.error) || {};
-      btn.title = [err.title || "找不到行情资源库", err.hint].filter(Boolean).join("；");
+      var text = hint ? String(hint.textContent || "").trim() : "";
+      if (hint) hint.hidden = false;
+      if (text) btn.title = text; else btn.removeAttribute("title");
     } else {
+      if (hint) hint.hidden = true;
       btn.removeAttribute("title");
     }
   }
@@ -1312,8 +1317,14 @@
       }
       if (ev.key === "Enter") {
         ev.preventDefault();
-        if (state.screen === "home") dispatch("train.start", byId("train.start"), ev);
-        else if (state.screen === "live") dispatch("session.finish", byId("session.finish"), ev);
+        /* 置灰的按钮不许被键盘绕过（`tablet-p3b` 票 05）：没有行情数据时按 Enter 不发命令，
+           否则弹出来的是一条给开发看的「找不到行情资源库：设置 YF_RESOURCE_LIB…」。 */
+        if (state.screen === "home") {
+          var start = byId("train.start");
+          if (start && !start.disabled) dispatch("train.start", start, ev);
+        } else if (state.screen === "live") {
+          dispatch("session.finish", byId("session.finish"), ev);
+        }
         return;
       }
       if (ev.key === "Escape") {

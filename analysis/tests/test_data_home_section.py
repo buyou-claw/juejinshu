@@ -66,14 +66,18 @@ def _get(url: str) -> dict:
 
 # ---------------------------------------------------------------- 分区形状与缺库文案
 
-def test_data_section_missing_keeps_contract_keys(tmp_path):
+def test_data_section_missing_keeps_contract_keys(tmp_path, monkeypatch):
+    # 「四跳都空」得真的成立：`data` 分区在没库时会按四跳重探（`tablet-p3b` 票 05），
+    # 本机设了 `YF_RESOURCE_LIB` 时重探会把它找回来 —— 先摘掉两个环境变量。
+    monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
     ctx = api.KernelContext(root=tmp_path / "root")
     ctx.resource = None                     # 强制「四跳都空」
     data = api.snapshot(ctx)["data"]
     assert data["ready"] is False
     assert data["state"] == "missing"
-    assert data["error"] == {"code": "RESOURCE_MISSING", "title": "找不到行情资源库",
-                             "hint": "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"}
+    assert data["error"] == {"code": "RESOURCE_MISSING", "title": "还没有行情数据",
+                             "hint": "装好行情数据后就能开始训练"}
     assert data["resource_path"] is None
     assert data["symbols"] == 0
     assert data["minute_pack"] == {"state": "none", "path": None, "years": 10}
@@ -207,20 +211,34 @@ def test_home_data_bar_shows_real_numbers(tmp_path):
         assert text == expected, text
 
 
-def test_home_data_bar_says_missing_when_no_library(tmp_path, monkeypatch):
-    """四跳都空时数据条直说「找不到行情资源库」+ 两种解法（`docs/03` §11 文案）。"""
+def test_home_data_bar_hides_and_hint_speaks_when_no_library(tmp_path, monkeypatch):
+    """四跳都空时首页**不摆数据条、不摆错误块**，只由「开始训练」下面那一句说清（票 05）。
+
+    `tablet-p3b` 票 05 改了口径：没数据是产品态，不是错误态 —— 旧文案「资源库未就绪 ·
+    找不到行情资源库 · 设置 YF_RESOURCE_LIB…」在平板上既看不懂又指不动（`docs/02` §9）。
+    """
     from analysis import uiapp
 
     # `YF_RESOURCE_LIB` 优先级最高，会盖掉 uiapp 传的 JJS_RESOURCE_LIB —— 本机有真库时先摘掉
     monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
     empty = tmp_path / "empty-lib"
     empty.mkdir()
     with uiapp.App(root=tmp_path / "run", resource_lib=empty,
                    window_size=(1440, 900)) as app:
         app.wait_for("train.start", timeout=20)
         app.wait_until(
-            lambda: "待机" not in app.text("data.summary")
-            and app.text("data.summary") != "—", timeout=20)
-        text = app.text("data.summary")
-        assert text.startswith("资源库未就绪 · 找不到行情资源库"), text
-        assert "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁" in text
+            lambda: app.eval_js(
+                "(() => { const el = document.querySelector('[data-test=\"start.hint\"]');"
+                " return !!el && !el.hidden; })()"),
+            timeout=20)
+        state = app.eval_js(
+            "(() => {"
+            " const bar = document.querySelector('.data-bar');"
+            " const err = document.querySelector('[data-id=\"state.error\"]');"
+            " return { bar: !!(bar && !bar.hidden), err: !!(err && !err.hidden),"
+            "          hint: (document.querySelector('[data-test=\"start.hint\"]')"
+            "                 || {}).textContent }; })()")
+        assert state["bar"] is False, "没数据时数据条整条不摆"
+        assert state["err"] is False, "没数据不是错误态"
+        assert str(state["hint"] or "").strip() == "还没有行情数据"
