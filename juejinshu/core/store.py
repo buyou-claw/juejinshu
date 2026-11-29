@@ -55,7 +55,7 @@ def write_json_atomic(path: Path | str, data: Any) -> None:
         fh.write(payload)
         fh.flush()
         os.fsync(fh.fileno())
-    _replace_with_retry(tmp, target)
+    replace_with_retry(tmp, target)
 
 
 def write_text_atomic(path: Path | str, text: str) -> None:
@@ -73,18 +73,24 @@ def write_text_atomic(path: Path | str, text: str) -> None:
         fh.write(text)
         fh.flush()
         os.fsync(fh.fileno())
-    _replace_with_retry(tmp, target)
+    replace_with_retry(tmp, target)
 
 
 #: 「别处正开着这个文件」在 Windows 上的两种码：拒绝访问 / 被另一进程占用
 _REPLACE_BUSY = {5, 32}
 
 
-def _replace_with_retry(tmp: Path, target: Path, tries: int = 6) -> None:
-    """`os.replace` 的忙等重试（退避 20/40/60… ms）；仍然失败就把原异常抛给调用方。"""
+def replace_with_retry(tmp: Path | str, target: Path | str, tries: int = 6) -> None:
+    """`os.replace` 的忙等重试（退避 20/40/60… ms）；仍然失败就把原异常抛给调用方。
+
+    给「一次落一个大文件」的生成物用（`tools/pack_build.py` 的包与它的 `.sha256` / 摘要）：
+    目标文件正被读着的时候替换会撞 `WinError 5`，那是一次共享冲突，不是永久失败
+    （`AGENTS.md` T6）。落盘逻辑只有这一处，别在调用点手抄一份重试循环。
+    """
+    source, dest = Path(tmp), Path(target)
     for attempt in range(tries):
         try:
-            os.replace(tmp, target)
+            os.replace(source, dest)
             return
         except PermissionError as exc:                 # WinError 5 走这里
             if (getattr(exc, "winerror", None) not in _REPLACE_BUSY
