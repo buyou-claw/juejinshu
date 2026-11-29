@@ -42,11 +42,12 @@
 而本票只用标准库 `gzip`。规格的两个硬目标（raw ≤400 KiB、gzip ≤100 KiB）两个都成立。
 
 **2026-11-29（`tablet-p3b` 票 02）重测过一次 golden**：快照只**增**了两个字段
-（`data.source` / `data.pack_path`，`format.md` §7 第 3 条），原文 270800 → 270862 B
+（`data.source` / `data.pack_path`，`adr/0017` §6 第 3 条），原文 270800 → 270862 B
 （+62：`"source":"directory"` 与资源库路径），gzip 74965 B，sha256 随内容换了 —— 这是
 「只增不改」的必然结果，不是原文那条路被动了。票 05 的文案改动叠加进来之后的合并读数见
-下方 golden 常量处那条注记。字段集与精度仍由 `test_kernel_api.py` 的键集断言、`slim()`
-的用例分别钉着。
+下方 golden 常量处那条注记。评审 R1 又重测了一次（目录模式的 `pack_path` 改 `null`，
+−20 B → 270819），注记同样在 golden 常量上方。字段集与精度仍由 `test_kernel_api.py`
+的键集断言、`slim()` 的用例分别钉着。
 
 （`analysis/reports/snapshot_size.json` 里的 `gzip_after_bytes: 69558` 是票 02 那台机器上另一套
 zlib 的读数：今天用同一夹具重跑得 71286，本票一律按实测。压缩级别取 4 的理由见
@@ -108,12 +109,16 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: * 票 05 把 `data.error` 的文案换成设备中性那句（`找不到行情资源库` + 设置环境变量 →
 #:   `还没有行情数据` + 装好就能练）。这份夹具的 `FakeLib` 没有 `summary()`，探测**必然失败**
 #:   → 快照里正带着那一段，于是原文短 23 字节（270800 → 270777）；
-#: * 票 02 只**增**了两个字段（`data.source` / `data.pack_path`，`format.md` §7 第 3 条），
+#: * 票 02 只**增**了两个字段（`data.source` / `data.pack_path`，`adr/0017` §6 第 3 条），
 #:   在票 02 自己的树上测得 +62 字节（270800 → 270862）。
 #: 两票并进集成分支后两个效果叠加，下面是**合并结果上实测**的读数（2026-11-30）：
 #: 字段集与精度仍由 `test_kernel_api.py` 的键集断言、`slim()` 的用例分别钉着。
-GOLDEN_RAW_BYTES = 270839
-GOLDEN_RAW_SHA256 = "26947de5a24bd441c87536313857905e58700d85c62ca93c57eb5d7c942cef82"
+#:
+#: 评审 R1 —— 目录模式的 `pack_path` 改成 `null`（`adr/0017` §6 第 3 条：没有包就说没有包），
+#: 这份夹具是目录模式，于是 `"C:\\\\fake\\\\resource_lib"`（JSON 里 24 B）换成 `null`（4 B），
+#: 恰好 −20 字节（270839 → 270819）。仍是那三件里的一件：**只增字段的取值更诚实了**。
+GOLDEN_RAW_BYTES = 270819
+GOLDEN_RAW_SHA256 = "463aad6ced5d844905094cfdf5ccf91ff42d60ddf45a70671a7e15227f40bff4"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度

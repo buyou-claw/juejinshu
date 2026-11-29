@@ -25,7 +25,6 @@
 """
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -33,9 +32,16 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from analysis import cdp as cdp_mod
-from analysis import tablet_lab as lab
-from analysis import uiapp
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+for _extra in (str(REPO), str(HERE)):
+    if _extra not in sys.path:
+        sys.path.insert(0, _extra)
+
+from analysis import cdp as cdp_mod            # noqa: E402
+from analysis import tablet_lab as lab         # noqa: E402
+from analysis import uiapp                     # noqa: E402
+from juejinshu.core import store as store_mod  # noqa: E402 — 落盘重试只有那一处（T6）
 
 #: 本机控制台是 GBK：不重设的话中文报告在管道里全是乱码（`AGENTS.md` T1 的机械要求）
 if hasattr(sys.stdout, "reconfigure"):
@@ -366,14 +372,14 @@ class DeviceApp(uiapp.App):
         local.parent.mkdir(parents=True, exist_ok=True)
         part = local.with_name(local.name + ".part")
         part.write_bytes(proc.stdout)
-        for attempt in range(5):                     # Windows 上目标可能正被门/杀软读（T6）
-            try:
-                os.replace(part, local)
-                break
-            except OSError:
-                if attempt == 4:
-                    return False
-                time.sleep(0.05 * (attempt + 1))
+        # 落盘走共享那一条（`core/store.py::replace_with_retry`，评审 R1 · F2）：
+        # Windows 上目标可能正被门/杀软读（T6），而「忙等重试」的判据与退避只该有一份 ——
+        # 以前这里手抄了一个 5 次退避循环，退避参数改了就得在两个地方各改一遍。
+        # 仍然「拉不动就返回 False」：这是路径桥的降级口，不把一次共享冲突升级成异常。
+        try:
+            store_mod.replace_with_retry(part, local)
+        except OSError:
+            return False
         self._pulled.add(key)
         return True
 

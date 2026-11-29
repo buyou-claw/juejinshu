@@ -1,13 +1,13 @@
 """单文件数据包（`.jjspack`）的读侧：格式常量、文件头、索引、块读取与校验。
 
-**格式真值**是 `.scratch/tablet-p3b/format.md`（票 01 誊成 `adr/0017`）。数值只写在
+**格式真值**是 `docs/adr/0017-数据包格式与自足APK口径.md`（字段与语义）；**常量真值**就是本模块。数值只写在
 这里：打包器（`tools/pack_build.py`）从本模块 import 常量，ADR 只写字段表 —— 三处不
 许各自记一份数字。
 
 为什么在 `data` 层（`docs/03` §2）：包只提供**原始** `5m` / `1d` 与覆盖索引，8 级别聚合
 仍由 `domain.periods.wire()` 注入；`data` 不 import `domain`（`test_skeleton` 卡着）。
 
-坏包一律抛 `PackError`（`KernelError` 的子类，`format.md` §5 的五个错误码），
+坏包一律抛 `PackError`（`KernelError` 的子类，`adr/0017` §4 的五个错误码），
 **不返回半截数据** —— 读到哪一步出错就在那一步抛，不吞成空列表。
 唯一不算坏包的是「这只票不在包里」：`bars()` 给 `[]`、`minute_range()` 给 `None`。
 
@@ -34,13 +34,13 @@ from .pack import RAW_DAILY_PERIOD, RAW_MINUTE_PERIOD, Bar, DataPack
 MAGIC = b"JJSPACK1"
 FORMAT_VERSION = 1
 PACKER_VERSION = 1
-#: 文件头定长（`format.md` §1）
+#: 文件头定长（`adr/0017` §1.1）
 HEADER_LEN = 160
-#: 证券索引单条记录（`format.md` §3）
+#: 证券索引单条记录（`adr/0017` §5）
 INDEX_REC = 112
-#: K 线单条记录（`format.md` §4）
+#: K 线单条记录（`adr/0017` §1.2）
 REC = 36
-#: 每 chunk 的名义根数（`format.md` §4；chunk 只在日边界切）
+#: 每 chunk 的名义根数（`adr/0017` §1.2；chunk 只在日边界切）
 CHUNK_SIZE = 4096
 CODE_LEN = 8
 NAME_LEN = 24
@@ -48,8 +48,11 @@ MARKET_LEN = 4
 DIGEST_LEN = 32
 #: 块头里每个 chunk 的定长帧：`first_date / comp_len / raw_len`
 CHUNK_FRAME = 12
+#: zlib 压缩级别 —— **打包器也 import 这一个**（`adr/0017` §1.3：格式常量只在数据层定义一次）。
+#: 固定不换：同一份数据、同一 zlib 版本下包要能逐字节复现（`adr/0017` §1.2 最后一条）。
+ZLIB_LEVEL = 6
 
-# ---------------------------------------------------------------- 错误码（format.md §5）
+# ---------------------------------------------------------------- 错误码（`adr/0017` §4）
 PACK_BAD_MAGIC = "PACK_BAD_MAGIC"
 PACK_BAD_VERSION = "PACK_BAD_VERSION"
 PACK_INDEX_OUT_OF_RANGE = "PACK_INDEX_OUT_OF_RANGE"
@@ -68,9 +71,9 @@ class PackError(KernelError):
 HEADER_STRUCT = struct.Struct(">8sIIQ8I9Q32s")
 #: 索引记录：`8s code | 24s name | 4s market | 9I | Q | 2I | Q | 2I | 2I`
 #:
-#: 字段顺序按**字节偏移**（`format.md` §3 的那张表）：同类的列并排（两块各有 first/last、
+#: 字段顺序按**字节偏移**（`adr/0017` §5 的那张表）：同类的列并排（两块各有 first/last、
 #: rows、crc32），不是按「分钟组 / 日线组」整块排 —— `adr/0017` §5 那句「自上而下」是
-#: 誊写格式表时的表述，**以 §3 的偏移为准**（格式真值在 `format.md`，常量在本模块）。
+#: 誊写格式表时的表述，**以 §5 的偏移为准**（格式真值在 `docs/adr/0017-数据包格式与自足APK口径.md`，常量在本模块）。
 INDEX_STRUCT = struct.Struct(">8s24s4s9IQ2IQ2I2I")
 #: 块头：`I chunk_count | I chunk_size`
 BLOCK_HEAD_STRUCT = struct.Struct(">II")
@@ -78,15 +81,15 @@ CHUNK_FRAME_STRUCT = struct.Struct(">III")
 #: K 线记录：`I date | I time | 6f o/h/l/c/v/pre_close | I trading_days`
 RECORD_STRUCT = struct.Struct(">II6fI")
 
-assert HEADER_STRUCT.size == HEADER_LEN, "文件头长度与 format.md §1 不符"
-assert INDEX_STRUCT.size == INDEX_REC, "索引记录长度与 format.md §3 不符"
-assert RECORD_STRUCT.size == REC, "K 线记录长度与 format.md §4 不符"
+assert HEADER_STRUCT.size == HEADER_LEN, "文件头长度与 adr/0017 §1.1 不符"
+assert INDEX_STRUCT.size == INDEX_REC, "索引记录长度与 adr/0017 §5 不符"
+assert RECORD_STRUCT.size == REC, "K 线记录长度与 adr/0017 §1.2 不符"
 
 
 # ---------------------------------------------------------------- 结构体
 
 class PackHeader(NamedTuple):
-    """`format.md` §1 的 22 个字段（偏移即声明顺序）。"""
+    """`adr/0017` §1.1 的 22 个字段（偏移即声明顺序）。"""
 
     magic: bytes
     format_version: int
@@ -113,7 +116,7 @@ class PackHeader(NamedTuple):
 
 
 class PackEntry(NamedTuple):
-    """`format.md` §3 的一条证券索引记录（一票一行）。"""
+    """`adr/0017` §5 的一条证券索引记录（一票一行）。"""
 
     code: str
     name: str
@@ -188,7 +191,7 @@ def _unpack(payload: bytes, what: str, where: str) -> bytes:
 
 
 def file_digest(path: Path | str) -> bytes:
-    """整个文件的 sha256，**文件头里那 32 字节按 0x00 参与**（`format.md` §1）。
+    """整个文件的 sha256，**文件头里那 32 字节按 0x00 参与**（`adr/0017` §1.1）。
 
     只在 `verify()` / 装包路径上跑（4 GB 约 10–20 s）：读取路径上验的是块 CRC32。
     """
@@ -237,7 +240,7 @@ def read_header(path: Path | str) -> PackHeader:
 
 
 def _check_header(header: PackHeader, target: Path) -> None:
-    """三段的偏移/长度与文件长度对得上（`format.md` §5 的两条判据）。"""
+    """三段的偏移/长度与文件长度对得上（`adr/0017` §3 的两条判据）。"""
     try:
         actual = target.stat().st_size
     except OSError as exc:
@@ -295,7 +298,7 @@ def _text(raw: bytes) -> str:
 
 
 def read_index(path: Path | str, header: PackHeader | None = None) -> list[PackEntry]:
-    """读证券索引（`format.md` §3）：条数必须等于 `code_count`，每条偏移必须落在包里。"""
+    """读证券索引（`adr/0017` §5）：条数必须等于 `code_count`，每条偏移必须落在包里。"""
     target = Path(path)
     head = header if header is not None else read_header(target)
     raw = _read_region(target, head.index_offset, head.index_length, "证券索引",
@@ -318,7 +321,7 @@ def read_index(path: Path | str, header: PackHeader | None = None) -> list[PackE
     entries: list[PackEntry] = []
     for index in range(count):
         fields = INDEX_STRUCT.unpack_from(payload, 4 + index * INDEX_REC)
-        # 最后两个 u32 是 reserved（`format.md` §3），PackEntry 不收
+        # 最后两个 u32 是 reserved（`adr/0017` §5），PackEntry 不收
         entry = PackEntry(_text(fields[0]), _text(fields[1]), _text(fields[2]),
                           *fields[3:18])
         _check_entry(entry, head, target)
@@ -417,9 +420,9 @@ class PackCatalog:
 
     于是 `domain/pool.py`（训练池过滤）、`domain/blind.py`（选票）、
     `kernel/providers/home.py`（`data` 分区 / `summary` / `calendar_values`）**一行不改**
-    就能在包上跑（`format.md` §6）。
+    就能在包上跑（`adr/0017` §5 末段）。
 
-    `daily_bars()` 是**必需**的那一个（不在 `format.md` §6 的清单里，但 `blind.pick` /
+    `daily_bars()` 是**必需**的那一个（不在 `adr/0017` §7 的 `DataPack` 契约里，但 `blind.pick` /
     `session._symbol_meta()` 都问它：「资源库」这个词的入参面本来就有它）；
     `minute_bars()` 只为「谁把目录实现套在这个清单上」留的对称方法，本批没人用。
     """
@@ -443,7 +446,7 @@ class PackCatalog:
     # -- 位置 ---------------------------------------------------------
     @property
     def ready(self) -> bool:
-        """构造成功就是可读：文件头与索引都已经验过（`format.md` §5）。"""
+        """构造成功就是可读：文件头与索引都已经验过（`adr/0017` §3）。"""
         return True
 
     def entries(self) -> tuple[PackEntry, ...]:
@@ -584,7 +587,7 @@ class FilePack(DataPack):
         raise KernelError("BAD_REQUEST", f"{period} 不是原始级别（只有 5m / 1d）")
 
     def verify(self) -> None:
-        """整体完整性（`format.md` §1）：只在装包 / 搬包路径上调，不挂在读取路径上。"""
+        """整体完整性（`adr/0017` §1.1）：只在装包 / 搬包路径上调，不挂在读取路径上。"""
         got = file_digest(self.path)
         if got != self.header.file_digest:
             raise PackError(

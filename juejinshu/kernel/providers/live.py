@@ -141,11 +141,14 @@ def current_session(ctx: Any) -> session_mod.Session:
 
 
 def _pack(ctx: Any) -> Any:
-    """唯一取数入口：**有 `ctx.pack`（包模式）就用它**，否则 `directory_pack(lib)`。
+    """唯一取数入口：**有 `ctx.pack`（包模式）就用它**，否则 `periods.open_pack(resource=lib)`。
 
-    `ctx.pack` 是 `KernelContext` 启动时按 `JJS_PACK` 建好的那一个（`format.md` §7：
-    选择只做一次）。目录模式下这里的行为与以前一字不差 —— 同一个库只建一次、
-    换库（`lib` 换人）就把包与周期缓存一起扔掉。
+    `ctx.pack` 是 `KernelContext` 启动时按 `JJS_PACK` 建好的那一个（`adr/0017` §6：
+    选择只做一次）。目录模式下也**走工厂**（评审 R1 · F5）：以前这里是
+    `periods.directory_pack(lib)`，于是 `open_pack` 的目录分支在产品里是死代码，
+    `docs/03` §2 的「唯一取数入口」只在包模式下成立。
+
+    缓存语义不变：同一个库只建一次；换库（`lib` 换人）就把包与周期缓存一起扔掉。
     """
     packed = getattr(ctx, "pack", None)
     if packed is not None:
@@ -155,7 +158,7 @@ def _pack(ctx: Any) -> Any:
         return None
     cached = getattr(ctx, PACK_ATTR, None)
     if cached is None or getattr(cached, "lib", None) is not lib:
-        cached = periods.directory_pack(lib)
+        cached = periods.open_pack(resource=lib)
         setattr(ctx, PACK_ATTR, cached)
         # 换库就把周期缓存一起扔掉：缓存 key 里带 `id(pack)`，而缓存证明不了这个 id
         # 还属于同一个 pack（旧 pack 被回收后新 pack 可能占到同一地址），

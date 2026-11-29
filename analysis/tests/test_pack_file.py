@@ -1,10 +1,10 @@
 """单文件数据包（`data/filepack.py`）+ 取数口唯一那条缝（`periods.pack_source/open_pack`）。
 
-判据来自 `.scratch/tablet-p3b/format.md`（格式真值）与票 02 的七条验收项：
+判据来自 `docs/adr/0017-数据包格式与自足APK口径.md`（格式真值）与票 02 的七条验收项：
 
 * **同一份资源，两种读法逐根相等**：`DirectoryPack` 与 `FilePack` 的 `bars()` 在 `5m`/`1d`
   与四个边界区间（只给起点 / 只给终点 / 都不给 / 越界）上相等（日期 / 时间 / 四价 / 量 /
-  昨收 / 交易日）；价格按 **f32** 精度比（记录是 `>f`，`format.md` §4），缩放过的票才走
+  昨收 / 交易日）；价格按 **f32** 精度比（记录是 `>f`，`adr/0017` §1.2），缩放过的票才走
   容差那条路；
 * `minute_range()` 两种实现同值；**包里没有这只票 → `None`**（不编区间，`adr/0015`）；
 * 坏包四类 + 校验和各一条：报明确错误码，**不返回半截数据**；
@@ -44,7 +44,7 @@ def _dash(date: int) -> str:
 
 
 def _minutes(day: int, prices) -> list[pack.Bar]:
-    """一天 4 根 5 分钟（09:35 起每 5 分钟一根）；`pre_close` 分钟恒 0（`format.md` §4）。"""
+    """一天 4 根 5 分钟（09:35 起每 5 分钟一根）；`pre_close` 分钟恒 0（`adr/0017` §1.2）。"""
     return [pack.Bar(day, 935 + 5 * index, price, round(price + 0.05, 2),
                      round(price - 0.05, 2), round(price + 0.02, 2), 100.0 + index, 0.0)
             for index, price in enumerate(prices)]
@@ -362,7 +362,7 @@ def test_pack_source_without_anything_is_none(monkeypatch):
 
 
 def test_open_pack_reads_the_pack_and_wins_over_the_directory(built: Path, tmp_path):
-    """两者都给 → 以包为准（`format.md` §7 第 3 条）；资源库清单也来自包。"""
+    """两者都给 → 以包为准（`adr/0017` §6 第 3 条）；资源库清单也来自包。"""
     lib_dir = tmp_path / "lib"
     lib_dir.mkdir()
     (lib_dir / "coverage.db").write_bytes(b"")
@@ -390,6 +390,63 @@ def test_open_pack_without_any_source_is_none(monkeypatch):
     assert periods.open_pack(env={}) is None
 
 
+class DuckLib:
+    """`DirectoryPack` 只认这三样（哑管道：聚合由 `periods.wire()` 注入）。"""
+
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+        self.path = Path("fake://" + tag)
+        self.ready = True
+
+    def stocks(self) -> list[dict[str, str]]:
+        return []
+
+    def daily_bars(self, code: str) -> list[pack.Bar]:
+        return []
+
+    def minute_bars(self, code: str, day=None, start=None, end=None) -> list[pack.Bar]:
+        return []
+
+
+def test_live_pack_builds_the_directory_pack_through_open_pack(tmp_path, monkeypatch):
+    """目录模式的取数口也走 `periods.open_pack`（评审 R1 · F5 / `docs/03` §2「唯一取数入口」）。
+
+    修前 `live._pack()` 走的是 `periods.directory_pack(lib)`：`open_pack` 的目录分支只有测试
+    会踩，产品里是死代码 —— 「唯一取数入口」只在包模式下成立。判据是**调用计数**：
+    `periods.open_pack` 被叫到、参数是 `ctx.resource`、同一个库只叫一次（缓存语义不许丢）。
+
+    换库那一段是评审 N7 的回归：`_pack` 重建时必须把 `CHART_CACHE_ATTR` 一起扔掉。
+    """
+    from juejinshu.kernel import api
+    from juejinshu.kernel.providers import live
+
+    monkeypatch.delenv("JJS_PACK", raising=False)
+    lib = DuckLib("a")
+    ctx = api.KernelContext(root=tmp_path / "root", resource_lib=lib)
+
+    seen: list[object] = []
+    real = periods.open_pack
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("resource"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(periods, "open_pack", spy)
+
+    first = live._pack(ctx)
+    assert seen == [lib], "目录模式的包不是 `open_pack` 造的（它那条分支还是死代码）"
+    assert first is not None and first.lib is lib
+    assert live._pack(ctx) is first                     # 同一个库不重建
+    assert seen == [lib]
+
+    setattr(ctx, live.CHART_CACHE_ATTR, {"stale": 1})   # 假装上一张图还挂在缓存里
+    ctx.resource = DuckLib("b")
+    second = live._pack(ctx)
+    assert second is not first
+    assert seen == [lib, ctx.resource]
+    assert getattr(ctx, live.CHART_CACHE_ATTR) == {}, "换库没扔掉图表缓存（评审 N7）"
+
+
 # ---------------------------------------------------------------- 内核接线
 
 def test_kernel_context_in_pack_mode_speaks_pack(built: Path, tmp_path: Path, monkeypatch):
@@ -410,7 +467,7 @@ def test_kernel_context_in_pack_mode_speaks_pack(built: Path, tmp_path: Path, mo
 
 
 def test_kernel_context_in_default_mode_reports_the_directory(tmp_path: Path, monkeypatch):
-    """默认路径（无 `JJS_PACK`）行为不变：`pack` 为 `None`，快照说 `directory`。"""
+    """默认路径（无 `JJS_PACK`）行为不变：`pack` 为 `None`，快照说 `directory` + `pack_path=null`。"""
     from juejinshu.kernel import api
 
     lib_dir = tmp_path / "lib"
@@ -420,10 +477,11 @@ def test_kernel_context_in_default_mode_reports_the_directory(tmp_path: Path, mo
     monkeypatch.setenv("YF_RESOURCE_LIB", str(lib_dir))
     ctx = api.KernelContext(root=tmp_path / "root")
     assert ctx.pack is None
-    assert Path(ctx.pack_path) == lib_dir
+    # 目录模式**没有包** → `pack_path` 是 `None`（`adr/0017` §6 第 3 条；评审 R1 · F1）
+    assert ctx.pack_path is None
     assert ctx.resource is not None
     data = api.snapshot(ctx)["data"]
-    assert (data["source"], data["pack_path"]) == ("directory", str(lib_dir))
+    assert (data["source"], data["pack_path"]) == ("directory", None)
     assert data["ready"] is True
 
 
@@ -445,7 +503,7 @@ def test_kernel_context_without_any_data_says_none(tmp_path: Path, monkeypatch):
 def test_the_pack_catalog_answers_like_the_resource_library(built: Path, fake: FakeLib):
     """包目录的入参面：`stocks` / `calendar_values` / `daily_bars`（`blind.pick` 要它）。
 
-    `daily_bars()` 是 `format.md` §6 那张表里没写、但 `blind.pick` 与
+    `daily_bars()` 是 `adr/0017` §7 的 `DataPack` 契约里没写、但 `blind.pick` 与
     `session._symbol_meta()` 都会问的那一个 —— 少了它开局就 `AttributeError`。
     """
     packed = filepack.FilePack(built)

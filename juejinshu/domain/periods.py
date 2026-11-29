@@ -219,7 +219,7 @@ def directory_pack(lib: Any) -> Any:
 
 
 # ---------------------------------------------------------------- 取数口（唯一的缝：JJS_PACK）
-# `format.md` §7：包与目录二选一，选择点只有下面这两条函数 —— 别在别处再拼 pack。
+# `adr/0017` §6：包与目录二选一，选择点只有下面这两条函数 —— 别在别处再拼 pack。
 # 换数据源 = 换一个环境变量（平板上由容器把它指向私有目录里的包），上层一行不改。
 
 #: 包路径的环境变量（只增；与 `JJS_RESOURCE_LIB` / `YF_RESOURCE_LIB` 并列）
@@ -240,7 +240,7 @@ def _env(env: Mapping[str, str] | None, name: str) -> str:
 def pack_source(env: Mapping[str, str] | None = None) -> tuple[str, str | None]:
     """数据从哪来：`("pack", 包路径)` / `("directory", 资源库路径|None)` / `("none", None)`。
 
-    规则（`format.md` §7，快照 `data.source` 就是这三个字面值）：
+    规则（`adr/0017` §6，快照 `data.source` 就是这三个字面值）：
 
     1. `JJS_PACK` 有值 → 读包（**以包为准**，目录也给也一样）；
     2. 没给 → 走资源库目录（产品的四跳探测，PC 上的现状）；

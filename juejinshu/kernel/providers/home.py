@@ -133,8 +133,11 @@ def _data_section(ctx: Any) -> dict[str, Any]:
     lib = getattr(ctx, "resource", None)
     if lib is None:
         lib = _recheck(ctx)
-    # `data.source` / `data.pack_path`（`format.md` §7 第 3 条）：**只增字段**，旧键不动。
-    # 取值只有三个字面值：`pack`（JJS_PACK 有值）/ `directory`（资源库目录）/ `none`。
+    # `data.source` / `data.pack_path`（`adr/0017` §6 第 3 条）：**只增字段**，旧键不动。
+    # 取值只有三个字面值：`pack`（JJS_PACK 有值）/ `directory`（资源库目录）/ `none`；
+    # **算法只有 `kernel/api.py::pack_facts()` 一处**（`KernelContext` 上是只读属性）。
+    # 这两行读的是**上面 `_recheck()` 刚挂回去的那个 `ctx`**，所以 ready 翻成 true 的那一拍
+    # source 一起翻成 directory（评审 R1 · F1：以前 `source` 是启动时抄的缓存，两字段各说一套）。
     source = str(getattr(ctx, "pack_source", "none") or "none")
     pack_path = getattr(ctx, "pack_path", None)
     found = bool(lib is not None and lib.ready)
