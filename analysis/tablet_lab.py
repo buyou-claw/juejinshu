@@ -202,6 +202,51 @@ def cdp_targets(port: int) -> list[dict[str, Any]]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def am_start_command(embedded: bool, url: str | None = None) -> str:
+    """壳的启动命令：**嵌入形态不带 `-e url`**。
+
+    这两种形态的差别只有这一行（`MainActivity.urlFrom` 读的就是这个 extra）：
+    - `-e url …` → P3a 的调试回路：内核在 PC 上，壳只当浏览器；
+    - 不带 → 内嵌形态：壳自己解界面、找包、起 CPython（`adr/0016` 决定 1 的交付形态）。
+    P3b 票 07 的「自足证据」全靠这一行没有 extra —— 带上了，PC 还在链路里。
+    """
+    if embedded:
+        return "am start -n %s" % APK_ACT
+    return "am start -n %s -e url '%s'" % (APK_ACT, url or "")
+
+
+def run_as(adb: "Adb", *args: str, check: bool = False) -> str:
+    """在壳的私有目录里跑一条命令（debug 包 `run-as` 可用；`files/**` 只有它能读）。"""
+    import shlex
+
+    return adb.shell("run-as %s %s" % (APK_PKG, " ".join(shlex.quote(part) for part in args)),
+                     check=check)
+
+
+def read_boot(adb: "Adb", timeout: float = 20.0, pid: str | None = None) -> dict[str, Any]:
+    """等 `boot.json` 出现并属于**当前**这个进程，返回收据。
+
+    为什么要认 pid：上一次跑留下的 `boot.json` 还在原地，只看「文件在」会读到上一轮的端口
+    （真机上那端口早没人监听了），接着整条 CDP 链路都接在一个不存在的地址上。
+    """
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        text = run_as(adb, "cat", BOOT_RECEIPT)
+        if text.strip().startswith("{"):
+            try:
+                payload = json.loads(text)
+            except ValueError:
+                payload = None
+            if payload:
+                if pid is None or str(payload.get("pid") or "") == str(pid):
+                    return dict(payload)
+                last = "pid %s != %s" % (payload.get("pid"), pid)
+        time.sleep(0.25)
+    raise EnvError("%.0fs 内没读到 %s（%s）：壳起来了吗？`run-as %s ls files/` 看一眼"
+                   % (timeout, BOOT_RECEIPT, last or "文件不在", APK_PKG))
+
+
 def wait_target(port: int, url: str, timeout: float = 30.0, *,
                 any_page: bool = False) -> dict[str, Any]:
     """等 CDP 里出现那个页面。
@@ -238,6 +283,12 @@ APK_PKG = "com.juejinshu.shell"
 APK_ACT = "com.juejinshu.shell/.MainActivity"
 #: WebView 的 devtools socket 名：`@webview_devtools_remote_<pid>`（Edge 那条叫 `chrome_devtools_remote`）
 APK_SOCKET_RE = r"@(webview_devtools_remote_\d+)"
+#: 嵌入形态（P3b 票 06/07）：壳自己起内核，端口是它自己挑的，PC 不知道。
+#: 等页面时只认这个前缀 —— **不能** `any_page`：启动过渡页是 `about:blank`，
+#: 抓它等于把「正在启动内核…」当成产品页去量（几何全 0）。
+EMBEDDED_PAGE_PREFIX = "http://127.0.0.1:"
+#: 壳写在根目录的那张收据（`jjsboot._write_receipt`）：端口 / 界面 / 包 / boot_ms。
+BOOT_RECEIPT = "files/jjs-root/boot.json"
 
 
 def app_pid(adb: Adb, timeout: float = 10.0) -> str:
@@ -272,27 +323,32 @@ def wait_webview_socket(adb: Adb, timeout: float = 30.0, pid: str | None = None)
                    "壳起来了吗（`am start -n %s`）？" % (timeout, pattern, APK_ACT))
 
 
-def open_window(adb: Adb, url: str, *, apk: bool = False, timeout: float = 30.0,
+def open_window(adb: Adb, url: str, *, apk: bool = False, embedded: bool = False,
+                timeout: float = 30.0,
                 any_page: bool = False) -> tuple[int, dict[str, Any], cdp_mod.CDP]:
     """把窗口开出来并接管 CDP，返回 `(forward_port, target, page)`。
 
-    两条路的**唯一**区别是「谁在跑那个页面」：
+    三条路的**唯一**区别是「谁在跑那个页面」：
     - Edge：`am start -a VIEW -d URL` → `localabstract:chrome_devtools_remote`；
-    - 调试壳：`am start -n PKG/.MainActivity -e url URL` → `localabstract:webview_devtools_remote_<pid>`。
-    `adb forward` / `wait_target` / `CDP.attach` 一模一样 —— 所以设备环换容器不用换驱动。
+    - 调试壳：`am start -n PKG/.MainActivity -e url URL` → `localabstract:webview_devtools_remote_<pid>`；
+    - 调试壳 + `embedded=True`（P3b 票 07）：`am start -n PKG/.MainActivity`（**不带 `-e url`**）
+      → 同一个 socket；壳自己起内核，PC 不知道端口，所以按「本机地址」前缀等页面。
+    `adb forward` / `CDP.attach` 一模一样 —— 所以设备环换容器、换形态都不用换驱动。
 
     `any_page=True` 透传给 `wait_target`：只有错误页那一格用（它的 URL 是 `data:`，见那里的注释）。
+    嵌入形态**不许**用它：`about:blank` 的启动过渡页会先出现，抓它就量错了页。
     """
     if apk:
         adb.shell("am force-stop " + APK_PKG, check=False)
-        adb.shell("am start -n %s -e url '%s'" % (APK_ACT, url))
+        adb.shell(am_start_command(embedded, url))
         sock = wait_webview_socket(adb, timeout=timeout, pid=app_pid(adb, timeout=timeout))
     else:
         adb.shell("am start --windowingMode 1 -a android.intent.action.VIEW -d '%s'" % url)
         sock = "chrome_devtools_remote"
     forward_port = cdp_mod.free_port()
     adb.run("forward", "tcp:%d" % forward_port, "localabstract:%s" % sock)
-    target = wait_target(forward_port, url, timeout=timeout, any_page=any_page)
+    match = EMBEDDED_PAGE_PREFIX if (apk and embedded) else url
+    target = wait_target(forward_port, match, timeout=timeout, any_page=any_page)
     page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
     page.touch_mode = True                 # 平板上手指就是手指：点击一律派发成触摸
     return forward_port, target, page
@@ -542,6 +598,10 @@ IME_TIMEOUT = 12.0
 CONTAINER_REPORT = HERE / "reports" / "tablet-device-container.json"
 #: 窗口语义（票 01）的落点，同样独立。
 WINDOW_REPORT = HERE / "reports" / "tablet-device-window.json"
+#: 嵌入形态（P3b 票 07）几何环的落点：与 Edge 780 那张、调试壳那张都不许互相覆盖。
+EMBEDDED_REPORT = HERE / "reports" / "tablet-device-embedded.json"
+#: 嵌入形态两条计时的落点（冷启动 / 开局，各三遍取中位）。
+TIMING_REPORT = HERE / "reports" / "embedded-timing.json"
 #: 菜单项的真值从这一份 HTML 里读（`index.html` 是菜单定义的唯一出处）。
 INDEX_HTML = REPO / "juejinshu" / "ui" / "index.html"
 
@@ -741,19 +801,27 @@ def keyguard_locked(text: str) -> bool:
     return bool(hit) and hit.group(1).lower() == "true"
 
 
-def ring_report_path(json_path: str, *, window: bool, container: bool) -> str:
-    """两个环（`--window` / `--container`）的报告落点裁决。
+def report_path_for(json_path: str, *, embedded: bool = False, window: bool = False,
+                    container: bool = False) -> str:
+    """三个附加形态（`--embedded` / `--window` / `--container`）的报告落点裁决。
 
-    `tablet-device.json` 装着票 04 的 Edge 780 现场，**不许被环覆盖**：没显式给 `--json`
+    `tablet-device.json` 装着票 04 的 Edge 780 现场，**不许被任何一环覆盖**：没显式给 `--json`
     （也就是还指着默认那个路径）时就换成本环自己的落点；给了就听给的那个
-    （票 01 的证据命令就是显式给 `--json`）。两环**互斥**（`main()` 先拦了同给的情况，T11），
+    （票 01 的证据命令就是显式给 `--json`）。三环**互斥**（`main()` 先拦了同给的情况，T11），
     所以这里只按「开的是哪一个」取名，不存在两个一起开时的优先级。
     """
-    if not (window or container):
-        return json_path
     if Path(json_path).resolve() != Path(DEVICE_REPORT).resolve():
         return json_path
-    return str(CONTAINER_REPORT if container else WINDOW_REPORT)
+    if embedded:
+        return str(EMBEDDED_REPORT)
+    if window or container:
+        return str(CONTAINER_REPORT if container else WINDOW_REPORT)
+    return json_path
+
+
+def ring_report_path(json_path: str, *, window: bool, container: bool) -> str:
+    """兼容旧调用（窗口环 / 容器环各一条命令）：等价于 `report_path_for(..., embedded=False)`。"""
+    return report_path_for(json_path, embedded=False, window=window, container=container)
 
 
 def pin_awake(adb: Adb, report: dict[str, Any]) -> dict[str, str]:
@@ -1968,6 +2036,222 @@ def doctor(args: argparse.Namespace) -> int:
     return 0 if not bad else 2
 
 
+# --------------------------------------------------------------------------- 两条计时（P3b 票 07）
+
+#: 产品口径（`docs/02` §12「手感」）：冷启动到首页可点 ≤5 s，开局到第一根 K 线 ≤3 s。
+COLD_BUDGET_MS = 5000
+FIRST_BAR_BUDGET_MS = 3000
+#: 「首页可点」的判据：三个条件同时成立才算 —— 入口在、内核说 `data.ready === true`、屏是首页。
+#: 只判 `!disabled` 不够：空态下按钮也是 `disabled`，但数据没就绪时按钮可能先被画出来。
+HOME_READY_JS = (
+    "(function(){var b=document.querySelector('[data-id=\"train.start\"]');"
+    "var s=(window.JJS&&JJS.state&&JJS.state.snap)||{};"
+    "return !!(b && b.disabled===false && s.data && s.data.ready===true"
+    " && document.body.dataset.screen==='home');})()")
+#: 「第一根 K 线」的判据：快照里有 bar **且** SVG 里真的画出了蜡烛（`rect`）。
+#: 两个都记：`chart.bars` 是内核说的，`rect` 是用户眼睛看到的；差一个都说明这一拍还没画完。
+FIRST_BAR_JS = (
+    "(function(){var s=(window.JJS&&JJS.state&&JJS.state.snap)||{};"
+    "var b=(s.chart&&s.chart.bars)||[];"
+    "return {bars:b.length, rects:document.querySelectorAll('svg.chart-svg rect').length,"
+    " phase:s.phase||null, index:(s.session&&s.session.index!=null)?s.session.index:null};})()")
+
+
+def _parse_total_time(raw: str) -> int | None:
+    hit = re.search(r"TotalTime:\s*(\d+)", raw or "")
+    return int(hit.group(1)) if hit else None
+
+
+def _start_w(adb: Adb) -> tuple[float, str]:
+    """`am start -W`：返回 (墙钟 ms, 原始输出)。`-W` 会等 Activity 画出第一帧。"""
+    started = time.monotonic()
+    raw = adb.shell("am start -W -n %s" % APK_ACT, check=False, timeout=90)
+    return (time.monotonic() - started) * 1000.0, raw
+
+
+def _attach_embedded(adb: Adb, timeout: float = 60.0) -> tuple[cdp_mod.CDP, int, dict[str, Any]]:
+    """等壳把页面挂上并接管 CDP：socket → forward → 等本机地址 → attach。返回 (page, fwd, target)。"""
+    pid = app_pid(adb, timeout=timeout)
+    sock = wait_webview_socket(adb, timeout=timeout, pid=pid)
+    fwd = cdp_mod.free_port()
+    adb.run("forward", "tcp:%d" % fwd, "localabstract:%s" % sock)
+    target = wait_target(fwd, EMBEDDED_PAGE_PREFIX, timeout=timeout)
+    page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+    page.touch_mode = True
+    return page, fwd, target
+
+
+def _wait_home_ready(page: cdp_mod.CDP, timeout: float = 40.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if page.eval_js(HOME_READY_JS):
+                return True
+        except cdp_mod.CDPError:
+            pass
+        time.sleep(0.05)
+    return False
+
+
+def _cold_run(adb: Adb) -> dict[str, Any]:
+    """一次冷启动：force-stop → `am start -W` → 接管 → 等首页可点。
+
+    计时口径（别把两件事混成一个数）：
+    - `am_total_ms`：`am start -W` 自己报的 `TotalTime`（Activity 首帧，壳那一页是「正在启动内核…」）；
+    - `attach_ms`：从按下启动到 CDP 接管完成的墙钟（含 WebView devtools socket 出现）；
+    - `tail_ms`：接管之后到 `train.start` 可点的墙钟（内核起完 + 界面轮询到快照）；
+    - **`ready_ms` = 冷启动**：从按下启动到首页可点，等于 `attach_ms + tail_ms`，也等于
+      `am_total_ms + （am start 返回后的接管与等待）`。两个口径都留在报告里。
+    """
+    adb.shell("am force-stop " + APK_PKG, check=False)
+    time.sleep(1.0)
+    t0 = time.monotonic()
+    wall_ms, raw = _start_w(adb)
+    t_start = time.monotonic()
+    page, fwd, target = _attach_embedded(adb)
+    t_attach = time.monotonic()
+    ready = _wait_home_ready(page)
+    t_ready = time.monotonic()
+    row = {"am_total_ms": _parse_total_time(raw), "am_wall_ms": round(wall_ms, 1),
+           "start_ms": round((t_start - t0) * 1000.0, 1),
+           "attach_ms": round((t_attach - t0) * 1000.0, 1),
+           "tail_ms": round((t_ready - t_attach) * 1000.0, 1),
+           "ready_ms": round((t_ready - t0) * 1000.0, 1),
+           "ready": ready, "url": target.get("url")}
+    page.close()
+    adb.run("forward", "--remove", "tcp:%d" % fwd, check=False)
+    if not ready:
+        raise EnvError("冷启动没等到首页可点（`train.start` 三条件未同时成立）：%r" % row)
+    return row
+
+
+def _first_bar_run(adb: Adb) -> dict[str, Any]:
+    """一次开局：重起壳 → 等首页可点（**不计时**）→ 点「开始训练」→ 第一根 K 线（计时）。"""
+    row = _cold_run(adb)
+    page, fwd, _target = _attach_embedded(adb)
+    try:
+        if not _wait_home_ready(page):
+            raise EnvError("开局前首页没就绪：%r" % row)
+        t0 = time.monotonic()
+        page.tap('[data-id="train.start"]')
+        got: dict[str, Any] = {}
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
+            got = dict(page.eval_js(FIRST_BAR_JS) or {})
+            if int(got.get("bars") or 0) >= 1 and int(got.get("rects") or 0) >= 1:
+                break
+            time.sleep(0.025)
+        spent = (time.monotonic() - t0) * 1000.0
+        if int(got.get("bars") or 0) < 1 or int(got.get("rects") or 0) < 1:
+            raise EnvError("30 s 内没画出第一根 K 线：%r" % got)
+        return {"ms": round(spent, 1), "bars": got.get("bars"), "rects": got.get("rects"),
+                "phase": got.get("phase"), "index": got.get("index")}
+    finally:
+        page.close()
+        adb.run("forward", "--remove", "tcp:%d" % fwd, check=False)
+
+
+def _median(values: Sequence[float]) -> float:
+    ordered = sorted(float(value) for value in values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return round(ordered[middle], 1)
+    return round((ordered[middle - 1] + ordered[middle]) / 2.0, 1)
+
+
+def run_timing(args: argparse.Namespace) -> int:
+    """`--apk --embedded --timing`：两条各三遍取中位，报告落 `embedded-timing.json`。"""
+    started = time.time()
+    report: dict[str, Any] = {
+        "kind": "embedded-timing", "device": None, "adb": None,
+        "definition": {
+            "cold_start": "按下图标（`am start -W`）→ 首页 `train.start` 可点"
+                          "（`disabled === false` 且 `data.ready === true` 且 `screen === home`）。"
+                          "报告同时给 `am_total_ms`（Activity 首帧）、`attach_ms`（接管 CDP）、"
+                          "`tail_ms`（接管后到可点）；**结论用 `ready_ms`**，不把两件事混成一个数。",
+            "first_bar": "点「开始训练」→ 快照 `chart.bars ≥ 1` 且 SVG 里画出蜡烛（`rect ≥ 1`）",
+            "repeat": "各三遍取中位（`median`）；每遍都先 `force-stop`，都是冷进程",
+        },
+        "budgets_ms": {"cold_start": COLD_BUDGET_MS, "first_bar": FIRST_BAR_BUDGET_MS},
+        "cold_start": {"runs": [], "median_ms": None},
+        "first_bar": {"runs": [], "median_ms": None},
+        "env_failures": [], "notes": [],
+    }
+    adb: Adb | None = None
+    rotation_before: tuple[str, str] | None = None
+    awake_before: dict[str, str] | None = None
+    code = 0
+    try:
+        adb = Adb(find_adb(args.adb))
+        adb.serial = pick_device(adb, args.serial)
+        report["adb"] = adb.path
+        report["device"] = device_facts(adb)
+        adb.shell("input keyevent KEYCODE_WAKEUP")
+        rotation_before = (adb.shell("settings get system accelerometer_rotation").strip(),
+                           adb.shell("settings get system user_rotation").strip())
+        adb.shell("settings put system accelerometer_rotation 0")
+        adb.shell("settings put system user_rotation 1")
+        awake_before = pin_awake(adb, report)   # 6 次起停约 1 分钟：屏幕一灭 WebView 就不 ack
+        for index in range(3):
+            row = _cold_run(adb)
+            row["run"] = index + 1
+            report["cold_start"]["runs"].append(row)
+            print("[timing] 冷启动 %d/3：ready %s ms（am TotalTime %s / 接管 %s / 尾部 %s）"
+                  % (index + 1, row["ready_ms"], row["am_total_ms"],
+                     row["attach_ms"], row["tail_ms"]), flush=True)
+        for index in range(3):
+            row = _first_bar_run(adb)
+            row["run"] = index + 1
+            report["first_bar"]["runs"].append(row)
+            print("[timing] 开局 %d/3：%s ms（bars %s / rects %s）"
+                  % (index + 1, row["ms"], row["bars"], row["rects"]), flush=True)
+        cold_values = [row["ready_ms"] for row in report["cold_start"]["runs"]]
+        bar_values = [row["ms"] for row in report["first_bar"]["runs"]]
+        report["cold_start"]["median_ms"] = _median(cold_values)
+        report["first_bar"]["median_ms"] = _median(bar_values)
+        over = []
+        if report["cold_start"]["median_ms"] > COLD_BUDGET_MS:
+            over.append("冷启动中位 %s ms > %d ms" % (report["cold_start"]["median_ms"],
+                                                      COLD_BUDGET_MS))
+        if report["first_bar"]["median_ms"] > FIRST_BAR_BUDGET_MS:
+            over.append("开局中位 %s ms > %d ms" % (report["first_bar"]["median_ms"],
+                                                     FIRST_BAR_BUDGET_MS))
+        report["verdict"] = "over-budget" if over else "pass"
+        report["over_budget"] = over
+        code = 1 if over else 0
+    except (EnvError, cdp_mod.CDPError) as exc:
+        report["env_failures"].append(str(exc))
+        report["verdict"] = "env"
+        code = 2
+    finally:
+        report["elapsed_s"] = round(time.time() - started, 1)
+        target = Path(args.json)
+        if target.resolve() == Path(DEVICE_REPORT).resolve():
+            target = TIMING_REPORT
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+        if adb is not None:
+            try:
+                adb.shell("am force-stop " + APK_PKG, check=False)
+                if rotation_before:
+                    adb.shell("settings put system accelerometer_rotation %s" % rotation_before[0],
+                              check=False)
+                    adb.shell("settings put system user_rotation %s" % rotation_before[1],
+                              check=False)
+                if awake_before:
+                    unpin_awake(adb, awake_before)
+            except EnvError as exc:
+                print("[timing] 收尾没做完（%s）：读数不受影响" % exc)
+        icon = {"pass": "绿", "over-budget": "超预算", "env": "环境不合格"}.get(
+            report.get("verdict"), "?")
+        print("[timing] %s（%.1f s）→ %s" % (icon, report["elapsed_s"], target))
+        for line in report["env_failures"]:
+            print("  [环境] " + line)
+        for line in report.get("over_budget") or []:
+            print("  [超预算] " + line)
+    return code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="平板契约 · device 环（真平板 ADB + CDP）")
     parser.add_argument("--doctor", action="store_true",
@@ -1982,6 +2266,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="走调试壳（P3a）：`am start -n %s -e url …`，CDP 接 "
                              "`webview_devtools_remote_<pid>`；量到的视口应当是 1363×909（无地址栏）"
                              % APK_ACT)
+    parser.add_argument("--embedded", action="store_true",
+                        help="（P3b 票 07）嵌入形态：**必须配 --apk**。壳自己起内核，"
+                             "启动命令**不带 `-e url`**，也不需要 `adb reverse` / 资源库 / PC 内核；"
+                             "CDP 仍从 `webview_devtools_remote_<pid>` 接管，其余判据一条不改。"
+                             "报告落 %s" % EMBEDDED_REPORT.name)
+    parser.add_argument("--timing", action="store_true",
+                        help="（P3b 票 07）嵌入形态的两条计时：冷启动（点图标 → 首页可点）与"
+                             "开局（点开始训练 → 第一根 K 线）各跑三遍取中位，报告落 %s；"
+                             "**必须配 --apk --embedded**，不跑几何环" % TIMING_REPORT.name)
     parser.add_argument("--window", action="store_true",
                         help="窗口语义（P3 票 01）：几何环跑完再量六步 —— 旋转回位 / 返回键两分支 / "
                              "别处退出 / 系统栏临时唤出 / 错误页。**必须配 --apk**（这些语义属于调试壳）；"
@@ -1995,6 +2288,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.doctor:
         return doctor(args)
+    if args.embedded and not args.apk:
+        print("[tablet] --embedded 必须配 --apk：嵌入形态是**调试壳**自己起内核（Edge 里没有内核可起）")
+        return 2
+    if args.embedded and (args.window or args.container):
+        # 两个壳环按 `-e url` 那条调试回路写的（错误页要 PC 上没人监听的端口、返回键要 PC 内核的相位），
+        # 嵌入形态这一票不接；同跑还会撞 T11（uiautomator dump 把 adb 卡死）。
+        print("[tablet] --embedded 与 --window/--container 分开跑：那两个壳环量的是调试回路"
+              "（内核在 PC），嵌入形态这一票不接")
+        return 2
+    if args.timing and not (args.apk and args.embedded):
+        print("[tablet] --timing 只量嵌入形态：配 --apk --embedded（计时的是壳自己起内核那一路）")
+        return 2
+    if args.timing:
+        return run_timing(args)
     if args.window and args.container:
         # 互斥不是洁癖：窗口环密集 `uiautomator dump` 会让 adb 整条卡死（T11），
         # 同跑的产物是一份「环境不合格」的报告，还得多花一次 reconnect。
@@ -2008,9 +2315,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("[tablet] 容器复核只在壳里成立：--container 必须配 --apk"
               "（系统长按菜单 / 双击缩放 / 软键盘 / 下拉刷新都是宿主行为，Edge 里量的不是壳的那一套）")
         return 2
-    # 两个环（`--window` / `--container`）的报告**不许**落进 `tablet-device.json`：
-    # 那张装着票 04 的 Edge 780 现场（见 `ring_report_path`）。
-    resolved = ring_report_path(args.json, window=args.window, container=args.container)
+    # 三个附加形态（`--embedded` / `--window` / `--container`）的报告**不许**落进
+    # `tablet-device.json`：那张装着票 04 的 Edge 780 现场（见 `report_path_for`）。
+    resolved = report_path_for(args.json, embedded=bool(args.embedded),
+                               window=args.window, container=args.container)
     if resolved != args.json:
         args.json = resolved
         print("[tablet] 报告改落 %s（%s 留着票 04 的 Edge 780 现场）"
@@ -2036,18 +2344,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["device"] = device_facts(adb)
         if report["device"].get("split") and not args.no_rotate:
             pass  # 下面用地 windowingMode 1 把它顶回全屏，不在这里报错
-        lib = resolve_lib()
-        if lib is None:
-            raise EnvError("找不到行情资源库（设 YF_RESOURCE_LIB 指向含 coverage.db 的目录）")
+        if args.embedded:
+            # 嵌入形态（P3b 票 07）：不 PC 内核、不 reverse、不要资源库 —— 这些正是
+            # 「自足」要证明不在链路里的三样。页面地址由壳自己挑，接管之后从 boot.json 读。
+            lib = None
+            url = ""
+            report["kernel"] = {"embedded": True, "host": "device",
+                                "resource_lib": None,
+                                "note": "壳自己起 CPython（assets 里的内核 + files/pack 的数据）；"
+                                        "PC 只经 adb forward 接管 CDP，不参与页面"}
+        else:
+            lib = resolve_lib()
+            if lib is None:
+                raise EnvError("找不到行情资源库（设 YF_RESOURCE_LIB 指向含 coverage.db 的目录）")
 
-        root = Path(os.environ.get("TEMP", ".")) / ("jjs-tablet-device-%d" % int(started))
-        app = uiapp.App(root=root, resource_lib=lib, seed=20260101,
-                        env={"JJS_CAPABILITIES": CAPS}, timeout=60)
-        port = app.start_kernel_only()
-        url = "http://127.0.0.1:%d/" % port
-        report["kernel"] = {"port": port, "url": url, "resource_lib": str(lib)}
+            root = Path(os.environ.get("TEMP", ".")) / ("jjs-tablet-device-%d" % int(started))
+            app = uiapp.App(root=root, resource_lib=lib, seed=20260101,
+                            env={"JJS_CAPABILITIES": CAPS}, timeout=60)
+            port = app.start_kernel_only()
+            url = "http://127.0.0.1:%d/" % port
+            report["kernel"] = {"port": port, "url": url, "resource_lib": str(lib)}
 
-        adb.run("reverse", "tcp:%d" % port, "tcp:%d" % port)
+            adb.run("reverse", "tcp:%d" % port, "tcp:%d" % port)
         adb.shell("input keyevent KEYCODE_WAKEUP")
         rotation_before = (adb.shell("settings get system accelerometer_rotation").strip(),
                            adb.shell("settings get system user_rotation").strip())
@@ -2058,7 +2376,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             # 判据要连着摸两三分钟，屏幕一灭 WebView 就不 ack 触摸（见 `pin_awake`）。
             # 只有 `--window` / `--container` 走这一步：默认路径（Edge 几何环）一次都不调。
             awake_before = pin_awake(adb, report)
-        forward_port, target, page = open_window(adb, url, apk=bool(getattr(args, "apk", False)))
+        forward_port, target, page = open_window(adb, url, apk=bool(getattr(args, "apk", False)),
+                                                 embedded=bool(args.embedded))
+        if args.embedded:
+            receipt = read_boot(adb, timeout=30, pid=app_pid(adb, timeout=10))
+            report["kernel"].update({
+                "device_port": receipt.get("port"), "url": receipt.get("url"),
+                "root": receipt.get("root"), "pack": receipt.get("pack"),
+                "boot_ms": receipt.get("boot_ms"), "python": receipt.get("python"),
+                "page_url": target.get("url")})
+            # 页面挂上（`train.start` 在 DOM 里）之后再量：取图形那一步会读到全 0
+            page.wait_for('[data-id="train.start"]', timeout=40)
 
         # 设备侧的前提：全屏、2.5 倍、触摸。不成立就是环境问题，不是产品问题。
         facts = device_facts(adb)
@@ -2230,8 +2558,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 if forward_port:
                     adb.run("forward", "--remove", "tcp:%d" % forward_port, check=False)
-                adb.run("reverse", "--remove",
-                        "tcp:%d" % (report.get("kernel") or {}).get("port", 0), check=False)
+                if not args.embedded:
+                    adb.run("reverse", "--remove",
+                            "tcp:%d" % (report.get("kernel") or {}).get("port", 0), check=False)
                 if rotation_before:
                     adb.shell("settings put system accelerometer_rotation %s" % rotation_before[0],
                               check=False)

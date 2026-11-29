@@ -1882,17 +1882,40 @@ def decide(*, product_missing: list[str], env_keys: set[str], fatal: object,
     return True, "green"
 
 
+def build_driver(*, root: str | Path, resource_lib: str | Path | None, seed: int | None,
+                 keep: bool, device: dict[str, Any] | None = None) -> Any:
+    """这一趟由谁跑页面：PC（默认）还是平板的调试壳（`--device`，内嵌内核）。
+
+    两条路的面**一模一样**（`uiapp.App` 的那个面）：39 步一行不改，只换宿主。
+    设备驱动是 `analysis/device_app.py` 的 `DeviceApp` —— 同接口、惰性构造（`__enter__` 才起壳）。
+    """
+    if device is not None:
+        from analysis import device_app                 # noqa: PLC0415 — 只有设备跑才要它
+
+        adb = device.get("adb")
+        if not hasattr(adb, "shell"):                   # 给的是路径（CLI）→ 造一个 Adb
+            adb = device_app.lab.Adb(device_app.lab.find_adb(str(adb) if adb else None))
+        adb.serial = device_app.lab.pick_device(adb, device.get("serial"))
+        return device_app.DeviceApp(adb=adb, mirror_root=root, keep=keep, timeout=120.0)
+    return uiapp.App(root=root, resource_lib=resource_lib, seed=seed,
+                     window_size=(1440, 900), timeout=90.0, keep=keep)
+
+
 def run_gate(seed: int | None, keep: bool, json_path: str | None,
              quiet: bool = False, title: str = "accept_v0",
              resource_lib: str | None = None,
              only_until: str | None = None,
              mutate: dict[str, Callable[[Gate], str]] | None = None,
+             device: dict[str, Any] | None = None,
              ) -> tuple[int, dict[str, Any]]:
     """跑一遍门。`only_until` / `mutate` 只给 `--selfcheck` 用。
 
     真门永远跑全部 39 步、不改任何断言（`only_until=None, mutate=None`）。
     selfcheck 用 `mutate` 把一条断言故意改坏、用 `only_until` 跑到那里就收工 ——
     机制一模一样（同一条 `run_gate`、同一份报告、同一个退出码），只是省两分钟。
+
+    `device` 给了就在平板的调试壳里跑（P3b 票 07）：同一条 39 步、同一份断言，
+    只是宿主换成了「WebView + 内嵌 CPython」（`device_app.DeviceApp`）。
     """
     resolved_seed = int(seed) if seed is not None else random.SystemRandom().randint(1, 2 ** 31 - 1)
     lib = resolve_resource_lib(resource_lib)
@@ -1904,11 +1927,15 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
         "duration_ms": 0, "seed": resolved_seed, "resource_lib": str(lib),
         "git": git_info(), "steps": [], "coverage": {"covered": [], "missing": list(ALL_KEYS)},
         "artifacts": [], "artifacts_failed": 0, "total_keys": len(ALL_KEYS),
+        "driver": {"kind": "device-embedded" if device is not None else "pc",
+                   "mirror": str(root) if device is not None else None},
     }
-    print("[%s] seed=%d 资源库=%s 临时根=%s" % (title, resolved_seed, lib, root))
+    print("[%s] seed=%d 资源库=%s 临时根=%s%s" % (
+        title, resolved_seed, lib, root,
+        "（设备：调试壳 + 内嵌内核，39 步不改）" if device is not None else ""))
     try:
-        with uiapp.App(root=root, resource_lib=lib, seed=resolved_seed,
-                       window_size=(1440, 900), timeout=90.0, keep=keep) as app:
+        with build_driver(root=root, resource_lib=lib, seed=resolved_seed,
+                          keep=keep, device=device) as app:
             gate = Gate(app, resolved_seed, str(lib))
             for key, fn, needs in SEQUENCE:
                 if mutate and key in mutate:
@@ -1930,12 +1957,32 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
                 report["env_failed"] = sorted(gate.env_failed)
                 report["env_reason"] = next(iter(gate.env_failed.values()))
             report["artifacts_failed"] = int(getattr(gate, "artifacts_failed", 0))
+            if device is not None:
+                # 设备跑的现场：壳的地址 / 数据包 / 输入翻译（右键→长按、滚轮→捏合……）。
+                # 这些**不是**判据，是读报告的人判断「这一绿灯是不是在真机上拿到的」用的。
+                report["driver"].update({
+                    "adb": getattr(getattr(app, "adb", None), "path", None),
+                    "serial": getattr(getattr(app, "adb", None), "serial", None),
+                    "device_root": getattr(app, "device_root", None),
+                    "device_port": (getattr(app, "boot", {}) or {}).get("port"),
+                    "pack": (getattr(app, "boot", {}) or {}).get("pack"),
+                    "boot_ms": (getattr(app, "boot", {}) or {}).get("boot_ms"),
+                    "page_url": (getattr(app, "boot", {}) or {}).get("url"),
+                    "input_fallbacks": list(getattr(app, "input_fallbacks", []) or []),
+                    "notes": list(getattr(app, "notes", []) or []),
+                })
             if keep:
                 print("[%s] 保留临时根：%s" % (title, root))
                 report["artifacts"].append({"kind": "root", "path": str(root)})
     except BaseException as exc:  # noqa: BLE001 — 宿主级失败也要落报告
         report["steps"] = report.get("steps") or []
-        report.setdefault("fatal", "%s: %s" % (type(exc).__name__, exc))
+        from analysis import tablet_lab as _lab        # noqa: PLC0415 — 只有设备跑才可能抛它
+        if isinstance(exc, _lab.EnvError):
+            # 设备没连 / APK 没装 / 壳起不来：**环境**不合格（退 2），不是产品红。
+            report["env_reason"] = str(exc)
+            report["env_failed"] = ["driver"]
+        else:
+            report.setdefault("fatal", "%s: %s" % (type(exc).__name__, exc))
         if not quiet:
             traceback.print_exc()
     report["duration_ms"] = int((time.perf_counter() - started) * 1000)
@@ -1954,10 +2001,15 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     env_keys = set(report.get("env_failed") or [])
     product_missing = [key for key in missing if key not in env_keys]
     early = report.get("early_reads") or []
-    report["ok"], report["verdict"] = decide(product_missing=product_missing,
-                                             env_keys=env_keys,
-                                             fatal=report.get("fatal"),
-                                             early_reads=early)
+    if env_keys and not report["steps"]:
+        # **一步都没跑**且是环境问题（设备没连 / APK 没装）：退出 2。
+        # 不能交给 `decide`：那 39 行全是「缺项」，会被读成产品红（本轮新增的 `--device` 路径）。
+        report["ok"], report["verdict"] = False, "env"
+    else:
+        report["ok"], report["verdict"] = decide(product_missing=product_missing,
+                                                 env_keys=env_keys,
+                                                 fatal=report.get("fatal"),
+                                                 early_reads=early)
     if early:
         # 门红了要说得清是哪一行：读的是哪个控件、隔了多少毫秒。
         print("[%s] 读早了 %d 次（发完动作不到 50 ms 就读 DOM，docs/05 §6）：%s" % (
@@ -1972,17 +2024,20 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     failed_keys = [key for key in ALL_KEYS if by_key.get(key) != "pass"]
+    if report["ok"]:
+        summary = "全绿"
+    elif report["verdict"] == "env" and not report["steps"]:
+        summary = "环境不合格（一步都没跑）"
+    else:
+        summary = "红：" + "、".join(failed_keys[:8]) + ("…" if len(failed_keys) > 8 else "")
     print("[%s] %s｜失败 %d 步｜覆盖 %d/%d｜%d ms｜seed=%d｜HEAD=%s%s｜报告 %s" % (
-        title,
-        "全绿" if report["ok"] else "红：" + "、".join(failed_keys[:8])
-        + ("…" if len(failed_keys) > 8 else ""),
-        len(failed_keys), len(report["coverage"]["covered"]), len(ALL_KEYS),
+        title, summary, len(failed_keys), len(report["coverage"]["covered"]), len(ALL_KEYS),
         report["duration_ms"], resolved_seed,
         (report.get("git") or {}).get("head") or "?",
         "（stale：跑的过程中被改写过）" if report.get("stale") else "",
         target))
     if report["verdict"] == "env":
-        print("[%s] 环境失败（浏览器掉线：%s）—— 不算产品红，重跑一次" % (
+        print("[%s] 环境不合格（%s）—— 不算产品红，重跑一次" % (
             title, report.get("env_reason") or "?"), flush=True)
         return 2, report
     return (0 if report["ok"] else 1), report
@@ -2001,10 +2056,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resource-lib", default=None, help="行情资源库路径（默认四跳探测）")
     parser.add_argument("--selfcheck", action="store_true",
                         help="证明门有牙齿：故意改坏一条断言，必须变红")
+    parser.add_argument("--device", action="store_true",
+                        help="在真平板的调试壳里跑这 39 步（P3b 票 07：**内嵌内核**，"
+                             "`am start` 不带 `-e url`；同一条门、同一份断言，只换宿主）。"
+                             "配 --adb / --serial；报告默认落 accept_v0-embedded.json")
+    parser.add_argument("--adb", default=None, help="（--device）adb 可执行文件")
+    parser.add_argument("--serial", default=None, help="（--device）设备序列号")
     args = parser.parse_args(argv)
     if args.selfcheck:
         return selfcheck()
-    code, _report = run_gate(seed=args.seed, keep=args.keep, json_path=args.json_path)
+    device = {"adb": args.adb, "serial": args.serial} if args.device else None
+    json_path = args.json_path
+    if device is not None and not json_path:
+        # 设备跑的结果**不许**盖掉 PC 门那份 `accept_v0.json`：两份证据各落各的。
+        json_path = str(REPORT_DEFAULT.with_name("accept_v0-embedded.json"))
+    code, _report = run_gate(seed=args.seed, keep=args.keep, json_path=json_path, device=device)
     return code
 
 

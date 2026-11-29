@@ -138,6 +138,29 @@ def _open_device(lib: Path | None, seed: int, args: argparse.Namespace) -> Itera
         app.close()
 
 
+@contextlib.contextmanager
+def _open_embedded(lib: Path | None, seed: int, args: argparse.Namespace) -> Iterator[uiapp.App]:
+    """嵌入形态（P3b 票 07）：壳自己起内核，PC 只经 adb forward 接管 CDP —— 没有 PC 内核。
+
+    与 `_open_device` 的差别只有三件：不起 `start_kernel_only()`、不做 `adb reverse`、
+    `open_window` 的启动命令不带 `-e url`。`journey.run_step` 与断言一条不改。
+    """
+    from analysis import device_app                     # noqa: PLC0415 — 只有设备跑才要它
+
+    adb = lab.Adb(lab.find_adb(args.adb))
+    adb.serial = lab.pick_device(adb, args.serial)
+    root = Path(args.tmp) if args.tmp else Path(tempfile.mkdtemp(prefix="jjs-embedded-"))
+    app = device_app.DeviceApp(adb=adb, mirror_root=root, timeout=90.0)
+    app.start()
+    try:
+        # 与 `_open_device` 同一条前提：页面上 `train.start` 在、能力位落定，再开跑
+        app.cdp.wait_for('[data-id="train.start"]', timeout=60)
+        app.wait_until(lambda: app.eval_js("document.body.dataset.touch") == "true", timeout=30)
+        yield app
+    finally:
+        app.close()
+
+
 def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
             args: argparse.Namespace) -> dict[str, Any]:
     allow = _allow()
@@ -149,7 +172,8 @@ def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
         "clicks": 0, "seconds": 0.0, "steps_total": len(spec.get("steps") or []),
     }
     opener = (_open_sim(lib, seed, bool(args.keep)) if mode == "sim"
-              else _open_device(lib, seed, args))
+              else (_open_embedded(lib, seed, args) if getattr(args, "embedded", False)
+                    else _open_device(lib, seed, args)))
     ctx: dict[str, Any] = {"clicks": 0, "shots": []}
     last_key: tuple[str | None, tuple[str, ...]] = (None, ())
     print("[tablet-journey] %-12s %s（%s）" % (spec["name"], spec.get("title", ""), mode))
@@ -241,7 +265,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--apk", action="store_true",
                         help="（device）走调试壳（P3a）：`am start -n %s -e url …`，"
                              "CDP 接 `webview_devtools_remote_<pid>`" % lab.APK_ACT)
+    parser.add_argument("--embedded", action="store_true",
+                        help="（P3b 票 07）嵌入形态：**必须配 --mode device --apk**。壳自己起内核"
+                             "（`am start` 不带 `-e url`），PC 只接管 CDP；报告落 "
+                             "tablet-journey-embedded.json")
     args = parser.parse_args(argv)
+
+    if args.embedded and (args.mode != "device" or not args.apk):
+        print("[tablet-journey] --embedded 必须配 --mode device --apk："
+              "内嵌内核只存在于调试壳里（sim 是 PC 内核，device 不带 --apk 是 Edge）")
+        return 2
 
     if args.viewport:
         try:
@@ -273,10 +306,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     env_hit = any(r.get("env") for r in results)
     red = [r for r in results if not r["ok"] and not r.get("env")]
     payload = {"kind": "tablet-journey", "mode": args.mode,
+               "form": "embedded" if args.embedded else "debug-loop",
                "profile": {"viewport": {"w": VIEW_W, "h": VIEW_H}, "dpr": DPR},
                "journeys": results,
                "verdict": "env" if env_hit else ("fail" if red else "pass")}
-    path = Path(args.json or REPORT_DEFAULT.with_name("tablet-journey-%s.json" % args.mode))
+    default_name = ("tablet-journey-embedded.json" if args.embedded
+                    else "tablet-journey-%s.json" % args.mode)
+    path = Path(args.json or REPORT_DEFAULT.with_name(default_name))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
 

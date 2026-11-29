@@ -6,8 +6,9 @@
 * `--codes`：包里的索引只认点名的票，别的票问出来是 `[]` / `None`（不是坏包）；
 * `--since`：**只裁分钟**，日线一根不少；索引如实报裁过的起点（`adr/0015` 的真相口径），
   文件头的 `since_date` 记下这一刀；
-* `--resume`：中途放手再续写，最终包与一次打完的**除 `built_at`（头 16..24 字节）外字节一致**，
-  索引条目与块长度全等；`--part.state.json` 缺了就从头、文件比 state 长就截断尾巴；
+* `--resume`：中途放手再续写，最终包与一次打完的**除 `built_at`（头 16..24）与随它变的
+  `file_digest`（头 128..160）外字节一致**，索引条目与块长度全等；`--part.state.json` 缺了就从头、
+  文件比 state 长就截断尾巴；
 * 落盘：`<out>.sha256` 是 `sha256sum` 兼容的一行，`<out>.txt` 是中文摘要（票数 / 覆盖区间 /
   字节数 / 耗时 / 打包器版本 / chunk 大小）；
 * 退出码：`0` / `1`（`--check` 不一致）/ `2`（缺库、没票、状态对不上）/ `3`（写不动）；
@@ -152,8 +153,14 @@ def _read(path: Path):
 
 
 def _body(raw: bytes) -> bytes:
-    """把文件头的 `built_at`（16..24）抹掉：两次打包只该差这一个字段。"""
-    return raw[:16] + b"\x00" * 8 + raw[24:]
+    """把头里两个**随钟变**的字段抹掉再比：`built_at`（16..24）与 `file_digest`（128..160）。
+
+    `file_digest` 覆盖整个文件，`built_at` 也在它的覆盖范围里（`adr/0017` §1.2 的复现口径：
+    「抹掉 `built_at` 与随它变的 `file_digest` 再比」）。只抹 `built_at` 会随秒边界间歇性红 ——
+    2026-11-30 实测：两次打包间隔 1.2 s，逐字节差异 33 字节**全部**落在这两段，抹掉即逐字节相等。
+    摘要本身没被放过：`--check` 那几条用 `filepack.file_digest` 逐字节复算，改了内容照样红。
+    """
+    return raw[:16] + b"\x00" * 8 + raw[24:128] + b"\x00" * 32 + raw[160:]
 
 
 # ---------------------------------------------------------------- `--codes`
@@ -280,7 +287,7 @@ def test_resume_finishes_identically_to_a_one_pass_build(tmp_path, fake):
     assert not out.with_name(out.name + ".part").is_file(), "成功之后 .part 该清掉"
 
     left, right = once.read_bytes(), out.read_bytes()
-    assert _body(left) == _body(right), "除 built_at 外应当字节一致"
+    assert _body(left) == _body(right), "除 built_at / file_digest 外应当字节一致"
     assert left[16:24] != right[16:24] or True        # built_at 可能同秒，不比
     assert len(left) == len(right)
     assert filepack.read_index(once) == filepack.read_index(out), "索引条目必须全等"
