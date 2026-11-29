@@ -23,10 +23,10 @@
 
 **比值怎么读**（票面「体积比要用同一帧分别取两种编码来算」）：
 
-- **同帧**：`gzip_bytes / raw_bytes`，raw = 同一帧**不带头的线上字节**（实测 73592/270800 =
-  0.2718）→ 护栏 0.30；
+- **同帧**：`gzip_bytes / raw_bytes`，raw = 同一帧**不带头的线上字节**（实测 74965/270862 =
+  0.2768）→ 护栏 0.30；
 - **对收敛前基线**：`gzip / len(json.dumps(api.snapshot(ctx)))` —— 票 02 瘦身**前**那一份
-  （实测 73592/575482 = 0.1279）→ 护栏 0.20，也就是 `spec.md`「再 gzip 67.9 KiB（12.1%）」
+  （实测 74965/575482 = 0.1302）→ 护栏 0.20，也就是 `spec.md`「再 gzip 67.9 KiB（12.1%）」
   那个数。
 
 **为什么夹具的根目录是钉死的**（评审 S4/S10）：快照里有**四处**根目录派生的绝对路径串
@@ -37,9 +37,15 @@
 （`records_dir` 34 字符），下面那两个 golden 常量才是可比的；**同一根目录下逐字节可复现**，
 换目录只改变这几处字符串。代价：同一台机上不能并行跑两份这个文件（罕见，重跑即得）。
 
-票面写的 `<= 0.20` 只对着后一个分母成立：票 02 已把 raw 收到约 271 KB，gzip 约 72 KB 除以它是
-0.272；要同帧做到 0.20 得把这份 JSON 再压掉 26%（约 54 KB），那是换算法（bz2/xz）才有的增量，
+票面写的 `<= 0.20` 只对着后一个分母成立：票 02 已把 raw 收到约 271 KB，gzip 约 73 KB 除以它是
+0.277；要同帧做到 0.20 得把这份 JSON 再压掉 26%（约 54 KB），那是换算法（bz2/xz）才有的增量，
 而本票只用标准库 `gzip`。规格的两个硬目标（raw ≤400 KiB、gzip ≤100 KiB）两个都成立。
+
+**2026-11-29（`tablet-p3b` 票 02）重测过一次 golden**：快照只**增**了两个字段
+（`data.source` / `data.pack_path`，`format.md` §7 第 3 条），原文 270800 → 270862 B
+（+62：`"source":"directory"` 与资源库路径），gzip 74965 B，sha256 随内容换了 —— 这是
+「只增不改」的必然结果，不是原文那条路被动了。字段集与精度仍由 `test_kernel_api.py`
+的键集断言、`slim()` 的用例分别钉着。
 
 （`analysis/reports/snapshot_size.json` 里的 `gzip_after_bytes: 69558` 是票 02 那台机器上另一套
 zlib 的读数：今天用同一夹具重跑得 71286，本票一律按实测。压缩级别取 4 的理由见
@@ -96,8 +102,8 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 「最坏帧」的 golden（评审 S4）：**不再**用 `server.snapshot_payload` 现算期望
 #: （那是自证循环 —— 序列化改了它也一起改，换成 stub 一样绿）。这两个数在钉死的
 #: `records_dir` 下逐字节可复现；不是从产品代码算出来的，改了产品就必须重测并更新这里。
-GOLDEN_RAW_BYTES = 270800
-GOLDEN_RAW_SHA256 = "1fd92a9487fcf562c8d075ac6f1656d061bf4d60df954369f11500d3b77cc2f7"
+GOLDEN_RAW_BYTES = 270862
+GOLDEN_RAW_SHA256 = "cfb8daceac8134a30e7adc77c97b436722e71a4166fd587c6681149f861b8625"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -380,7 +386,7 @@ def test_a_client_that_asks_for_nothing_still_gets_the_bytes_ticket_02_shipped(w
 # ---------------------------------------------------------------- 判据 4：体积与比值
 
 def test_the_worst_frame_compresses_under_the_gzip_budget_and_ratio(worst):
-    """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（实测 0.2719）。"""
+    """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（实测 0.2768）。"""
     raw = _wire(worst.port, None)
     got = _wire(worst.port, "gzip")
     assert len(json.loads(raw.text())["chart"]["bars"]) == TOTAL_BARS, \

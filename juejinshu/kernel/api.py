@@ -12,6 +12,7 @@ from .. import __version__
 from ..core import config, paths, theme as theme_mod
 from ..core.state import StateMachine
 from ..data import resource as resource_mod
+from ..domain import periods
 from .providers import home, live, settle, settings as settings_provider, tools
 
 # 分区归属（一个 provider 一票，顺序即拼装顺序）
@@ -22,7 +23,18 @@ DEFAULT_CAPABILITIES = {"touch": False, "file_import": True,
 
 
 class KernelContext:
-    """内核运行期状态：一个进程一份，命令与快照共用。"""
+    """内核运行期状态：一个进程一份，命令与快照共用。
+
+    数据源有两条路（`format.md` §7 的唯一缝）：`JJS_PACK` 有值就读单文件数据包，
+    没有就走资源库目录。**选择只在启动时做一次**（换包 = 重启内核，P4 再谈热换）：
+
+    * `pack_source` / `pack_path`：`"pack"` / `"directory"` / `"none"` 与它对应的路径
+      （快照 `data.source` / `data.pack_path` 原样报出去）；
+    * `pack`：包模式下是接上 8 周期聚合的 `FilePack`（坏包 / 路径不在 → 这里就抛，
+      **不静默回落到目录**）；目录模式下是 `None`；
+    * `resource`：包模式下就是 `pack.lib`（鸭子类型的包目录），于是 `session._resource()`、
+      `domain/pool.py`、`home` 的 `summary` / `calendar_values` 一行不改就能跑。
+    """
 
     def __init__(
         self,
@@ -34,8 +46,21 @@ class KernelContext:
         self.settings = config.load(self.root / "config.json")
         self.theme = theme_mod.load(self.root / "theme.json")
         self.state = StateMachine()
-        self.resource = (resource_lib if resource_lib is not None
-                         else resource_mod.find_resource_lib())
+        # 取数口唯一的一条缝：包优先；包读不了就抛，不许悄悄退回目录（`format.md` §7）
+        self.pack_source, self.pack_path = periods.pack_source()
+        self.pack = periods.open_pack() if self.pack_source == periods.PACK else None
+        if self.pack is not None:
+            self.resource = self.pack.lib
+        else:
+            self.resource = (resource_lib if resource_lib is not None
+                             else resource_mod.find_resource_lib())
+            # 目录模式：`data.pack_path` 报**实际用的那个库**（`resource_lib=` 注入也要同源，
+            # 否则快照里 `resource_path` 与 `pack_path` 会各说一套）
+            if self.resource is not None:
+                self.pack_source = periods.DIRECTORY
+                self.pack_path = str(getattr(self.resource, "path", "") or "")
+            else:
+                self.pack_source, self.pack_path = periods.NONE, None
         self.seed = seed if seed is not None else _env_seed()
         self.ui: dict[str, Any] = {"toast": None}
 

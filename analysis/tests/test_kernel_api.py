@@ -5,6 +5,7 @@ import pathlib
 
 import pytest
 
+from juejinshu.core import paths
 from juejinshu.kernel import api
 
 pytestmark = pytest.mark.kernel
@@ -44,18 +45,23 @@ def test_data_section_without_resource_lib_says_so(tmp_path, monkeypatch):
     # 这个前提不成立；先摘掉它，再建只认 tmp_path 的上下文。
     monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
     monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
+    monkeypatch.delenv("JJS_PACK", raising=False)
+    monkeypatch.setattr(paths, "resource_lib_candidates", lambda: ())
     ctx = api.KernelContext(root=tmp_path)
     data = api.snapshot(ctx)["data"]
     _assert_keys(data, {"ready", "error", "resource_path", "symbols", "daily_start",
-                        "daily_end", "minute_pack"}, "data")
+                        "daily_end", "minute_pack", "source", "pack_path"}, "data")
     assert data["ready"] is False
     assert data["error"]["code"] == "RESOURCE_MISSING"
     assert data["error"]["title"] == "找不到行情资源库"
     assert data["error"]["hint"] == "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
     _assert_keys(data["minute_pack"], {"state", "path", "years"}, "data.minute_pack")
+    # 只增字段（`format.md` §7 第 3 条）：数据来源与包路径如实报，没有就说没有
+    assert (data["source"], data["pack_path"]) == ("none", None)
 
 
-def test_data_section_ready_when_resource_found(tmp_path):
+def test_data_section_ready_when_resource_found(tmp_path, monkeypatch):
+    monkeypatch.delenv("JJS_PACK", raising=False)
     lib = tmp_path / "lib"
     lib.mkdir()
     (lib / "coverage.db").write_bytes(b"")
@@ -66,6 +72,7 @@ def test_data_section_ready_when_resource_found(tmp_path):
     assert data["ready"] is True
     assert data["error"] is None
     assert data["resource_path"] == str(lib)
+    assert (data["source"], data["pack_path"]) == ("directory", str(lib))
 
 
 def test_home_and_start_sections(ctx):

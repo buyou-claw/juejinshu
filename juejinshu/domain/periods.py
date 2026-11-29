@@ -21,7 +21,8 @@ v1 的键名（`M5…Month`）只在读 v1 存档/迁移时用，映射见 `V1_T
 from __future__ import annotations
 
 import datetime
-from typing import Any, Sequence
+import os
+from typing import Any, Mapping, Sequence
 
 from ..core.errors import KernelError
 from ..data.pack import (RAW_DAILY_PERIOD, RAW_MINUTE_PERIOD, Bar, DataPack,
@@ -215,6 +216,74 @@ def directory_pack(lib: Any) -> Any:
     """
 
     return wire(DirectoryPack(lib))
+
+
+# ---------------------------------------------------------------- 取数口（唯一的缝：JJS_PACK）
+# `format.md` §7：包与目录二选一，选择点只有下面这两条函数 —— 别在别处再拼 pack。
+# 换数据源 = 换一个环境变量（平板上由容器把它指向私有目录里的包），上层一行不改。
+
+#: 包路径的环境变量（只增；与 `JJS_RESOURCE_LIB` / `YF_RESOURCE_LIB` 并列）
+ENV_PACK = "JJS_PACK"
+
+PACK = "pack"
+DIRECTORY = "directory"
+NONE = "none"
+
+
+def _env(env: Mapping[str, str] | None, name: str) -> str:
+    """读一个环境变量（`env` 只给测试注入用；不给就走进程环境）。"""
+    if env is None:
+        return os.environ.get(name, "").strip()
+    return str(env.get(name, "") or "").strip()
+
+
+def pack_source(env: Mapping[str, str] | None = None) -> tuple[str, str | None]:
+    """数据从哪来：`("pack", 包路径)` / `("directory", 资源库路径|None)` / `("none", None)`。
+
+    规则（`format.md` §7，快照 `data.source` 就是这三个字面值）：
+
+    1. `JJS_PACK` 有值 → 读包（**以包为准**，目录也给也一样）；
+    2. 没给 → 走资源库目录（产品的四跳探测，PC 上的现状）；
+    3. 两者都没有 → `("none", None)`（界面据此说「还没有行情数据」）。
+
+    `env` 只决定 `JJS_PACK` 这一个开关；目录探测仍走产品自己那四跳
+    （`data.resource.find_resource_lib()`），所以测试给个假环境不会把库“藏”起来。
+    """
+    raw = _env(env, ENV_PACK)
+    if raw:
+        return (PACK, raw)
+    lib = _directory_lib()
+    if lib is None:
+        return (NONE, None)
+    return (DIRECTORY, str(getattr(lib, "path", lib)))
+
+
+def _directory_lib() -> Any:
+    """资源库目录的探测（微秒级：只看 `coverage.db` 在不在）。"""
+    from ..data import resource as resource_mod       # noqa: PLC0415 — 只有这里要探测
+
+    try:
+        return resource_mod.find_resource_lib()
+    except OSError:                                    # pragma: no cover - 盘不在
+        return None
+
+
+def open_pack(env: Mapping[str, str] | None = None, resource: Any = None) -> Any:
+    """按 `pack_source()` 的结论给出**一个** `DataPack`；两者都没有 → `None`。
+
+    * 包模式：`wire(FilePack(path))` —— 路径不在 / 坏包 → **抛**（`RESOURCE_MISSING` /
+      `PackError`），**不静默回落到目录**：静默降级会让平板上的缺口提示又消失一次；
+    * 目录模式：`directory_pack(resource)`（`resource` 没给就是 `None`）；
+    * 8 级别聚合始终在本模块注入（包不复制聚合逻辑，`adr/0004` 决定 1）。
+    """
+    source, path = pack_source(env)
+    if source == PACK:
+        from ..data.filepack import FilePack             # noqa: PLC0415 — 只在包模式要
+
+        return wire(FilePack(path))
+    if resource is None:
+        return None
+    return directory_pack(resource)
 
 
 def aggregate(bars: Sequence[Bar], period: str) -> list[Bar]:
