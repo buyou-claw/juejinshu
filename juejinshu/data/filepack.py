@@ -67,6 +67,10 @@ class PackError(KernelError):
 #: 文件头：`> 8s magic | I format | I packer | Q built_at | 8I | 9Q | 32s digest`
 HEADER_STRUCT = struct.Struct(">8sIIQ8I9Q32s")
 #: 索引记录：`8s code | 24s name | 4s market | 9I | Q | 2I | Q | 2I | 2I`
+#:
+#: 字段顺序按**字节偏移**（`format.md` §3 的那张表）：同类的列并排（两块各有 first/last、
+#: rows、crc32），不是按「分钟组 / 日线组」整块排 —— `adr/0017` §5 那句「自上而下」是
+#: 誊写格式表时的表述，**以 §3 的偏移为准**（格式真值在 `format.md`，常量在本模块）。
 INDEX_STRUCT = struct.Struct(">8s24s4s9IQ2IQ2I2I")
 #: 块头：`I chunk_count | I chunk_size`
 BLOCK_HEAD_STRUCT = struct.Struct(">II")

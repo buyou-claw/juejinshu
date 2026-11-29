@@ -135,23 +135,32 @@ def _bars(rows) -> list[tuple]:
              bar.volume, bar.pre_close, bar.trading_days) for bar in rows]
 
 
-def _same_bars(got, want, where: str = "") -> None:
-    """逐根相等：结构字段精确、价格按 f32 精度（记录是 `>f`，`format.md` §4）。
+def _f32(value: float) -> float:
+    """一个浮点投影到 f32（`>f`）—— **包里的位型就是它**（`adr/0017` §1.2）。"""
+    return struct.unpack(">f", struct.pack(">f", float(value)))[0]
 
-    先比整表（C 层一次比完，缩放因子为 1 的票就走这条，位级相等）；不等再逐根按
-    相对 1e-6 比 —— f32 的机器精度是 1.2e-7，这一档容差只吸收「存成 f32 那一下」，
-    把「错位 / 漏一截 / 昨收丢了」这类真错照旧判红。
+
+def _f32_bar(bar) -> pack.Bar:
+    """同一根 K 线、价位落到 f32：等价性的**精确**对照物（不是容差）。"""
+    return pack.Bar(bar.date, bar.time,
+                    _f32(bar.open), _f32(bar.high), _f32(bar.low), _f32(bar.close),
+                    _f32(bar.volume), _f32(bar.pre_close), bar.trading_days)
+
+
+def _same_bars(got, want, where: str = "") -> None:
+    """逐根**精确**相等（`adr/0017` §1.2：`同一位型 → 数值逐位相同`，不比容差）。
+
+    先整表比（C 层一次比完；资源库没被折算过的票就走这条，位级相同）；不等时逐根比
+    「理想值投影到 f32」—— 仍然只有相等/不相等两种结果，1e-7 的差也判红。
+    走到这一步的只有少数被 `_scale_minutes` 折算过的票（目录那侧是双精度乘积，
+    包只能存 f32）；真错（错位、漏一截、昨收丢了、多解一个 chunk）在这一步一样红。
     """
     assert len(got) == len(want), f"{where}: 根数 {len(got)} != {len(want)}"
-    if list(got) == list(want):          # 位级相等（C 层一次比完）：大多是这一条
+    if list(got) == list(want):
         return
     for mine, theirs in zip(got, want):
-        assert (mine.date, mine.time, mine.trading_days) == \
-            (theirs.date, theirs.time, theirs.trading_days), f"{where}: 第几根都不一样"
-        for name in ("open", "high", "low", "close", "volume", "pre_close"):
-            left, right = getattr(mine, name), getattr(theirs, name)
-            assert abs(left - right) <= 1e-6 * max(1.0, abs(right)), \
-                f"{where}: {mine.date}/{mine.time} 的 {name} {left} != {right}"
+        assert mine == theirs or mine == _f32_bar(theirs), \
+            f"{where}: 第 {mine.date}/{mine.time} 根不等：包 {tuple(mine)} != 目录 {tuple(theirs)}"
 
 
 def _corrupt(source: Path, target: Path, mutate) -> Path:
