@@ -1,22 +1,22 @@
 {
  "version": "1.0",
- "lane": "fast",
- "ok": false,
- "exit": 1,
- "verdict": "red",
- "started_at": "2026-11-29T16:51:28+08:00",
- "finished_at": "2026-11-29T16:52:26+08:00",
- "duration_ms": 58323,
+ "lane": "docs",
+ "ok": true,
+ "exit": 0,
+ "verdict": "green",
+ "started_at": "2026-11-29T22:04:55+08:00",
+ "finished_at": "2026-11-29T22:04:57+08:00",
+ "duration_ms": 1462,
  "git": {
-  "branch": "v0.5-tablet-p2",
-  "head": "30f079c",
+  "branch": "v0.6-integration",
+  "head": "12aad9d",
   "dirty": "1",
-  "head_after": "30f079c"
+  "head_after": "12aad9d"
  },
  "stale": false,
  "seed": null,
  "repeat": 3,
- "timeout_s": 600,
+ "timeout_s": 120,
  "filters": {
   "lane_spec": "显式 --lane",
   "markers": [],
@@ -29,37 +29,24 @@
  },
  "lanes": [
   {
-   "name": "fast",
-   "kind": "pytest",
-   "ok": false,
-   "exit": 1,
-   "duration_ms": 58199,
-   "passed": 1227,
-   "failed": 1,
-   "skipped": 1,
+   "name": "docs",
+   "kind": "docs",
+   "ok": true,
+   "exit": 0,
+   "duration_ms": 1361,
+   "passed": 0,
+   "failed": 0,
+   "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
+   "selector": "docs",
    "report": null,
    "env_reason": null,
-   "failed_ids": [
-    "analysis/tests/test_shell_launcher.py::test_run_starts_kernel_and_tidies_up_when_window_closes"
-   ],
-   "output_tail": "...................................................................... [ 17%]\n........................................................................ [ 23%]\n........................................................................ [ 29%]\n........................................................................ [ 35%]\n........................................................................ [ 41%]\n........................................................................ [ 46%]\n........................................................................ [ 52%]\n........................................................................ [ 58%]\n........................................................................ [ 64%]\n.....................................................................s.. [ 70%]\n........................................................................ [ 76%]\n........................................................................ [ 82%]\n...................................F.................................... [ 87%]\n........................................................................ [ 93%]\n........................................................................ [ 99%]\n.....                                                                    [100%]\n================================== FAILURES ===================================\n___________ test_run_starts_kernel_and_tidies_up_when_window_closes ___________\nanalysis\\tests\\test_shell_launcher.py:140: in test_run_starts_kernel_and_tidies_up_when_window_closes\n    with pytest.raises(OSError):\n         ^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE OSError\n---------------------------- Captured stdout call -----------------------------\n内核就绪：http://127.0.0.1:14884/（进程 216376）\n=========================== short test summary info ===========================\nFAILED analysis/tests/test_shell_launcher.py::test_run_starts_kernel_and_tidies_up_when_window_closes\n1 failed, 1227 passed, 1 skipped, 204 deselected in 57.24s\n"
+   "output_tail": "[ok] 文档与代码对齐（391 条检查）\n"
   }
  ],
- "failures": [
-  {
-   "lane": "fast",
-   "test": "analysis/tests/test_shell_launcher.py::test_run_starts_kernel_and_tidies_up_when_window_closes",
-   "key": null,
-   "status": "fail",
-   "retries": 0,
-   "bundle": null,
-   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
-  }
- ],
+ "failures": [],
  "artifacts_failed": 0,
  "notes": [
   "显式 --lane"
@@ -67,6 +54,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "fast"
+  "lane_env": "docs"
  }
 }
