@@ -646,8 +646,13 @@ def step_note_reason(g: Gate) -> str:
         app.double_click("chart.marker")
         if app.wait_until(in_edit, timeout=12):
             break
-    expect(in_edit(), "双击 chart.marker：期望 note.editor/note.save/note.cancel 都出现"
-                      "（data-editing=%r）" % app.attr("note.bubble", "data-editing"))
+    # 消息里的 `data-editing` **只在已经判红时才读**：写成 `expect(..., "…% app.attr(...)")`
+    # 时那个读是**先算的**，双点进去得快（实测 47 ms）就正好撞上 `docs/05` §6 的 50 ms 线，
+    # 于是「读早了」的账记在本用例头上、`--lane full` 里间歇红一次（2026-11-30 收口两跑都红）。
+    # 判据一个字没松：真到位就不读，没到位才读来拼诊断。
+    reached = in_edit()
+    detail = "" if reached else "（data-editing=%r）" % app.attr("note.bubble", "data-editing")
+    expect(reached, "双击 chart.marker：期望 note.editor/note.save/note.cancel 都出现" + detail)
     reason = "跌破均线减仓"
     app.fill("note.editor", reason)
     # 先等它落到框里，再拼消息：原来的写法把 `app.value(...)` 放在 expect 的实参里，
