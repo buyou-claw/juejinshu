@@ -547,8 +547,8 @@
     "innerH": 909
    },
    "url": {
-    "before": "http://127.0.0.1:10454/",
-    "after": "http://127.0.0.1:10454/"
+    "before": "http://127.0.0.1:3722/",
+    "after": "http://127.0.0.1:3722/"
    },
    "screen": {
     "before": "live",
@@ -567,13 +567,13 @@
  "json_path": "E:\\ai_project\\juejinshu-wt\\t302\\analysis\\reports\\tablet-device-container.json",
  "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；判红只看几何与命中层，复跑同一条命令可重生成图。",
  "kernel": {
-  "port": 10454,
-  "url": "http://127.0.0.1:10454/",
+  "port": 3722,
+  "url": "http://127.0.0.1:3722/",
   "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib"
  },
  "window": {
   "device_prep": {
-   "stay_on_was": "0",
+   "stay_on_was": "15",
    "screen_off_was": "600000",
    "action": "dumpsys battery set ac 1 + svc power stayon true（收尾还原）"
   }
@@ -654,6 +654,6 @@
   "ok": true,
   "reattaches": 0
  },
- "elapsed_s": 30.4,
+ "elapsed_s": 30.9,
  "verdict": "pass"
 }

@@ -1343,14 +1343,21 @@ class ContainerRing:
                             "selector": MENU_SELECTOR, "draw_selector": MENU_DRAW_SELECTOR}
         if self.menu_error:
             self.out["menu"]["read_error"] = self.menu_error
-        self.out["env"] = {"ime_cmd": IME_CMD,
-                           "keyguard_locked": keyguard_locked(
-                               self.adb.shell("dumpsys window", check=False) or ""),
-                           "stay_on": (self.adb.shell("settings get global "
-                                                      "stay_on_while_plugged_in",
-                                                      check=False) or "").strip(),
-                           "default_ime": (self.adb.shell("settings get secure default_input_method",
-                                                          check=False) or "").strip()}
+        # 这四样只是**读数**（证据里要能说清当时的 IME / 锁屏 / 钉屏状态），不是判据。
+        # 它们读不到（这台 adb 会整条卡死：`dumpsys` 拿着锁时 30 s 不回）不许把四条判据一起
+        # 拖成「一条都没跑」—— 记进 `env.read_error`，让每一步自己红在自己那条上。
+        try:
+            self.out["env"] = {
+                "ime_cmd": IME_CMD,
+                "keyguard_locked": keyguard_locked(
+                    self.adb.shell("dumpsys window", check=False) or ""),
+                "stay_on": (self.adb.shell("settings get global "
+                                           "stay_on_while_plugged_in",
+                                           check=False) or "").strip(),
+                "default_ime": (self.adb.shell("settings get secure default_input_method",
+                                               check=False) or "").strip()}
+        except EnvError as exc:
+            self.out["env"] = {"ime_cmd": IME_CMD, "read_error": str(exc)}
         for step in (self.long_press_menu, self.double_tap, self.soft_keyboard, self.overscroll):
             try:
                 print("[容器] → %s" % step.__name__, flush=True)

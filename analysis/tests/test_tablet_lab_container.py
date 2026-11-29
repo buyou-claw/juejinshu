@@ -327,7 +327,32 @@ def test_ring_runs_do_not_land_in_the_geometry_report():
     assert lab.ring_report_path(default, window=False, container=False) == default
 
 
-def test_container_ring_finalizes_into_the_main_report():
+def test_env_readings_do_not_block_the_four_criteria():
+    """`run()` 开头那四样只是读数：adb 卡死时记进 `env.read_error`，四条判据照跑。
+
+    这条用桩把 `ContainerRing.run` 之外的设备动作全换掉，只验「env 读数炸了不往外抛」。
+    """
+    class FakeAdb:
+        def shell(self, *_args, **_kwargs):
+            raise lab.EnvError("adb shell dumpsys window 超过 30 s 没回：adbd 卡住了")
+
+    ring = lab.ContainerRing.__new__(lab.ContainerRing)
+    ring.adb = FakeAdb()
+    ring.report = {"steps": []}
+    ring.reattaches = 0
+    ring.menu_ids = []
+    ring.menu_error = ""
+    ring.out = {"kind": "tablet-device-container", "steps": [], "failures": [],
+                "env": {}, "menu": {}}
+    ring.page = None
+    ring.port = 0
+    ring.kernel_url = "http://127.0.0.1:1/"
+    for name in ("long_press_menu", "double_tap", "soft_keyboard", "overscroll"):
+        setattr(ring, name, lambda: None)      # 四步不碰设备
+    ring.run()                                  # 不许抛出去
+    assert "adbd 卡住了" in ring.out["env"]["read_error"]
+    assert ring.out["verdict"] == "pass"        # 四步都空过：读数炸了本身不判红
+    assert ring.report["container"]["env"]["read_error"]
     """四条跑完汇进主报告的 `container` 块（与 `WindowRing` 的 `window` 块同一形状）。"""
     ring = lab.ContainerRing.__new__(lab.ContainerRing)
     ring.reattaches = 0
