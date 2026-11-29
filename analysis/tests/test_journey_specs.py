@@ -202,3 +202,26 @@ def test_each_click_waits_for_something(spec):
         if not nxt_op.startswith("expect_"):
             bare.append(step)
     assert not bare, "这些点击后面没有断言：" + json.dumps(bare, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- 空态旅程的「看不见库」
+
+def test_a_no_lib_journey_blanks_every_resource_hop(tmp_path):
+    """`lib: "none"` 的旅程必须把**四条探测跳全部掐断**，不能只清 `JJS_RESOURCE_LIB`。
+
+    2026-11-30 收口 `--lane full` 实测：只清第二条时，机器上一旦有 `YF_RESOURCE_LIB`
+    （`conftest.py` 会自动桥接，开发机也常这么设），`empty_state` 的提示行就不出现，
+    第 2 步等 'shown' 20 s 超时、整条旅程红。判据钉的是那三跳的取值。
+    """
+    env = journey.no_lib_env(tmp_path)
+    assert env["YF_RESOURCE_LIB"] == "", "第一跳没掐断：设了它的机器上空态旅程会看得见库"
+    assert env["JJS_RESOURCE_LIB"] == "", "第二跳没掐断"
+    assert env["JJS_DATA_ROOT"] == str(tmp_path), "第三跳（<数据根>\\resource_lib）没被挪走"
+    assert not (tmp_path / "resource_lib").exists()
+
+
+def test_a_lib_journey_keeps_the_inherited_environment():
+    """要库的旅程不许被多塞环境变量（`JJS_DATA_ROOT` 会把门自己的数据根顶掉）。"""
+    assert journey.load_specs(), "一条旅程都没有，这个判据就失去意义"
+    assert all(spec.get("lib") != "none" for spec in journey.load_specs()
+               if spec["name"] == "first_run")

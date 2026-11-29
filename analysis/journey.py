@@ -30,6 +30,7 @@ import json
 import random
 import shutil
 import sys
+import tempfile
 import time
 import traceback
 from datetime import datetime
@@ -588,6 +589,25 @@ def resolve_lib(explicit: str | None) -> Path | None:
     return resolve_resource_lib(None)
 
 
+def no_lib_env(data_root: Any) -> dict[str, str]:
+    """「这条旅程不许看见行情库」时要传的环境（**四条探测跳全部掐断**）。
+
+    资源库有四跳（`data/resource.py` 抬头）：`YF_RESOURCE_LIB` → `JJS_RESOURCE_LIB` →
+    `<JJS_DATA_ROOT>\\resource_lib` → `<仓库>\\resource_lib`。原来只清第二条，
+    于是在**设了 `YF_RESOURCE_LIB` 的机器上**（`tests/conftest.py` 会自动把它桥接进来，
+    开发机也常这么设）空态旅程照样看得见库：提示行不出现 → 旅程红。
+    2026-11-30 收口时 `--lane full` 就是这么红的（`empty_state` 第 2 步等 'shown' 超时）。
+
+    第三跳用 `JJS_DATA_ROOT` 指到一个调用方给的临时目录（不留 `<tmp>\\resource_lib`
+    就等于那一跳也空）。第四跳 `<仓库>\\resource_lib` 本来就空（资源库在仓库外，陷阱 T2）。
+    """
+    return {
+        "YF_RESOURCE_LIB": "",
+        "JJS_RESOURCE_LIB": "",
+        "JJS_DATA_ROOT": str(data_root),
+    }
+
+
 def run_journey(spec: dict[str, Any], args: argparse.Namespace, stamp: str) -> dict[str, Any]:
     started = time.perf_counter()
     wants_lib = spec.get("lib") != "none"
@@ -595,7 +615,8 @@ def run_journey(spec: dict[str, Any], args: argparse.Namespace, stamp: str) -> d
     # 旅程可以钉自己的 seed（`full_cycle` 钉 15，为的是让大盘对照真有覆盖）；
     # 命令行给了 --seed 就是人想换一只票看，以命令行为准。
     seed = args.seed if args.seed is not None else int(spec.get("seed") or 42)
-    env = {"JJS_RESOURCE_LIB": ""} if not wants_lib else {}
+    # 空态旅程的临时数据根：`uiapp.App` 自己的 root 由它建，这里只要一个「不存在库」的父目录。
+    env = {} if wants_lib else no_lib_env(Path(tempfile.gettempdir()) / "jjs-journey-no-lib")
     result: dict[str, Any] = {
         "name": spec["name"], "title": spec.get("title", ""), "ok": False,
         "budget": spec.get("budget") or {}, "clicks": 0, "seconds": 0.0,
