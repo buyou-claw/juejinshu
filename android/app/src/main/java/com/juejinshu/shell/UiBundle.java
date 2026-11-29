@@ -96,13 +96,20 @@ final class UiBundle {
             if (!childDest.getParentFile().isDirectory() && !childDest.getParentFile().mkdirs()) {
                 throw new IOException("建不出目录：" + childDest.getParentFile());
             }
-            try (InputStream in = assets.open(childRel);
-                 FileOutputStream out = new FileOutputStream(childDest)) {
-                byte[] buffer = new byte[16 * 1024];
-                int read;
-                while ((read = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, read);
+            try (InputStream in = assets.open(childRel)) {
+                try (FileOutputStream out = new FileOutputStream(childDest)) {
+                    byte[] buffer = new byte[16 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, read);
+                    }
                 }
+            } catch (java.io.FileNotFoundException emptyDir) {
+                // `AssetManager.list()` 对「文件」和「空目录」都回空数组，只能靠 `open()` 失败来区分。
+                // 空目录不该把启动判死：建出来继续（今天 `ui/` 是平的，但目录结构迟早会长）。
+                //noinspection ResultOfMethodCallIgnored
+                childDest.mkdirs();
+                continue;
             }
             count++;
         }

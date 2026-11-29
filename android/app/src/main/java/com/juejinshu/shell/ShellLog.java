@@ -43,6 +43,8 @@ final class ShellLog {
     static final String CRASH = "crash.log";
 
     private static File dir;
+    /** 钩子只挂一次（Activity 重建会再进 `init`，不设防会套娃：一次崩溃写 N 遍）。 */
+    private static boolean hooked;
     private static final SimpleDateFormat STAMP =
             new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
 
@@ -54,6 +56,8 @@ final class ShellLog {
         dir = new File(context.getFilesDir(), "logs");
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
+        if (hooked) return;
+        hooked = true;
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             crash("未捕获异常（线程 " + (thread == null ? "?" : thread.getName()) + "）", error);
