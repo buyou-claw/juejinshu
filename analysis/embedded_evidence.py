@@ -111,15 +111,17 @@ AIRPLANE_JS = """(function(){
 
 DEVICE_SCRIPT = """#!/system/bin/sh
 # 飞行模式那一局（P3b 票 07）：只开关飞行模式 + 按时间表截图；一局由页面脚本走完。
+# adb 会跟着 WiFi 一起断，所以这个脚本必须扛住 SIGHUP（nohup + trap）。
+trap '' HUP
 sleep 1
 cmd connectivity airplane-mode enable
 sleep 3
 screencap -p /sdcard/jjs-airplane-1-home.png
-sleep 6
+sleep 5
 screencap -p /sdcard/jjs-airplane-2-live.png
-sleep 4
+sleep 7
 screencap -p /sdcard/jjs-airplane-3-settle.png
-sleep 4
+sleep 3
 cmd connectivity airplane-mode disable
 echo done
 """
@@ -176,8 +178,10 @@ def counter_proof(args: argparse.Namespace) -> int:
                               "states": {}, "shots": {}, "failures": [], "env_failures": []}
     code = 0
     packs: list[str] = []
+    awake: dict[str, str] | None = None
     try:
         report["device"] = lab.device_facts(adb)
+        awake = lab.pin_awake(adb, report)          # 三次起停 + 三张截图：屏幕不许睡
         packs = _pack_files(adb)
         report["packs"] = packs
         if not packs:
@@ -241,6 +245,11 @@ def counter_proof(args: argparse.Namespace) -> int:
     except (lab.EnvError, cdp_mod.CDPError) as exc:
         report["env_failures"].append(str(exc))
     finally:
+        if awake is not None:
+            try:
+                lab.unpin_awake(adb, awake)
+            except lab.EnvError as exc:
+                report["env_failures"].append("收尾放开息屏锁失败：%s" % exc)
         # 收尾一定要把包放回去（哪怕中途红了）：下一票还要用这台平板
         try:
             for name in packs:
@@ -287,6 +296,22 @@ def _logcat_snippet(adb: lab.Adb, limit: int = 600) -> list[str]:
     return keep[-40:]
 
 
+def _reattach_page(adb: lab.Adb, timeout: float = 60.0) -> tuple[cdp_mod.CDP, int]:
+    """重接**同一个**页面（壳没被杀、页面还在内存里）：socket → forward → 等本机地址 → attach。
+
+    飞行模式那一局结束后要读 `window.__jjsAirplane` —— 那是页面内存里的东西，
+    重开 APP 就没了，所以只能重接，不能重起。
+    """
+    pid = lab.app_pid(adb, timeout=timeout)
+    sock = lab.wait_webview_socket(adb, timeout=timeout, pid=pid)
+    fwd = cdp_mod.free_port()
+    adb.run("forward", "tcp:%d" % fwd, "localabstract:%s" % sock)
+    target = lab.wait_target(fwd, lab.EMBEDDED_PAGE_PREFIX, timeout=timeout)
+    page = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+    page.touch_mode = True
+    return page, fwd
+
+
 def airplane(args: argparse.Namespace) -> int:
     adb = _adb(args)
     report: dict[str, Any] = {"kind": "embedded-airplane", "adb": adb.path,
@@ -321,11 +346,13 @@ def airplane(args: argparse.Namespace) -> int:
             if not report["transport_returned"]:
                 raise lab.EnvError("150 s 内 adb 没回来：飞行模式关不掉？平板锁了？")
 
-            # adb 回来：重新接管 CDP 读页面脚本的最终阶段（壳没被杀，页面还在）
-            app.close()
-            app = device_app.DeviceApp(adb, Path(os.environ.get("TEMP", ".")) / "jjs-airplane-read")
-            app.start()
-            stage = dict(app.eval_js("(window.__jjsAirplane||{stage:null})") or {})
+            # adb 回来：**重接同一个页面**（壳没被杀，`__jjsAirplane` 还在内存里）读最终阶段
+            page, fwd = _reattach_page(adb)
+            try:
+                stage = dict(page.eval_js("(window.__jjsAirplane||{stage:null})") or {})
+            finally:
+                page.close()
+                adb.run("forward", "--remove", "tcp:%d" % fwd, check=False)
             report["stages"] = stage.get("log") or []
             report["stage_final"] = stage.get("stage")
             report["index_final"] = stage.get("index")
@@ -399,7 +426,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--serial", default=None)
     parser.add_argument("--json", default=None, help="报告落点（默认按模式各一份）")
     args = parser.parse_args(argv)
-    return counter_proof(args) if args.counter_proof else airplane(args)
+    try:
+        return counter_proof(args) if args.counter_proof else airplane(args)
+    except lab.EnvError as exc:                     # 没 adb / 没设备：环境不合格，不是产品红
+        print("[evidence] 环境不合格：%s" % exc)
+        return 2
 
 
 if __name__ == "__main__":

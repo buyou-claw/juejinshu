@@ -45,7 +45,10 @@ if hasattr(sys.stdout, "reconfigure"):
 #: 设备路径后面允许跟着的字符（到空白 / 引号 / 中文标点为止）：`已导出：<路径>` 靠这条截断。
 _PATH_TAIL = r"[^\s\"'<>，。；）(]*"
 #: 镜像同步的最小间隔（秒）：`wait_until` 50 ms 一拍，不能每拍都起一个 adb。
-SYNC_INTERVAL = 0.8
+SYNC_INTERVAL = 1.5
+#: 「这个设备路径还不存在」的缓存时长（秒）：快照里有些路径是**导出后才会有**的
+#: （`theme_export_default` 之类），4 Hz 的快照不能每帧都去 `run-as cat` 一次。
+MISS_TTL = 5.0
 
 
 class DeviceApp(uiapp.App):
@@ -98,6 +101,7 @@ class DeviceApp(uiapp.App):
         self._pulled: set[str] = set()
         self._synced: dict[str, set[str]] = {}
         self._kinds: dict[str, bool] = {}
+        self._misses: dict[str, float] = {}
         self._last_sync = 0.0
 
     # -- 生命周期 ---------------------------------------------------
@@ -347,14 +351,21 @@ class DeviceApp(uiapp.App):
             return True
         if self.adb is None:
             return False
+        if not force:
+            miss_at = self._misses.get(device_path)
+            if miss_at is not None and time.monotonic() - miss_at < MISS_TTL and not local.is_file():
+                return False
         try:
             proc = subprocess.run(self._adb_cmd() + ["exec-out", "run-as", lab.APK_PKG,
                                                      "cat", device_path],
                                   capture_output=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired):
+            self._misses[device_path] = time.monotonic()
             return False
         if proc.returncode != 0 or not proc.stdout:
+            self._misses[device_path] = time.monotonic()
             return False
+        self._misses.pop(device_path, None)
         local.parent.mkdir(parents=True, exist_ok=True)
         part = local.with_name(local.name + ".part")
         part.write_bytes(proc.stdout)

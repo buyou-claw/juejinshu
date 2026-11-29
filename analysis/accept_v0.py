@@ -1976,7 +1976,13 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
                 report["artifacts"].append({"kind": "root", "path": str(root)})
     except BaseException as exc:  # noqa: BLE001 — 宿主级失败也要落报告
         report["steps"] = report.get("steps") or []
-        report.setdefault("fatal", "%s: %s" % (type(exc).__name__, exc))
+        from analysis import tablet_lab as _lab        # noqa: PLC0415 — 只有设备跑才可能抛它
+        if isinstance(exc, _lab.EnvError):
+            # 设备没连 / APK 没装 / 壳起不来：**环境**不合格（退 2），不是产品红。
+            report["env_reason"] = str(exc)
+            report["env_failed"] = ["driver"]
+        else:
+            report.setdefault("fatal", "%s: %s" % (type(exc).__name__, exc))
         if not quiet:
             traceback.print_exc()
     report["duration_ms"] = int((time.perf_counter() - started) * 1000)
@@ -1995,10 +2001,15 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     env_keys = set(report.get("env_failed") or [])
     product_missing = [key for key in missing if key not in env_keys]
     early = report.get("early_reads") or []
-    report["ok"], report["verdict"] = decide(product_missing=product_missing,
-                                             env_keys=env_keys,
-                                             fatal=report.get("fatal"),
-                                             early_reads=early)
+    if env_keys and not report["steps"]:
+        # **一步都没跑**且是环境问题（设备没连 / APK 没装）：退出 2。
+        # 不能交给 `decide`：那 39 行全是「缺项」，会被读成产品红（本轮新增的 `--device` 路径）。
+        report["ok"], report["verdict"] = False, "env"
+    else:
+        report["ok"], report["verdict"] = decide(product_missing=product_missing,
+                                                 env_keys=env_keys,
+                                                 fatal=report.get("fatal"),
+                                                 early_reads=early)
     if early:
         # 门红了要说得清是哪一行：读的是哪个控件、隔了多少毫秒。
         print("[%s] 读早了 %d 次（发完动作不到 50 ms 就读 DOM，docs/05 §6）：%s" % (
@@ -2013,17 +2024,20 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     failed_keys = [key for key in ALL_KEYS if by_key.get(key) != "pass"]
+    if report["ok"]:
+        summary = "全绿"
+    elif report["verdict"] == "env" and not report["steps"]:
+        summary = "环境不合格（一步都没跑）"
+    else:
+        summary = "红：" + "、".join(failed_keys[:8]) + ("…" if len(failed_keys) > 8 else "")
     print("[%s] %s｜失败 %d 步｜覆盖 %d/%d｜%d ms｜seed=%d｜HEAD=%s%s｜报告 %s" % (
-        title,
-        "全绿" if report["ok"] else "红：" + "、".join(failed_keys[:8])
-        + ("…" if len(failed_keys) > 8 else ""),
-        len(failed_keys), len(report["coverage"]["covered"]), len(ALL_KEYS),
+        title, summary, len(failed_keys), len(report["coverage"]["covered"]), len(ALL_KEYS),
         report["duration_ms"], resolved_seed,
         (report.get("git") or {}).get("head") or "?",
         "（stale：跑的过程中被改写过）" if report.get("stale") else "",
         target))
     if report["verdict"] == "env":
-        print("[%s] 环境失败（浏览器掉线：%s）—— 不算产品红，重跑一次" % (
+        print("[%s] 环境不合格（%s）—— 不算产品红，重跑一次" % (
             title, report.get("env_reason") or "?"), flush=True)
         return 2, report
     return (0 if report["ok"] else 1), report
