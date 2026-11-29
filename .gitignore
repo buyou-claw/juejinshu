@@ -26,3 +26,9 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+
+# P3b（票 06）：打包时从仓库拷进 APK 的生成物 —— 真源是 ../juejinshu，别提交副本
+# （jjsboot.py 是手写的容器入口，不在这些目录里，照常入库）
+android/app/src/main/python/juejinshu/
+android/app/src/main/assets/ui/
+android/app/src/main/assets/ui-stamp.txt
