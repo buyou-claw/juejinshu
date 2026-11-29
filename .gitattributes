@@ -1,4 +1,6 @@
 # 门禁报告是生成物：多棵树并行跑门时必然互相踩，合并一律取集成分支那份，
 # 由最后跑 `--lane full` 的那次重新生成（票 12）。
-analysis/reports/gate.json merge=ours
-analysis/reports/accept_v0.json merge=ours
+# 一条 glob 覆盖整个目录（`docs/agents/worktree-protocol.md` 的口径）：`analysis/reports/*.json`
+# 一律 `merge=ours`。别再把 gate.json / accept_v0.json 单列 —— 只列两份时，新报告（如
+# `tablet-device-*.json`）会漏进来，并行树的合并冲突就落在它们身上（评审 R1 第 9 条）。
+analysis/reports/*.json merge=ours

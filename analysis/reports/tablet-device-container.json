@@ -417,6 +417,11 @@
     705.6,
     353.8
    ],
+   "rxry": [
+    0.500076,
+    0.299911
+   ],
+   "gesture": "长按 600 ms（706, 354）",
    "hold_ms": 600,
    "menu_shown": true,
    "pressed": "menu.draw.horizontal",
@@ -477,6 +482,7 @@
    "at": "container.soft-keyboard",
    "ime": {
     "shown_after_tap": true,
+    "still_shown_after_back": false,
     "hidden_after_submit": true
    },
    "viewport": {
@@ -517,12 +523,6 @@
     "width": 104,
     "height": 68
    },
-   "submit_box_recheck": {
-    "x": 608.8,
-    "y": 566.75,
-    "width": 104,
-    "height": 68
-   },
    "qty": {
     "before": 0,
     "after": 3000,
@@ -539,6 +539,15 @@
   },
   {
    "at": "container.overscroll",
+   "rxry": [
+    0.500076,
+    0.299911
+   ],
+   "gestures": [
+    "拖 (706,474)→(706,194)",
+    "拖 (706,194)→(706,614)",
+    "拖 (706,394)→(706,774)"
+   ],
    "scroll": {
     "seTop_before": 0,
     "seTop_after": 0,
@@ -547,8 +556,8 @@
     "innerH": 909
    },
    "url": {
-    "before": "http://127.0.0.1:3722/",
-    "after": "http://127.0.0.1:3722/"
+    "before": "http://127.0.0.1:7659/",
+    "after": "http://127.0.0.1:7659/"
    },
    "screen": {
     "before": "live",
@@ -564,16 +573,16 @@
  ],
  "failures": [],
  "env_failures": [],
- "json_path": "E:\\ai_project\\juejinshu-wt\\t302\\analysis\\reports\\tablet-device-container.json",
+ "json_path": "E:\\ai_project\\juejinshu-wt\\trev\\analysis\\reports\\tablet-device-container.json",
  "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；判红只看几何与命中层，复跑同一条命令可重生成图。",
  "kernel": {
-  "port": 3722,
-  "url": "http://127.0.0.1:3722/",
+  "port": 7659,
+  "url": "http://127.0.0.1:7659/",
   "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib"
  },
  "window": {
   "device_prep": {
-   "stay_on_was": "15",
+   "stay_on_was": "0",
    "screen_off_was": "600000",
    "action": "dumpsys battery set ac 1 + svc power stayon true（收尾还原）"
   }
@@ -603,6 +612,7 @@
   "worst_px": 0.0,
   "agree": true
  },
+ "ensure_live_verified": false,
  "container": {
   "enabled": true,
   "shell": "com.juejinshu.shell",
@@ -651,9 +661,11 @@
    "container.overscroll"
   ],
   "failures": [],
+  "env_failures": [],
+  "ensure_live_verified": false,
   "ok": true,
   "reattaches": 0
  },
- "elapsed_s": 30.9,
+ "elapsed_s": 30.7,
  "verdict": "pass"
 }

@@ -18,7 +18,8 @@
   "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2272)",
   "model": "M367FC",
   "android": "17",
-  "user_rotation": "1"
+  "user_rotation": "1",
+  "keyguard": false
  },
  "steps": [
   {
@@ -471,7 +472,7 @@
     "before": "0 局",
     "after": "1 局"
    },
-   "settled": true,
+   "reached_settle": true,
    "failures": [],
    "ok": true
   },
@@ -480,16 +481,18 @@
    "readouts": {
     "settle": {
      "exited": true,
-     "focus": "mCurrentFocus=Window{359afb6 u0 io.github.ccch1mneyyy.dsh_app/io.github.ccch1mneyyy.dsh_app.LauncherMist}",
-     "pid": "25180",
-     "task_lines": 22,
+     "focus": "mCurrentFocus=Window{10d1e91 u0 com.miui.home/com.miui.home.launcher.Launcher}",
+     "focus_read": true,
+     "pid": "18653",
+     "cached_process": 27,
      "dialog": null
     },
     "home": {
      "exited": true,
-     "focus": "mCurrentFocus=Window{359afb6 u0 io.github.ccch1mneyyy.dsh_app/io.github.ccch1mneyyy.dsh_app.LauncherMist}",
-     "pid": "25481",
-     "task_lines": 22,
+     "focus": "mCurrentFocus=Window{10d1e91 u0 com.miui.home/com.miui.home.launcher.Launcher}",
+     "focus_read": true,
+     "pid": "19534",
+     "cached_process": 27,
      "dialog": null,
      "sessions": "1 局"
     }
@@ -518,17 +521,17 @@
    "lines": {
     "shown": [
      "InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=true flags= sideHint=TOP",
-     "InsetsSourceControl: {2e900000 mType=statusBars mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75145)/@0x6a0c11}",
+     "InsetsSourceControl: {2e900000 mType=statusBars mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#77350)/@0xa492f3e}",
      "(fake) InsetsSourceControl: {2e900000 mType=statusBars mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=0, right=0, bottom=0} mLeash=null}",
      "mSource=InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=true flags= sideHint=TOP",
-     "mControl=InsetsSourceControl mId=2e900000 mType=statusBars mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75145)/@0x6a0c11 mInitiallyVisible=false mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mSkipAnimationOnce=false mImeStatsToken=null",
+     "mControl=InsetsSourceControl mId=2e900000 mType=statusBars mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#77350)/@0xa492f3e mInitiallyVisible=false mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mSkipAnimationOnce=false mImeStatsToken=null",
      "InsetsFrameProvider: {id=#2e900000, index=0, type=statusBars, source=FRAME, flags=[], insetsSize=Insets{left=0, top=82, right=0, bottom=0}}"
     ],
     "hidden": [
      "InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=false flags= sideHint=TOP",
-     "InsetsSourceControl: {2e900000 mType=statusBars initiallyVisible mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75148)/@0xb4853ac}",
+     "InsetsSourceControl: {2e900000 mType=statusBars initiallyVisible mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#77353)/@0x3fac09b}",
      "mSource=InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=false flags= sideHint=TOP",
-     "mControl=InsetsSourceControl mId=2e900000 mType=statusBars mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75148)/@0xb4853ac mInitiallyVisible=true mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mSkipAnimationOnce=false mImeStatsToken=null",
+     "mControl=InsetsSourceControl mId=2e900000 mType=statusBars mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#77353)/@0x3fac09b mInitiallyVisible=true mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mSkipAnimationOnce=false mImeStatsToken=null",
      "InsetsFrameProvider: {id=#2e900000, index=0, type=statusBars, source=FRAME, flags=[], insetsSize=Insets{left=0, top=82, right=0, bottom=0}}",
      "InsetsFrameProvider: {id=#2e900000, index=0, type=statusBars, source=FRAME, flags=[], insetsSize=Insets{left=0, top=82, right=0, bottom=0}}"
     ]
@@ -563,19 +566,19 @@
   },
   {
    "at": "window.error-page",
-   "url": "http://127.0.0.1:11642/",
+   "url": "http://127.0.0.1:3743/",
    "tapped": "dump",
    "mounted": true,
    "texts": {
     "dump": [
      "内核没连上",
-     "http://127.0.0.1:11642/",
+     "http://127.0.0.1:3743/",
      "net::ERR_EMPTY_RESPONSE",
      "PC 上起内核：",
      "python tools\\exp.py",
      "；再确认"
     ],
-    "dom": "内核没连上\n\nhttp://127.0.0.1:11642/\n\nnet::ERR_EMPTY_RESPONSE\n\nPC 上起内核：python tools\\exp.py；再确认 adb reverse tcp:PORT tcp:PORT 没掉。\n\n重试"
+    "dom": "内核没连上\n\nhttp://127.0.0.1:3743/\n\nnet::ERR_EMPTY_RESPONSE\n\nPC 上起内核：python tools\\exp.py；再确认 adb reverse tcp:PORT tcp:PORT 没掉。\n\n重试"
    },
    "failures": [],
    "ok": true
@@ -583,10 +586,11 @@
  ],
  "failures": [],
  "env_failures": [],
+ "json_path": "E:\\ai_project\\juejinshu-wt\\trev\\analysis\\reports\\tablet-device-window.json",
  "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；判红只看几何与命中层，复跑同一条命令可重生成图。",
  "kernel": {
-  "port": 11950,
-  "url": "http://127.0.0.1:11950/",
+  "port": 3421,
+  "url": "http://127.0.0.1:3421/",
   "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib"
  },
  "window": {
@@ -628,6 +632,6 @@
   "worst_px": 0.0,
   "agree": true
  },
- "elapsed_s": 82.1,
+ "elapsed_s": 84.0,
  "verdict": "pass"
 }
