@@ -194,3 +194,46 @@ def test_window_without_apk_exits_2_before_touching_adb(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert code == 2
     assert "窗口语义只属于调试壳" in out
+
+
+# --------------------------------------------------------------------------- 评审：「别处退出」的焦点判据
+
+class _FocusAdb:
+    """只答三种读数：焦点 / pid / 进程缓存行数（其余命令一律空串）。"""
+
+    def __init__(self, focus: str, pid: str = "25180", cached: str = "22") -> None:
+        self.focus, self.pid, self.cached = focus, pid, cached
+
+    def shell(self, command: str, check: bool = False, timeout=None) -> str:
+        if "mCurrentFocus" in command:
+            return self.focus
+        if command.startswith("pidof"):
+            return self.pid
+        if "grep -c juejinshu" in command:
+            return self.cached
+        return ""
+
+
+def _ring_with_focus(focus: str, **kwargs) -> lab.WindowRing:
+    ring = lab.WindowRing.__new__(lab.WindowRing)
+    ring.adb = _FocusAdb(focus, **kwargs)
+    return ring
+
+
+def test_exited_requires_a_focus_read_that_left_the_shell():
+    """焦点**读空** = 没验到，不许判成「退出了」（旧版 `APK_PKG not in ""` 恒真）。"""
+    got = _ring_with_focus("")._exited(timeout=0.05)
+    assert got["exited"] is False and got["focus_read"] is False and got["focus"] is None
+    assert "读不到" in lab._exit_note(got)
+
+
+def test_exited_judges_the_focus_not_the_cached_process():
+    """进程留在缓存态不算没退：`pid` / `cached_process` 只进读数，判红只看焦点。"""
+    away = _ring_with_focus("mCurrentFocus=Window{1 u0 com.miui.home/.Launcher}")._exited(
+        timeout=0.05)
+    assert away["exited"] is True and away["focus_read"] is True
+    assert away["pid"] == "25180" and away["cached_process"] == 22
+    assert "task_lines" not in away, "字段名要读出「进程缓存不判红」这个口径"
+    stuck = _ring_with_focus(
+        "mCurrentFocus=Window{2 u0 com.juejinshu.shell/.MainActivity}")._exited(timeout=0.05)
+    assert stuck["exited"] is False and "焦点还在壳里" in lab._exit_note(stuck)

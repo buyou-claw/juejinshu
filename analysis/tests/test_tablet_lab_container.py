@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from analysis import tablet_lab as lab
@@ -164,48 +166,48 @@ def test_parse_ime_shown_does_not_invent_fields():
 
 def test_keyboard_is_green_when_the_order_fills_with_the_ime_up():
     box = {"x": 700.0, "y": 500.0, "width": 200.0, "height": 68.0}
-    assert lab.keyboard_failures(ime_shown=True, submit_before=box, submit_after=dict(box),
-                                qty_before=0, qty_after=100, dialog_open=False) == []
+    assert lab.keyboard_failures(ime_shown=True, submit_before=box, qty_before=0, qty_after=100, dialog_open=False) == []
 
 
 def test_keyboard_names_an_ime_that_never_showed():
     """键盘没弹出来 = 这一条根本没考到，必须红（红在「没验过」，不是红在「成交了」）。"""
     box = {"x": 700.0, "y": 500.0, "width": 200.0, "height": 68.0}
-    bad = lab.keyboard_failures(ime_shown=False, submit_before=box, submit_after=dict(box),
-                                qty_before=0, qty_after=100, dialog_open=False)
+    bad = lab.keyboard_failures(ime_shown=False, submit_before=box, qty_before=0, qty_after=100, dialog_open=False)
     assert len(bad) == 1 and "没弹出来" in bad[0]
 
 
 def test_keyboard_names_a_submit_that_landed_on_nothing():
     """坐标被键盘顶跑：框还开着（那一下落到背景上，界面送 order.cancel）。"""
     box = {"x": 700.0, "y": 500.0, "width": 200.0, "height": 68.0}
-    bad = lab.keyboard_failures(ime_shown=True, submit_before=box, submit_after=dict(box),
-                                qty_before=0, qty_after=0, dialog_open=True)
+    bad = lab.keyboard_failures(ime_shown=True, submit_before=box, qty_before=0, qty_after=0, dialog_open=True)
     assert len(bad) == 1 and "下单框还开着" in bad[0]
 
 
 def test_keyboard_names_a_qty_that_did_not_move():
     box = {"x": 700.0, "y": 500.0, "width": 200.0, "height": 68.0}
-    bad = lab.keyboard_failures(ime_shown=True, submit_before=box, submit_after=dict(box),
-                                qty_before=0, qty_after=0, dialog_open=False)
+    bad = lab.keyboard_failures(ime_shown=True, submit_before=box, qty_before=0, qty_after=0, dialog_open=False)
     assert len(bad) == 1 and "没变" in bad[0]
-
-
-def test_keyboard_names_a_submit_box_that_moved_while_the_ime_was_up():
-    before = {"x": 700.0, "y": 500.0, "width": 200.0, "height": 68.0}
-    after = dict(before, y=560.0)
-    bad = lab.keyboard_failures(ime_shown=True, submit_before=before, submit_after=after,
-                                qty_before=0, qty_after=100, dialog_open=False)
-    assert len(bad) == 1 and "挪了" in bad[0] and "60.0" in bad[0]
 
 
 def test_keyboard_names_a_missing_rect_and_unreadable_state():
     """没有 rect / 读不到键盘状态：两条都要说，且不能说成「成交了」。"""
-    bad = lab.keyboard_failures(ime_shown=None, submit_before=None, submit_after=None,
+    bad = lab.keyboard_failures(ime_shown=None, submit_before=None,
                                qty_before=0, qty_after=100, dialog_open=False)
     assert len(bad) == 2
     assert any("读不到软键盘状态" in line for line in bad)
     assert any("order.submit" in line for line in bad)
+
+
+def test_submit_box_is_measured_once_not_twice():
+    """`order.submit` 只量一次（键盘弹出那一刻，算触点用）。
+
+    改前：`submit_after` 是背靠背的第二次读数、`moved > 1` 永远不成立（报告里两次都是
+    608.8 / 566.75）—— 一条恒等断言。改后签名里没有 `submit_after`，谁想再加一条恒等
+    判据都得先改签名（评审第 4 条）。
+    """
+    params = inspect.signature(lab.keyboard_failures).parameters
+    assert "submit_before" in params
+    assert "submit_after" not in params
 
 
 # --------------------------------------------------------------------------- 布局 → 可视视口
@@ -381,3 +383,119 @@ def test_container_ring_carries_the_menu_truth_into_the_report():
     block = ring.finalize()
     assert block["menu"]["items_count"] == 19
     assert block["menu"]["draw_count"] == 11
+
+
+# --------------------------------------------------------------------------- 评审：开关、异常分档、手势入口
+
+def test_window_and_container_are_mutually_exclusive(monkeypatch, capsys):
+    """两个开关同给 → 退出 2 + 一句「分开跑」，而且**一次 adb 都不调**（T11）。"""
+    def boom(*_args, **_kwargs):
+        raise AssertionError("--window 与 --container 同给时不该去碰 adb")
+
+    monkeypatch.setattr(lab, "find_adb", boom)
+    code = lab.main(["--apk", "--window", "--container"])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "分开跑" in out and "T11" in out
+
+
+def _bare_ring() -> lab.ContainerRing:
+    """只带 `_run_steps` / `_step` 需要的那几个属性：不碰 adb、不碰浏览器。"""
+    ring = lab.ContainerRing.__new__(lab.ContainerRing)
+    ring.report = {"steps": [], "env_failures": []}
+    ring.out = {"kind": "tablet-device-container", "steps": [], "failures": [],
+                "env": {}, "menu": {}}
+    ring.reattaches = 0
+    ring.reattach_note = ""
+    ring.env_failures = []
+    return ring
+
+
+def test_adb_timeout_in_a_step_is_env_not_product_red():
+    """adb 卡死/断开 = 环境不合格（退 2），不许被 `except Exception` 吞成产品红（退 1）。"""
+    ring = _bare_ring()
+
+    def soft_keyboard():                      # 名字要与真方法一致，`at` 才对得上
+        raise lab.EnvError("adb shell dumpsys window 超过 30 s 没回：adbd 卡住了")
+
+    ring._run_steps((soft_keyboard,))
+    assert ring.report["env_failures"], "环境不合格要汇进主报告（退出码看它）"
+    assert "adbd 卡住了" in ring.report["env_failures"][0]
+    entry = ring.out["steps"][-1]
+    assert entry["failures"] == [] and entry["env"]
+    block = ring.finalize()
+    assert block["ok"] is False and block["env_failures"]
+    assert ring.out["verdict"] == "env"
+    assert block["steps"] == ["container.soft-keyboard"]
+
+
+def test_other_exceptions_stay_product_red():
+    """除 `EnvError` 之外的异常照旧是产品红（别把退 2 的网撒成一张大网）。"""
+    ring = _bare_ring()
+
+    def long_press_menu():
+        raise ValueError("菜单没出来")
+
+    ring._run_steps((long_press_menu,))
+    assert ring.report["env_failures"] == []
+    assert "菜单没出来" in ring.out["steps"][-1]["failures"][0]
+    assert ring.finalize()["ok"] is False
+
+
+class _FakePage:
+    """只记调用、不连设备：`_gesture` / `_PageApp` 只碰这几个方法。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def eval_js(self, expression: str):
+        self.calls.append(("eval_js", expression))
+        return None
+
+    def touch_long_press(self, x, y, *, ms=700):
+        self.calls.append(("long_press", x, y, ms))
+
+    def touch_drag(self, x0, y0, x1, y1):
+        self.calls.append(("drag", x0, y0, x1, y1))
+
+
+def test_page_app_proxies_the_three_methods_the_journey_uses():
+    page = _FakePage()
+    app = lab._PageApp(page)
+    app.eval_js("1+1")
+    app.touch_long_press(10.0, 20.0, ms=600)
+    app.touch_drag(1.0, 2.0, 3.0, 4.0)
+    assert page.calls == [("eval_js", "1+1"), ("long_press", 10.0, 20.0, 600),
+                          ("drag", 1.0, 2.0, 3.0, 4.0)]
+    assert app.touch_mode is True, "壳里就是手指：旅程按这一位分流"
+
+
+def test_container_gestures_are_dispatched_through_journey_run_step(monkeypatch):
+    """两条手势走 `journey.run_step`（票 P3-02 的 Testing Decisions），不是环里另写一套。"""
+    seen: list[dict] = []
+
+    def fake_run_step(app, probes, step, ctx):
+        seen.append(dict(step))
+        assert ctx["clicks"] == 0
+        return "手势已派发"
+
+    monkeypatch.setattr(lab.journey_mod, "run_step", fake_run_step)
+    ring = lab.ContainerRing.__new__(lab.ContainerRing)
+    ring.page = _FakePage()
+    assert ring._gesture("long_press", rx=0.5, ry=0.3, hold_ms=600) == "手势已派发"
+    ring._gesture("touch_drag", rx=0.5, ry=0.3, dy=120.0, dy1=-280.0)
+    assert seen[0] == {"op": "long_press", "rx": 0.5, "ry": 0.3, "hold_ms": 600}
+    assert seen[1] == {"op": "touch_drag", "rx": 0.5, "ry": 0.3, "dy": 120.0, "dy1": -280.0}
+
+
+def test_ensure_live_is_marked_unverified():
+    """重开壳那条路径只在两环同跑时走到，而那条组合已被拦 —— 报告里必须写「没验过」。"""
+    ring = _bare_ring()
+    ring.menu_ids = []
+    ring.menu_error = ""
+    ring.adb = type("A", (), {"shell": lambda self, *a, **k: ""})()
+    for name in ("long_press_menu", "double_tap", "soft_keyboard", "overscroll"):
+        setattr(ring, name, lambda: None)
+    ring.run()
+    assert ring.report["ensure_live_verified"] is False
+    assert ring.report["container"]["ensure_live_verified"] is False

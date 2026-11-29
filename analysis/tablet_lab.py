@@ -25,6 +25,10 @@
     python analysis\\tablet_lab.py --apk --window   # 壳的六条窗口语义（几何环跑完之后追加）
     python analysis\\tablet_lab.py --apk --container # 壳的四条触摸行为（容器复核）
 
+`--window` 与 `--container` **互斥**：两个开关同时给直接退出 2 —— 窗口环密集 `uiautomator dump`
+（这台机器每次都打 `[writeDump] write ERROR: Broken pipe`）会让 adb 整条卡死（`AGENTS.md` T11）。
+分开跑，各留各的报告。
+
 `--window` 只和 `--apk` 一起成立：沉浸 / 旋转 / 返回键 / 系统栏 / 错误页都是**调试壳**的语义，
 Edge 里没有这些。它跑在几何环之后（那时界面在训练屏、`session.index` 已经推过三根，正好当
 「页面没重载」的标尺），只读外部可观察量 —— 探针视口 / `data-screen` / `session.index` /
@@ -35,6 +39,10 @@ Edge 里没有这些。它跑在几何环之后（那时界面在训练屏、`se
 长按弹系统「复制/搜索」、双击放大、软键盘顶走坐标、边缘下拉刷新。四条判据各一条，
 报告另落 `analysis/reports/tablet-device-container.json`（独立文件，不盖几何环那份），
 但这四条的红照样汇进主报告与退出码 —— 换个文件写不等于换个标准。
+
+**术语**：这里的 container = **宿主容器（调试壳）**（WebView + PC 上已经在跑的内核，不嵌
+CPython）；交付形态的「容器」（WebView + 内嵌 CPython）见 `GLOSSARY.md`。开关名不改
+（票面叫「容器复核」，`AGENTS.md` 与 `docs/05` 都按它写），只在 help 与本节把这个词说清。
 """
 from __future__ import annotations
 
@@ -63,8 +71,10 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 from analysis import cdp as cdp_mod          # noqa: E402
+from analysis import journey as journey_mod  # noqa: E402
 from analysis import tablet_contract as contract  # noqa: E402
 from analysis import uiapp                   # noqa: E402
+from analysis.ux import probe as probe_mod   # noqa: E402
 
 PROBE_JS = (HERE / "tablet_probe.js").read_text(encoding="utf-8")
 ALLOWLIST_PATH = HERE / "tablet_allowlist.json"
@@ -449,6 +459,13 @@ def sessions_count(text: Any) -> int | None:
     return int(hit.group(0)) if hit else None
 
 
+def _exit_note(readout: dict[str, Any]) -> str:
+    """「为什么不算退出」那句话：**读空**与**还在壳里**要分开说（测量失败 ≠ 判据失败）。"""
+    if not readout.get("focus_read"):
+        return "焦点读不到（`dumpsys window` 没打出 `mCurrentFocus`）：这一条没验到"
+    return "焦点还在壳里（%s）" % (readout.get("focus") or "-")
+
+
 def rotation_failures(portrait_vp: dict[str, Any], after_vp: dict[str, Any],
                       screen_before: str | None, screen_after: str | None,
                       index_before: Any, index_after: Any,
@@ -650,12 +667,12 @@ def pinch_failures(*, scale_after_pinch: Any, scale_restored: Any,
 
 
 def keyboard_failures(*, ime_shown: bool | None, submit_before: dict[str, float] | None,
-                      submit_after: dict[str, float] | None, qty_before: Any, qty_after: Any,
-                      dialog_open: bool) -> list[str]:
-    """软键盘判据：键盘真的弹出来了、提交按钮**没被顶跑**、点了真的成交。
+                      qty_before: Any, qty_after: Any, dialog_open: bool) -> list[str]:
+    """软键盘判据：键盘真的弹出来了、提交按钮量得到、点了真的成交。
 
-    `submit_before` 是键盘弹出那一刻的盒子，`submit_after` 是点之前再量的一次：
-    两者差超过 1 px 说明布局在两次读数之间动了（这一条只记账用，判红判的是「成交」）。
+    `submit_before` 是键盘弹出那一刻的盒子，**只用来算触点坐标**（`dispatch_point`），
+    不再和「点之前再量一次」比：两次读数背靠背、中间没有任何动作，那个差恒为 0 —— 是条
+    恒等断言（评审第 4 条：旧报告里两次都是 608.8 / 566.75）。判红判的是「成交」。
     """
     out: list[str] = []
     if ime_shown is None:
@@ -666,12 +683,6 @@ def keyboard_failures(*, ime_shown: bool | None, submit_before: dict[str, float]
                    % IME_CMD)
     if submit_before is None:
         out.append("键盘弹出时读不到 `order.submit` 的 `getBoundingClientRect()`")
-    elif submit_after is not None:
-        moved = max(abs(float(submit_after["x"]) - float(submit_before["x"])),
-                    abs(float(submit_after["y"]) - float(submit_before["y"])))
-        if moved > 1.0:
-            out.append("提交按钮在键盘弹出后挪了 %.1f px（%r → %r）"
-                       % (moved, submit_before, submit_after))
     if dialog_open:
         out.append("点了提交之后下单框还开着：坐标落空了（键盘把按钮顶跑了）")
     elif qty_before is None or qty_after is None:
@@ -735,8 +746,8 @@ def ring_report_path(json_path: str, *, window: bool, container: bool) -> str:
 
     `tablet-device.json` 装着票 04 的 Edge 780 现场，**不许被环覆盖**：没显式给 `--json`
     （也就是还指着默认那个路径）时就换成本环自己的落点；给了就听给的那个
-    （票 01 的证据命令就是显式给 `--json`）。`--container` 优先于 `--window`：
-    两个一起开时那份报告里两块的读数都有，名字落在容器这一份上更好找。
+    （票 01 的证据命令就是显式给 `--json`）。两环**互斥**（`main()` 先拦了同给的情况，T11），
+    所以这里只按「开的是哪一个」取名，不存在两个一起开时的优先级。
     """
     if not (window or container):
         return json_path
@@ -780,7 +791,235 @@ def unpin_awake(adb: Adb, prev: dict[str, str]) -> None:
             adb.shell("settings put %s %s %s" % (table, key, value), check=False)
 
 
-class WindowRing:
+class _PageApp:
+    """把平板上的那一条 `cdp.CDP` 会话包成 `journey.run_step` 认的最小面。
+
+    为什么要有它：容器复核的两条手势要**走 `journey.run_step`**（票 P3-02 的 Testing
+    Decisions：「判据仍走 `journey.run_step`」），而那个入口本该接 `uiapp.App`。壳里没有
+    `uiapp.App` —— 只有一条 CDP 会话。所以这里只包它真会用到的方法（`eval_js` /
+    `touch_long_press` / `touch_drag`）：薄到一眼看得完，也不假装自己是内核宿主。
+    """
+
+    #: `journey.run_step` 用这一位决定「右键菜单」是右键还是长按 —— 壳里就是手指。
+    touch_mode = True
+    #: 壳里没有 `uiapp.App` 的点击重试计数，旅程只读它、不要求它存在。
+    retries = 0
+
+    def __init__(self, page: cdp_mod.CDP) -> None:
+        self.page = page
+
+    def eval_js(self, expression: str) -> Any:
+        return self.page.eval_js(expression)
+
+    def touch_long_press(self, x: float, y: float, *, ms: int = 700) -> None:
+        self.page.touch_long_press(x, y, ms=ms)
+
+    def touch_drag(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        self.page.touch_drag(x0, y0, x1, y1)
+
+
+class _ShellRing:
+    """两个壳环（窗口语义 / 容器复核）共用的一层：CDP 重接、等待、读数与步骤登记。
+
+    为什么要有基类（评审第 7 条）：`WindowRing` 与 `ContainerRing` 各抄过一份
+    `_call / _reattach / _wait_js / _step`，抄完就漂了 —— 壳版少了 `_wait_transport`、
+    重接失败时不留现场、`cdp` 读数也不进报告。共用的那几样只留一份：**读数与重接的口径
+    必须同一个**，否则「这条判据看到的是不是脏数据」会有两份答案。
+
+    子类只做三件事：`TAG` / `STEP_PREFIX` 两个名字、自己的几步判据、以及 `_record`
+    往哪本报告里写（窗口环只有一本，容器环两本：主报告 + 独立文件）。
+    """
+
+    #: 打印前缀（`[窗口]` / `[容器]`）：两条命令分开跑，人一眼认出是哪一环。
+    TAG = "壳"
+    #: 步骤名前缀（`window.*` / `container.*`）：报告里两环的 `at` 不撞名。
+    STEP_PREFIX = "shell"
+
+    def __init__(self, adb: Adb, page: cdp_mod.CDP, port: int, report: dict[str, Any], *,
+                 kernel_url: str) -> None:
+        self.adb = adb
+        self.page = page
+        self.port = port
+        self.report = report
+        self.kernel_url = kernel_url
+        #: 本环自己加的 `adb reverse`（错误页那个没人监听的端口），收尾要撤掉。
+        self.reverses: list[int] = []
+        #: CDP 断线重接的次数（链路抖了要留读数，别让它静默）。
+        self.reattaches = 0
+        #: 最近一次重接的现场（pid / socket / 异常）：报告里要说得清是壳没了还是 devtools 不应答。
+        self.reattach_note = ""
+        #: 最近一次 `uiautomator dump` 的原始 XML（按包名数 systemui 节点用）。
+        self.last_dump = ""
+        #: adb 卡死/断开记在这里（环境不合格 → 退 2），与产品红分两栏。
+        self.env_failures: list[str] = []
+
+    # -- 跑 ---------------------------------------------------------
+    def _run_steps(self, steps: Sequence[Any]) -> None:
+        """一步一个方法跑：产品红只登记，adb 卡死/断开走环境不合格（退出 2）。
+
+        两类异常必须分开（评审第 2 条）：`Adb.run` 已经把「超时 / 非零退出」抛成
+        `EnvError`，那是**环境**不合格（T11：这台平板的 adbd 会整条卡住）。落进 `failures`
+        就会被读成「产品红了」，退出码从 2 变成 1 —— 下一次真红就没人信了。
+        """
+        for step in steps:
+            at = "%s.%s" % (self.STEP_PREFIX, step.__name__.replace("_", "-"))
+            try:
+                print("[%s] → %s" % (self.TAG, step.__name__), flush=True)
+                step()
+            except EnvError as exc:
+                self._env_step(at, exc)
+            except Exception as exc:              # noqa: BLE001 — 设备抖动要变成读数，不是 traceback
+                self._step(at, failures=["这一步没跑完（%s: %s）" % (type(exc).__name__, exc)])
+
+    def _env_step(self, at: str, exc: BaseException) -> None:
+        """环境不合格的一步：留一行读数、把原因汇进主报告的 `env_failures`（→ 退出 2）。"""
+        line = "%s：%s" % (at, exc)
+        self.env_failures.append(line)
+        self.report.setdefault("env_failures", []).append(line)
+        self._record(at, {"at": at, "env": str(exc), "failures": [], "ok": None})
+        print("[%s] %-28s 环境不合格，不算产品红（%s）" % (self.TAG, at, exc), flush=True)
+
+    def _close_reverses(self) -> None:
+        """撤本环自己加的 reverse。收拾得慢不是判据：超时只打印，不改判决。"""
+        for port in self.reverses:
+            try:
+                self.adb.run("reverse", "--remove", "tcp:%d" % port, check=False)
+            except EnvError as exc:
+                print("[%s] 撤 reverse tcp:%d 没做完（%s）" % (self.TAG, port, exc), flush=True)
+
+    # -- 读数与动作 -------------------------------------------------
+    def _call(self, work: Any, *args: Any) -> Any:
+        """跑一次 CDP 调用；连接断了就先重接再跑（见 `_reattach`）。
+
+        为什么允许重接：这台平板上 adb 的转发会掉（transport 一抖 `forward` 全没了；
+        2026-11-29 实测每次都在开跑约 40 s 处掉一次），表现是 CDP 抛「连接断了」。
+        **页面本身没动**，重接之后 `session.index` / `phase` 还在 —— 所以重接不降低判据：
+        它只把「链路抖了」和「产品红了」分开。重接不上就把原来的错抛出去，那才是红。
+        """
+        last: Exception | None = None
+        for _attempt in range(3):
+            try:
+                return work(*args)
+            except cdp_mod.CDPError as exc:
+                last = exc
+                if not self._reattach():
+                    time.sleep(2.0)
+        raise last if last is not None else cdp_mod.CDPError("CDP 调用没跑成")
+
+    def _wait_transport(self, timeout: float = 20.0) -> bool:
+        """等这台设备重新出现在 `adb devices` 里（WiFi 抖一下 adb 会整条断掉）。"""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                out = self.adb.run("devices", check=False, timeout=8.0)
+                if self.adb.serial and self.adb.serial in out and "device" in out:
+                    return True
+                if self.adb.serial and ":" in self.adb.serial:
+                    # WiFi 的 adb 断线不会自己回来：`adb connect` 是唯一的重连动作
+                    self.adb.run("connect", self.adb.serial, check=False, timeout=10.0)
+            except EnvError:
+                pass
+            time.sleep(1.0)
+        return False
+
+    def _reattach(self) -> bool:
+        """重开 `adb forward` 并接到同一条页面上（不重启壳、不重载页面）。
+
+        先等设备回到 `adb devices`（transport 掉了要先回来），再撤旧规则、建新规则：
+        旧规则常在，`adb forward` 会报 `already in use`，重接就成了「永远接不上」。
+        接不上时把现场（pid / socket / 异常）记进 `self.reattach_note`，报告里才说得清
+        是「壳没了」还是「链路断了」。
+        """
+        try:
+            if not self._wait_transport():
+                raise EnvError("设备没回到 adb devices（transport 断了）")
+            pid = (self.adb.shell("pidof %s" % APK_PKG, check=False, timeout=10.0) or "").strip()
+            if not pid:
+                raise EnvError("壳的进程不在了（pidof 空）")
+            sock = wait_webview_socket(self.adb, timeout=6.0, pid=pid)
+            self.adb.run("forward", "--remove", "tcp:%d" % self.port, check=False)
+            self.adb.run("forward", "tcp:%d" % self.port, "localabstract:%s" % sock)
+            target = wait_target(self.port, "", timeout=6.0, any_page=True)
+            fresh = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+            fresh.touch_mode = True
+            old, self.page = self.page, fresh
+            try:
+                old.close()
+            except Exception:                     # noqa: BLE001
+                pass
+            self.reattaches += 1
+            self.reattach_note = "pid=%s sock=%s target=%s" % (pid, sock, target.get("url"))
+            print("[%s] ↻ 连接断了，重接第 %d 次（%s）" % (self.TAG, self.reattaches, sock),
+                  flush=True)
+            return True
+        except Exception as exc:                  # noqa: BLE001 — 重接不上就是真红
+            self.reattach_note = "重接失败（%s: %s）" % (type(exc).__name__, exc)
+            return False
+
+    def _state(self) -> dict[str, Any]:
+        return dict(self._call(self.page.eval_js, STATE_JS) or {})
+
+    def _probe(self) -> dict[str, Any]:
+        return (self._call(probe, self.page, contract.HIT_MIN) or {})
+
+    def _vp(self) -> dict[str, Any]:
+        got = (self._probe().get("vp") or {})
+        return {"w": got.get("w"), "h": got.get("h"), "dpr": got.get("dpr")}
+
+    def _wait_screen(self, name: str, timeout: float = 25.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if self._state().get("screen") == name:
+                    return True
+            except Exception:                     # noqa: BLE001 — 页面正在导航，等下一拍
+                pass
+            time.sleep(0.25)
+        return False
+
+    def _wait_js(self, expression: str, timeout: float = 10.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if self._call(self.page.eval_js, expression):
+                    return True
+            except Exception:                     # noqa: BLE001 — 页面正在导航，等下一拍
+                pass
+            time.sleep(0.2)
+        return False
+
+    def _open(self, url: str, *, any_page: bool = False) -> None:
+        """换一扇壳窗口。`open_window` 仍是设备环的**唯一**入口 —— 这里只负责收掉上一扇。"""
+        old_page, old_port = self.page, self.port
+        port, _target, page = open_window(self.adb, url, apk=True, any_page=any_page)
+        if old_port and old_port != port:
+            self.adb.run("forward", "--remove", "tcp:%d" % old_port, check=False)
+        try:
+            old_page.close()
+        except Exception:                         # noqa: BLE001 — 关旧会话失败不该把判据带红
+            pass
+        self.page, self.port = page, port
+
+    def _step(self, at: str, **fields: Any) -> dict[str, Any]:
+        """写一行读数：`failures` 空就是绿；红的那几条自己说人话。"""
+        failures = [line for line in (fields.pop("failures", None) or []) if line]
+        entry: dict[str, Any] = {"at": at}
+        entry.update(fields)
+        entry["failures"] = failures
+        entry["ok"] = not failures
+        if self.reattach_note:
+            entry["cdp"] = self.reattach_note
+        self._record(at, entry)
+        print("[%s] %-28s %s" % (self.TAG, at, "绿" if not failures else "红 %d 条" % len(failures)),
+              flush=True)
+        return entry
+
+    def _record(self, at: str, entry: dict[str, Any]) -> None:
+        """这一行写到哪本报告：窗口环只有主报告，容器环另有一本独立文件（覆盖这个方法）。"""
+        self.report["steps"].append(entry)
+
+
+class WindowRing(_ShellRing):
     """壳的六条窗口语义判据：旋转 / 返回键两分支 / 别处退出 / 系统栏 / 错误页。
 
     跑在几何环**之后**：那时界面停在训练屏、`session.index` 已经推过三根，正好当
@@ -790,44 +1029,26 @@ class WindowRing:
 
     每一步都往 `report["steps"]` 写一行（带读数），失败进那一行的 `failures`——主流程的
     `finally` 会把它们汇进 `report["failures"]`（与几何环同一套口径，别另开一口）。
+    adb 卡死/断开不在这里：它走 `_ShellRing._run_steps` 的环境不合格那一档（退 2）。
     """
+
+    TAG = "窗口"
+    STEP_PREFIX = "window"
 
     def __init__(self, adb: Adb, page: cdp_mod.CDP, port: int, report: dict[str, Any], *,
                  kernel_url: str, resource_lib: Path) -> None:
-        self.adb = adb
-        self.page = page
-        self.port = port
-        self.report = report
-        self.kernel_url = kernel_url
+        super().__init__(adb, page, port, report, kernel_url=kernel_url)
         self.resource_lib = resource_lib
-        #: 本环自己加的 `adb reverse`（错误页那个没人监听的端口），收尾要撤掉。
-        self.reverses: list[int] = []
         #: 结算屏那一刻的首页局数：第四步「重开壳回首页」拿它当对账线。
         self.settled_sessions: int | None = None
-        #: CDP 断线重接的次数（链路抖了要留读数，别让它静默）。
-        self.reattaches = 0
-        #: 最近一次重接的现场（pid / socket / 异常）：报告里要说得清是壳没了还是 devtools 不应答。
-        self.reattach_note = ""
-        #: 最近一次 `uiautomator dump` 的原始 XML（按包名数 systemui 节点用）。
-        self.last_dump = ""
 
     # -- 跑 ---------------------------------------------------------
     def run(self) -> None:
         """六步按票的顺序跑。一步炸了只登记，不拖累后面的 —— 红要成串才好定位。"""
-        for step in (self.rotate, self.back_keep, self.back_settle,
-                     self.exit_elsewhere, self.system_bars, self.error_page):
-            try:
-                print("[窗口] → %s" % step.__name__, flush=True)
-                step()
-            except Exception as exc:              # noqa: BLE001 — 设备抖动要变成读数，不是 traceback
-                self._step("window.%s" % step.__name__.replace("_", "-"),
-                           failures=["这一步没跑完（%s: %s）" % (type(exc).__name__, exc)])
-        for port in self.reverses:
-            # 撤 reverse 也是「收拾」，不是判据：adb 卡住时它超时，判决不许跟着变。
-            try:
-                self.adb.run("reverse", "--remove", "tcp:%d" % port, check=False)
-            except EnvError as exc:
-                print("[窗口] 撤 reverse tcp:%d 没做完（%s）" % (port, exc), flush=True)
+        self._run_steps((self.rotate, self.back_keep, self.back_settle,
+                         self.exit_elsewhere, self.system_bars, self.error_page))
+        # 撤 reverse 也是「收拾」，不是判据：adb 卡住时它超时，判决不许跟着变。
+        self._close_reverses()
         self.report.setdefault("window", {})["reattaches"] = self.reattaches
 
     def _wake(self) -> None:
@@ -894,7 +1115,7 @@ class WindowRing:
         nodes = self._wait_text(BACK_BUSY, timeout=8.0)
         finish = find_text(nodes, BACK_FINISH)
         failures: list[str] = []
-        settled = False
+        reached_settle = False
         if find_text(nodes, BACK_BUSY) is None:
             failures.append("结算前按返回没出现「%s」对话框（dump：%s）"
                             % (BACK_BUSY, "｜".join(texts_of(nodes)[:5]) or "空"))
@@ -908,8 +1129,8 @@ class WindowRing:
                 failures.append("点「结束并结算」之后页面没弹出确认框（confirm.dialog）")
             else:
                 self._call(self.page.tap, '[data-id="confirm.settle"]')
-                settled = self._wait_screen("settle", timeout=30.0)
-                if not settled:
+                reached_settle = self._wait_screen("settle", timeout=30.0)
+                if not reached_settle:
                     failures.append("点了「结算」之后 30 s 内没到结算屏（当前 %r）"
                                     % self._state().get("screen"))
         time.sleep(1.0)
@@ -929,15 +1150,17 @@ class WindowRing:
                    dialog=texts_of(nodes)[:6],
                    screen_after=after.get("screen"), phase_after=after.get("phase"),
                    sessions={"before": before.get("sessions"), "after": after.get("sessions")},
-                   settled=settled, failures=failures)
+                   reached_settle=reached_settle, failures=failures)
 
     # -- 4 别处退出 -------------------------------------------------
     def exit_elsewhere(self) -> None:
         """首页与结算屏按返回：壳不在前台了，且**不弹**任何对话框。
 
-        「退出了」的硬判据是**焦点离开壳的 Activity**，不是 `pidof` 空：`finish()` 之后
-        进程会被系统留成缓存态（Android 本来就不杀缓存进程，这台 MIUI 也一样），
-        拿 `pidof` 当判据会恒红。`pidof` 照样写进读数，空了是加分项。
+        「退出了」的硬判据是**焦点读到、且不在壳的 Activity 里**（评审第 3 条）：
+        - 焦点读空（`dumpsys window` 那一拍没打出 `mCurrentFocus`）不算退出 —— 读空是
+          「没读到」，不是「离开了壳」，判它退出等于把没验过判成验过；
+        - `pid` / `cached_process` 只当读数：`finish()` 之后进程被系统留成缓存态是 Android
+          13+ 的常态（这台 MIUI 也一样），**进程缓存不判红**。
         """
         out: dict[str, Any] = {}
         failures: list[str] = []
@@ -951,7 +1174,7 @@ class WindowRing:
         settled["dialog"] = asked.get("text") if asked else None
         out["settle"] = settled
         if not settled["exited"]:
-            failures.append("结算屏按返回还停在壳里（焦点 %s）" % (settled["focus"] or "-"))
+            failures.append("结算屏按返回没退出：%s" % _exit_note(settled))
         if asked is not None:
             failures.append("结算屏按返回弹了对话框：%s" % asked.get("text"))
         # (b) 首页：重开一扇窗（同一台内核）。内核这会儿是 reviewing，壳重新加载会**直接落在
@@ -969,7 +1192,7 @@ class WindowRing:
         home["sessions"] = sessions_home
         out["home"] = home
         if not home["exited"]:
-            failures.append("首页按返回还停在壳里（焦点 %s）" % (home["focus"] or "-"))
+            failures.append("首页按返回没退出：%s" % _exit_note(home))
         if asked_home is not None:
             failures.append("首页按返回弹了对话框：%s" % asked_home.get("text"))
         count = sessions_count(sessions_home)
@@ -1093,80 +1316,6 @@ class WindowRing:
                    failures=failures)
 
     # -- 读数与动作 -------------------------------------------------
-    def _call(self, work: Any, *args: Any) -> Any:
-        """跑一次 CDP 调用；连接断了就先重接再跑（见 `_reattach`）。
-
-        为什么允许重接：这台平板上 adb 的转发会掉（transport 一抖 `forward` 全没了；
-        2026-11-29 实测每次都在开跑约 40 s 处掉一次），表现是 CDP 抛「连接断了」。
-        **页面本身没动**，重接之后 `session.index` / `phase` 还在 —— 所以重接不降低判据：
-        它只把「链路抖了」和「产品红了」分开。重接不上就把原来的错抛出去，那才是红。
-        """
-        last: Exception | None = None
-        for attempt in range(3):
-            try:
-                return work(*args)
-            except cdp_mod.CDPError as exc:
-                last = exc
-                if not self._reattach():
-                    time.sleep(2.0)
-        raise last if last is not None else cdp_mod.CDPError("CDP 调用没跑成")
-
-    def _wait_transport(self, timeout: float = 20.0) -> bool:
-        """等这台设备重新出现在 `adb devices` 里（WiFi 抖一下 adb 会整条断掉）。"""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                out = self.adb.run("devices", check=False, timeout=8.0)
-                if self.adb.serial and self.adb.serial in out and "device" in out:
-                    return True
-                if self.adb.serial and ":" in self.adb.serial:
-                    # WiFi 的 adb 断线不会自己回来：`adb connect` 是唯一的重连动作
-                    self.adb.run("connect", self.adb.serial, check=False, timeout=10.0)
-            except EnvError:
-                pass
-            time.sleep(1.0)
-        return False
-
-    def _reattach(self) -> bool:
-        """重开 `adb forward` 并接到同一条页面上（不重启壳、不重载页面）。
-
-        先等设备回到 `adb devices`（transport 掉了要先回来），再撤旧规则、建新规则：
-        旧规则常在，`adb forward` 会报 `already in use`，重接就成了「永远接不上」。
-        接不上时把现场（pid / socket / 异常）记进 `self.reattach_note`，报告里才说得清
-        是「壳没了」还是「链路断了」。
-        """
-        try:
-            if not self._wait_transport():
-                raise EnvError("设备没回到 adb devices（transport 断了）")
-            pid = (self.adb.shell("pidof %s" % APK_PKG, check=False, timeout=10.0) or "").strip()
-            if not pid:
-                raise EnvError("壳的进程不在了（pidof 空）")
-            sock = wait_webview_socket(self.adb, timeout=6.0, pid=pid)
-            self.adb.run("forward", "--remove", "tcp:%d" % self.port, check=False)
-            self.adb.run("forward", "tcp:%d" % self.port, "localabstract:%s" % sock)
-            target = wait_target(self.port, "", timeout=6.0, any_page=True)
-            fresh = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
-            fresh.touch_mode = True
-            old, self.page = self.page, fresh
-            try:
-                old.close()
-            except Exception:                     # noqa: BLE001
-                pass
-            self.reattaches += 1
-            self.reattach_note = "pid=%s sock=%s target=%s" % (pid, sock, target.get("url"))
-            print("[窗口] ↻ 连接断了，重接第 %d 次（%s）" % (self.reattaches, sock), flush=True)
-            return True
-        except Exception as exc:                  # noqa: BLE001 — 重接不上就是真红
-            self.reattach_note = "重接失败（%s: %s）" % (type(exc).__name__, exc)
-            return False
-
-    def _state(self) -> dict[str, Any]:
-        return dict(self._call(self.page.eval_js, STATE_JS) or {})
-
-    def _vp(self) -> dict[str, Any]:
-        got = (self._call(probe, self.page, contract.HIT_MIN).get("vp") or {})
-        return {"w": got.get("w"), "h": got.get("h"), "dpr": got.get("dpr")}
-
     def _dump(self) -> list[dict[str, Any]]:
         """`uiautomator dump` → 有文本的节点。三次都空就给空表（判据自己会说读不到）。
 
@@ -1221,77 +1370,38 @@ class WindowRing:
                                check=False) or "").strip()
 
     def _exited(self, timeout: float = 8.0) -> dict[str, Any]:
-        """按返回之后「退出了」的读数：焦点离开壳（硬）＋ 进程与任务行（软）。
+        """按返回之后「退出了」的读数：**焦点读到且不在壳里**才算退（评审第 3 条）。
 
-        判据只看焦点：`finish()` 之后进程被系统留成缓存态是正常行为，拿 `pidof` 当硬判据
-        会把「Android 没杀缓存进程」判成「应用没退出」。
+        改前两个坑：焦点**读空**也判过（`APK_PKG not in ""` 恒真），而 `pidof` 又只当加分项
+        写在注释里、字段叫 `task_lines`，读报告的人看不出「进程缓存不判红」这个口径。
+        改后：`focus` / `focus_read` / `pid` / `cached_process` 四个字段，判据只看前两个。
         """
         deadline = time.monotonic() + timeout
         focus = ""
         while time.monotonic() < deadline:
             focus = self._focus()
-            if APK_PKG not in focus:
+            if focus and APK_PKG not in focus:
                 break
             time.sleep(0.3)
-        return {"exited": APK_PKG not in focus, "focus": focus,
-                "pid": self._pid(), "task_lines": self._task_lines()}
+        read = bool(focus)
+        return {"exited": read and APK_PKG not in focus, "focus": focus or None,
+                "focus_read": read, "pid": self._pid(),
+                "cached_process": self._cached_process()}
 
-    def _task_lines(self) -> int:
+    def _cached_process(self) -> int:
+        """`dumpsys activity activities` 里提到 `juejinshu` 的行数 —— **读数，不判红**。
+
+        `finish()` 之后任务记录仍留几行（Android 13+ 的常态），所以它只进报告；
+        判据只看焦点（见 `_exited`）。
+        """
         out = self.adb.shell("dumpsys activity activities | grep -c juejinshu", check=False) or "0"
         try:
             return int(str(out).strip().splitlines()[0])
         except (ValueError, IndexError):
             return -1
 
-    def _wait_screen(self, name: str, timeout: float = 25.0) -> bool:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                if self._state().get("screen") == name:
-                    return True
-            except Exception:                     # noqa: BLE001 — 页面正在导航，等下一拍
-                pass
-            time.sleep(0.25)
-        return False
 
-    def _wait_js(self, expression: str, timeout: float = 10.0) -> bool:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                if self._call(self.page.eval_js, expression):
-                    return True
-            except Exception:                     # noqa: BLE001 — 页面正在导航，等下一拍
-                pass
-            time.sleep(0.2)
-        return False
-
-    def _open(self, url: str, *, any_page: bool = False) -> None:
-        """换一扇壳窗口。`open_window` 仍是设备环的**唯一**入口 —— 这里只负责收掉上一扇。"""
-        old_page, old_port = self.page, self.port
-        port, _target, page = open_window(self.adb, url, apk=True, any_page=any_page)
-        if old_port and old_port != port:
-            self.adb.run("forward", "--remove", "tcp:%d" % old_port, check=False)
-        try:
-            old_page.close()
-        except Exception:                         # noqa: BLE001 — 关旧会话失败不该把判据带红
-            pass
-        self.page, self.port = page, port
-
-    def _step(self, at: str, **fields: Any) -> dict[str, Any]:
-        failures = [line for line in (fields.pop("failures", None) or []) if line]
-        entry: dict[str, Any] = {"at": at}
-        entry.update(fields)
-        entry["failures"] = failures
-        entry["ok"] = not failures
-        if self.reattach_note:
-            entry["cdp"] = self.reattach_note
-        self.report["steps"].append(entry)
-        print("[窗口] %-22s %s" % (at, "绿" if not failures else "红 %d 条" % len(failures)),
-              flush=True)
-        return entry
-
-
-class ContainerRing:
+class ContainerRing(_ShellRing):
     """壳里的四条触摸行为判据：长按菜单 / 双击不缩放 / 软键盘 / overscroll（P3 票 02）。
 
     P2 把这些行为只在 **Edge** 上量过；壳是另一个宿主，系统会抢在前面（长按弹「复制/搜索」、
@@ -1305,20 +1415,22 @@ class ContainerRing:
     （这一票只给探针加了 `vp.scale` / `vp.offX/Y` / `doc.seTop/seSH` 四个「只增不改」的字段），
     人路径全部走既有旅程（`drawings` 的右键/长按菜单、`first_run` 的下单与键盘）。
 
-    跑在几何环之后；与 `--window` 并存时谁先都行（本文件把它排在 `--window` 后面）。
-    结果汇进主报告的 `container` 块（与 `WindowRing` 的 `window` 块同一个形状），
-    报告落 `analysis/reports/tablet-device-container.json`（独立文件，不盖票 04 的
-    `tablet-device.json`）；四条的红照样汇进 `report["failures"]` → 退出码 ——
-    换个文件写不等于换个标准。
+    跑在几何环之后。四条的红照样汇进主报告的 `container` 块（与 `WindowRing` 的 `window`
+    块同一个形状）与 `report["failures"]` → 退出码 —— 换个文件写不等于换个标准。
+
+    **与 `--window` 互斥**（`main()` 拦成退出 2）：两环同跑会让 adb 卡死（`AGENTS.md` T11），
+    所以「重开壳回训练屏」那条路径（`_ensure_live`）在正式命令里永远走不到 —— 报告里记
+    `ensure_live_verified = False`，别把它读成验过。
+
+    **术语**：这里的 container = **宿主容器（调试壳）**；交付形态的「容器」见 `GLOSSARY.md`。
     """
+
+    TAG = "容器"
+    STEP_PREFIX = "container"
 
     def __init__(self, adb: Adb, page: cdp_mod.CDP, port: int, report: dict[str, Any], *,
                  kernel_url: str, index_html: Path | None = None) -> None:
-        self.adb = adb
-        self.page = page
-        self.port = port
-        self.report = report
-        self.kernel_url = kernel_url
+        super().__init__(adb, page, port, report, kernel_url=kernel_url)
         #: 本环自己的报告（独立文件）：四条 + 读数 + 判决。
         self.out: dict[str, Any] = {"kind": "tablet-device-container", "steps": [],
                                     "failures": [], "env": {}, "menu": {}}
@@ -1330,12 +1442,10 @@ class ContainerRing:
         except OSError as exc:
             self.menu_ids = []
             self.menu_error = str(exc)
-        #: CDP 断线重接（与窗口环同一套：转发会掉，页面没动）。
-        self.reattaches = 0
 
     # -- 跑 ---------------------------------------------------------
     def run(self) -> None:
-        """四步按票的顺序跑。一步炸了只登记，不拖累后面的。"""
+        """四步按票的顺序跑。一步炸了只登记，不拖累后面的（adb 卡死走环境不合格，退 2）。"""
         self.out["menu"] = {"source": str(INDEX_HTML.relative_to(REPO)),
                             "items": self.menu_ids, "items_count": len(self.menu_ids),
                             "draw_count": sum(1 for i in self.menu_ids
@@ -1358,13 +1468,11 @@ class ContainerRing:
                                                check=False) or "").strip()}
         except EnvError as exc:
             self.out["env"] = {"ime_cmd": IME_CMD, "read_error": str(exc)}
-        for step in (self.long_press_menu, self.double_tap, self.soft_keyboard, self.overscroll):
-            try:
-                print("[容器] → %s" % step.__name__, flush=True)
-                step()
-            except Exception as exc:              # noqa: BLE001 — 设备抖动要变成读数，不是 traceback
-                self._step("container.%s" % step.__name__.replace("_", "-"),
-                           failures=["这一步没跑完（%s: %s）" % (type(exc).__name__, exc)])
+        # 重开壳那条路径只在两环同跑时才会走到，而那条组合已被拦（T11）：**没有真机读数**。
+        # 报告里点名，别让后来的人把它当成「验过的分支」。
+        self.report["ensure_live_verified"] = False
+        self._run_steps((self.long_press_menu, self.double_tap, self.soft_keyboard,
+                         self.overscroll))
         self.finalize()
 
     def finalize(self) -> dict[str, Any]:
@@ -1372,18 +1480,23 @@ class ContainerRing:
 
         判决只算一遍：`out["failures"]` 来自四个 step 行，`report["container"]` 带上同一个
         `ok` —— 四条的红也会由主流程汇进 `report["failures"]` → 退出码，
-        所以不存在「这个块绿了就算绿」。
+        所以不存在「这个块绿了就算绿」。adb 卡死那类走 `out["env_failures"]`（退 2）。
         """
+        env_failures = list(getattr(self, "env_failures", []) or [])
         self.out["reattaches"] = self.reattaches
         self.out["failures"] = [line for entry in self.out["steps"]
                                 for line in entry.get("failures") or []]
-        self.out["verdict"] = "fail" if self.out["failures"] else "pass"
+        self.out["env_failures"] = env_failures
+        self.out["verdict"] = ("env" if env_failures else
+                               ("fail" if self.out["failures"] else "pass"))
         block = self.report.setdefault("container", {})
         block.update({"enabled": True, "shell": APK_PKG,
                       "expect_viewport": list(CONTAINER_VIEWPORT),
                       "menu": self.out.get("menu"), "env": self.out.get("env"),
                       "steps": [entry.get("at") for entry in self.out["steps"]],
                       "failures": list(self.out["failures"]),
+                      "env_failures": env_failures,
+                      "ensure_live_verified": False,
                       "ok": self.out["verdict"] == "pass",
                       "reattaches": self.reattaches})
         return block
@@ -1392,12 +1505,18 @@ class ContainerRing:
     def long_press_menu(self) -> None:
         """真触摸长按图表空白 600 ms → 我们那 19 项菜单 → 点「水平线」→ 菜单收起、工具装上。
 
+        手势**走 `journey.run_step`**（票 P3-02 的 Testing Decisions：判据仍走同一条旅程
+        入口）：`{"op": "long_press", ...}`，与 sim / 真机旅程是同一份派发逻辑，不是容器环
+        另写一套触摸。落点仍由 `_blank_point()` 算（`chart.canvas` + `elementFromPoint`
+        复核空白），再折算成 `svg.chart-svg` 的 `rx/ry` 交给旅程 —— 坐标一个像素都没挪。
+
         这一条同时证明**系统的长按（复制/搜索）没把我们的菜单顶掉**：系统菜单在的时候
         `chart.menu` 不会可见，那一项也点不中，`armedTool` 读不到 —— 判据自然红。
         """
         self._ensure_live()
         point = self._blank_point()
-        self._call(lambda: self.page.touch_long_press(point[0], point[1], ms=LONG_PRESS_MS))
+        ratio = self._chart_ratio(point)
+        gesture = self._gesture("long_press", rx=ratio[0], ry=ratio[1], hold_ms=LONG_PRESS_MS)
         shown = self._wait_js(visible_js('[data-id="chart.menu"]'), timeout=10.0)
         got = self._menu_state()
         pressed = MENU_ITEM
@@ -1431,6 +1550,7 @@ class ContainerRing:
             except cdp_mod.CDPError:
                 pass
         self._step("container.long-press-menu", point=[round(point[0], 1), round(point[1], 1)],
+                   rxry=[ratio[0], ratio[1]], gesture=gesture,
                    hold_ms=LONG_PRESS_MS, menu_shown=shown, pressed=pressed,
                    items_in_page=got.get("items"), items_in_html=len(self.menu_ids),
                    draw_items_in_page=got.get("draw_items"), armed_tool=armed_tool,
@@ -1439,7 +1559,13 @@ class ContainerRing:
     # -- 2 双击不缩放 / 捏合 --------------------------------
     def double_tap(self) -> None:
         """双击图上空白（两次 <300 ms）→ `visualViewport.scale` 仍是 1、文档尺寸不变。
-        再捏合一次（`cdp.touch_pinch`）证明缩放只走那条路，然后收回原状。"""
+        再捏合一次（`cdp.touch_pinch`）证明缩放只走那条路，然后收回原状。
+
+        **保留手写派发**：`journey.run_step` 里没有「90 ms 两连击」与「真 IME」对应的 op
+        （`long_press` / `touch_drag` / `pinch` 有，两连击与 IME 没有），所以这两条留在本文件；
+        判据仍是纯函数（`zoom_failures` / `pinch_failures` / `keyboard_failures`），
+        与前面两条同一条口径 —— 手势派发走了旅程，判据从来没走两套。
+        """
         self._ensure_live()
         before = self._probe()
         point = self._blank_point()
@@ -1511,6 +1637,12 @@ class ContainerRing:
 
         「不用 JS `.click()`」是这一条的全部意义：JS 点击绕过了触摸坐标，
         而键盘把可视视口顶矮之后，按布局坐标算出来的触点会偏（`docs/05` §13.3 第 3 条）。
+        `order.submit` 的盒子**只量一次**（键盘弹出那一刻，算触点用）—— 旧版在点之前又量了
+        一次、拿两次的差当判据，可中间没有任何动作，那个差恒为 0（评审第 4 条）。
+
+        **保留手写派发**：`journey.run_step` 里没有「90 ms 两连击」与「真 IME」对应的 op
+        （手势 op 只有 `long_press` / `touch_drag` / `pinch`），所以本步自己派发；
+        判据仍是纯函数 `keyboard_failures`。
         """
         self._ensure_live()
         vp_before = self._probe().get("vp") or {}
@@ -1522,7 +1654,6 @@ class ContainerRing:
         trades_before = state_before.get("trades")
         ime = None
         submit_box = None
-        submit_then = None
         vp_ime: dict[str, Any] = {}
         dialog_open = False
         qty_after = None
@@ -1538,7 +1669,6 @@ class ContainerRing:
                 submit_box = self._box('[data-id="order.submit"]')
                 if submit_box is not None:
                     sx, sy = dispatch_point(submit_box, vp_ime)
-                    submit_then = self._box('[data-id="order.submit"]')
                     self._call(self.page.tap_at, sx, sy)  # 真触摸，不是 JS click
                 else:
                     failures.append("键盘弹出时读不到 order.submit 的盒子")
@@ -1556,17 +1686,19 @@ class ContainerRing:
                 if not filled:
                     failures.append("键盘开着时点了 order.submit，20 s 内持仓没变（没成交）")
                 failures += keyboard_failures(
-                    ime_shown=ime, submit_before=submit_box, submit_after=submit_then,
+                    ime_shown=ime, submit_before=submit_box,
                     qty_before=qty_before, qty_after=qty_after, dialog_open=dialog_open)
         finally:
             # 收键盘：键盘还开着就按一次返回（系统是「先收键盘」那一档）；再量视口。
-            still = parse_ime_shown(self.adb.shell(IME_CMD, check=False) or "")
-            if still:
+            ime_now = parse_ime_shown(self.adb.shell(IME_CMD, check=False) or "")
+            if ime_now:
                 self.adb.shell("input keyevent KEYCODE_BACK", check=False)
                 time.sleep(1.2)
-        settled = self._wait_ime(False, timeout=8.0)
+        # `still_shown` = 按了一次返回、键盘**还开着**（旧名 `settled` 读起来像「收好了」，
+        # 实际值是反的：评审第 5 条）。
+        still_shown = self._wait_ime(False, timeout=8.0)
         vp_after = self._probe().get("vp") or {}
-        if settled:
+        if still_shown:
             failures.append("按了一次返回，软键盘还开着（%s 仍为 true）" % IME_CMD)
         want = tuple(CONTAINER_VIEWPORT)
         if (vp_after.get("w"), vp_after.get("h")) != want:
@@ -1574,9 +1706,10 @@ class ContainerRing:
                             % (vp_after.get("w"), vp_after.get("h"), want[0], want[1]))
         state_final = self._state()
         self._step("container.soft-keyboard",
-                   ime={"shown_after_tap": ime, "hidden_after_submit": not settled},
+                   ime={"shown_after_tap": ime, "still_shown_after_back": still_shown,
+                        "hidden_after_submit": still_shown is False},
                    viewport={"before": vp_before, "after": vp_after, "with_ime": vp_ime},
-                   submit_box=submit_box, submit_box_recheck=submit_then,
+                   submit_box=submit_box,
                    qty={"before": qty_before, "after": qty_after,
                         "test_before": state_before.get("qty_test"),
                         "test_after": state_final.get("qty_test")},
@@ -1586,6 +1719,13 @@ class ContainerRing:
     # -- 4 overscroll ------------------------------------------------
     def overscroll(self) -> None:
         """在图表区用真手指上下拖 → 页面文档不滚、文档高度不长、没有下拉刷新。
+
+        三下都走 `journey.run_step` 的 `{"op": "touch_drag", ...}`（与 sim / 真机旅程同一条
+        入口）。起点是 `_blank_point()` 那个复核过的空白点，后两下接上一动的终点：
+        `journey` 的 `dy` 是**相对 `rx/ry` 那个点**、`dy1` 是**相对起点**，所以这里把「绝对
+        位移」折成相对量（起 +120 / −160 / +40，止 −160 / +260 / +420）—— 落点与手写版逐点相同。
+        中间采样点数用旅程默认的 8（手写版是 10/12/12）：判据看的是文档有没有滚/重载，
+        不是中间派发了几个采样点。
 
         「下拉刷新」在 WebView 里的表现是页面重载：`train.start` 会回来（训练屏消失）、
         `session.index` 归零。所以判据同时读这三样，不只读 `scrollTop`。
@@ -1597,14 +1737,14 @@ class ContainerRing:
         home_before = bool(self._call(self.page.eval_js,
                                       "!!document.querySelector('[data-id=\"train.start\"]')"))
         point = self._blank_point()
-        x, y = point
+        ratio = self._chart_ratio(point)
+        gestures: list[str] = []
         # 上划、下划、再狠狠往下拉一把（下拉刷新那一划），三下都用真手指
-        self._call(lambda: self.page.touch_drag(x, y + 120.0, x, y - 160.0, steps=10))
-        time.sleep(0.6)
-        self._call(lambda: self.page.touch_drag(x, y - 160.0, x, y + 260.0, steps=12))
-        time.sleep(0.6)
-        self._call(lambda: self.page.touch_drag(x, y + 40.0, x, y + 420.0, steps=12))
-        time.sleep(1.4)
+        for start_dy, end_dy, wait in ((120.0, -160.0, 0.6), (-160.0, 260.0, 0.6),
+                                       (40.0, 420.0, 1.4)):
+            gestures.append(self._gesture("touch_drag", rx=ratio[0], ry=ratio[1],
+                                          dy=start_dy, dy1=end_dy - start_dy))
+            time.sleep(wait)
         after = self._probe()
         state_after = self._state()
         url_after = str(self._call(self.page.eval_js, "location.href") or "")
@@ -1617,6 +1757,7 @@ class ContainerRing:
             index_before=state_before.get("index"), index_after=state_after.get("index"),
             on_home={"before": home_before, "after": home_after})
         self._step("container.overscroll",
+                   rxry=[ratio[0], ratio[1]], gestures=gestures,
                    scroll={"seTop_before": (before.get("doc") or {}).get("seTop"),
                            "seTop_after": (after.get("doc") or {}).get("seTop"),
                            "seSH_before": (before.get("doc") or {}).get("seSH"),
@@ -1630,47 +1771,43 @@ class ContainerRing:
                    failures=failures)
 
     # -- 读数与动作 -------------------------------------------------
-    def _call(self, work: Any, *args: Any) -> Any:
-        """跑一次 CDP 调用；连接断了就重接再跑（与窗口环同一套口径，见 `WindowRing._call`）。"""
-        last: Exception | None = None
-        for _ in range(3):
-            try:
-                return work(*args)
-            except cdp_mod.CDPError as exc:
-                last = exc
-                if not self._reattach():
-                    time.sleep(1.5)
-        raise last if last is not None else cdp_mod.CDPError("CDP 调用没跑成")
+    def _gesture(self, op: str, **fields: Any) -> str:
+        """把一次手势交给 `journey.run_step`（与 sim / 真机旅程同一个入口）。
 
-    def _reattach(self) -> bool:
-        """重开 `adb forward` 接到同一条页面（不重启壳、不重载页面）。"""
-        try:
-            pid = (self.adb.shell("pidof %s" % APK_PKG, check=False, timeout=10.0) or "").strip()
-            if not pid:
-                return False
-            sock = wait_webview_socket(self.adb, timeout=6.0, pid=pid)
-            self.adb.run("forward", "--remove", "tcp:%d" % self.port, check=False)
-            self.adb.run("forward", "tcp:%d" % self.port, "localabstract:%s" % sock)
-            target = wait_target(self.port, "", timeout=6.0, any_page=True)
-            fresh = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
-            fresh.touch_mode = True
-            old, self.page = self.page, fresh
-            try:
-                old.close()
-            except Exception:                     # noqa: BLE001
-                pass
-            self.reattaches += 1
-            print("[容器] ↻ 连接断了，重接第 %d 次（%s）" % (self.reattaches, sock), flush=True)
-            return True
-        except Exception:                         # noqa: BLE001 — 重接不上就是真红
-            return False
+        `probes` 每次新建：容器环不产体验探针（那是 `tablet_journey` 的事），
+        但 `run_step` 的签名要它；`long_press` / `touch_drag` 两条 op 不读探针，
+        探针装不装得上都不影响判据。
+        """
+        app = _PageApp(self.page)
+        step = dict(fields)
+        step["op"] = op
+        return str(journey_mod.run_step(app, probe_mod.Probes(app), step, {"clicks": 0}))
 
-    def _probe(self) -> dict[str, Any]:
-        return (self._call(probe, self.page, contract.HIT_MIN) or {})
+    def _chart_ratio(self, point: Sequence[float]) -> tuple[float, float]:
+        """视口坐标 → `svg.chart-svg` 里的比例（`journey` 的 `rx/ry` 口径）。
 
-    def _state(self) -> dict[str, Any]:
-        """当前屏 / 相位 / 游标 / 局数 / 持仓（`STATE_JS` 一次读完）。"""
-        return dict(self._call(self.page.eval_js, STATE_JS) or {})
+        `_blank_point` 用的是 `chart.canvas` + `elementFromPoint` 复核（空白点），
+        这里只把它折算成旅程认得的那对比例；`run_step` 会按同一只盒子把点算回来，
+        所以落点不变。读不到那只盒子时回落到整块视口 —— 那样 `run_step` 自己红在
+        「找不到 svg.chart-svg」上，不用在两条路上各判一次。
+        """
+        box = self._call(self.page.eval_js,
+                         "(() => {const svg = document.querySelector('svg.chart-svg');"
+                         " if (!svg) return null; const r = svg.getBoundingClientRect();"
+                         " return {x: r.left, y: r.top, w: r.width, h: r.height}; })()")
+        if not box:
+            vp = self._probe().get("vp") or {}
+            box = {"x": 0.0, "y": 0.0, "w": vp.get("w") or 1363.0, "h": vp.get("h") or 909.0}
+        width, height = float(box.get("w") or 0.0), float(box.get("h") or 0.0)
+        if width <= 0 or height <= 0:
+            return 0.5, 0.30
+        return (round((float(point[0]) - float(box.get("x") or 0.0)) / width, 6),
+                round((float(point[1]) - float(box.get("y") or 0.0)) / height, 6))
+
+    def _record(self, at: str, entry: dict[str, Any]) -> None:
+        """容器环写两本：主报告（→ 退出码）与本环的独立文件（→ `tablet-device-container.json`）。"""
+        self.out["steps"].append(entry)
+        self.report["steps"].append(dict(entry))
 
     def _menu_state(self) -> dict[str, Any]:
         """页面里此刻有几个菜单项（两个选择器各数一遍，报告里说得清是「窄了」还是「少了」）。"""
@@ -1731,54 +1868,26 @@ class ContainerRing:
             time.sleep(0.5)
         return last
 
-    def _wait_js(self, expression: str, timeout: float = 10.0) -> bool:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                if self._call(self.page.eval_js, expression):
-                    return True
-            except Exception:                     # noqa: BLE001 — 页面正在导航，等下一拍
-                pass
-            time.sleep(0.2)
-        return False
-
     def _ensure_live(self) -> None:
-        """把界面弄到**训练屏、当前这局**上（`--window` 跑完可能停在别的内核上）。
+        """把界面弄到**训练屏、当前这局**上（上一条命令可能停在别的内核上）。
 
-        先看现在是不是 `data-screen=live`；不是就用 `open_window` 重开一扇壳窗口（设备环的
-        唯一入口），点「开始训练」，等训练屏。已经在训练屏就一个字节都不动 ——
-        只有 `--window` 并存时这一步才会真的动手。
+        先看现在是不是 `data-screen=live`；不是就 `_open` 重开一扇壳窗口（设备环的唯一入口），
+        点「开始训练」，等训练屏。已经在训练屏就一个字节都不动。
+
+        **这条重开路径未验证（无真机读数）**：它只在 `--window` 与 `--container` 同跑时才会
+        真的动手，而那条组合已被 `main()` 拦成退出 2（T11：窗口环密集 `uiautomator dump` 会让
+        adb 卡死）—— 本文件没有任何一次真机跑走到过这里。报告里记
+        `ensure_live_verified = False`，别把它读成「验过」。
         """
         if self._state().get("screen") == "live":
             return
-        old_page, old_port = self.page, self.port
-        port, _target, page = open_window(self.adb, self.kernel_url, apk=True)
-        if old_port and old_port != port:
-            self.adb.run("forward", "--remove", "tcp:%d" % old_port, check=False)
-        try:
-            old_page.close()
-        except Exception:                         # noqa: BLE001
-            pass
-        self.page, self.port = page, port
+        self._open(self.kernel_url)
         self._wait_js("(function(){return !!document.querySelector('[data-id=\"train.start\"]')})()",
                       timeout=45.0)
         self._call(self.page.tap, '[data-id="train.start"]')
         if not wait_live(self.page, timeout=40.0):
             raise EnvError("容器复核进不了训练屏（train.start 点了没反应）")
         time.sleep(1.5)
-
-    def _step(self, at: str, **fields: Any) -> dict[str, Any]:
-        """写一行读数：主报告（→ 退出码）与本环的报告（独立文件）各一份。"""
-        failures = [line for line in (fields.pop("failures", None) or []) if line]
-        entry: dict[str, Any] = {"at": at}
-        entry.update(fields)
-        entry["failures"] = failures
-        entry["ok"] = not failures
-        self.out["steps"].append(entry)
-        self.report["steps"].append(dict(entry))
-        print("[容器] %-28s %s" % (at, "绿" if not failures else "红 %d 条" % len(failures)),
-              flush=True)
-        return entry
 
 
 # --------------------------------------------------------------------------- 主流程
@@ -1875,14 +1984,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                              % APK_ACT)
     parser.add_argument("--window", action="store_true",
                         help="窗口语义（P3 票 01）：几何环跑完再量六步 —— 旋转回位 / 返回键两分支 / "
-                             "别处退出 / 系统栏临时唤出 / 错误页。**必须配 --apk**（这些语义属于调试壳）")
+                             "别处退出 / 系统栏临时唤出 / 错误页。**必须配 --apk**（这些语义属于调试壳）；"
+                             "与 --container 互斥（同给退出 2，T11）")
     parser.add_argument("--container", action="store_true",
                         help="容器复核（P3 票 02）：几何环跑完再量四条 —— 长按权限菜单 / 双击不缩放 / "
-                             "软键盘顶坐标 / overscroll。**必须配 --apk**；报告落 %s"
+                             "软键盘顶坐标 / overscroll。**必须配 --apk**；与 --window 互斥（同给退出 2）；"
+                             "这里的 container = **宿主容器（调试壳）**（WebView + PC 上的内核，"
+                             "不嵌 CPython），交付形态的「容器」见 GLOSSARY.md；报告落 %s"
                              % CONTAINER_REPORT.name)
     args = parser.parse_args(argv)
     if args.doctor:
         return doctor(args)
+    if args.window and args.container:
+        # 互斥不是洁癖：窗口环密集 `uiautomator dump` 会让 adb 整条卡死（T11），
+        # 同跑的产物是一份「环境不合格」的报告，还得多花一次 reconnect。
+        print("[tablet] --window 与 --container 分开跑：窗口环密集 uiautomator dump 会让 adb 卡死（T11）")
+        return 2
     if args.window and not args.apk:
         print("[tablet] 窗口语义只属于调试壳：--window 必须配 --apk"
               "（Edge 里没有沉浸态、也没有返回键语义）")
@@ -2072,8 +2189,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ring.run()
                 page, forward_port = ring.page, ring.port
         # 容器复核（P3 票 02）：几何环跑完之后追加四条，跑在训练屏上。
-        # 与 `--window` 并存时谁先都行（这里排在它后面）；只在 `--apk --container` 下发生 ——
-        # 默认路径（Edge 几何环）一个字节都不动。
+        # 与 `--window` **互斥**（`main()` 已拦；同跑会让 adb 卡死，T11）；只在
+        # `--apk --container` 下发生 —— 默认路径（Edge 几何环）一个字节都不动。
         if args.container:
             ring = ContainerRing(adb, page, forward_port, report, kernel_url=url)
             if not entered:
