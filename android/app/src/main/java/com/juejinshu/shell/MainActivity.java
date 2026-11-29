@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
@@ -14,6 +15,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.window.OnBackInvokedDispatcher;
 
 /**
  * 调试壳（P3a）：一个 WebView，加载**已经在跑**的内核地址。
@@ -52,6 +54,7 @@ public class MainActivity extends Activity {
         // 沉浸必须在 setContentView 之后：`getInsetsController()` 要 DecorView，之前在 onCreate 里
         // 直接 NPE（2026-11-29 平板实测：壳启动即崩、`pidof` 空、devtools socket 不出现）
         hideSystemBars();
+        registerBack();
         load(urlFrom(getIntent()));
     }
 
@@ -69,9 +72,17 @@ public class MainActivity extends Activity {
         if (hasFocus) hideSystemBars();
     }
 
-    @SuppressWarnings("deprecation")
-    @Override
-    public void onBackPressed() {
+    /**
+     * 返回键语义的唯一实现（产品决定 Q4-a）：训练中先问一句，别处直接退出。
+     *
+     * <p>为什么不是「重写 `onBackPressed()` 就完事」：`targetSdk = 36`（`adr/0016` 决定 3），
+     * Android 13（API 33）起**预测性返回默认开启**，系统不再回调 `onBackPressed()`，改走
+     * `OnBackInvokedDispatcher`；没人注册回调时执行默认行为 = **直接 finish 掉 Activity**。
+     * 2026-11-29 真机实测就是这样：训练中按一下返回，`pidof` 当场变空、设备环那边看到的是
+     * 「CDP 连接断了」，而「这一局还在进行」对话框一次都没出现。所以两条通路都接到这里，
+     * 判断只留一份 —— 票里「返回键行为只有一处实现」这句话靠这个结构兑现。
+     */
+    private void handleBack() {
         web.evaluateJavascript(
                 "(function(){var s=(window.JJS&&JJS.state&&JJS.state.snap)||{};"
                         + "return (s.phase||'')+'|'+(s.screen||'');})()",
@@ -79,12 +90,29 @@ public class MainActivity extends Activity {
                     String raw = value == null ? "" : value.replace("\"", "");
                     if (raw.startsWith("training|")) {
                         askFinish();
-                    } else if (web.canGoBack()) {
-                        web.goBack();
                     } else {
+                        // 别处一律退出（产品决定 Q4-a「别处 → 退出」）。
+                        // 原来这里还有一条 `web.canGoBack()` → `goBack()`：壳里那个历史栈**永远非空**
+                        // —— 错误页是 `loadDataWithBaseURL` 写进去的，自己就占一格（2026-11-29 实测：
+                        // 错误页上连按两次返回，进程与焦点都不动），于是「别处按返回」什么也不发生。
+                        // 壳只加载一个地址，没有「上一页」这个概念，退出就是退出。
                         finish();
                     }
                 });
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        handleBack();                       // API < 33（minSdk 31）走这条
+    }
+
+    /** API 33+ 的返回键通路（预测性返回）。不注册 ≈「按返回就是直接退出」。 */
+    private void registerBack() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
     }
 
     /** 训练中按返回：一局的数据只有「结束并结算」才落存档，所以先问一句（产品决定 Q4-a）。 */

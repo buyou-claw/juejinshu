@@ -1,0 +1,633 @@
+{
+ "kind": "tablet-device",
+ "adb": "E:\\Android\\Sdk\\platform-tools\\adb.exe",
+ "device": {
+  "raw": [
+   "Physical size: 2272x3408",
+   "Physical density: 400",
+   "1",
+   "0",
+   "mInSplitScreen=false",
+   "mAppBounds=Rect(0, 0 - 3408, 2272)",
+   "M367FC",
+   "17"
+  ],
+  "size": "2272x3408",
+  "density": "400",
+  "split": false,
+  "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2272)",
+  "model": "M367FC",
+  "android": "17",
+  "user_rotation": "1"
+ },
+ "steps": [
+  {
+   "at": "home",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": null,
+    "touch": "true",
+    "targets": {
+     "total": 12,
+     "small": [],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [],
+   "screenshot": null
+  },
+  {
+   "at": "live",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 381,
+     "vol": 82.55,
+     "sub": 143.45
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 808.2,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 40,
+     "small": [],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [],
+   "screenshot": null
+  },
+  {
+   "at": "tap-next-x3",
+   "ok": true,
+   "index_before": 0,
+   "index_after": 3
+  },
+  {
+   "at": "portrait",
+   "probe": {
+    "viewport": {
+     "w": 909,
+     "h": 1363,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 653.4,
+     "vol": 141.57,
+     "sub": 266.03
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1262.2,
+    "doc": {
+     "h": 1363,
+     "viewport_h": 1363
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 40,
+     "small": [],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      }
+     ]
+    }
+   },
+   "bar_scroll": {
+    "sw": 1215,
+    "cw": 909,
+    "scrollLeft": 0,
+    "scrollable": true
+   },
+   "failures": [],
+   "deferred": [],
+   "notes": [],
+   "screenshot": null
+  },
+  {
+   "at": "landscape-again",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 381,
+     "vol": 82.55,
+     "sub": 143.45
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 808.2,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 40,
+     "small": [],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": []
+  },
+  {
+   "at": "window.rotate",
+   "viewport": {
+    "before": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "portrait": {
+     "w": 909,
+     "h": 1363,
+     "dpr": 2.5
+    },
+    "after": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    }
+   },
+   "screen": {
+    "before": "live",
+    "after": "live"
+   },
+   "index": {
+    "before": 3,
+    "after": 3
+   },
+   "failures": [],
+   "ok": true
+  },
+  {
+   "at": "window.back-keep",
+   "dialog": [
+    "这一局还在进行",
+    "按「结束并结算」会把这一局存档；按「继续训练」接着这一局。",
+    "继续训练",
+    "结束并结算"
+   ],
+   "index": {
+    "before": 3,
+    "after": 3
+   },
+   "phase_after": "training",
+   "screen_after": "live",
+   "failures": [],
+   "ok": true
+  },
+  {
+   "at": "window.back-settle",
+   "dialog": [
+    "这一局还在进行",
+    "按「结束并结算」会把这一局存档；按「继续训练」接着这一局。",
+    "继续训练",
+    "结束并结算"
+   ],
+   "screen_after": "settle",
+   "phase_after": "reviewing",
+   "sessions": {
+    "before": "0 局",
+    "after": "1 局"
+   },
+   "settled": true,
+   "failures": [],
+   "ok": true
+  },
+  {
+   "at": "window.exit-elsewhere",
+   "readouts": {
+    "settle": {
+     "exited": true,
+     "focus": "mCurrentFocus=Window{359afb6 u0 io.github.ccch1mneyyy.dsh_app/io.github.ccch1mneyyy.dsh_app.LauncherMist}",
+     "pid": "25180",
+     "task_lines": 22,
+     "dialog": null
+    },
+    "home": {
+     "exited": true,
+     "focus": "mCurrentFocus=Window{359afb6 u0 io.github.ccch1mneyyy.dsh_app/io.github.ccch1mneyyy.dsh_app.LauncherMist}",
+     "pid": "25481",
+     "task_lines": 22,
+     "dialog": null,
+     "sessions": "1 局"
+    }
+   },
+   "failures": [],
+   "ok": true
+  },
+  {
+   "at": "window.system-bars",
+   "swipe": "input swipe 1704 1 1704 113 250",
+   "logical": [
+    3408,
+    2272
+   ],
+   "rotation": "1",
+   "bars": {
+    "baseline": 1,
+    "after_swipe": 2,
+    "after_wait": 1
+   },
+   "systemui": {
+    "baseline": 0,
+    "after_swipe": 0,
+    "after_wait": 0
+   },
+   "lines": {
+    "shown": [
+     "InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=true flags= sideHint=TOP",
+     "InsetsSourceControl: {2e900000 mType=statusBars mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75145)/@0x6a0c11}",
+     "(fake) InsetsSourceControl: {2e900000 mType=statusBars mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=0, right=0, bottom=0} mLeash=null}",
+     "mSource=InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=true flags= sideHint=TOP",
+     "mControl=InsetsSourceControl mId=2e900000 mType=statusBars mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75145)/@0x6a0c11 mInitiallyVisible=false mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mSkipAnimationOnce=false mImeStatsToken=null",
+     "InsetsFrameProvider: {id=#2e900000, index=0, type=statusBars, source=FRAME, flags=[], insetsSize=Insets{left=0, top=82, right=0, bottom=0}}"
+    ],
+    "hidden": [
+     "InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=false flags= sideHint=TOP",
+     "InsetsSourceControl: {2e900000 mType=statusBars initiallyVisible mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75148)/@0xb4853ac}",
+     "mSource=InsetsSource id=2e900000 type=statusBars frame=[0,0][3408,82] visible=false flags= sideHint=TOP",
+     "mControl=InsetsSourceControl mId=2e900000 mType=statusBars mLeash=Surface(name=Surface(name=7d2639d StatusBar#116)/@0xc6d63e3 - animation-leash of insets_animation#75148)/@0xb4853ac mInitiallyVisible=true mSurfacePosition=Point(0, 0) mInsetsHint=Insets{left=0, top=82, right=0, bottom=0} mSkipAnimationOnce=false mImeStatsToken=null",
+     "InsetsFrameProvider: {id=#2e900000, index=0, type=statusBars, source=FRAME, flags=[], insetsSize=Insets{left=0, top=82, right=0, bottom=0}}",
+     "InsetsFrameProvider: {id=#2e900000, index=0, type=statusBars, source=FRAME, flags=[], insetsSize=Insets{left=0, top=82, right=0, bottom=0}}"
+    ]
+   },
+   "texts": {
+    "shown": [
+     "掘",
+     "掘金鼠",
+     "双盲测试",
+     "工具"
+    ],
+    "wait": [
+     "掘",
+     "掘金鼠",
+     "双盲测试",
+     "工具"
+    ],
+    "baseline": [
+     "掘",
+     "掘金鼠",
+     "双盲测试",
+     "工具"
+    ]
+   },
+   "viewport": {
+    "w": 1363,
+    "h": 909,
+    "dpr": 2.5
+   },
+   "failures": [],
+   "ok": true
+  },
+  {
+   "at": "window.error-page",
+   "url": "http://127.0.0.1:11642/",
+   "tapped": "dump",
+   "mounted": true,
+   "texts": {
+    "dump": [
+     "内核没连上",
+     "http://127.0.0.1:11642/",
+     "net::ERR_EMPTY_RESPONSE",
+     "PC 上起内核：",
+     "python tools\\exp.py",
+     "；再确认"
+    ],
+    "dom": "内核没连上\n\nhttp://127.0.0.1:11642/\n\nnet::ERR_EMPTY_RESPONSE\n\nPC 上起内核：python tools\\exp.py；再确认 adb reverse tcp:PORT tcp:PORT 没掉。\n\n重试"
+   },
+   "failures": [],
+   "ok": true
+  }
+ ],
+ "failures": [],
+ "env_failures": [],
+ "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；判红只看几何与命中层，复跑同一条命令可重生成图。",
+ "kernel": {
+  "port": 11950,
+  "url": "http://127.0.0.1:11950/",
+  "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib"
+ },
+ "window": {
+  "device_prep": {
+   "stay_on_was": "0",
+   "screen_off_was": "600000",
+   "action": "dumpsys battery set ac 1 + svc power stayon true（收尾还原）"
+  },
+  "enabled": true,
+  "expect_viewport": [
+   1363,
+   909
+  ],
+  "shell": "com.juejinshu.shell",
+  "reattaches": 0
+ },
+ "sim_agreement": {
+  "status": "compared",
+  "viewport": {
+   "w": 1363,
+   "h": 909,
+   "dpr": 2.5
+  },
+  "sim": {
+   "main": 381,
+   "vol": 82.55,
+   "sub": 143.45
+  },
+  "device": {
+   "main": 381,
+   "vol": 82.55,
+   "sub": 143.45
+  },
+  "delta": {
+   "main": 0.0,
+   "vol": 0.0,
+   "sub": 0.0
+  },
+  "worst_px": 0.0,
+  "agree": true
+ },
+ "elapsed_s": 82.1,
+ "verdict": "pass"
+}
