@@ -1,0 +1,48 @@
+{
+  "name": "drawings_touch",
+  "title": "平板画线：工具轨 → 准星取点 → 连续线段 → 选中拖手柄 → 删除与撤销",
+  "why": "P2 的画线这条路只有手指走得到：工具轨在大屏上不渲染、准星在指尖上方 56px、连续线段靠连点成形、选中与手柄是触摸专属入口。这条旅程把 adr/0018 的七件事串成一次真人操作，模拟环（1363×909 + DPR 2.5 + 假 touch）与真机环（CDP 真触摸）跑同一份步骤。",
+  "requires_touch": true,
+  "budget": {"clicks": 26, "seconds": 180},
+  "steps": [
+    {"op": "wait_screen", "screen": "home", "ms": 30000},
+    {"op": "click", "id": "train.start", "until": {"screen": "live"}, "ms": 25000},
+    {"op": "expect_text", "test": "status.progress", "contains": "第 1"},
+    {"op": "expect_snapshot", "path": "chart.drawings", "equals": [], "ms": 8000},
+    {"op": "shot", "name": "01-live"},
+
+    {"op": "click", "id": "draw.rail.h"},
+    {"op": "expect_eval", "js": "JJS.draw.armedTool()", "equals": "horizontal", "ms": 6000},
+    {"op": "expect_visible", "id": "mark.hint"},
+    {"op": "click_chart", "rx": 0.42, "ry": 0.30},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal", "ms": 10000},
+    {"op": "expect_text", "test": "chart.drawings", "contains": "画线 1 条", "ms": 8000},
+
+    {"op": "click", "id": "draw.rail.polyline"},
+    {"op": "expect_eval", "js": "JJS.draw.armedTool()", "equals": "polyline", "ms": 6000},
+    {"op": "click_chart", "rx": 0.30, "ry": 0.30},
+    {"op": "click_chart", "rx": 0.45, "ry": 0.22},
+    {"op": "click_chart", "rx": 0.60, "ry": 0.34},
+    {"op": "click_chart", "rx": 0.60, "ry": 0.34},
+    {"op": "expect_eval", "js": "JJS.draw.isArmed()", "equals": "false", "ms": 8000},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,polyline", "ms": 10000},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings[1].points.length", "equals": 3, "ms": 8000},
+    {"op": "shot", "name": "02-two-drawings"},
+
+    {"op": "click_chart", "rx": 0.525, "ry": 0.28, "dy": -56},
+    {"op": "expect_eval", "js": "!!JJS.draw.selection()", "equals": "true", "ms": 8000},
+    {"op": "expect_visible", "id": "draw.sel.bar"},
+
+    {"op": "touch_drag", "from_js": "(() => {const d = JJS.state.snap.chart.drawings[1]; const p = d.points[1]; return [JJS.chart.barX(p.index), JJS.chart.yOf(p.price)];})()", "dx1": 0, "dy1": 18},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.undo_depth >= 4", "equals": "true", "ms": 8000},
+
+    {"op": "click", "id": "draw.sel.delete"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal", "ms": 10000},
+    {"op": "expect_visible", "id": "draw.snackbar"},
+    {"op": "click", "id": "draw.snackbar.undo"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,polyline", "ms": 10000},
+    {"op": "expect_text", "test": "chart.drawings", "contains": "画线 2 条", "ms": 8000},
+    {"op": "shot", "name": "03-after-undo"},
+    {"op": "probe", "name": "final"}
+  ]
+}

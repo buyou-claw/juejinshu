@@ -913,7 +913,7 @@
     ruler: function (/* on, mode */) { /* 13：尺子 */ },
     /* ── 票 P2-01：平移（渲染偏移，不是契约）─────────────────────────
        `pan()` 读当前偏移（根）；`panBy(delta)` 正数往更早看；`panLimit()` 是上限
-       （= 全部已揭示 − 可见根数，为 0 时平移是空操作）；`panReset()` 回最新一根。 */
+       （= 全部已揭示 − 可见根数，为 0 时平移是空操作）。换周期/换票/结算时偏移在内部归 0。 */
     pan: function () { return panOffset; },
     panLimit: function () {
       var total = lastWindow.total;
@@ -928,12 +928,6 @@
       panOffset = next;
       if (lastOpts && lastBars.length) render(lastBars, lastOpts);
       return panOffset;
-    },
-    panReset: function () {
-      if (!panOffset) return 0;
-      panOffset = 0;
-      if (lastOpts && lastBars.length) render(lastBars, lastOpts);
-      return 0;
     },
     /* 覆盖层（P2：准星/橡皮筋/选中手柄画在这一层）。它是**独立**的 `<svg>`，
        `render()` 不碰它 —— 4 Hz 重绘换的是 `svg.chart-svg` 的 innerHTML，覆盖层与
@@ -953,11 +947,14 @@
       var session = (snapshot && snapshot.session) || {};
       var indicators = chart.indicators || {};
       var account = (snapshot && snapshot.account) || {};
-      /* 票 P2-01：换周期 / 换票（第一根不同）就把平移偏移归 0 —— 偏移是「这一段数据」上的位置，
-         换了一段数据它没有意义。推进新根（末根变）**不**归 0：用户在看过去就别把他拽回右边。 */
+      /* 票 P2-01：换周期 / 换票就把平移偏移归 0 —— 偏移是「这一段数据」上的位置，换了一段数据
+         它没有意义。推进新根（末根变）**不**归 0：用户在看过去就别把他拽回右边。
+         换票的判据不能只看第一根的时间：两只票的年代完全可能相同（同一段历史区间），
+         所以锚里带上这次训练的票名（`session.name`，双盲下是假名，但一局一换）。 */
       var bars0 = chart.bars || [];
       var firstT = bars0.length ? String(bars0[0] && bars0[0].t) : "";
-      var periodKey = String(chart.period || "") + "|" + firstT;
+      var stockKey = String(session.name || "");
+      var periodKey = String(chart.period || "") + "|" + firstT + "|" + stockKey;
       if (periodKey !== panAnchor) {
         panAnchor = periodKey;
         panOffset = 0;

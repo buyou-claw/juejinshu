@@ -1057,9 +1057,17 @@
         if (ev.button === 2) ev.preventDefault();
       });
     }
-    /* 取点只认画布本身：点在它的浮层（菜单/输入框/提示条/设置）上不算点 K 线 */
-    var canvas = document.querySelector("svg.chart-svg");
-    if (canvas) canvas.addEventListener("click", onChartClick);
+    /* 取点只认画布本身：点在它的浮层（菜单/输入框/提示条/设置/浮动条）上不算点 K 线。
+       监听挂在**宿主**上而不是 `svg.chart-svg` 上：触摸手势会 `setPointerCapture`，
+       鼠标那一路的 `click` 于是派给捕获目标（宿主），挂在内层 svg 上就收不到
+       （`full_cycle` 的标注步实测：模式进去了、点下去编辑框永远不出现）。 */
+    if (wrap) {
+      wrap.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest
+            && ev.target.closest('button, .chart-hint, .ctx-menu, .draw-selbar, .mark-editor')) return;
+        onChartClick(ev);
+      });
+    }
     /* 票 10：双击标记 = 进编辑（PC 的规矩；平板是长按 600ms，走 `gesture.js`）。
        P2：装填中双击图表 = 结束连续线段 / 退出装填（`adr/0018` 决定 4）。 */
     if (wrap) {

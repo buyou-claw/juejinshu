@@ -54,7 +54,10 @@ VERSION = "1.0"
 #: 加一种步骤 = 在这里加一个名字 + 在 `run_step` 里加一条分支，别在 json 里写没实现的 op。
 KNOWN_OPS = ("wait_screen", "wait_phase", "expect_text", "expect_eval", "expect_visible",
              "expect_disabled", "expect_snapshot", "click", "click_chart", "repeat_click",
-             "right_click_menu", "fill", "press", "shot", "probe")
+             "right_click_menu", "fill", "press", "shot", "probe",
+             # P2：触摸手势三种（`adr/0018`）。鼠标模式下它们是「手指才做得到」的动作，
+             # 真机/模拟平板上就是一次真触摸；PC 上跑 `journey.py` 的旅程不会用到它们。
+             "long_press", "touch_drag", "pinch")
 
 #: **只读**的断言通道：读内核快照里的一个值（`accept_v0` 也是这么读的）。
 #: 它不驱动任何东西 —— 用户路径上的每个动作仍然必须是点击。
@@ -277,6 +280,23 @@ def wait_read(read: Any, ok: Any, ms: float, what: str) -> tuple[Any, int]:
         time.sleep(0.05)
 
 
+def _chart_xy(app: uiapp.App, step: dict[str, Any], suffix: str = "") -> tuple[float, float]:
+    """画布上的一对屏幕坐标：`rx/ry`（比例，相对 `svg.chart-svg`）+ `dx/dy`（像素补正）。
+
+    比例口径与 `accept_v0._chart_xy` 同一套（取 `svg.chart-svg` 的盒子，不取整块 wrap ——
+    后者会把点落到坐标轴上）。`dx/dy` 是 P2 加的：画线的落点在**准星**上（指尖上方 56px），
+    旅程要选/拖那条线时得按像素补回去，否则点在线上方 56px 的空处。
+    """
+    box = app.eval_js(
+        "(() => {const svg = document.querySelector('svg.chart-svg');"
+        " if (!svg) return null; const r = svg.getBoundingClientRect();"
+        " return {x: r.left, y: r.top, w: r.width, h: r.height}; })()")
+    expect(box, "找不到 svg.chart-svg（拿不到绘图区）")
+    x = box["x"] + box["w"] * float(step.get("rx" + suffix, step.get("rx", 0.5)))
+    y = box["y"] + box["h"] * float(step.get("ry" + suffix, step.get("ry", 0.3)))
+    return x + float(step.get("dx" + suffix, 0) or 0), y + float(step.get("dy" + suffix, 0) or 0)
+
+
 def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
              ctx: dict[str, Any]) -> str:
     """执行一步，返回一句人话；失败抛 `StepFail`。"""
@@ -424,14 +444,9 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
 
     if op == "click_chart":
         # 画布里的一个点：取 **svg.chart-svg** 的盒子（与 `accept_v0._chart_xy` 同一口径），
-        # 不用整块 wrap —— 那样会点在坐标轴上。
-        box = app.eval_js(
-            "(() => {const svg = document.querySelector('svg.chart-svg');"
-            " if (!svg) return null; const r = svg.getBoundingClientRect();"
-            " return {x: r.left, y: r.top, w: r.width, h: r.height}; })()")
-        expect(box, "找不到 svg.chart-svg（拿不到绘图区）")
-        x = box["x"] + box["w"] * float(step.get("rx", 0.5))
-        y = box["y"] + box["h"] * float(step.get("ry", 0.3))
+        # 不用整块 wrap —— 那样会点在坐标轴上。`dx/dy` 是像素级补正：P2 的画线落点在
+        # **准星**上（指尖上方 56px），要选/拖那条线就得按像素补回去（见 `drawings_touch`）。
+        x, y = _chart_xy(app, step)
         app.click_xy(round(x, 2), round(y, 2))
         ctx["clicks"] += 1
         if step.get("until"):
@@ -440,10 +455,63 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
                 float(step.get("rx", 0.5)), float(step.get("ry", 0.3)), waited * 1000)
         return "点画布 (%.2f, %.2f)" % (float(step.get("rx", 0.5)), float(step.get("ry", 0.3)))
 
+    if op == "long_press":
+        # 平板的「右键」：按住 600ms 出同一份菜单（`adr/0018` 决定 2）。
+        x, y = _chart_xy(app, step)
+        hold = int(step.get("hold_ms") or 700)
+        app.touch_long_press(x, y, ms=hold)
+        ctx["clicks"] += 1
+        until = dict(step.get("until") or {})
+        if until:
+            waited = wait_predicate(app, until, ms, "长按之后")
+            return "长按 %d ms → %.0f ms 生效" % (hold, waited * 1000)
+        return "长按 %d ms（%.0f, %.0f）" % (hold, x, y)
+
+    if op == "touch_drag":
+        # 起点可以用 `from_js` 现算：手柄在**磁吸后**的顶点上，比例坐标算不准它
+        # （最多差 12dp，正好压在命中半径边界上）。`from_js` 只读坐标，不点任何东西。
+        if step.get("from_js"):
+            got = app.eval_js(str(step["from_js"]))
+            expect(isinstance(got, (list, tuple)) and len(got) == 2,
+                   "from_js 没算出两个坐标：%r" % (got,))
+            x0, y0 = float(got[0]) + float(step.get("dx", 0) or 0), \
+                float(got[1]) + float(step.get("dy", 0) or 0)
+        else:
+            x0, y0 = _chart_xy(app, step)
+        x1, y1 = (_chart_xy(app, step, "1") if step.get("rx1") is not None
+                  else (x0 + float(step.get("dx1", 0) or 0),
+                        y0 + float(step.get("dy1", 0) or 0)))
+        app.touch_drag(x0, y0, x1, y1)
+        ctx["clicks"] += 1
+        until = dict(step.get("until") or {})
+        if until:
+            waited = wait_predicate(app, until, ms, "拖动之后")
+            return "拖 (%.0f,%.0f)→(%.0f,%.0f) → %.0f ms 生效" % (
+                x0, y0, x1, y1, waited * 1000)
+        return "拖 (%.0f,%.0f)→(%.0f,%.0f)" % (x0, y0, x1, y1)
+
+    if op == "pinch":
+        x, y = _chart_xy(app, step)
+        d0 = float(step.get("d0") or 120)
+        d1 = float(step.get("d1") or 260)
+        app.touch_pinch(x, y, d0, d1)
+        ctx["clicks"] += 1
+        until = dict(step.get("until") or {})
+        if until:
+            waited = wait_predicate(app, until, ms, "捏合之后")
+            return "捏合 %.0f→%.0f → %.0f ms 生效" % (d0, d1, waited * 1000)
+        return "捏合 %.0f→%.0f（%.0f, %.0f）" % (d0, d1, x, y)
+
     if op == "right_click_menu":
         # 用户动作：右键画布 → 菜单 → 点某一项 → 菜单收起。
-        app.right_click("chart.canvas")
-        waited = wait_predicate(app, {"visible": "chart.menu"}, 10.0, "右键画布")
+        # **触摸**下没有右键：同一步改成「长按画布 → 同一份菜单 → 点同一项」
+        # （`adr/0018` 的承诺；真机环因此不再把 `drawings`/`full_cycle` 记成 blocked）。
+        if getattr(app, "touch_mode", False):
+            cx, cy = _chart_xy(app, {"rx": 0.5, "ry": 0.3})
+            app.touch_long_press(cx, cy, ms=700)
+        else:
+            app.right_click("chart.canvas")
+        waited = wait_predicate(app, {"visible": "chart.menu"}, 10.0, "右键/长按画布")
         item = str(step["item"])
         before = int(getattr(app, "retries", 0) or 0)
         app.click(item)
@@ -487,7 +555,9 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
 def load_specs(only: str | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for path in sorted(JOURNEY_DIR.glob("*.json")):
-        spec = json.loads(path.read_text(encoding="utf-8"))
+        # `utf-8-sig`：Windows 侧的编辑器/PowerShell 存 JSON 会带 BOM，`json.loads` 会为此
+        # 报「Unexpected UTF-8 BOM」—— 那是文件头不是内容，读的人负责剥掉它。
+        spec = json.loads(path.read_text(encoding="utf-8-sig"))
         spec["file"] = str(path.relative_to(ROOT))
         out.append(spec)
     if only:
@@ -661,6 +731,16 @@ def teeth(args: argparse.Namespace) -> int:
 
 def run_all(args: argparse.Namespace) -> int:
     specs = load_specs(args.only)
+    # 「只有手指做得到」的旅程（工具轨/准星/连续线段）不在 PC 键鼠这一环跑：
+    # 它的工具轨在 PC 上根本不渲染（`capabilities.touch=false`）。跑它的是
+    # `analysis/tablet_journey.py`（sim + 真机），那边确认过能力位与触摸派发。
+    skipped = [spec["name"] for spec in specs if spec.get("requires_touch")]
+    if skipped:
+        specs = [spec for spec in specs if not spec.get("requires_touch")]
+        print("[journey] 跳过需要触摸的旅程：%s（走 `python analysis\\tablet_journey.py`）"
+              % "、".join(skipped), flush=True)
+        if not specs:
+            return 0
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     started = time.perf_counter()
     report: dict[str, Any] = {

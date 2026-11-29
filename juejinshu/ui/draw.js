@@ -38,6 +38,8 @@
 
   var armed = null;        // null | 工具名（string）
   var points = [];         // 已落的点（[{index, price}]）
+  var queued = [];         // 命令在飞时按下的点：**排队**而不是丢掉（手指快的时候一下都不能少）
+  var pendingFinish = false;  // 双击收尾时队列还没清空：等最后一个顶点落地再收
   var draftId = null;      // 连续线段成形后的 id（成形前是 null）
   var selected = null;     // 选中的画线 {id, kind, points, period}
   var drag = null;         // 手柄拖动 {at, point}
@@ -120,6 +122,7 @@
   function disarm() {
     armed = null;
     points = [];
+    queued = [];
     draftId = null;
     hideHint();
     hideCrosshair();
@@ -145,9 +148,24 @@
 
   /** 落一个点（两条驱动唯一的入口）。返回 true = 这一下被画线吃掉了。 */
   function feedPoint(index, price) {
-    if (!armed || busy) return false;
+    if (!armed) return false;
     if (index == null || price == null) return false;
-    var point = { index: Number(index), price: round2(price) };
+    /* 手指快的时候，下一点会比上一条命令的回执来得早：**排队**，不丢。
+       （`drawings_touch` 旅程实测：两个 tap 相隔 15 ms，第三点被 `busy` 吃掉，
+       线只有 2 个顶点 —— 真人连点时同样会中。） */
+    queued.push({ index: Number(index), price: round2(price) });
+    flush();
+    return true;
+  }
+
+  /** 把排队的点按顺序喂给内核：上一条命令回执之后再来下一个。 */
+  function flush() {
+    while (!busy && armed && queued.length) applyPoint(queued.shift());
+    /* 双击收尾时最后一个顶点可能还在队列里（手指比回执快）：等它落地再收，别把顶点丢掉 */
+    if (!busy && !queued.length && pendingFinish) { pendingFinish = false; doFinish(); }
+  }
+
+  function applyPoint(point) {
     points.push(point);
     if (armed === "polyline") {
       if (points.length === 1) {
@@ -168,6 +186,7 @@
             toastErr(res, "连续线段没画上");
           }
           paintOverlay();
+          flush();
           return res;
         });
         return true;
@@ -177,6 +196,7 @@
         busy = false;
         if (!(res && res.ok)) { points.pop(); toastErr(res, "这个顶点没加上"); }
         paintOverlay();
+        flush();
         return res;
       });
       return true;
@@ -193,6 +213,7 @@
     var tool = armed;
     var list = points.slice();
     points = [];
+    queued = [];
     disarm();
     busy = true;
     send("draw.add", { kind: tool, points: list }).then(function (res) {
@@ -213,31 +234,53 @@
   /** 连续线段收尾（双击 / 浮动条「完成」/ 换工具）：顶点已在内核里，这里只收状态。 */
   function finish() {
     if (!armed) return false;
+    if (busy || queued.length) { pendingFinish = true; flush(); return true; }
+    doFinish();
+    return true;
+  }
+
+  function doFinish() {
     var was = armed;
     disarm();
     if (was === "polyline" && draftId) snack(DONE.polyline, true);
-    return true;
   }
 
   /* ── 准星 + 磁吸（adr/0018 决定 3）──────────────────────────────────── */
 
   function barsOf() { return chartOf().bars || []; }
 
-  /** 屏幕坐标 → 落点（准星在指尖上方 56dp，磁吸半径 12dp）。 */
+  /** 屏幕坐标 → 落点（准星在指尖上方 56dp，磁吸半径 12dp）。
+      准星**钳在绘图区内**：手指压在绘图区最上面那条 56dp 带里时，准星贴到上沿（而不是消失），
+      这样「贴着最高价画一条线」仍然画得出来（规格：贴边时准星不动、读数翻到另一侧）。 */
   function snapPoint(clientX, clientY) {
     var c = JJS.chart;
     if (!c || !c.indexAt) return null;
+    var box = wrapBox();
+    var geo = c.geometry ? c.geometry() : null;
     var crossY = Number(clientY) - CROSS_UP;
+    /* 钳位在**客户端坐标**里做：`geo.padT` 是宿主内的局部坐标，`priceAt` 收的是客户端 y ——
+       两套坐标一混，贴顶时准星会飞到视口顶部（`priceAt` 返回 null，整下点击被丢掉）。 */
+    var clamped = false;
+    if (box && geo) {
+      var topC = box.top + geo.padT + 1;
+      var botC = box.top + geo.padT + geo.innerH - 1;
+      if (crossY < topC) { crossY = topC; clamped = true; }
+      if (crossY > botC) { crossY = botC; clamped = true; }
+    }
     var index = c.indexAt(Number(clientX));
     var price = c.priceAt(crossY);
     if (index == null || price == null) return null;
-    /* 磁吸：当前这根的开/高/低/收 + 整价位与 0.1 档；按「纵向像素距离」比，不在半径内就不吸 */
+    /* 磁吸：当前这根的开/高/低/收 + 整价位（按 `decimals` 取整）。**不吸 0.1 档** ——
+       那一档几乎等于原价，会让「吸住变实心」的读数恒为实心（规格只写整价位）。 */
     var bar = barsOf()[index] || {};
     var cands = [];
     ["o", "h", "l", "c"].forEach(function (k) {
       if (isFinite(Number(bar[k]))) cands.push(Number(bar[k]));
     });
-    cands.push(Math.round(price), Math.round(price * 10) / 10);
+    var decimals = Math.max(0, Math.min(2, Number((JJS.state.snap || {}).settings
+      && (JJS.state.snap.settings || {}).decimals || 2)));
+    var grid = Math.pow(10, decimals);
+    cands.push(Math.round(price * grid) / grid);
     var best = null;
     var bestD = SNAP_RADIUS + 0.001;
     cands.forEach(function (v) {
@@ -250,6 +293,7 @@
       index: index,
       price: round2(best == null ? price : best),
       snapped: best != null,
+      edge: clamped,
       x: Number(clientX),
       y: crossY
     };
@@ -279,7 +323,10 @@
       priceTag.textContent = hit.price.toFixed(2);
       priceTag.style.top = (ly - 9) + "px";
       priceTag.style.right = "4px";
-      priceTag.dataset.flip = lx > geo.w - geo.padR - 70 ? "1" : "0";
+      /* 贴顶（准星被钳在绘图区上沿）或错误地贴近右边界时，读数换到准星另一侧 */
+      var flipTop = ly <= top + 2;
+      priceTag.dataset.flip = flipTop ? "1" : "0";
+      priceTag.style.top = (flipTop ? ly + 3 : ly - 9) + "px";
     }
     if (idxTag) {
       var total = (JJS.chart.windowInfo ? JJS.chart.windowInfo().total : 0) || 0;
@@ -485,7 +532,9 @@
     var my = Math.min.apply(null, pts.map(function (p) { return p.y; }));
     bar.hidden = false;
     bar.style.left = Math.max(4, Math.min(mx - 80, box.width - 172)) + "px";
-    bar.style.top = Math.max(4, my - 52) + "px";
+    /* 浮动条要**让开顶点**：条高 58，若只抬 52 就把最上面那个手柄盖住了 ——
+       手指按在手柄上会先命中条上的按钮（`drawings_touch` 旅程实测：拖手柄变成了点「撤销」）。 */
+    bar.style.top = Math.max(4, my - 74) + "px";
   }
 
   /** 单指轻点（非装填）：选中线 / 取消选中 / 交给别的层（标记气泡）。 */
@@ -572,8 +621,9 @@
     var el = byId(id);
     if (el) el.addEventListener("click", function (ev) {
       ev.preventDefault();
-      /* 被手势吃掉的那一下的合成 click 可能正压在这个按钮上（见 `gesture.js` 的 `swallow`） */
-      if (JJS.gesture && JJS.gesture.swallow && JJS.gesture.swallow()) return;
+      /* 被手势吃掉的那一下的合成 click 可能正压在这个按钮上（见 `gesture.js` 的 `swallow`）：
+         只忽略「同一个点、350ms 内」的那一下，别的手指动作照常生效。 */
+      if (JJS.gesture && JJS.gesture.swallow && JJS.gesture.swallow(ev)) return;
       fn();
     });
   }
@@ -649,9 +699,7 @@
     selection: function () { return selected ? { id: selected.id, kind: selected.kind } : null; },
     snack: snack,
     hideSnack: hideSnack,
-    syncRail: syncRail,
-    /* 门槛用：不装事件也能问的那些常量（门要按同一套口径判尺寸） */
-    constants: { CROSS_UP: CROSS_UP, SNAP_RADIUS: SNAP_RADIUS, HANDLE_R: HANDLE_R, LINE_HIT: LINE_HIT }
+    syncRail: syncRail
   };
 
   if (document.readyState === "loading") {
@@ -660,3 +708,4 @@
     install();
   }
 })();
+

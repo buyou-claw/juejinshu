@@ -1258,6 +1258,8 @@ body[data-touch="true"] .chart-wrap{ touch-action: none; }
   font-family: var(--num); font-size: 11px;
 }
 .chart-crosshair[data-snap="1"] .ch-price{ border-color: var(--accent); color: var(--accent); }
+/* 贴顶时读数翻到准星下方，别顶到绘图区外面去（P2：手指压在上沿那条 56dp 带里就会贴边） */
+.chart-crosshair .ch-price[data-flip="1"]{ transform: translateY(22px); }
 
 /* ── 误画兜底 snackbar（4 s）与选中浮动条 ───────────────────────────── */
 .draw-snackbar{
@@ -1290,6 +1292,8 @@ body[data-touch="true"] .chip{ min-height: 48px; min-width: 48px; }
 body[data-touch="true"] .chart-hint{ min-height: 48px; align-items: center; }
 body[data-touch="true"] .chart-hint button{ min-height: 48px; min-width: 48px; }
 body[data-touch="true"] .inp{ min-height: 48px; }
+/* 下单框的数量/价格是 `.modal-row input`，没有 `.inp` 类（P2 之前靠 allowlist 记成欠账） */
+body[data-touch="true"] .modal-row input{ min-height: 48px; }
 body[data-touch="true"] .app-toast,
 body[data-touch="true"] [data-id="app.toast"]{ min-height: 48px; }
 /* 提示条是**只读**的一条字：它不该吃掉它盖上来的那一下点击（真机上它正压在操作条上方，

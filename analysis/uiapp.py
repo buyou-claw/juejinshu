@@ -129,6 +129,15 @@ class App:
     def early_reads(self) -> list[dict[str, Any]]:
         """这一局里「发完动作不到 50 ms 就读 DOM」的记录（`docs/05` §6）。"""
         return list(self.dom_read_alerts)
+
+    @property
+    def touch_mode(self) -> bool:
+        """这一发输入是**手指**还是鼠标（真机环把它打开；模拟环/PC 默认关）。
+
+        `journey.run_step` 用这一位决定「右键菜单」是右键还是长按 —— 同一条旅程
+        在两种宿主上走同一条用户路径，差别只在这一下输入是鼠标还是手指。
+        """
+        return bool(self.cdp is not None and getattr(self.cdp, "touch_mode", False))
     def __enter__(self) -> "App":
         # 任何一步抛异常都要把已经拉起来的内核收掉：UI fixture 出错/超时路径上
         # 原来会漏下 `python -m juejinshu serve` 孤儿进程，攒够了会把后面整批测试拖成假红

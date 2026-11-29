@@ -49,8 +49,8 @@ from analysis.ux import probe as probe_mod     # noqa: E402
 VIEW_W, VIEW_H, DPR = 1363, 909, 2.5
 CAPS = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
 REPORT_DEFAULT = HERE / "reports" / "tablet-journey.json"
-#: 默认跑的旅程：完整一局 + 首跑闭环（两局合起来覆盖推 K、切周期、指标、画图、大盘、下单、结算、存档）
-DEFAULT_JOURNEYS = ("full_cycle", "first_run")
+#: 默认跑的旅程：完整一局 + 首跑闭环 + 触摸画线（第三条只走工具轨/准星/连续线段/选中/兜底）
+DEFAULT_JOURNEYS = ("full_cycle", "first_run", "drawings_touch")
 #: 只在**旅程自己声明的检查点**上量几何。
 #: 不在每次 `click` 之后量：点开确认框 / 气泡的那一刻，浮层压着操作条是**正常**的，
 #: 在那上面判「按钮点不准」等于把「用户正在用一个弹窗」当成缺陷（2026-11-28 实测撞了两屏）。
@@ -93,6 +93,9 @@ def _open_sim(lib: Path | None, seed: int, keep: bool) -> Iterator[uiapp.App]:
         app.cdp.emulate_device(device_scale_factor=DPR, width=VIEW_W, height=VIEW_H)
         app.wait_until(lambda: app.eval_js("[innerWidth, innerHeight]") == [VIEW_W, VIEW_H],
                        timeout=15)
+        # 先等能力位落定：P2 的 48 命中与工具轨都挂在 `body[data-touch="true"]` 上，
+        # 第一帧快照还没到时量到的是 PC 尺寸（那不是缺陷，是还没换挡）。
+        app.wait_until(lambda: app.eval_js("document.body.dataset.touch") == "true", timeout=30)
         yield app
 
 
@@ -126,6 +129,8 @@ def _open_device(lib: Path | None, seed: int, args: argparse.Namespace) -> Itera
         app.cdp = page
         # 平板上那个标签刚打开：等到应用真的挂上（`train.start` 在 DOM 里）再开跑
         page.wait_for('[data-id="train.start"]', timeout=40)
+        # 同 `_open_sim`：等能力位落定再量几何/再画线
+        app.wait_until(lambda: app.eval_js("document.body.dataset.touch") == "true", timeout=30)
         yield app
     finally:
         if rotation:
@@ -157,11 +162,6 @@ def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
             probes = probe_mod.Probes(app)
             for index, step in enumerate(spec.get("steps") or [], 1):
                 op = str(step.get("op"))
-                if mode == "device" and op == "right_click_menu":
-                    result["blocked"] = ("第 %d 步 `%s`：触摸屏没有右键；工具轨是 P2 的范围"
-                                         % (index, step.get("id") or step.get("name") or op))
-                    print("  ⊘ %2d %-12s %s" % (index, op, result["blocked"]))
-                    break
                 touched = time.perf_counter()
                 try:
                     detail = J.run_step(app, probes, step, ctx)
@@ -225,7 +225,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="平板环 · 完整一局（真人路径在平板视口/真平板上真跑）")
     parser.add_argument("--mode", choices=("sim", "device"), default="sim")
     parser.add_argument("--only", default=None,
-                        help="只跑一条（%s）；缺省跑 %s"
+                        help="跑这几条（逗号分隔，如 drawings_touch,first_run）；可跑：%s；缺省跑 %s"
                              % (" / ".join(sorted(lab_spec_names())),
                                 " + ".join(DEFAULT_JOURNEYS)))
     parser.add_argument("--all", action="store_true", help="跑全部六条")
@@ -242,7 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     lib = J.resolve_lib(args.lib)
     if args.only:
-        names = [args.only]
+        names = [part.strip() for part in str(args.only).split(",") if part.strip()]
     elif args.all:
         names = [spec["name"] for spec in J.load_specs()]
     else:

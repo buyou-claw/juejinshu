@@ -16,7 +16,7 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
-pytestmark = [requires_lib, pytest.mark.ui, pytest.mark.slow]
+pytestmark = [requires_lib, pytest.mark.ui]
 
 CAPS = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
 RAIL = ("draw.rail.polyline", "draw.rail.h", "draw.rail.golden",
@@ -174,6 +174,34 @@ def test_crosshair_reads_the_point_that_gets_committed(app):
     assert got["snap"] in ("0", "1")
 
 
+def test_crosshair_sticks_to_the_top_edge_and_still_commits(app):
+    """手指压在绘图区**最上面那条带**里：准星贴到上沿、读数翻到下方，抬手仍然画得出线。
+
+    规格 §7.6 的「准星钳在绘图区内；离边缘不足时贴边、读数翻到另一侧」。不这么干的话，
+    贴近最高价那一带根本画不了线（`priceAt` 在绘图区外返回 null，整下点击被丢掉）。
+    """
+    clear(app)
+    app.click("draw.rail.h")
+    app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
+    box = app.bounding_box("chart.canvas")
+    x = box["x"] + box["width"] * 0.5
+    y = box["y"] + 4                              # 指尖几乎贴着绘图区上沿
+    app.touch_press(x, y)
+    got = app.eval_js("""(function(){
+      var el = document.querySelector('[data-id="chart.crosshair"]');
+      var rd = document.querySelector('[data-test="chart.crosshair.readout"]');
+      var tag = document.querySelector('.chart-crosshair .ch-price');
+      return {hidden: !!el.hidden, flip: String(tag.dataset.flip || ""),
+              readout: String(rd.textContent).trim()};
+    })()""")
+    assert got["hidden"] is False, "贴边时准星不许消失"
+    assert got["flip"] == "1", "贴顶时读数要翻到准星下方"
+    assert got["readout"] not in ("", "—")
+    app.touch_release()
+    app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
+    assert drawings(app)[0]["prices"][0] == float(got["readout"])
+
+
 def test_crosshair_snaps_to_a_bar_price(app):
     """把准星停在某根的高点上 → `data-snap="1"`，落点就是那个价（12dp 磁吸）。"""
     clear(app)
@@ -308,5 +336,6 @@ def test_snackbar_offers_one_click_undo_and_expires(app):
     app.touch_tap_at(x, y + 56)
     app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
     app.wait_until(lambda: app.visible("draw.snackbar") is False, timeout=10)
+
 
 

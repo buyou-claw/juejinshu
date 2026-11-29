@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """P2-01 · 触屏手势（单指拖 / 双指捏合 / 长按 600ms / 双击 / `←`）。
 
 判据全是**外部可观察**的那几样：`JJS.chart.pan()`（渲染偏移）、快照里的
@@ -18,7 +18,7 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
-pytestmark = [requires_lib, pytest.mark.ui, pytest.mark.slow]
+pytestmark = [requires_lib, pytest.mark.ui]
 
 CAPS = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
 
@@ -107,7 +107,11 @@ def test_long_press_opens_the_same_menu_as_right_click(app):
 
 
 def test_double_tap_finishes_a_polyline(app):
-    """连续线段绘制中双击 = 收尾：`armed` 归空、线留在快照里、顶点数对得上。"""
+    """连续线段：两下单点 + 一次双击（双击的第一下就是最后一个顶点，第二下收尾）= 3 个顶点。
+
+    口径写在 `docs/02` §7.6：双击的第一下会落一个顶点、第二下结束 —— 所以「想画 3 个顶点」
+    就是「点 2 下 + 双击 1 次」。这条同时证明手势层没有把双击的两下各加一个点。
+    """
     app.eval_js("JJS.draw.arm('polyline')")
     assert app.eval_js("JJS.draw.isArmed()") is True
     box = app.bounding_box("chart.canvas")
@@ -116,9 +120,10 @@ def test_double_tap_finishes_a_polyline(app):
     for x in xs[:2]:
         app.touch_tap_at(x, cy)
     app.wait_until(lambda: len(app.snapshot()["chart"]["drawings"]) == 1, timeout=10)
-    app.touch_tap_at(xs[2], cy)                        # 第 3 个顶点
-    app.touch_tap_at(xs[2], cy)                        # 双击的第二下 = 结束
+    app.touch_tap_at(xs[2], cy)                        # 双击的第一下 = 最后一个顶点
+    app.touch_tap_at(xs[2], cy)                        # 第二下 = 结束
     app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is False, timeout=8)
     rows = app.snapshot()["chart"]["drawings"]
     assert rows and rows[-1]["kind"] == "polyline"
     assert len(rows[-1]["points"]) == 3
+

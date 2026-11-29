@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """P2-07/08 · 触控命中清账（棘轮清零）。
 
 P2 的机械完工判据（`docs/05` §12.5）：`analysis/tablet_allowlist.json` 的 `entries` 与
@@ -20,7 +20,7 @@ from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
 
-pytestmark = [requires_lib, pytest.mark.ui, pytest.mark.slow]
+pytestmark = [requires_lib, pytest.mark.ui]
 
 CAPS = {"JJS_CAPABILITIES": "touch=1,dpi=2.5"}
 DPR = 2.5
@@ -101,3 +101,4 @@ def test_start_button_is_68_high_and_settle_buttons_follow_the_same_rule(app):
     assert all(row for row in got), got
     for _id, min_h, min_w in got:
         assert min_h == "68px" and min_w == "104px", (_id, min_h, min_w)
+

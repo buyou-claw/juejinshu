@@ -18,7 +18,7 @@
   var TAP_MOVE = 8;        // 超过它就是「拖」，不再是「点」
   var TAP_MS = 260;        // 点：按下到抬起的上限
   var LONG_MS = 600;       // 长按
-  var DBL_MS = 300;        // 双击的间隔上限
+  var DBL_MS = 280;        // 双击的间隔上限（规格 §7.6 写的是 280 ms）
   var DBL_DIST = 24;       // 双击的落点距离上限
   var ZOOM_MS = 100;       // 捏合时发 `chart.zoom` 的节流
 
@@ -31,15 +31,22 @@
   var zoomLast = 0;
   /* 被手势吃掉的那一下触摸，浏览器还会补一个合成 `click`。它落点可能正好压在
      「刚刚弹出来的」浮动条按钮上（选中一条线 → 浮动条出现在手指附近 → click 打到「删除」）。
-     所以凡是「取点 / 选中」被吃掉的 tap，都记一个时间戳；浮动条与工具轨的 click 处理器
-     先问 `swallow()`，350ms 内直接忽略。 */
+     所以凡是「取点 / 选中」被吃掉的 tap，都记下**位置与时间**；浮动条与工具轨的 click
+     处理器先问 `swallow(ev)`：只有「350ms 内、且落在同一个点上」的那一下才忽略。
+     按位置判是必须的 —— 只按时间判会连「手指刚点完图表、马上去点工具轨」也一起吃掉
+     （`drawings_touch` 旅程实测：第 12 步点工具轨被吞掉，装填没进）。 */
   var consumedAt = 0;
-  function consume() { consumedAt = Date.now(); }
-  function swallow() {
+  var consumedPoint = null;
+  function consume(x, y) { consumedAt = Date.now(); consumedPoint = { x: x, y: y }; }
+  function swallow(ev) {
     if (!consumedAt) return false;
     var within = Date.now() - consumedAt < 350;
     consumedAt = 0;
-    return within;
+    if (!within) return false;
+    if (!ev || !consumedPoint) return true;
+    var dx = Number(ev.clientX) - consumedPoint.x;
+    var dy = Number(ev.clientY) - consumedPoint.y;
+    return Math.abs(dx) <= 8 && Math.abs(dy) <= 8;
   }
 
   function touchOn() { return document.body.dataset.touch === "true"; }
@@ -92,15 +99,27 @@
     host.addEventListener("contextmenu", function (ev) {
       if (touchOn()) ev.preventDefault();
     });
+    /* Safari/Edge 的私有双指手势同样会抢走 pinch：一律挡掉，捏合只走 `pointermove` 这一条 */
+    ["gesturestart", "gesturechange", "gestureend"].forEach(function (name) {
+      host.addEventListener(name, function (ev) { if (touchOn()) ev.preventDefault(); });
+    });
   }
 
   function onDown(ev) {
     if (!touchOn()) return;
     var host = wrap();
     if (!host) return;
+    /* 落在**按钮**上的按下不进手势层：画布里的买卖点、选中浮动条、提示条「取消」、右键层
+       都是按钮，它们要的是原生 click。不加这一条，手势会把点按钮当成一次「点画布」并
+       把随后的 click 吞掉 —— `drawings_touch` 旅程实测：浮动条的「删除」永远点不动。 */
+    if (ev.target && ev.target.closest && ev.target.closest("button")) return;
     PT[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
     if (Object.keys(PT).length >= 2) { startPinch(); return; }
-    try { host.setPointerCapture(ev.pointerId); } catch (e) { /* 老浏览器没有也不影响 */ }
+    /* 只有真手指才捕获：鼠标（模拟环/PC 上跑同一份界面）一旦被捕获，`click` 会派给宿主，
+       内层 svg 上那些「取点」监听就收不到了。拖拽越界对鼠标不是常态，不捕获也够用。 */
+    if (ev.pointerType === "touch") {
+      try { host.setPointerCapture(ev.pointerId); } catch (e) { /* 老浏览器没有也不影响 */ }
+    }
 
     if (draw().isArmed && draw().isArmed()) {
       g = { mode: "draw", x0: ev.clientX, y0: ev.clientY, t0: Date.now(), moved: false };
@@ -162,9 +181,9 @@
     var a = PT[ids[0]], b = PT[ids[1]];
     var d = Math.max(1, dist(a, b));
     var mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    var lo = 30, hi = Math.max(30, total());
+    /* 钳位归内核（30 … 全部已揭示）：界面只把「手指张开的比例」换算成想要的可见根数，
+       越界由 `chart.zoom` 自己拒绝 —— 两边各钳一次，读数就会与内核不一致（规格 §7.1）。 */
     var want = Math.round(pinch.v0 * (pinch.d0 / d));       // 张开手指 = 可见更少 = 放大
-    want = Math.max(lo, Math.min(hi, want));
     pinch.target = want;
     /* 双指中点位移也平移（规格：双指拖动也平移） */
     var geo = (JJS.chart && JJS.chart.geometry) ? JJS.chart.geometry() : null;
@@ -211,13 +230,20 @@
     if (cur.mode === "draw") {
       var dblDraw = lastTap && (now - lastTap.t) <= DBL_MS && dist({ x: x, y: y }, lastTap) <= DBL_DIST;
       lastTap = { x: x, y: y, t: now };
-      if (dblDraw && draw().armedTool && draw().armedTool() === "polyline" && draw().finish) {
+      var armedTool = draw().armedTool ? draw().armedTool() : null;
+      /* 双击 = 结束装填（规格 §7.6）。两种情形：
+         - 连续线段：第二下收尾（第一下已经落下最后一个顶点）；
+         - 定点工具**还没落过点**：直接退出装填（免得连点两下产生一条零长度线）；
+           已经落过 1 个点的那种（线段/矩形/黄金分割…）第二下照常提交，否则两点工具永远画不成。 */
+      var collected = draw().pendingPoints ? (draw().pendingPoints() || []).length : 0;
+      if (dblDraw && (armedTool === "polyline" || collected === 0)) {
         lastTap = null;
-        consume();
-        draw().finish();
+        consume(x, y);
+        if (armedTool === "polyline" && draw().finish) draw().finish();
+        else if (draw().disarm) draw().disarm();
         return;
       }
-      if (draw().commitAt) { consume(); draw().commitAt(x, y); }
+      if (draw().commitAt) { consume(x, y); draw().commitAt(x, y); }
       return;
     }
     if (cur.mode === "handle") { if (draw().endHandle) draw().endHandle(); return; }
@@ -233,7 +259,7 @@
       if (finished) return;
     }
     if (now - cur.t0 > TAP_MS) return;          // 按太久又不是长按（被移动判定漏掉的那种）：不算点
-    if (draw().tapAt && draw().tapAt(x, y)) consume();
+    if (draw().tapAt && draw().tapAt(x, y)) consume(x, y);
   }
 
   function onCancel(ev) {
@@ -262,3 +288,4 @@
     install();
   }
 })();
+

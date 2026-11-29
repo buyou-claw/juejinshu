@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """票 13 · 右键层门（真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1-5、7）：
@@ -36,7 +36,8 @@ MENU_ITEMS = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure", "menu.
               "menu.indicator.params", "menu.overlay", "menu.chart.settings", "menu.csv",
               "menu.draw.horizontal", "menu.draw.vertical", "menu.draw.segment",
               "menu.draw.ray", "menu.draw.trend", "menu.draw.channel",
-              "menu.draw.rect", "menu.draw.golden", "menu.draw.delete", "menu.draw.undo"]
+              "menu.draw.rect", "menu.draw.golden", "menu.draw.polyline",
+              "menu.draw.delete", "menu.draw.undo"]
 
 
 # ---------------------------------------------------------------- 宿主动作
@@ -188,8 +189,8 @@ def reset_ui(app: uiapp.App) -> None:
 def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
     """票面判据 1：菜单项都在、都能点、点完就收；逐项各有自己的效果。
 
-    票 11 把菜单从 8 项加到 18 项（画线八项 + 删除 + 撤销）：这条仍只跑**原 8 项**的
-    各自效果，画线那一组在 `test_draw_ui.py` 里单独验（不然一条用例拖两个票的判据）。
+    票 11 把菜单从 8 项加到 18 项（画线八项 + 删除 + 撤销），`adr/0018` 再加一项连续线段（共 19）：
+    这条仍只跑**原 8 项**的各自效果，画线那一组在 `test_draw_ui.py` 里单独验（不然一条用例拖两个票的判据）。
     """
     start(app)
     reset_ui(app)
@@ -202,7 +203,7 @@ def test_right_click_opens_eight_items_and_each_one_opens_and_closes(app):
         "menu.chart.settings": ("panel", "chart.settings.panel"),
         "menu.csv": ("toast", None),
     }
-    # 18 项：先看菜单里是不是真有这 18 个按钮（顺序 = DOM 顺序）
+    # 19 项：先看菜单里是不是真有这 19 个按钮（顺序 = DOM 顺序）
     right_click_chart(app)
     assert menu_visible(app), "右键没出菜单"
     ids = app.eval_js(
@@ -575,3 +576,4 @@ def test_annotation_survives_a_kernel_restart_at_the_same_bar(tmp_path):
 if __name__ == "__main__":  # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(pytest.main([__file__, "-q", "-s"]))
+
