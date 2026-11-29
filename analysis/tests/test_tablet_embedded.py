@@ -132,6 +132,25 @@ def test_embedded_report_does_not_overwrite_the_edge_report():
     assert Path(plain).name == lab.DEVICE_REPORT.name
 
 
+# --------------------------------------------------------------------------- 两条计时
+
+def test_am_start_total_time_is_parsed_from_the_shell_output():
+    """`am start -W` 的 `TotalTime` 是冷启动四个数里的第一个；读错就整条计时是假的。"""
+    raw = ("Starting: Intent { cmp=com.juejinshu.shell/.MainActivity }\n"
+           "Status: ok\nLaunchState: COLD\nActivity: com.juejinshu.shell/.MainActivity\n"
+           "TotalTime: 1234\nWaitTime: 1250\n")
+    assert lab._parse_total_time(raw) == 1234
+    assert lab._parse_total_time("Status: ok\nTotalTime: 87") == 87
+    assert lab._parse_total_time("Warning: Activity not started") is None
+
+
+def test_median_takes_the_middle_of_three_runs():
+    """三遍取中位（不是均值）：一次抖动不该把结论拖走。"""
+    assert lab._median([9.0, 5.0, 7.0]) == 7.0
+    assert lab._median([1.0, 4.0]) == 2.5
+    assert lab._median([3]) == 3.0
+
+
 # --------------------------------------------------------------------------- 路径桥
 
 DEVICE_ROOT = "/data/user/0/com.juejinshu.shell/files/jjs-root"

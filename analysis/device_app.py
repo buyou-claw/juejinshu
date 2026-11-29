@@ -222,17 +222,14 @@ class DeviceApp(uiapp.App):
         """右键 → **长按**（`adr/0018`：同一份菜单、同一条用户路径）；长按没开出菜单才退回鼠标。"""
         self._note("right_click", data_id)
         page = self._need_cdp()
-        try:
-            x, y = page.aim(uiapp._pick(data_id))
-            with self._frozen():
-                page.touch_long_press(x, y, ms=700)
-            if self.wait_until(lambda: self.visible("chart.menu"), timeout=2.0):
-                return
-            self.input_fallbacks.append("right_click(%s)→mouse" % data_id)
-            with self._frozen():
-                self._right_click_unfrozen(data_id)
-        except cdp_mod.CDPError:
-            raise
+        x, y = page.aim(uiapp._pick(data_id))
+        with self._frozen():
+            page.touch_long_press(x, y, ms=700)
+        if self.wait_until(lambda: self.visible("chart.menu"), timeout=2.0):
+            return
+        self.input_fallbacks.append("right_click(%s)→mouse" % data_id)
+        with self._frozen():
+            self._right_click_unfrozen(data_id)
 
     def wheel(self, data_id: str, delta: int = -120) -> None:
         """滚轮 → 先派真滚轮；页面没换缩放就捏合（触摸屏上放大/缩小只有这一个手势）。"""
