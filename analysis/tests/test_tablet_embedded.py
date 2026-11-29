@@ -1,0 +1,226 @@
+# -*- coding: utf-8 -*-
+"""嵌入形态的判据**自己会不会红**（不需要平板，跑在 `--lane fast`）。
+
+票 07 的两条新入口（`tablet_lab --apk --embedded` / `accept_v0 --device`）只有真平板才跑得起来，
+但有三件事**不用设备**就能判，而且正是这一票最容易悄悄做错的三处：
+
+1. 起窗口的命令里**带不带 `-e url`** —— 带了就是 P3a 的调试回路（内核在 PC），
+   嵌入形态必须不带；错一个字，整批「自足」证据就变成了「PC 还在旁边」；
+2. 嵌入形态等页面时**不能按地址对号**（端口是壳自己挑的，PC 不知道），但**也不能 any_page**
+   —— 启动过渡页 `about:blank` 会先出现，抓它等于把「正在启动内核…」那页当成产品页量；
+3. 设备上的绝对路径（CSV / 存档包 / theme.json）要映射到 PC 镜像，否则 `accept_v0`
+   那句 `Path(raw).is_file()` 永远红 —— 桥要能红：设备路径必须换成本地已存在的文件，
+   别人的路径（`/sdcard/…`）一个字节都不许动。
+
+判据只读**拼出来的命令、等待参数、映射结果**这三样，不碰 adb、不碰浏览器。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from analysis import accept_v0
+from analysis import device_app
+from analysis import tablet_lab as lab
+
+#: 层声明（`docs/05` §4）：不碰内核、不碰浏览器 → 门自己的轻用例，跟 `--lane fast` 一起跑。
+pytestmark = pytest.mark.gate
+
+
+class _FakePage:
+    """`cdp.CDP` 的最小替身：`open_window` 只设 `touch_mode`，然后交给调用方。"""
+
+    def __init__(self) -> None:
+        self.touch_mode = False
+        self.closed = False
+
+    def close(self) -> None:                       # pragma: no cover - 收尾路径
+        self.closed = True
+
+
+class _FakeAdb:
+    """只记命令，不连设备。`shell` / `run` 的签名与 `tablet_lab.Adb` 一致。"""
+
+    def __init__(self) -> None:
+        self.path = "adb"
+        self.serial = "fake:5555"
+        self.calls: list[tuple[str, ...]] = []
+
+    def shell(self, command: str, check: bool = True, timeout: float | None = None) -> str:
+        self.calls.append(("shell", command))
+        return ""
+
+    def run(self, *args: str, check: bool = True, timeout: float | None = None) -> str:
+        self.calls.append(("run",) + tuple(args))
+        return ""
+
+    def shells(self) -> list[str]:
+        return [call[1] for call in self.calls if call[0] == "shell"]
+
+
+# --------------------------------------------------------------------------- 起窗口
+
+def _patch_open_window(monkeypatch) -> dict:
+    """把 adb 之外的三个外部动作换掉：pid / socket / CDP。返回 `wait_target` 的入参。"""
+    seen: dict = {}
+    monkeypatch.setattr(lab, "app_pid", lambda adb, timeout=10.0: "4321")
+    monkeypatch.setattr(lab, "wait_webview_socket",
+                        lambda adb, timeout=30.0, pid=None: "webview_devtools_remote_%s" % pid)
+    monkeypatch.setattr(lab.cdp_mod, "free_port", lambda: 9001)
+
+    def fake_wait_target(port, url, timeout=30.0, *, any_page=False):
+        seen.update({"port": port, "url": url, "any_page": any_page})
+        return {"url": "http://127.0.0.1:39001/", "webSocketDebuggerUrl": "ws://fake"}
+
+    monkeypatch.setattr(lab, "wait_target", fake_wait_target)
+    monkeypatch.setattr(lab.cdp_mod.CDP, "attach",
+                        classmethod(lambda cls, ws, timeout=30: _FakePage()))
+    return seen
+
+
+def test_embedded_start_command_has_no_url_extra():
+    """嵌入形态的那一行**不许**带 `-e url`（带了就是 P3a 调试回路，内核还在 PC 上）。"""
+    embedded = lab.am_start_command(embedded=True)
+    assert embedded == "am start -n %s" % lab.APK_ACT
+    assert "-e url" not in embedded
+    debug = lab.am_start_command(embedded=False, url="http://127.0.0.1:9866/")
+    assert debug == "am start -n %s -e url 'http://127.0.0.1:9866/'" % lab.APK_ACT
+
+
+def test_open_window_embedded_waits_for_the_local_page_not_the_boot_page(monkeypatch):
+    """等页面时按「本机地址」这个前缀认，**不** any_page（`about:blank` 是启动过渡页）。"""
+    adb = _FakeAdb()
+    seen = _patch_open_window(monkeypatch)
+    port, target, page = lab.open_window(adb, "", apk=True, embedded=True)
+    assert port == 9001 and target["url"].startswith("http://127.0.0.1:")
+    assert page.touch_mode is True
+    assert any("am start -n %s" % lab.APK_ACT == line.split("'")[0].strip()
+               or line.startswith("am start -n " + lab.APK_ACT) for line in adb.shells())
+    assert not any("-e url" in line for line in adb.shells()), adb.shells()
+    assert seen["url"] == lab.EMBEDDED_PAGE_PREFIX
+    assert seen["any_page"] is False
+
+
+def test_open_window_debug_loop_still_passes_the_url(monkeypatch):
+    """非嵌入那条路一个字节都不动：`-e url` 还在，等的是那个地址。"""
+    adb = _FakeAdb()
+    seen = _patch_open_window(monkeypatch)
+    lab.open_window(adb, "http://127.0.0.1:9866/", apk=True)
+    assert any("-e url 'http://127.0.0.1:9866/'" in line for line in adb.shells()), adb.shells()
+    assert seen["url"] == "http://127.0.0.1:9866/"
+
+
+# --------------------------------------------------------------------------- 入口
+
+def test_embedded_requires_apk(capsys):
+    assert lab.main(["--embedded"]) == 2
+    assert "--embedded 必须配 --apk" in capsys.readouterr().out
+
+
+def test_embedded_rejects_the_window_ring(capsys):
+    """窗口语义属于调试壳，嵌入形态这一票不接（免得同跑的 uiautomator 把 adb 卡死，T11）。"""
+    assert lab.main(["--apk", "--embedded", "--window"]) == 2
+    assert "--window" in capsys.readouterr().out
+
+
+def test_embedded_report_does_not_overwrite_the_edge_report():
+    got = lab.report_path_for(str(lab.DEVICE_REPORT), embedded=True, window=False, container=False)
+    assert Path(got).name == "tablet-device-embedded.json"
+    plain = lab.report_path_for(str(lab.DEVICE_REPORT), embedded=False, window=False, container=False)
+    assert Path(plain).name == lab.DEVICE_REPORT.name
+
+
+# --------------------------------------------------------------------------- 路径桥
+
+DEVICE_ROOT = "/data/user/0/com.juejinshu.shell/files/jjs-root"
+
+
+def _adapter(tmp_path: Path) -> device_app.DeviceApp:
+    app = device_app.DeviceApp(adb=None, mirror_root=tmp_path)
+    app.device_root = DEVICE_ROOT
+    return app
+
+
+def test_device_path_in_a_toast_is_mapped_to_a_local_file(tmp_path):
+    """`已导出：<设备路径>` → 本地镜像里真的有一份（`Path(raw).is_file()` 才会绿）。"""
+    app = _adapter(tmp_path)
+
+    def fake_pull(device_path: str, local: Path) -> bool:
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_text("序号,代码\n1,sh000001\n", encoding="utf-8")
+        return True
+
+    app._pull = fake_pull                                  # type: ignore[assignment]
+    device_file = DEVICE_ROOT + "/exports/交易记录-1.csv"
+    out = app._map_text("已导出：" + device_file)
+    local = tmp_path / "exports" / "交易记录-1.csv"
+    assert out == "已导出：" + str(local)
+    assert local.is_file()
+
+
+def test_paths_outside_the_device_root_are_left_alone(tmp_path):
+    app = _adapter(tmp_path)
+    app._pull = lambda device_path, local: pytest.fail("不该去拉别人的路径：%s" % device_path)
+    left = "/sdcard/Download/x.csv"
+    assert app._map_text(left) == left
+    assert app._map_paths({"a": [left, "纯文本"]}) == {"a": [left, "纯文本"]}
+
+
+def test_snapshot_dicts_are_mapped_recursively(tmp_path):
+    app = _adapter(tmp_path)
+
+    def fake_pull(device_path: str, local: Path) -> bool:
+        if device_path.endswith("/records"):
+            return False                                   # 目录不是文件：拉失败才是对的
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_text("{}", encoding="utf-8")
+        return True
+
+    app._pull = fake_pull                                  # type: ignore[assignment]
+    app._is_dir = lambda device_path: device_path.endswith("/records")   # type: ignore[assignment]
+    app._sync_dir = lambda device_dir, local_dir: local_dir.mkdir(parents=True, exist_ok=True)  # type: ignore[assignment]
+    got = app._map_paths({"settlement": {"csv_path": DEVICE_ROOT + "/exports/a.csv"},
+                          "home": {"records_dir": DEVICE_ROOT + "/records"}})
+    assert got["settlement"]["csv_path"] == str(tmp_path / "exports" / "a.csv")
+    assert got["home"]["records_dir"] == str(tmp_path / "records")
+    assert (tmp_path / "records").is_dir()
+
+
+# --------------------------------------------------------------------------- accept_v0 驱动
+
+def test_accept_v0_device_driver_has_the_same_surface(tmp_path):
+    app = accept_v0.build_driver(root=tmp_path, resource_lib=None, seed=7, keep=False,
+                                 device={"adb": _FakeAdb(), "serial": "x:5555"})
+    assert isinstance(app, device_app.DeviceApp)
+    for name in ("click", "fill", "eval_js", "shot", "wait_until", "snapshot", "right_click"):
+        assert callable(getattr(app, name)), name
+    assert Path(app._root) == tmp_path
+
+
+def test_device_driver_right_click_is_a_long_press_on_touch(tmp_path):
+    """触摸屏上没有右键：同一步走 P2 的长按（`journey.run_step` 用的是同一条分流）。"""
+    app = _adapter(tmp_path)
+    calls: list[tuple] = []
+
+    class FakePage:
+        touch_mode = True
+
+        def aim(self, selector, timeout=5.0, hit=True):
+            calls.append(("aim", selector))
+            return (10.0, 20.0)
+
+        def touch_long_press(self, x, y, ms=700):
+            calls.append(("long", x, y, ms))
+
+        def eval_js(self, expression):
+            return True
+
+        def _hold(self, flag):
+            calls.append(("hold", flag))
+
+    app.cdp = FakePage()                                   # type: ignore[assignment]
+    app.right_click("chart.canvas")
+    assert ("long", 10.0, 20.0, 700) in calls
+    assert not any(call[0] == "mouse" for call in calls)
