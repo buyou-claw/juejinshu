@@ -141,7 +141,15 @@ def current_session(ctx: Any) -> session_mod.Session:
 
 
 def _pack(ctx: Any) -> Any:
-    """`periods.directory_pack(lib)` —— `docs/03` §2 的唯一取数入口（8 个周期都走它）。"""
+    """唯一取数入口：**有 `ctx.pack`（包模式）就用它**，否则 `directory_pack(lib)`。
+
+    `ctx.pack` 是 `KernelContext` 启动时按 `JJS_PACK` 建好的那一个（`format.md` §7：
+    选择只做一次）。目录模式下这里的行为与以前一字不差 —— 同一个库只建一次、
+    换库（`lib` 换人）就把包与周期缓存一起扔掉。
+    """
+    packed = getattr(ctx, "pack", None)
+    if packed is not None:
+        return packed
     lib = getattr(ctx, "resource", None)
     if lib is None:
         return None

@@ -133,6 +133,10 @@ def _data_section(ctx: Any) -> dict[str, Any]:
     lib = getattr(ctx, "resource", None)
     if lib is None:
         lib = _recheck(ctx)
+    # `data.source` / `data.pack_path`（`format.md` §7 第 3 条）：**只增字段**，旧键不动。
+    # 取值只有三个字面值：`pack`（JJS_PACK 有值）/ `directory`（资源库目录）/ `none`。
+    source = str(getattr(ctx, "pack_source", "none") or "none")
+    pack_path = getattr(ctx, "pack_path", None)
     found = bool(lib is not None and lib.ready)
     if not found:
         return {
@@ -144,6 +148,8 @@ def _data_section(ctx: Any) -> dict[str, Any]:
             "daily_start": None,
             "daily_end": None,
             "minute_pack": dict(DEFAULT_MINUTE_PACK),
+            "source": source,
+            "pack_path": pack_path,
         }
     probe = _probe(ctx)
     summary = probe.summary
@@ -158,6 +164,8 @@ def _data_section(ctx: Any) -> dict[str, Any]:
         "daily_start": summary["daily_start"] if summary else None,
         "daily_end": summary["daily_end"] if summary else None,
         "minute_pack": _minute_pack(summary),
+        "source": source,
+        "pack_path": pack_path,
     }
 
 

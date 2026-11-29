@@ -40,6 +40,7 @@ EXPECTED_MODULES = [
     "juejinshu.data.calendar",
     "juejinshu.data.resource",
     "juejinshu.data.pack",
+    "juejinshu.data.filepack",
     "juejinshu.kernel",
     "juejinshu.kernel.server",
     "juejinshu.kernel.api",
