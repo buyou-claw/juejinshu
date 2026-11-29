@@ -23,12 +23,18 @@
     python analysis\\tablet_lab.py --no-rotate      # 不旋转（平板正被占用时）
     python analysis\\tablet_lab.py --shots .tmp_tablet   # 顺带留图（默认不留）
     python analysis\\tablet_lab.py --apk --window   # 壳的六条窗口语义（几何环跑完之后追加）
+    python analysis\\tablet_lab.py --apk --container # 壳的四条触摸行为（容器复核）
 
 `--window` 只和 `--apk` 一起成立：沉浸 / 旋转 / 返回键 / 系统栏 / 错误页都是**调试壳**的语义，
 Edge 里没有这些。它跑在几何环之后（那时界面在训练屏、`session.index` 已经推过三根，正好当
 「页面没重载」的标尺），只读外部可观察量 —— 探针视口 / `data-screen` / `session.index` /
 `uiautomator dump` 的文本与 bounds / `dumpsys window` 的 `visible=` / `pidof`；不比像素、
 不读 class 名。默认路径（Edge 几何环）一个字节都不动：那一条是票 04 的现场证据。
+
+`--container`（票 02）同样只和 `--apk` 一起成立，量的是**宿主抢在前面**的那四件事：
+长按弹系统「复制/搜索」、双击放大、软键盘顶走坐标、边缘下拉刷新。四条判据各一条，
+报告另落 `analysis/reports/tablet-device-container.json`（独立文件，不盖几何环那份），
+但这四条的红照样汇进主报告与退出码 —— 换个文件写不等于换个标准。
 """
 from __future__ import annotations
 
@@ -311,14 +317,23 @@ SESSIONS_TEST = "home.stat.sessions"
 #: `uiautomator dump` 的落盘点（只在设备上，不入库）。
 UI_DUMP = "/sdcard/_jjs_window.xml"
 
-#: 四样读数一次读完：当前屏 / 相位 / 交易游标 / 首页局数。全是外部可观察量。
+#: 一次读完的外部可观察量：当前屏 / 相位 / 交易游标 / 首页局数 / 持仓数量。
+#: 持仓的两个读数都留：`qty` 是快照里的 `account.long.qty + account.short.qty`（内核算的），
+#: `qty_test` 是界面上 `data-test="account.qty"` 那格字（人看到的）。`account` 分区里没有
+#: 顶层的 `qty`（`domain/session.py` 的 `account()`：cash/equity/long/short/stop_price），
+#: 审这格时要按两本账加，别去取一个不存在的字段。
 STATE_JS = (
     "(function(){var s=(window.JJS&&JJS.state&&JJS.state.snap)||{};"
     "var d=(document.body&&document.body.dataset)||{};"
     "var n=document.querySelector('[data-test=\"" + SESSIONS_TEST + "\"]');"
+    "var a=s.account||{};var lg=(a.long||{}).qty,sh=(a.short||{}).qty;"
+    "var qt=document.querySelector('[data-test=\"account.qty\"]');"
     "return {screen:d.screen||null,phase:s.phase||null,"
     "index:(s.session&&s.session.index!=null)?s.session.index:null,"
-    "sessions:n?String(n.textContent||'').trim():null};})()")
+    "sessions:n?String(n.textContent||'').trim():null,"
+    "qty:(lg==null&&sh==null)?null:(Number(lg||0)+Number(sh||0)),"
+    "qty_test:qt?String(qt.textContent||'').trim():null,"
+    "trades:Array.isArray(s.trades)?s.trades.length:null};})()")
 
 _BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 #: `uiautomator dump` 的属性值是转义过的（`&amp;` / `&quot;` / `&#10;`）：判据要比人读到的字。
@@ -479,6 +494,255 @@ def visible_js(selector: str) -> str:
             "if(!el||el.hidden||!el.getClientRects().length) return false;"
             "var r=el.getBoundingClientRect();return r.width>0&&r.height>0;})()"
             % json.dumps(selector))
+
+
+# --------------------------------------------------------------------------- 容器复核（P3 票 02）
+
+#: 容器复核的基线视口：与窗口语义同一个数（`adr/0016` 决定 3 的 1363×909，只有沉浸态拿得到）。
+CONTAINER_VIEWPORT = WINDOW_VIEWPORT
+#: 壳里菜单项的**真值**来自 `juejinshu/ui/index.html`：`[data-id^="menu."]` 一共 19 个。
+#: 拆开看是 **8 + 11** —— 第一列 8 项（标注 / 波段尺 / 量度尺 / 止损 / 指标参数 / 大盘对照 /
+#: 图表设置 / 导出 CSV），第二列 11 项（画线八项 + 删除 + 撤销）。评据钉的是「19 项菜单」，
+#: 所以选择器必须是 `menu.` 而不是 `menu.draw.`：按后者数只有 11，是**选择器写窄了**，
+#: 不是菜单少了 8 项（票面那句 `[data-id^="menu.draw."]` 就是这条窄口径，别照着它把 19 改成 11）。
+MENU_SELECTOR = '[data-id^="menu."]'
+MENU_DRAW_SELECTOR = '[data-id^="menu.draw."]'
+MENU_COUNT = 19
+MENU_DRAW_COUNT = 11
+#: 票面「点中其中一项」用的那一个（水平线：一点就成，最不容易被别的状态干扰）。
+MENU_ITEM = "menu.draw.horizontal"
+#: 长按那一档：`docs/02` §7.3 / `adr/0018` 决定 2 —— 600 ms 起菜单。
+LONG_PRESS_MS = 600
+#: 双击的两次触摸间隔上限（票面 `<300 ms`）。取 90 ms：真手指连点大约就是这个量级，
+#: 而它离 300 ms 的判据上限还留 3 倍余量 —— 判据红了就是真红了，不是「我点得不够快」。
+DOUBLE_TAP_GAP_MS = 90
+#: 软键盘的读数（票面：`dumpsys input_method | grep -m1 mInputShown`）。
+IME_CMD = "dumpsys input_method | grep -m1 mInputShown"
+#: 软键盘出现在/消失的等待上限。WebView 上 IME 的 ack 比 Edge 慢一个量级（`docs/02` §12）。
+IME_TIMEOUT = 12.0
+#: 容器复核的报告落点：**独立文件**，不盖几何环的 `tablet-device.json`
+#: （那张是票 04 的 Edge 780 现场证据；`--window` 的六条也另有 `tablet-device-window.json`）。
+CONTAINER_REPORT = HERE / "reports" / "tablet-device-container.json"
+#: 窗口语义（票 01）的落点，同样独立。
+WINDOW_REPORT = HERE / "reports" / "tablet-device-window.json"
+#: 菜单项的真值从这一份 HTML 里读（`index.html` 是菜单定义的唯一出处）。
+INDEX_HTML = REPO / "juejinshu" / "ui" / "index.html"
+
+_MENU_ID_RE = re.compile(r'data-id="(menu\.[A-Za-z0-9_.]+)"')
+#: `mInputShown=true` / `mInputShown=false`；老一点的分支打 `InputShown`。
+_IME_SHOWN_RE = re.compile(r"\b(?:mInputShown|InputShown)\s*=\s*(true|false)", re.IGNORECASE)
+
+
+def parse_menu_ids(html: str) -> list[str]:
+    """`index.html` → 菜单项的 `data-id`（去重、保序）。
+
+    保序是为了报告好读（第一列 8 项在前、画线那群在后）；判据只用**个数**。
+    只认 `menu.` 开头的：`chart.menu` 是那个容器的 id，不属于菜单项。
+    """
+    out: list[str] = []
+    for hit in _MENU_ID_RE.finditer(html or ""):
+        ident = hit.group(1)
+        if ident not in out:
+            out.append(ident)
+    return out
+
+
+def parse_ime_shown(text: str) -> bool | None:
+    """`dumpsys input_method` 的一行 → 软键盘在不在。读不出来是 `None`（不许当成「不在」）。
+
+    为什么不用「`mInputShown` 出现就算在」：这个字段在壳里就是 `mInputShown=false` 一路打过来的，
+    出现过 ≠ 弹出过。只认 `=true` / `=false`，其余一律 `None` 交给判据去说「读不到」。
+    """
+    hit = _IME_SHOWN_RE.search(text or "")
+    if not hit:
+        return None
+    return hit.group(1).strip().lower() == "true"
+
+
+def dispatch_point(rect: dict[str, float], vp: dict[str, Any]) -> tuple[float, float]:
+    """元素的**布局**盒子中心 → `Input.dispatchTouchEvent` 认的那个点。
+
+    真机上这两个坐标系不是同一个：`getBoundingClientRect()` 给的是**布局视口**坐标，
+    而 CDP 的触摸按**可视视口**解释（`docs/05` §13.3 第 3 条：软键盘一弹，
+    按布局坐标算出的「提交」中心偏 54 px，落到背景上）。缩放大于 1 时还要按 `scale` 折算。
+    可视视口就是把布局视口平移了 `offsetLeft/offsetTop` 再按 `scale` 缩放 —— 这里只做平移与缩放，
+    不做别的（`documentElement` 自身不滚，容器里滚动的是 `.screen`，它已经算在 `rect` 里了）。
+    """
+    x = float(rect["x"]) + float(rect["width"]) / 2.0
+    y = float(rect["y"]) + float(rect["height"]) / 2.0
+    scale = float(vp.get("scale") or 1.0) or 1.0
+    return ((x - float(vp.get("offX") or 0.0)) / scale,
+            (y - float(vp.get("offY") or 0.0)) / scale)
+
+
+def menu_failures(*, in_page: int, expected: int, draw_items: int,
+                  pressed: str, armed_tool: str | None, menu_hidden: bool) -> list[str]:
+    """长按菜单判据：19 项数得对、点得中、点完菜单收起来且工具真的装上了。
+
+    「系统长按把我们的菜单顶掉」在这个判据里是**自然红**：系统菜单（复制/搜索）冒出来时，
+    我们的 `chart.menu` 根本不会变成可见，第一句就点了；即便它出来了，系统菜单也会挡住那一项，
+    于是 `armedTool` 读不到 —— 两处都会红，不必单独去认系统菜单长什么样。
+    """
+    out: list[str] = []
+    if in_page != expected:
+        out.append("长按之后页面里的菜单项是 %d 个，index.html 定义的是 %d 个（%s 数出来 %d 个）"
+                   % (in_page, expected, MENU_DRAW_SELECTOR, draw_items))
+    if armed_tool != pressed.rsplit(".", 1)[-1]:
+        out.append("点了 %s 之后 `JJS.draw.armedTool()` 是 %r，不是 %r："
+                   "这一下没落到我们的菜单项上（系统长按菜单顶上来了？）"
+                   % (pressed, armed_tool, pressed.rsplit(".", 1)[-1]))
+    if not menu_hidden:
+        out.append("点了 %s 之后菜单还开着（`chart.menu` 没 hidden）" % pressed)
+    return out
+
+
+def zoom_failures(*, scale_before: Any, scale_after: Any,
+                  doc_before: dict[str, Any], doc_after: dict[str, Any]) -> list[str]:
+    """双击判据：`visualViewport.scale` 仍是 1，页面文档宽高一个像素都没变。
+
+    两个都判：壳里双击放大有时只放大视觉视口（`scale` 变、`scrollWidth` 不变），
+    有时反过来（布局被撑开）。任一变了都不是「不缩放」。
+    """
+    out: list[str] = []
+    try:
+        zoomed = abs(float(scale_after) - 1.0) > 1e-3
+    except (TypeError, ValueError):
+        out.append("双击之后读不到 `visualViewport.scale`（%r）" % (scale_after,))
+        zoomed = False
+    else:
+        if zoomed:
+            out.append("双击图上空白把页面放大了：`visualViewport.scale` %r → %r（应为 1）"
+                       % (scale_before, scale_after))
+    for key, label in (("sw", "宽"), ("sh", "高")):
+        before, after = doc_before.get(key), doc_after.get(key)
+        if before is None or after is None:
+            out.append("双击前后读不到页面文档%s（%r → %r）" % (label, before, after))
+        elif abs(float(after) - float(before)) > 1.0:
+            out.append("双击之后页面文档%s变了：%r → %r" % (label, before, after))
+    return out
+
+
+def pinch_failures(*, scale_after_pinch: Any, scale_restored: Any,
+                   where: str = "图表区之外") -> list[str]:
+    """捏合那一条：**缩放这条路还活着，而且收得回去**。
+
+    `scale_after_pinch != 1` 才叫「捏合是活的缩放通道」；收不回来（`scale_restored != 1`）
+    就是把页面留在一个被放大的状态里 —— 后面每一步的点坐标都会跟着漂，必须红。
+
+    `where` 写清这一记捏在哪儿：图表区是 `touch-action:none`，那里捏不动是**设计**，
+    所以断言放在图表区**之外**（2026-11-29 实测：顶栏捏合能到 5 倍再收回到 1）。
+    """
+    out: list[str] = []
+    try:
+        zoomed = abs(float(scale_after_pinch) - 1.0) > 1e-3
+        back = abs(float(scale_restored) - 1.0) <= 1e-3
+    except (TypeError, ValueError):
+        return ["捏合之后读不到 `visualViewport.scale`（%r → %r）"
+                % (scale_after_pinch, scale_restored)]
+    if not zoomed:
+        out.append("%s双指捏合没有改变 `visualViewport.scale`（仍是 %r）："
+                   "「缩放只能靠捏合」这句话就没被证到 —— 整页的缩放通道也关了？"
+                   % (where, scale_after_pinch))
+    if not back:
+        out.append("%s捏合后反向收回，`visualViewport.scale` 是 %r 不是 1："
+                   "页面被留在放大态，后面的坐标全会漂" % (where, scale_restored))
+    return out
+
+
+def keyboard_failures(*, ime_shown: bool | None, submit_before: dict[str, float] | None,
+                      submit_after: dict[str, float] | None, qty_before: Any, qty_after: Any,
+                      dialog_open: bool) -> list[str]:
+    """软键盘判据：键盘真的弹出来了、提交按钮**没被顶跑**、点了真的成交。
+
+    `submit_before` 是键盘弹出那一刻的盒子，`submit_after` 是点之前再量的一次：
+    两者差超过 1 px 说明布局在两次读数之间动了（这一条只记账用，判红判的是「成交」）。
+    """
+    out: list[str] = []
+    if ime_shown is None:
+        out.append("读不到软键盘状态（`%s` 没给出 true/false）：这一条考的是坐标被键盘顶跑，"
+                   "没有键盘就没考" % IME_CMD)
+    elif not ime_shown:
+        out.append("点了数量框软键盘没弹出来（`%s` = false）：坐标没被顶跑这件事不算验过"
+                   % IME_CMD)
+    if submit_before is None:
+        out.append("键盘弹出时读不到 `order.submit` 的 `getBoundingClientRect()`")
+    elif submit_after is not None:
+        moved = max(abs(float(submit_after["x"]) - float(submit_before["x"])),
+                    abs(float(submit_after["y"]) - float(submit_before["y"])))
+        if moved > 1.0:
+            out.append("提交按钮在键盘弹出后挪了 %.1f px（%r → %r）"
+                       % (moved, submit_before, submit_after))
+    if dialog_open:
+        out.append("点了提交之后下单框还开着：坐标落空了（键盘把按钮顶跑了）")
+    elif qty_before is None or qty_after is None:
+        out.append("读不到持仓数量 `account.qty`（%r → %r）" % (qty_before, qty_after))
+    elif float(qty_after) <= float(qty_before):
+        out.append("点了提交之后 `account.qty` 没变（%r → %r）：这一单没成交"
+                   % (qty_before, qty_after))
+    return out
+
+
+def overscroll_failures(*, doc: dict[str, Any], vp: dict[str, Any],
+                        url_before: str | None, url_after: str | None,
+                        screen_before: str | None, screen_after: str | None,
+                        index_before: Any, index_after: Any,
+                        on_home: dict[str, bool]) -> list[str]:
+    """overscroll 判据：页面的文档滚动条一动不动、文档高度不因手势增长、没有下拉刷新。
+
+    「下拉刷新」在 WebView 里的表现是**页面重载**（URL 不变但重启一遍），所以用两样东西认它：
+    `train.start` 还在不在（重载会回到首页），以及当前屏与交易游标有没有跳。
+    """
+    out: list[str] = []
+    top = doc.get("seTop")
+    if top is None:
+        out.append("读不到 `document.scrollingElement.scrollTop`")
+    elif abs(float(top)) > 0.5:
+        out.append("图表区拖动把 `scrollingElement.scrollTop` 滚到 %r（应为 0）" % (top,))
+    sh, ih = doc.get("seSH"), vp.get("h")
+    if sh is None or ih is None:
+        out.append("读不到页面文档高度或视口高度（seSH=%r innerH=%r）" % (sh, ih))
+    elif float(sh) > float(ih) + 1.0:
+        out.append("拖完之后页面文档高度 %r > 视口 %r + 1：文档因手势长高了（overscroll 漏到了页面）"
+                   % (sh, ih))
+    if url_before != url_after:
+        out.append("拖动把地址换了：%r → %r（下拉刷新 / 误触链接）" % (url_before, url_after))
+    if screen_before != screen_after:
+        out.append("拖动把当前屏换了：%r → %r（下拉刷新把页面重载了？）"
+                   % (screen_before, screen_after))
+    if index_before != index_after:
+        out.append("拖动把交易游标动了 %r → %r（下拉刷新把页面重载了？"
+                   "或者这一拖被图表当成了取点）" % (index_before, index_after))
+    # `train.start` **出现**才是重载：训练屏上本来没有它，拖动把首页拉回来 = 页面重载过。
+    if on_home.get("after") and not on_home.get("before"):
+        out.append("拖动之后首页的 `train.start` 出现了：页面被重载回首页（下拉刷新）")
+    return out
+
+
+def keyguard_locked(text: str) -> bool:
+    """`dumpsys window` 里设备是不是在**锁屏**上（`mDreamingLockscreen=true`）。
+
+    为什么要判它：壳的 Activity 照样起得来、页面照样加载、JS 照样读得到 —— 但锁屏盖在前面时
+    WebView 的 renderer **不 ack `Input.dispatchTouchEvent`**，第一下触摸就是 30 s 超时
+    （2026-11-29 实测：跑 `--apk` 时平板自己睡了一觉，表象与「headless Edge 掉线」一模一样）。
+    这是环境问题，按既有口径走退出 2；读不到就返回 `False`（不猜，让超时那条自己说话）。
+    """
+    hit = re.search(r"(?:mDreamingLockscreen|mShowingLockscreen)=(true|false)", text or "")
+    return bool(hit) and hit.group(1).lower() == "true"
+
+
+def ring_report_path(json_path: str, *, window: bool, container: bool) -> str:
+    """两个环（`--window` / `--container`）的报告落点裁决。
+
+    `tablet-device.json` 装着票 04 的 Edge 780 现场，**不许被环覆盖**：没显式给 `--json`
+    （也就是还指着默认那个路径）时就换成本环自己的落点；给了就听给的那个
+    （票 01 的证据命令就是显式给 `--json`）。`--container` 优先于 `--window`：
+    两个一起开时那份报告里两块的读数都有，名字落在容器这一份上更好找。
+    """
+    if not (window or container):
+        return json_path
+    if Path(json_path).resolve() != Path(DEVICE_REPORT).resolve():
+        return json_path
+    return str(CONTAINER_REPORT if container else WINDOW_REPORT)
 
 
 def pin_awake(adb: Adb, report: dict[str, Any]) -> dict[str, str]:
@@ -1027,6 +1291,489 @@ class WindowRing:
         return entry
 
 
+class ContainerRing:
+    """壳里的四条触摸行为判据：长按菜单 / 双击不缩放 / 软键盘 / overscroll（P3 票 02）。
+
+    P2 把这些行为只在 **Edge** 上量过；壳是另一个宿主，系统会抢在前面（长按弹「复制/搜索」、
+    双击放大、软键盘顶走坐标、边缘下拉刷新）。这一组四条各一条判据，判据口径与 `--window`
+    完全一致：只读外部可观察量 —— 探针（`tablet_probe.js`）的视口/缩放/文档尺寸、
+    `getBoundingClientRect`、`dumpsys input_method` 的键盘状态、快照字段（`session.index`）、
+    `JJS.draw.armedTool()`（界面自己报的「哪个工具装上了」，与门读的是同一个公开面）。
+    不比像素、不读 class 名、不查函数有没有被调用。
+
+    **不新写量尺**：菜单项的真值从 `index.html` 读（`parse_menu_ids`），其余读数全在既有探针里
+    （这一票只给探针加了 `vp.scale` / `vp.offX/Y` / `doc.seTop/seSH` 四个「只增不改」的字段），
+    人路径全部走既有旅程（`drawings` 的右键/长按菜单、`first_run` 的下单与键盘）。
+
+    跑在几何环之后；与 `--window` 并存时谁先都行（本文件把它排在 `--window` 后面）。
+    结果汇进主报告的 `container` 块（与 `WindowRing` 的 `window` 块同一个形状），
+    报告落 `analysis/reports/tablet-device-container.json`（独立文件，不盖票 04 的
+    `tablet-device.json`）；四条的红照样汇进 `report["failures"]` → 退出码 ——
+    换个文件写不等于换个标准。
+    """
+
+    def __init__(self, adb: Adb, page: cdp_mod.CDP, port: int, report: dict[str, Any], *,
+                 kernel_url: str, index_html: Path | None = None) -> None:
+        self.adb = adb
+        self.page = page
+        self.port = port
+        self.report = report
+        self.kernel_url = kernel_url
+        #: 本环自己的报告（独立文件）：四条 + 读数 + 判决。
+        self.out: dict[str, Any] = {"kind": "tablet-device-container", "steps": [],
+                                    "failures": [], "env": {}, "menu": {}}
+        #: 菜单项真值（`index.html` 是定义处；读不到就是空表，判据会说「按票面的 19 判」）。
+        source = Path(index_html) if index_html is not None else INDEX_HTML
+        self.menu_error = ""
+        try:
+            self.menu_ids = parse_menu_ids(source.read_text(encoding="utf-8"))
+        except OSError as exc:
+            self.menu_ids = []
+            self.menu_error = str(exc)
+        #: CDP 断线重接（与窗口环同一套：转发会掉，页面没动）。
+        self.reattaches = 0
+
+    # -- 跑 ---------------------------------------------------------
+    def run(self) -> None:
+        """四步按票的顺序跑。一步炸了只登记，不拖累后面的。"""
+        self.out["menu"] = {"source": str(INDEX_HTML.relative_to(REPO)),
+                            "items": self.menu_ids, "items_count": len(self.menu_ids),
+                            "draw_count": sum(1 for i in self.menu_ids
+                                              if i.startswith("menu.draw.")),
+                            "selector": MENU_SELECTOR, "draw_selector": MENU_DRAW_SELECTOR}
+        if self.menu_error:
+            self.out["menu"]["read_error"] = self.menu_error
+        self.out["env"] = {"ime_cmd": IME_CMD,
+                           "keyguard_locked": keyguard_locked(
+                               self.adb.shell("dumpsys window", check=False) or ""),
+                           "stay_on": (self.adb.shell("settings get global "
+                                                      "stay_on_while_plugged_in",
+                                                      check=False) or "").strip(),
+                           "default_ime": (self.adb.shell("settings get secure default_input_method",
+                                                          check=False) or "").strip()}
+        for step in (self.long_press_menu, self.double_tap, self.soft_keyboard, self.overscroll):
+            try:
+                print("[容器] → %s" % step.__name__, flush=True)
+                step()
+            except Exception as exc:              # noqa: BLE001 — 设备抖动要变成读数，不是 traceback
+                self._step("container.%s" % step.__name__.replace("_", "-"),
+                           failures=["这一步没跑完（%s: %s）" % (type(exc).__name__, exc)])
+        self.finalize()
+
+    def finalize(self) -> dict[str, Any]:
+        """把四条汇成主报告的 `container` 块（与 `WindowRing` 的 `window` 块同一个形状）。
+
+        判决只算一遍：`out["failures"]` 来自四个 step 行，`report["container"]` 带上同一个
+        `ok` —— 四条的红也会由主流程汇进 `report["failures"]` → 退出码，
+        所以不存在「这个块绿了就算绿」。
+        """
+        self.out["reattaches"] = self.reattaches
+        self.out["failures"] = [line for entry in self.out["steps"]
+                                for line in entry.get("failures") or []]
+        self.out["verdict"] = "fail" if self.out["failures"] else "pass"
+        block = self.report.setdefault("container", {})
+        block.update({"enabled": True, "shell": APK_PKG,
+                      "expect_viewport": list(CONTAINER_VIEWPORT),
+                      "menu": self.out.get("menu"), "env": self.out.get("env"),
+                      "steps": [entry.get("at") for entry in self.out["steps"]],
+                      "failures": list(self.out["failures"]),
+                      "ok": self.out["verdict"] == "pass",
+                      "reattaches": self.reattaches})
+        return block
+
+    # -- 1 长按菜单 --------------------------------------------------
+    def long_press_menu(self) -> None:
+        """真触摸长按图表空白 600 ms → 我们那 19 项菜单 → 点「水平线」→ 菜单收起、工具装上。
+
+        这一条同时证明**系统的长按（复制/搜索）没把我们的菜单顶掉**：系统菜单在的时候
+        `chart.menu` 不会可见，那一项也点不中，`armedTool` 读不到 —— 判据自然红。
+        """
+        self._ensure_live()
+        point = self._blank_point()
+        self._call(lambda: self.page.touch_long_press(point[0], point[1], ms=LONG_PRESS_MS))
+        shown = self._wait_js(visible_js('[data-id="chart.menu"]'), timeout=10.0)
+        got = self._menu_state()
+        pressed = MENU_ITEM
+        armed_tool = None
+        menu_hidden = not shown
+        if shown:
+            self._call(self.page.tap, '[data-id="%s"]' % pressed)
+            menu_hidden = self._wait_js("(function(){var el=document.querySelector"
+                                       "('[data-id=\"chart.menu\"]');"
+                                       "return !!el && !!el.hidden})()", timeout=8.0)
+            armed_tool = self._armed_tool()
+        failures = ["长按 %.0f ms 之后我们的菜单（chart.menu）没出来："
+                    "系统长按（复制/搜索）把它顶掉了？" % LONG_PRESS_MS] if not shown else []
+        # 真值来自 `index.html`：定义变了就以定义为准、同时把「票面钉的是 19」说出来，
+        # 不悄悄跟着菜单走（那等于把「菜单少了 8 项」判成绿）。
+        expected = len(self.menu_ids) or MENU_COUNT
+        if self.menu_ids and expected != MENU_COUNT:
+            failures.append("`index.html` 里的菜单项从 %d 变成 %d：票面与文档的「19 项」要跟着改"
+                            % (MENU_COUNT, expected))
+        failures += menu_failures(in_page=int(got.get("items") or 0),
+                                  expected=expected,
+                                  draw_items=int(got.get("draw_items") or 0),
+                                  pressed=pressed, armed_tool=armed_tool,
+                                  menu_hidden=menu_hidden)
+        # 收装填：点我们自己那条提示条上的「取消」（用户手上也是这一下），不用 JS 调 disarm。
+        if armed_tool:
+            try:
+                self._call(self.page.tap, '[data-id="mark.hint.cancel"]')
+                self._wait_js("(function(){return !(window.JJS&&JJS.draw&&JJS.draw.isArmed&&"
+                              "JJS.draw.isArmed())})()", timeout=5.0)
+            except cdp_mod.CDPError:
+                pass
+        self._step("container.long-press-menu", point=[round(point[0], 1), round(point[1], 1)],
+                   hold_ms=LONG_PRESS_MS, menu_shown=shown, pressed=pressed,
+                   items_in_page=got.get("items"), items_in_html=len(self.menu_ids),
+                   draw_items_in_page=got.get("draw_items"), armed_tool=armed_tool,
+                   menu_hidden_after=menu_hidden, failures=failures)
+
+    # -- 2 双击不缩放 / 捏合 --------------------------------
+    def double_tap(self) -> None:
+        """双击图上空白（两次 <300 ms）→ `visualViewport.scale` 仍是 1、文档尺寸不变。
+        再捏合一次（`cdp.touch_pinch`）证明缩放只走那条路，然后收回原状。"""
+        self._ensure_live()
+        before = self._probe()
+        point = self._blank_point()
+        x, y = point
+
+        def two_taps() -> None:
+            """两次触摸之间只隔 `gap` 毫秒：**中间不许夹别的 CDP 往返**（那会把间隔拖过 300 ms）。"""
+            self.page.tap_at(x, y)
+            time.sleep(DOUBLE_TAP_GAP_MS / 1000.0)
+            self.page.tap_at(x, y)
+
+        self._call(two_taps)
+        time.sleep(1.2)
+        after = self._probe()
+        zfail = zoom_failures(scale_before=(before.get("vp") or {}).get("scale"),
+                              scale_after=(after.get("vp") or {}).get("scale"),
+                              doc_before=before.get("doc") or {},
+                              doc_after=after.get("doc") or {})
+        # ── 双指捏合 · 图表区：`touch-action:none` 把浏览器手势关在这里 —— 只记账，不断言
+        #    （2026-11-29 实测：图表区捏合 scale 一直是 1；顶栏捏合能到 5.0）。
+        self._call(lambda: self.page.touch_pinch(x, y, 120.0, 320.0))
+        time.sleep(1.0)
+        chart_pinch = self._probe()
+        self._call(lambda: self.page.touch_pinch(x, y, 320.0, 120.0))
+        time.sleep(1.0)
+        # ── 双指捏合 · 图表区之外（顶栏）：证明「缩放这条路还在，而且只有它」。
+        top = self._box('.topbar') or {"x": 0.0, "y": 0.0, "width": 1363.0, "height": 56.0}
+        tx = float(top["x"]) + float(top["width"]) * 0.5
+        ty = float(top["y"]) + float(top["height"]) * 0.5
+        self._call(lambda: self.page.touch_pinch(tx, ty, 120.0, 320.0))
+        time.sleep(1.2)
+        zoomed = self._probe()
+        self._call(lambda: self.page.touch_pinch(tx, ty, 320.0, 120.0))
+        time.sleep(1.4)
+        restored = self._probe()
+        pinch_bad = pinch_failures(
+            scale_after_pinch=(zoomed.get("vp") or {}).get("scale"),
+            scale_restored=(restored.get("vp") or {}).get("scale"),
+            where="顶栏")
+        # 兜底：收不回来就把页面重载一遍 —— 判决已经红了，但不能让后面两步带着放大态跑。
+        reloaded = False
+        if pinch_bad and abs(float((restored.get("vp") or {}).get("scale") or 1.0) - 1.0) > 1e-3:
+            try:
+                self._call(lambda: self.page._send("Page.reload", {"ignoreCache": False}))
+                time.sleep(3.0)
+                reloaded = True
+            except Exception:                     # noqa: BLE001 — 兜底失败不额外判红
+                pass
+        self._step("container.double-tap", gap_ms=DOUBLE_TAP_GAP_MS,
+                   point=[round(x, 1), round(y, 1)],
+                   scale={"before": (before.get("vp") or {}).get("scale"),
+                          "after_double": (after.get("vp") or {}).get("scale"),
+                          "chart_pinch": (chart_pinch.get("vp") or {}).get("scale"),
+                          "topbar_pinch": (zoomed.get("vp") or {}).get("scale"),
+                          "restored": (restored.get("vp") or {}).get("scale")},
+                   visual_viewport={"offY_before": (before.get("vp") or {}).get("offY"),
+                                    "offY_after": (after.get("vp") or {}).get("offY"),
+                                    "vvh_before": (before.get("vp") or {}).get("vvh"),
+                                    "vvh_after": (after.get("vp") or {}).get("vvh")},
+                   doc={"before": before.get("doc"), "after": after.get("doc")},
+                   pinch_at="顶栏（图表区 `touch-action:none`，那里捏不动是设计）",
+                   reloaded_after_zoom=reloaded,
+                   failures=zfail + pinch_bad)
+
+    # -- 3 软键盘 ----------------------------------------------------
+    def soft_keyboard(self) -> None:
+        """开下单框 → 真触摸点数量/价格框 → 键盘真的弹出来 → 把键盘开着时的 `order.submit`
+        盒子量下来并**直接触摸点它** → 持仓变了、成交了 → 收键盘 → 视口回 1363×909。
+
+        「不用 JS `.click()`」是这一条的全部意义：JS 点击绕过了触摸坐标，
+        而键盘把可视视口顶矮之后，按布局坐标算出来的触点会偏（`docs/05` §13.3 第 3 条）。
+        """
+        self._ensure_live()
+        vp_before = self._probe().get("vp") or {}
+        state_before = self._state()
+        self._call(self.page.tap, '[data-id="order.buy"]')
+        opened = self._wait_js(visible_js('[data-id="order.dialog"]'), timeout=15.0)
+        failures: list[str] = [] if opened else ["点了 order.buy 之后下单框没开（order.dialog 不显示）"]
+        qty_before = state_before.get("qty")
+        trades_before = state_before.get("trades")
+        ime = None
+        submit_box = None
+        submit_then = None
+        vp_ime: dict[str, Any] = {}
+        dialog_open = False
+        qty_after = None
+        try:
+            if opened:
+                price = self._call(lambda: self.page.settle('[data-id="order.price"]', 8.0,
+                                                            hit=True))
+                px, py = dispatch_point(price, self._probe().get("vp") or {})
+                self._call(self.page.tap_at, px, py)      # 真触摸：让 IME 真弹出来
+                ime = self._wait_ime(True, timeout=IME_TIMEOUT)
+                picked = self._probe()
+                vp_ime = picked.get("vp") or {}
+                submit_box = self._box('[data-id="order.submit"]')
+                if submit_box is not None:
+                    sx, sy = dispatch_point(submit_box, vp_ime)
+                    submit_then = self._box('[data-id="order.submit"]')
+                    self._call(self.page.tap_at, sx, sy)  # 真触摸，不是 JS click
+                else:
+                    failures.append("键盘弹出时读不到 order.submit 的盒子")
+                filled = self._wait_js(
+                    "(function(){var s=(window.JJS&&JJS.state&&JJS.state.snap)||{};"
+                    "var a=s.account||{};var lg=(a.long||{}).qty,sh=(a.short||{}).qty;"
+                    "if(lg==null&&sh==null) return false;"
+                    "return (Number(lg||0)+Number(sh||0))>%s;})()"
+                    % int(qty_before or 0), timeout=20.0)
+                time.sleep(1.2)
+                state_after = self._state()
+                qty_after = state_after.get("qty")
+                dialog_open = bool(self._call(self.page.eval_js, visible_js(
+                    '[data-id="order.dialog"]')))
+                if not filled:
+                    failures.append("键盘开着时点了 order.submit，20 s 内持仓没变（没成交）")
+                failures += keyboard_failures(
+                    ime_shown=ime, submit_before=submit_box, submit_after=submit_then,
+                    qty_before=qty_before, qty_after=qty_after, dialog_open=dialog_open)
+        finally:
+            # 收键盘：键盘还开着就按一次返回（系统是「先收键盘」那一档）；再量视口。
+            still = parse_ime_shown(self.adb.shell(IME_CMD, check=False) or "")
+            if still:
+                self.adb.shell("input keyevent KEYCODE_BACK", check=False)
+                time.sleep(1.2)
+        settled = self._wait_ime(False, timeout=8.0)
+        vp_after = self._probe().get("vp") or {}
+        if settled:
+            failures.append("按了一次返回，软键盘还开着（%s 仍为 true）" % IME_CMD)
+        want = tuple(CONTAINER_VIEWPORT)
+        if (vp_after.get("w"), vp_after.get("h")) != want:
+            failures.append("收键盘之后视口是 %sx%s，不是 %dx%d"
+                            % (vp_after.get("w"), vp_after.get("h"), want[0], want[1]))
+        state_final = self._state()
+        self._step("container.soft-keyboard",
+                   ime={"shown_after_tap": ime, "hidden_after_submit": not settled},
+                   viewport={"before": vp_before, "after": vp_after, "with_ime": vp_ime},
+                   submit_box=submit_box, submit_box_recheck=submit_then,
+                   qty={"before": qty_before, "after": qty_after,
+                        "test_before": state_before.get("qty_test"),
+                        "test_after": state_final.get("qty_test")},
+                   trades={"before": trades_before, "after": state_final.get("trades")},
+                   dialog_open_after_submit=dialog_open, failures=failures)
+
+    # -- 4 overscroll ------------------------------------------------
+    def overscroll(self) -> None:
+        """在图表区用真手指上下拖 → 页面文档不滚、文档高度不长、没有下拉刷新。
+
+        「下拉刷新」在 WebView 里的表现是页面重载：`train.start` 会回来（训练屏消失）、
+        `session.index` 归零。所以判据同时读这三样，不只读 `scrollTop`。
+        """
+        self._ensure_live()
+        before = self._probe()
+        state_before = self._state()
+        url_before = str(self._call(self.page.eval_js, "location.href") or "")
+        home_before = bool(self._call(self.page.eval_js,
+                                      "!!document.querySelector('[data-id=\"train.start\"]')"))
+        point = self._blank_point()
+        x, y = point
+        # 上划、下划、再狠狠往下拉一把（下拉刷新那一划），三下都用真手指
+        self._call(lambda: self.page.touch_drag(x, y + 120.0, x, y - 160.0, steps=10))
+        time.sleep(0.6)
+        self._call(lambda: self.page.touch_drag(x, y - 160.0, x, y + 260.0, steps=12))
+        time.sleep(0.6)
+        self._call(lambda: self.page.touch_drag(x, y + 40.0, x, y + 420.0, steps=12))
+        time.sleep(1.4)
+        after = self._probe()
+        state_after = self._state()
+        url_after = str(self._call(self.page.eval_js, "location.href") or "")
+        home_after = bool(self._call(self.page.eval_js,
+                                     "!!document.querySelector('[data-id=\"train.start\"]')"))
+        failures = overscroll_failures(
+            doc=after.get("doc") or {}, vp=after.get("vp") or {},
+            url_before=url_before, url_after=url_after,
+            screen_before=state_before.get("screen"), screen_after=state_after.get("screen"),
+            index_before=state_before.get("index"), index_after=state_after.get("index"),
+            on_home={"before": home_before, "after": home_after})
+        self._step("container.overscroll",
+                   scroll={"seTop_before": (before.get("doc") or {}).get("seTop"),
+                           "seTop_after": (after.get("doc") or {}).get("seTop"),
+                           "seSH_before": (before.get("doc") or {}).get("seSH"),
+                           "seSH_after": (after.get("doc") or {}).get("seSH"),
+                           "innerH": (after.get("vp") or {}).get("h")},
+                   url={"before": url_before, "after": url_after},
+                   screen={"before": state_before.get("screen"),
+                           "after": state_after.get("screen")},
+                   index={"before": state_before.get("index"),
+                          "after": state_after.get("index")},
+                   failures=failures)
+
+    # -- 读数与动作 -------------------------------------------------
+    def _call(self, work: Any, *args: Any) -> Any:
+        """跑一次 CDP 调用；连接断了就重接再跑（与窗口环同一套口径，见 `WindowRing._call`）。"""
+        last: Exception | None = None
+        for _ in range(3):
+            try:
+                return work(*args)
+            except cdp_mod.CDPError as exc:
+                last = exc
+                if not self._reattach():
+                    time.sleep(1.5)
+        raise last if last is not None else cdp_mod.CDPError("CDP 调用没跑成")
+
+    def _reattach(self) -> bool:
+        """重开 `adb forward` 接到同一条页面（不重启壳、不重载页面）。"""
+        try:
+            pid = (self.adb.shell("pidof %s" % APK_PKG, check=False, timeout=10.0) or "").strip()
+            if not pid:
+                return False
+            sock = wait_webview_socket(self.adb, timeout=6.0, pid=pid)
+            self.adb.run("forward", "--remove", "tcp:%d" % self.port, check=False)
+            self.adb.run("forward", "tcp:%d" % self.port, "localabstract:%s" % sock)
+            target = wait_target(self.port, "", timeout=6.0, any_page=True)
+            fresh = cdp_mod.CDP.attach(str(target["webSocketDebuggerUrl"]), timeout=30)
+            fresh.touch_mode = True
+            old, self.page = self.page, fresh
+            try:
+                old.close()
+            except Exception:                     # noqa: BLE001
+                pass
+            self.reattaches += 1
+            print("[容器] ↻ 连接断了，重接第 %d 次（%s）" % (self.reattaches, sock), flush=True)
+            return True
+        except Exception:                         # noqa: BLE001 — 重接不上就是真红
+            return False
+
+    def _probe(self) -> dict[str, Any]:
+        return (self._call(probe, self.page, contract.HIT_MIN) or {})
+
+    def _state(self) -> dict[str, Any]:
+        """当前屏 / 相位 / 游标 / 局数 / 持仓（`STATE_JS` 一次读完）。"""
+        return dict(self._call(self.page.eval_js, STATE_JS) or {})
+
+    def _menu_state(self) -> dict[str, Any]:
+        """页面里此刻有几个菜单项（两个选择器各数一遍，报告里说得清是「窄了」还是「少了」）。"""
+        script = ("(function(){var d=function(s){return document.querySelectorAll(s).length;};"
+                  "return {items:d(%s),draw_items:d(%s)};})()"
+                  % (json.dumps(MENU_SELECTOR), json.dumps(MENU_DRAW_SELECTOR)))
+        return dict(self._call(self.page.eval_js, script) or {})
+
+    def _armed_tool(self) -> str | None:
+        """`JJS.draw.armedTool()` —— 界面自己报的「哪个画线工具装上了」。"""
+        got = self._call(self.page.eval_js,
+                         "(function(){return (window.JJS&&JJS.draw&&JJS.draw.armedTool)"
+                         "?JJS.draw.armedTool():null;})()")
+        return None if got is None else str(got)
+
+    def _box(self, selector: str) -> dict[str, float] | None:
+        got = self._call(self.page.eval_js,
+                         "(function(){var el=document.querySelector(%s);"
+                         "if(!el||el.hidden||!el.getClientRects().length) return null;"
+                         "var r=el.getBoundingClientRect();"
+                         "return {x:+r.left.toFixed(2),y:+r.top.toFixed(2),"
+                         "width:+r.width.toFixed(2),height:+r.height.toFixed(2)};})()"
+                         % json.dumps(selector))
+        return dict(got) if got else None
+
+    def _blank_point(self) -> tuple[float, float]:
+        """图表区里一块**空白**的视口坐标（不落在任何控件上）。
+
+        取 `chart.canvas` 的横向中点、纵向 30%：那里是主图，不压操作条、不压日期轴。
+        再用 `elementFromPoint` 复核一次「落点归图表自己」——落到了菜单/浮层上就往上挪，
+        挪三次还不行就用原始点（判据自己会说点不到）。
+        """
+        rect = self._call(self.page.settle, '[data-id="chart.canvas"]')
+        x = float(rect["x"]) + float(rect["width"]) * 0.5
+        y = float(rect["y"]) + float(rect["height"]) * 0.30
+        for shift in (0.0, -0.10, -0.20, 0.10):
+            probe_y = y + float(rect["height"]) * shift
+            owner = self._call(self.page.eval_js,
+                               "(function(){var el=document.elementFromPoint(%f,%f);"
+                               "if(!el) return null;var own=el.closest&&el.closest('[data-id]');"
+                               "return own?own.getAttribute('data-id'):el.tagName;})()"
+                               % (x, probe_y))
+            if str(owner) in ("chart.canvas", "chart-svg", "svg"):
+                return (x, probe_y)
+        return (x, y)
+
+    def _wait_ime(self, want: bool, timeout: float = 10.0) -> bool | None:
+        """等软键盘到 `want`。返回最后读到的状态（读不到就是 `None`）。
+
+        `dumpsys` 一次要 1~2 s，所以轮询间隔给 0.5 s —— 别把它当成高频读数。
+        """
+        deadline = time.monotonic() + timeout
+        last: bool | None = None
+        while time.monotonic() < deadline:
+            last = parse_ime_shown(self.adb.shell(IME_CMD, check=False) or "")
+            if last is want:
+                return last
+            time.sleep(0.5)
+        return last
+
+    def _wait_js(self, expression: str, timeout: float = 10.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if self._call(self.page.eval_js, expression):
+                    return True
+            except Exception:                     # noqa: BLE001 — 页面正在导航，等下一拍
+                pass
+            time.sleep(0.2)
+        return False
+
+    def _ensure_live(self) -> None:
+        """把界面弄到**训练屏、当前这局**上（`--window` 跑完可能停在别的内核上）。
+
+        先看现在是不是 `data-screen=live`；不是就用 `open_window` 重开一扇壳窗口（设备环的
+        唯一入口），点「开始训练」，等训练屏。已经在训练屏就一个字节都不动 ——
+        只有 `--window` 并存时这一步才会真的动手。
+        """
+        if self._state().get("screen") == "live":
+            return
+        old_page, old_port = self.page, self.port
+        port, _target, page = open_window(self.adb, self.kernel_url, apk=True)
+        if old_port and old_port != port:
+            self.adb.run("forward", "--remove", "tcp:%d" % old_port, check=False)
+        try:
+            old_page.close()
+        except Exception:                         # noqa: BLE001
+            pass
+        self.page, self.port = page, port
+        self._wait_js("(function(){return !!document.querySelector('[data-id=\"train.start\"]')})()",
+                      timeout=45.0)
+        self._call(self.page.tap, '[data-id="train.start"]')
+        if not wait_live(self.page, timeout=40.0):
+            raise EnvError("容器复核进不了训练屏（train.start 点了没反应）")
+        time.sleep(1.5)
+
+    def _step(self, at: str, **fields: Any) -> dict[str, Any]:
+        """写一行读数：主报告（→ 退出码）与本环的报告（独立文件）各一份。"""
+        failures = [line for line in (fields.pop("failures", None) or []) if line]
+        entry: dict[str, Any] = {"at": at}
+        entry.update(fields)
+        entry["failures"] = failures
+        entry["ok"] = not failures
+        self.out["steps"].append(entry)
+        self.report["steps"].append(dict(entry))
+        print("[容器] %-28s %s" % (at, "绿" if not failures else "红 %d 条" % len(failures)),
+              flush=True)
+        return entry
+
+
 # --------------------------------------------------------------------------- 主流程
 
 def _allow() -> set[str]:
@@ -1122,6 +1869,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--window", action="store_true",
                         help="窗口语义（P3 票 01）：几何环跑完再量六步 —— 旋转回位 / 返回键两分支 / "
                              "别处退出 / 系统栏临时唤出 / 错误页。**必须配 --apk**（这些语义属于调试壳）")
+    parser.add_argument("--container", action="store_true",
+                        help="容器复核（P3 票 02）：几何环跑完再量四条 —— 长按权限菜单 / 双击不缩放 / "
+                             "软键盘顶坐标 / overscroll。**必须配 --apk**；报告落 %s"
+                             % CONTAINER_REPORT.name)
     args = parser.parse_args(argv)
     if args.doctor:
         return doctor(args)
@@ -1129,10 +1880,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("[tablet] 窗口语义只属于调试壳：--window 必须配 --apk"
               "（Edge 里没有沉浸态、也没有返回键语义）")
         return 2
+    if args.container and not args.apk:
+        print("[tablet] 容器复核只在壳里成立：--container 必须配 --apk"
+              "（系统长按菜单 / 双击缩放 / 软键盘 / 下拉刷新都是宿主行为，Edge 里量的不是壳的那一套）")
+        return 2
+    # 两个环（`--window` / `--container`）的报告**不许**落进 `tablet-device.json`：
+    # 那张装着票 04 的 Edge 780 现场（见 `ring_report_path`）。
+    resolved = ring_report_path(args.json, window=args.window, container=args.container)
+    if resolved != args.json:
+        args.json = resolved
+        print("[tablet] 报告改落 %s（%s 留着票 04 的 Edge 780 现场）"
+              % (Path(args.json).name, DEVICE_REPORT.name))
 
     started = time.time()
     report: dict[str, Any] = {"kind": "tablet-device", "adb": None, "device": None,
                               "steps": [], "failures": [], "env_failures": [],
+                              "json_path": str(args.json),
                               "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；"
                                                "判红只看几何与命中层，复跑同一条命令可重生成图。"}
 
@@ -1167,9 +1930,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         adb.shell("settings put system accelerometer_rotation 0")
         adb.shell("settings put system user_rotation 1")   # 横屏基线
         time.sleep(1.0)
-        if args.window:
+        if args.window or args.container:
             # 判据要连着摸两三分钟，屏幕一灭 WebView 就不 ack 触摸（见 `pin_awake`）。
-            # 只有 `--window` 走这一步：默认路径（Edge 几何环）一次都不调。
+            # 只有 `--window` / `--container` 走这一步：默认路径（Edge 几何环）一次都不调。
             awake_before = pin_awake(adb, report)
         forward_port, target, page = open_window(adb, url, apk=bool(getattr(args, "apk", False)))
 
@@ -1178,6 +1941,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["device"] = facts
         if facts.get("split"):
             report["env_failures"].append("平板还在分屏（mInSplitScreen=true）：量到的是分屏宽度，不是基线")
+        if getattr(args, "apk", False):
+            # 壳的专属前提：锁屏盖在前面时壳的 Activity 照样起、页面照样加载，可 renderer
+            # **不 ack 触摸**（第一下 tap 就 30 s 超时）。只在 `--apk` 下判 —— Edge 那条路的
+            # 行为一个字节都不动。
+            locked = keyguard_locked(adb.shell("dumpsys window", check=False) or "")
+            report["device"]["keyguard"] = locked
+            if locked:
+                report["env_failures"].append(
+                    "平板在锁屏上（mDreamingLockscreen=true）：壳被盖在后面，WebView 不 ack 触摸"
+                    "（实测第一下 tap 就 30 s 超时）。先用指纹/密码解锁——脚本不替你输密码。")
         time.sleep(2.0)
         geometry = probe(page, contract.HIT_MIN)
         vp = geometry.get("vp") or {}
@@ -1291,10 +2064,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                                   kernel_url=url, resource_lib=lib)
                 ring.run()
                 page, forward_port = ring.page, ring.port
+        # 容器复核（P3 票 02）：几何环跑完之后追加四条，跑在训练屏上。
+        # 与 `--window` 并存时谁先都行（这里排在它后面）；只在 `--apk --container` 下发生 ——
+        # 默认路径（Edge 几何环）一个字节都不动。
+        if args.container:
+            ring = ContainerRing(adb, page, forward_port, report, kernel_url=url)
+            if not entered:
+                blocked = "容器复核没跑：几何环没进训练屏，四条判据一条都量不到"
+                report["failures"].append(blocked)
+                ring.out["failures"] = [blocked]
+                ring.out["verdict"] = "fail"
+                ring.finalize()
+            else:
+                ring.run()
+                page, forward_port = ring.page, ring.port
         if not args.keep:
             adb.shell("am force-stop %s" % (APK_PKG if getattr(args, "apk", False)
                                             else "com.microsoft.emmx"), check=False)
-    except EnvError as exc:
+    except (EnvError, cdp_mod.CDPError) as exc:
+        # CDP 断链（renderer 不 ack、页面被锁屏盖住、转发掉了）是**环境**问题，按 `docs/05`
+        # §12 的口径走退出 2，不是产品红；以前它会漏成一段 traceback，读的人分不清是哪一档。
         report["env_failures"].append(str(exc))
     finally:
         for entry in report["steps"]:

@@ -18,6 +18,9 @@ window.__jjsProbe = function (opts) {
   var HIT = Number(opts.hitMin) || 48;
 
   var doc = document.documentElement;
+  /* 滚动的那个元素：`scrollingElement` 是标准说法，老 WebView 上退回 documentElement。
+     容器复核（票 02）用它读「页面到底滚了没」——`doc.scrollTop` 在怪异模式下可能是 0 而 body 在滚。 */
+  var se = document.scrollingElement || document.documentElement;
   var vv = window.visualViewport || null;
   var host = document.querySelector('[data-id="chart.canvas"]');
   var svg = host ? host.querySelector('svg.chart-svg') : null;
@@ -128,10 +131,17 @@ window.__jjsProbe = function (opts) {
   });
 
   return {
+    /* `scale` / `offX` / `offY` 是**缩放与可视视口位移**（容器复核票 02）：双击放大、双指捏合、
+       软键盘顶走布局，三件事都只在这三个数上看得见。只加不改（`adr/0016` 决定 7）。 */
     vp: {w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio,
+         scale: vv ? +vv.scale.toFixed(4) : null,
+         offX: vv ? +vv.offsetLeft.toFixed(2) : null,
+         offY: vv ? +vv.offsetTop.toFixed(2) : null,
          vvw: vv ? +vv.width.toFixed(2) : null, vvh: vv ? +vv.height.toFixed(2) : null},
     doc: {sw: doc.scrollWidth, cw: doc.clientWidth,
-          sh: doc.scrollHeight, ch: doc.clientHeight},
+          sh: doc.scrollHeight, ch: doc.clientHeight,
+          seSW: se ? se.scrollWidth : null, seSH: se ? se.scrollHeight : null,
+          seTop: se ? +se.scrollTop.toFixed(2) : null},
     screen: screenEl ? {name: screenEl.getAttribute('data-screen'),
                         scrollH: screenEl.scrollHeight, clientH: screenEl.clientHeight,
                         scrollTop: +screenEl.scrollTop.toFixed(2),
