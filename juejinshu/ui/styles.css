@@ -222,6 +222,8 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
   font-size: var(--fs-sub); color: var(--muted);
   padding: 0 2px;
 }
+/* 没有行情数据时整条不摆（`tablet-p3b` 票 05）：那句话只由「开始训练」下面那一行说。 */
+.data-bar[hidden]{ display: none; }
 .data-bar .dot{ width: 6px; height: 6px; border-radius: 50%; background: var(--down); flex: 0 0 6px; }
 .data-bar .dot.off{ background: var(--up); }
 
@@ -320,6 +322,16 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
 .inp:disabled{ opacity: .5; cursor: not-allowed; }
 
 .start-actions{ display: flex; align-items: center; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
+
+/* 没有行情数据时「开始训练」置灰的那一句原因（`tablet-p3b` 票 05、docs/02 §9）：
+   就印在按钮下面、一行；PC 与平板同一句，不写环境变量名、不写「资源库」。
+   位置在这里，「装数据」入口 P4 接导入时插进同一行。 */
+.start-hint{
+  margin: 0;
+  font-size: calc(13px * var(--fs));
+  color: var(--hero-muted);
+}
+.start-hint[hidden]{ display: none; }
 
 .cta{
   appearance: none; border: 0; cursor: pointer;

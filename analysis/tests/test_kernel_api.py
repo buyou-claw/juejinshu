@@ -50,8 +50,9 @@ def test_data_section_without_resource_lib_says_so(tmp_path, monkeypatch):
                         "daily_end", "minute_pack"}, "data")
     assert data["ready"] is False
     assert data["error"]["code"] == "RESOURCE_MISSING"
-    assert data["error"]["title"] == "找不到行情资源库"
-    assert data["error"]["hint"] == "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁"
+    # 文案设备中性（`tablet-p3b` 票 05）：同一句话，没有环境变量名、没有开发词
+    assert data["error"]["title"] == "还没有行情数据"
+    assert data["error"]["hint"] == "装好行情数据后就能开始训练"
     _assert_keys(data["minute_pack"], {"state", "path", "years"}, "data.minute_pack")
 
 

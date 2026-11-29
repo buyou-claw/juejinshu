@@ -125,6 +125,12 @@
             <button class="link" data-id="train.advanced" aria-expanded="false">高级设置 ▾</button>
           </div>
 
+          <!-- 没有行情数据时「开始训练」为什么是灰的，只有这一句（`tablet-p3b` 票 05、
+               docs/02 §9）：设备中性、PC 与平板同一句，不写环境变量名、不写「资源库」。
+               「装数据」入口 P4 接导入时插进这一行，本批**不渲染**它
+               （所以这里没有按钮、也没有占位节点：DOM 里不留点了没用的东西）。 -->
+          <p class="start-hint" data-test="start.hint" hidden>还没有行情数据</p>
+
           <div class="advanced-panel" id="advanced-panel" hidden>
             <span class="cp-label">开局高级参数（来自快照 `start.advanced`）</span>
             <div class="adv-rows" id="adv-rows"><span class="dim">—</span></div>

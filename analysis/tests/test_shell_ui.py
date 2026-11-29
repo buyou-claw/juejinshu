@@ -252,8 +252,14 @@ def test_short_badge_follows_capabilities(home):
 # --------------------------------------------------------------- 四态与路由
 
 
-def test_resource_missing_shows_error_state_not_crash(tmp_path, monkeypatch):
-    """资源库缺失 → error 四态（文案照 docs/03 §11），首页照出、不崩。"""
+def test_resource_missing_keeps_page_alive_not_crash(tmp_path, monkeypatch):
+    """资源库缺失 → 首页照常渲染、训练置灰、一行提示；**不摆错误块、不崩**。
+
+    `tablet-p3b` 票 05 改了口径（`docs/02` §8/§9）：没数据是产品态，不是错误态。
+    旧行为是 `state.error` 那一层写「找不到行情资源库 + 设置 YF_RESOURCE_LIB…」，
+    平板上既看不懂又指不动 —— 现在只有「开始训练」下面那一句「还没有行情数据」。
+    这条用例守的是同一件旧事（缺库时页面必须活着、看得懂），判据跟着口径一起换了。
+    """
     # `YF_RESOURCE_LIB` 优先级最高，会盖掉下面传进去的空目录；本机有真库时先摘掉。
     monkeypatch.delenv("YF_RESOURCE_LIB", raising=False)
     monkeypatch.delenv("JJS_RESOURCE_LIB", raising=False)
@@ -261,21 +267,22 @@ def test_resource_missing_shows_error_state_not_crash(tmp_path, monkeypatch):
     empty_dir.mkdir()
     with uiapp.App(root=tmp_path / "run", resource_lib=empty_dir) as broken:
         broken.wait_for("train.start", timeout=15)
-        broken.wait_until(
-            lambda: broken.eval_js("document.querySelector('[data-id=\"state.error\"]').hidden===false"),
-            timeout=5,
-        )
+        hint = broken.expect(
+            lambda: broken.eval_js(
+                "(() => { const el = document.querySelector('[data-test=\"start.hint\"]');"
+                " const err = document.querySelector('[data-id=\"state.error\"]');"
+                " const btn = document.querySelector('[data-id=\"train.start\"]');"
+                " return { hint: el ? !el.hidden : null,"
+                "          text: el ? String(el.textContent || '').trim() : null,"
+                "          err: err ? !err.hidden : null,"
+                "          disabled: btn ? !!btn.disabled : null }; })()"),
+            lambda got: bool(got.get("hint")) and got.get("disabled") is True,
+            timeout=10)
+        assert hint["text"] == "还没有行情数据"
+        assert hint["err"] is False, "没数据不该摆错误块（那一层留给「连不上内核」）"
         body = broken.eval_js("document.body.innerText")
-        assert "找不到行情资源库" in body
-        assert "设置 YF_RESOURCE_LIB 或把数据包放到程序目录旁" in body
-        assert broken.eval_js(
-            "document.querySelector('[data-id=\"state.error.retry\"]').offsetParent!==null"
-        )
-        assert broken.eval_js("document.querySelector('[data-id=\"train.start\"]').disabled") is True
-        assert "找不到行情资源库" in broken.eval_js(
-            "document.querySelector('[data-id=\"train.start\"]').title"
-        )
-        assert broken.text("data.summary").startswith("资源库未就绪")
+        assert "找不到行情资源库" not in body
+        assert "YF_RESOURCE_LIB" not in body
         # 统计位显示快照里的真值（内核此刻给的是 0 局，不是编出来的数）
         assert broken.text("home.stat.sessions") == "%d 局" % broken.snapshot()["home"]["stats"]["sessions"]
         shot = broken.shot("t02-resource-missing")
