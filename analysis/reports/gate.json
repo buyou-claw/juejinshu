@@ -1,17 +1,17 @@
 {
  "version": "1.0",
- "lane": "docs,fast",
+ "lane": "ui",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-30T03:54:32+08:00",
- "finished_at": "2026-11-30T03:55:51+08:00",
- "duration_ms": 79559,
+ "started_at": "2026-11-30T04:37:23+08:00",
+ "finished_at": "2026-11-30T04:43:06+08:00",
+ "duration_ms": 343034,
  "git": {
-  "branch": "ticket/p3b-07-self-sufficient",
-  "head": "9d4c8e0",
+  "branch": "ticket/p3b-review-fixes",
+  "head": "9ad1aa5",
   "dirty": "1",
-  "head_after": "9d4c8e0"
+  "head_after": "9ad1aa5"
  },
  "stale": false,
  "seed": null,
@@ -29,39 +29,22 @@
  },
  "lanes": [
   {
-   "name": "docs",
-   "kind": "docs",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 1413,
-   "passed": 0,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "docs",
-   "report": null,
-   "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（400 条检查）\n"
-  },
-  {
-   "name": "fast",
+   "name": "ui",
    "kind": "pytest",
    "ok": true,
    "exit": 0,
-   "duration_ms": 78046,
-   "passed": 1406,
+   "duration_ms": 342885,
+   "passed": 202,
    "failed": 0,
    "skipped": 1,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
+   "selector": "analysis/tests -q --tb=short -m ui and not slow",
    "report": null,
    "env_reason": null,
    "failed_ids": [],
-   "output_tail": "........................................................................ [  5%]\n........................................................................ [ 10%]\n........................................................................ [ 15%]\n........................................................................ [ 20%]\n........................................................................ [ 25%]\n........................................................................ [ 30%]\n........................................................................ [ 35%]\n........................................................................ [ 40%]\n........................................................................ [ 46%]\n........................................................................ [ 51%]\n........................................................................ [ 56%]\n........................................................................ [ 61%]\n........................................................................ [ 66%]\n...........................s............................................ [ 71%]\n........................................................................ [ 76%]\n........................................................................ [ 81%]\n........................................................................ [ 86%]\n........................................................................ [ 92%]\n........................................................................ [ 97%]\n.......................................                                  [100%]\n1406 passed, 1 skipped, 206 deselected in 77.05s (0:01:17)\n"
+   "output_tail": ".........................s.. [ 70%]\n...........................................................              [100%]\n============================== warnings summary ===============================\nanalysis/tests/test_accept_host.py: 1 warning\nanalysis/tests/test_canvas_dpr.py: 1 warning\nanalysis/tests/test_cdp_smoke.py: 7 warnings\nanalysis/tests/test_csv_ui.py: 1 warning\nanalysis/tests/test_data_home_section.py: 2 warnings\nanalysis/tests/test_draw_ui.py: 1 warning\nanalysis/tests/test_expiry_ui.py: 1 warning\nanalysis/tests/test_home_no_data.py: 1 warning\nanalysis/tests/test_indicators_ui.py: 3 warnings\nanalysis/tests/test_live_ui.py: 1 warning\nanalysis/tests/test_menu_ui.py: 4 warnings\nanalysis/tests/test_minute_lazy_ui.py: 1 warning\nanalysis/tests/test_note_ui.py: 1 warning\nanalysis/tests/test_order_fraction.py: 1 warning\nanalysis/tests/test_order_ui.py: 1 warning\nanalysis/tests/test_pack_chart_ui.py: 1 warning\nanalysis/tests/test_replay_ui.py: 1 warning\nanalysis/tests/test_settings_ui.py: 9 warnings\nanalysis/tests/test_settle_ui.py: 1 warning\nanalysis/tests/test_shell_tablet_layout.py: 1 warning\nanalysis/tests/test_shell_ui.py: 3 warnings\nanalysis/tests/test_tablet_contract.py: 2 warnings\nanalysis/tests/test_tablet_draw_touch.py: 12 warnings\nanalysis/tests/test_tablet_gesture.py: 1 warning\nanalysis/tests/test_tablet_hit_targets.py: 1 warning\nanalysis/tests/test_tools_window.py: 1 warning\nanalysis/tests/test_ui_idle_redraw.py: 1 warning\nanalysis/tests/test_uiapp_reset.py: 1 warning\nanalysis/tests/test_uiapp_smoke.py: 5 warnings\n  E:\\ai_project\\juejinshu-wt\\t-p3b-fix\\analysis\\cdp.py:241: DeprecationWarning: connect() must be used as a context manager: with connect(...) as websocket: ...; alternatively, use websocket = connect(..., legacy=True) to connect directly\n    self._ws.send(json.dumps({\"id\": msg_id, \"method\": method,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n202 passed, 1 skipped, 1416 deselected, 67 warnings in 342.22s (0:05:42)\n"
   }
  ],
  "failures": [],
@@ -72,6 +55,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "docs,fast"
+  "lane_env": "ui"
  }
 }
