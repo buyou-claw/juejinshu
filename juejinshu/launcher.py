@@ -13,6 +13,9 @@
 3. 开窗口：`msedge.exe --app=<url> --window-size=1440,900`，位置按屏幕居中；
 4. 收摊：窗口关掉（Edge 进程退出）→ 终止内核；Ctrl+C 同样走收摊。
 
+`wait_port_closed(port, budget=5.0)` 是收摊的确认口径：在预算内**等**端口连不上（后台进程退出
+本来就该等），预算耗尽才失败 —— 别在 `run()` 返回后立刻连一次来赌窗口期（票 03）。
+
 内核还没进分支时（找不到 `juejinshu\\__main__.py`）给一句中文说明，不抛栈。
 界面文件在 `juejinshu/ui/`，容器不碰界面代码，也不读界面数据。
 """
@@ -21,10 +24,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 WINDOW_SIZE = (1440, 900)  # docs/03 §1：PC 容器固定窗口尺寸
@@ -139,6 +144,87 @@ def stop_kernel(proc: subprocess.Popen | None) -> None:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+
+
+# --------------------------------------------------------------- 收摊确认
+
+
+PORT_CLOSE_BUDGET = 5.0  # 票 03：收摊是「等它关」，不是「断言已经关了」
+CLOSE_POLL_INTERVAL = 0.05
+
+
+@dataclass(frozen=True)
+class PortWatch:
+    """一次「等端口关掉」的读数：关没关、等了多久、最后一次连上是哪一刻。
+
+    `last_alive_at` 是 epoch 秒（`None` = 一次都没连上）：成功时是关掉前最后一次连上，
+    失败时就是「还在监听」的那一刻 —— 判红的人凭它分辨「没关掉」和「关得慢」；
+    `polls` 是连了几次，`waited` 是从开始等到判定那一刻的秒数。
+    """
+
+    port: int
+    closed: bool
+    waited: float
+    last_alive_at: float | None
+    polls: int
+
+    def _last_alive_text(self) -> str:
+        if self.last_alive_at is None:
+            return "一次都没连上"
+        stamp = time.strftime("%H:%M:%S", time.localtime(self.last_alive_at))
+        return "{}.{:03d}".format(stamp, int((self.last_alive_at % 1) * 1000))
+
+    def describe(self) -> str:
+        """给看判红的人一句话：端口、等了多久、最后一次连上（docs/05 §8 的「带上最后读到的值」）。"""
+        if self.closed:
+            return "端口 {} 在 {:.2f} s 后连不上了（轮询 {} 次；最后一次连上 {}）".format(
+                self.port, self.waited, self.polls, self._last_alive_text()
+            )
+        return (
+            "端口 {} 等了 {:.1f} s 还是连得上（预算耗尽；轮询 {} 次；最后一次连上 {}）"
+            "—— 内核没关掉，或者关得比预算慢".format(
+                self.port, self.waited, self.polls, self._last_alive_text()
+            )
+        )
+
+
+def wait_port_closed(
+    port: int,
+    budget: float = PORT_CLOSE_BUDGET,
+    host: str = "127.0.0.1",
+    interval: float = CLOSE_POLL_INTERVAL,
+) -> PortWatch:
+    """在 `budget` 秒内等 `port` 变成连不上（票 03 的去抖；docs/05 §8 的「等状态到达」）。
+
+    收摊本来就是一个后台进程退出：`run()` 返回后立刻连一次，是在赌「信号到释放端口」的窗口期，
+    机器忙时窗口期变长，于是与改动无关地红。这里改成等待 ——
+
+    - 连不上即返回 `closed=True`，带上「多久之后关的」；
+    - 预算耗尽返回 `closed=False`，带上端口与最后一次连接成功的时刻。
+
+    预算固定 5 s，**不是「永远够」**：耗尽仍然要红，那才是真的没关掉内核。
+    """
+    started = time.monotonic()
+    deadline = started + max(0.0, budget)
+    last_alive_at: float | None = None
+    polls = 0
+    while True:
+        polls += 1
+        left = deadline - time.monotonic()
+        # 单次尝试不能吃掉整个预算：预算越紧，超时越短（真监听时握手是 0 秒，不用等）。
+        attempt = min(0.2, left) if left > 0 else 0.02
+        try:
+            conn = socket.create_connection((host, port), timeout=max(0.02, attempt))
+        except OSError:
+            # 连不上就说明它不再服务：本机上「没人监听」是 SYN 被丢掉后超时（= OSError），
+            # 别处可能直接拒绝（也是 OSError），两种都算关。能证明还在监听的只有「连上了」。
+            return PortWatch(port, True, time.monotonic() - started, last_alive_at, polls)
+        conn.close()
+        last_alive_at = time.time()
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return PortWatch(port, False, time.monotonic() - started, last_alive_at, polls)
+        time.sleep(min(interval, left))
 
 
 # ------------------------------------------------------------------ 窗口
