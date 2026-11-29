@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -124,7 +123,7 @@ def test_wait_ready_picks_up_port_when_it_appears(tmp_path):
 
 @pytest.mark.skipif(not launcher.kernel_available(), reason="内核（01 号票）还没合进来")
 def test_run_starts_kernel_and_tidies_up_when_window_closes(monkeypatch):
-    """容器全链路：真起内核 → 拿到端口 → 交给开窗那一步 → 关窗后内核进程没了。"""
+    """容器全链路：真起内核 → 拿到端口 → 交给开窗那一步 → 关窗后内核收摊（等到端口关掉）。"""
     opened: dict[str, str] = {}
 
     def fake_open(url: str) -> int:
@@ -136,10 +135,10 @@ def test_run_starts_kernel_and_tidies_up_when_window_closes(monkeypatch):
     assert opened["url"].startswith("http://127.0.0.1:"), opened
     port = urlsplit(opened["url"]).port
     assert port and port > 0
-    # 收摊后端口应该已经关了：再连一次会失败
-    with pytest.raises(OSError):
-        conn = socket.create_connection(("127.0.0.1", port), timeout=1.5)
-        conn.close()
+    # 收摊是"等它关"（票 03）：内核从收到终止信号到真的释放端口之间有窗口期，机器忙时更长。
+    # 在 5 s 预算内等到连不上即通过；预算耗尽才红，红时能读到端口与最后一次连上的时刻。
+    watch = launcher.wait_port_closed(port)
+    assert watch.closed, watch.describe()
 
 
 @pytest.mark.skipif(not launcher.kernel_available(), reason="内核（01 号票）还没合进来")
