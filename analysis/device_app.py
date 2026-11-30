@@ -67,6 +67,11 @@ MISS_TTL = 5.0
 # `SAR` —— `first_run` 与 `accept_v0` 的 `chart.daily` 红的是「设备上有旧局」，不是产品行为。
 # 语义定成「**这是本趟旅程的第一局**」：开壳之前清、清不掉就说「先清设备」并给出命令。
 #
+# 三档结论（「读到了」和「读不到」必须分开，否则一条没验过的前提会拦住整趟设备跑）：
+#   * `ok`        —— 回读说四个目标都空了；
+#   * `unreadable`—— `run-as` 被拒 / adb 那一拍没回话：**没证明**，记一条继续跑；
+#   * `dirty`     —— 读到了、而且写着还有旧状态：`EnvError`（退 2）+ 「先清设备」+ 命令。
+#
 # 这一节全是纯逻辑（拼字符串 / 解析回读），不碰 adb，判据在 `analysis/tests/test_device_round.py`。
 
 #: 要清的东西（`run-as` 的相对路径）。`records/` **只清内容、目录留着**（内核虽说会自己 mkdir，
@@ -178,8 +183,24 @@ def clean_failures(state: dict[str, Any]) -> list[str]:
     return out
 
 
+def clean_dirty(state: dict[str, Any]) -> bool:
+    """回读**证明了**设备上还有旧状态吗？`True` 才拦路（`EnvError`），`False` 就继续跑。
+
+    为什么要分「证明脏」与「读不到」两档：「读不到」（`run-as` 被拒 / adb 那一拍没回话）
+    什么也没证明，把一整趟设备跑判成环境不合格等于拿一个没验过的前提拦路；但也不能当干净 ——
+    所以它记一条 `clean=unreadable(…)` 继续（报告里看得见，真红了能对上）。
+    只有「读到了，而且写着还有东西」才是真的要先清设备。
+    """
+    if state.get("root") is not True:
+        return False
+    count = state.get("records")
+    if count is not None and count != 0:
+        return True
+    return any(value is True for value in (state.get("files") or {}).values())
+
+
 def clean_round(adb: Any, root: str = CLEAN_ROOT, *, pkg: str = lab.APK_PKG) -> dict[str, Any]:
-    """发那两条命令并回读，返回读数（`ok` / `failures` / `state` / `commands`）。
+    """发那两条命令并回读，返回读数（`ok` / `dirty` / `fatal` / `failures` / `state`）。
 
     `adb` 只要能 `shell(command, check=False)`（`lab.Adb` 与测试里的假 adb 都行）。
     adb 卡死/断开仍按 `lab.EnvError` 往上抛：那是环境不合格，与「清不掉」不是一回事。
@@ -196,9 +217,11 @@ def clean_round(adb: Any, root: str = CLEAN_ROOT, *, pkg: str = lab.APK_PKG) -> 
     failures = clean_failures(state)
     if probe_error and not failures:
         failures = ["读不到清场回读（%s）" % probe_error]
-    status = "ok" if not failures else ("unreadable" if state.get("root") is None else "dirty")
+    dirty = clean_dirty(state)
+    status = "ok" if not failures else ("dirty" if dirty else "unreadable")
     return {"root": str(root).rstrip("/"), "pkg": pkg, "commands": commands,
-            "state": state, "failures": failures, "ok": not failures, "status": status}
+            "state": state, "failures": failures, "ok": not failures,
+            "dirty": dirty, "fatal": dirty, "status": status}
 
 
 def clean_note(readout: dict[str, Any], *, keep: bool = False) -> str:
@@ -324,6 +347,9 @@ class DeviceApp(uiapp.App):
 
         `--keep` 不清：那是「留着现场排障」，不是「复用上一次的脏状态」——报告里记
         `clean=skipped(keep)`，读报告的人知道这一趟不能当「第一局」的证据。
+
+        三档读数：`clean=ok(…)` / `clean=skipped(keep)` / `clean=unreadable(…)`，
+        以及**读到了且写着还有旧状态**时的 `clean=dirty(…)` + `EnvError`（唯一拦路的那档）。
         """
         if self._cleaned:                       # 一局只清一次（`restart_kernel` 不再清）
             return
@@ -339,8 +365,13 @@ class DeviceApp(uiapp.App):
         readout = clean_round(self.adb)
         self.prep["clean"] = readout
         self.notes.append(clean_note(readout))
-        if readout.get("failures"):
+        if readout.get("fatal"):
             raise lab.EnvError(clean_message(readout["failures"]))
+        if readout.get("failures"):
+            # 「读不到」不是「脏」：没证明过的事不拦路，但也不许当干净（见 `clean_dirty`）。
+            print("[device] 清场回读不到，这一趟不能当「第一局」的证据：%s"
+                  % "；".join(readout["failures"]))
+            return
         print("[device] 干净一局：%s" % clean_note(readout))
 
     def _attach(self) -> None:

@@ -150,14 +150,30 @@ def test_a_dirty_readback_is_an_env_error_that_names_the_fix(tmp_path):
     assert any(note.startswith("clean=dirty(") for note in app.notes), app.notes
 
 
-def test_an_unreadable_readback_is_also_an_env_error(tmp_path):
-    """`run-as` 被拒时输出是空的：那是「读不到」，**不许**当「干净」放过。"""
-    app = _adapter(tmp_path, _FakeAdb(""))
-    with pytest.raises(lab.EnvError) as caught:
-        app._clean_round()
-    message = str(caught.value)
-    assert "读不到" in message and "先清设备" in message
-    assert "run-as" in message
+def test_an_unreadable_readback_is_recorded_not_guessed(tmp_path):
+    """`run-as` 被拒时输出是空的：那是「读不到」，**不许**当「干净」放过，也不许当「脏」拦路。
+
+    红的样子（两种都算错）：
+    * 当干净 → 「我清了」变成一句没人验过的话（这一票要治的就是它）；
+    * 当脏 → 一条**没证明过**的前提把整趟设备跑判成环境不合格（`run-as` 在非 debug 包上必被拒，
+      而设备环本来就要 debug 包，所以这种失败最容易是「读法不对」而不是「设备脏了」）。
+    """
+    adb = _FakeAdb("")
+    app = _adapter(tmp_path, adb)
+    app._clean_round()                       # 不抛：读不到 ≠ 脏
+    assert device_app.clean_command_line()  # 命令仍是那一条（报错/手工复现时用）
+    assert app.notes and app.notes[-1].startswith("clean=unreadable("), app.notes
+    assert app.prep["clean"]["fatal"] is False
+    assert "run-as" in app.notes[-1]
+
+
+def test_only_a_proven_dirty_readback_is_fatal():
+    """「证明脏」与「读不到」两档：只有前者算 `fatal`（`_clean_round` 只有它抛 `EnvError`）。"""
+    assert device_app.clean_dirty(device_app.clean_state(DIRTY_OUT)) is True
+    assert device_app.clean_dirty(device_app.clean_state(CLEAN_OUT)) is False
+    assert device_app.clean_dirty(device_app.clean_state("")) is False          # 读不到
+    partial = device_app.clean_state("root=1\nrecords=0\ntheme.json=0\n")       # 少一行
+    assert device_app.clean_dirty(partial) is False, "少一行就拦路：那是没读到，不是脏"
 
 
 def test_records_that_is_a_file_is_dirty(tmp_path):
