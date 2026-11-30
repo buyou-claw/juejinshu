@@ -12,6 +12,7 @@
 | `restart_kernel()` 重起进程 | `am force-stop` + `am start` + 重新接管 CDP（存档与设置在同一份私有根里，天然还在） |
 | `g.root` 是 PC 临时目录 | `g.root` 是**镜像目录**：设备上的导出物按需 pull 回来（见下） |
 | 右键 / 滚轮 / 键盘 | 触摸：右键 → 长按（P2 的同一份菜单）；滚轮/↑↓ 先试真键，不动就捏合（都记账） |
+| 每次起一个新进程（临时根，天然 0 局） | 根目录是**持久**的（覆盖安装不清存档）：开壳前把它清成「本趟的第一局」，清不掉就报环境不合格（见「干净一局」一节） |
 
 **路径桥**（为什么必须有）：39 步里有三处直接读盘 —— `Path(toast里的路径).is_file()`、
 `g.root/records/*.zip`、`g.root/theme.json`。页面在平板上，那些路径是
@@ -27,11 +28,12 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -56,6 +58,167 @@ SYNC_INTERVAL = 1.5
 #: 「这个设备路径还不存在」的缓存时长（秒）：快照里有些路径是**导出后才会有**的
 #: （`theme_export_default` 之类），4 Hz 的快照不能每帧都去 `run-as cat` 一次。
 MISS_TTL = 5.0
+
+
+# --------------------------------------------------------------------------- 干净一局
+#
+# 为什么要有这一节（2026-11-30 两次白跑）：平板上的 `files/jjs-root` 是**持久**的
+# （「覆盖安装不清存档」正是它要的），于是第二趟跑起来时首页写着 `8 局`、主指标是上一趟存的
+# `SAR` —— `first_run` 与 `accept_v0` 的 `chart.daily` 红的是「设备上有旧局」，不是产品行为。
+# 语义定成「**这是本趟旅程的第一局**」：开壳之前清、清不掉就说「先清设备」并给出命令。
+#
+# 这一节全是纯逻辑（拼字符串 / 解析回读），不碰 adb，判据在 `analysis/tests/test_device_round.py`。
+
+#: 要清的东西（`run-as` 的相对路径）。`records/` **只清内容、目录留着**（内核虽说会自己 mkdir，
+#: 但首页的存档抽屉与 `home.records_dir` 都按「目录在」读，留一个空目录最不意外）；
+#: 三个文件删掉。`files/jjs-root` 本身一个字节都不动 —— 那里还有内核日志、`boot.json`
+#: 与数据包的引用，删整棵根目录等于把「这次是谁在跑」也一起抹了。
+CLEAN_ROOT = "files/jjs-root"
+CLEAN_RECORDS = "records"
+CLEAN_FILES = ("config.json", "theme.json", "annotations.json")
+
+
+def clean_script(root: str = CLEAN_ROOT) -> str:
+    """清场脚本（`run-as <包> sh -c <它>` 的正文）：清 records 内容、删三个文件、不删根目录。"""
+    base = str(root).rstrip("/")
+    return ("rm -rf %(b)s/%(rec)s; mkdir -p %(b)s/%(rec)s; "
+            "rm -f %(b)s/config.json %(b)s/theme.json %(b)s/annotations.json"
+            % {"b": base, "rec": CLEAN_RECORDS})
+
+
+def clean_probe_script(root: str = CLEAN_ROOT) -> str:
+    """清场之后的**回读**脚本：每个目标一行 `名=值`（读不到就整段空 —— 那是「读不到」不是「干净」）。
+
+    为什么要回读而不是相信 `rm`：`run-as` 在非 debug 包上会被拒（输出空、退出码照旧 0 的那套坑
+    和 `_pull` 一样），只发不清会把「我清了」变成一句没人验过的话。
+    """
+    base = str(root).rstrip("/")
+    files = " ".join(CLEAN_FILES)
+    return (
+        "r=%(b)s; "
+        "if [ -d \"$r\" ]; then echo root=1; else echo root=0; fi; "
+        "if [ -d \"$r/%(rec)s\" ]; then echo %(rec)s=$(ls -A \"$r/%(rec)s\" | wc -l); "
+        "elif [ -e \"$r/%(rec)s\" ]; then echo %(rec)s=-1; else echo %(rec)s=0; fi; "
+        "for f in %(files)s; do if [ -e \"$r/$f\" ]; then echo \"$f=1\"; else echo \"$f=0\"; fi; done"
+        % {"b": base, "rec": CLEAN_RECORDS, "files": files})
+
+
+def _run_as_line(pkg: str, script: str) -> str:
+    """`run-as <包> sh -c '<脚本>'` —— 与 `lab.run_as` 同形；这边要的是**字符串**，不借 adb。"""
+    return "run-as %s sh -c %s" % (pkg, shlex.quote(script))
+
+
+def clean_commands(root: str = CLEAN_ROOT, *, pkg: str = lab.APK_PKG) -> list[str]:
+    """两条 `adb shell` 的参数：**先清、再回读**（清没清干净由回读说，不猜）。
+
+    与 `docs/05` §12.8 那条手工命令是同一条：第一句就是驱动真正发出去的那一行 ——
+    报错里能直接复制、复制出来跑的就是它。
+    """
+    return [_run_as_line(pkg, clean_script(root)), _run_as_line(pkg, clean_probe_script(root))]
+
+
+def clean_command_line(root: str = CLEAN_ROOT, *, pkg: str = lab.APK_PKG) -> str:
+    """可直接粘到终端的那一行（`adb shell` + 驱动发的那条清场命令）。"""
+    return "adb shell " + clean_commands(root, pkg=pkg)[0]
+
+
+def clean_state(out: str) -> dict[str, Any]:
+    """回读输出 → `{"root": bool|None, "records": int|None, "files": {名: bool|None}}`。
+
+    `None` = 那一行没读到（= 读不到，**不是**「干净」）；`files` 的值是「还在吗」；
+    `records` 是 `records/` 里**还剩几个**，`-1` 表示那个名字不是目录（上一版 `_pull` 写坏过）。
+    """
+    values: dict[str, str] = {}
+    for line in str(out or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            values[key.strip()] = value.strip()
+
+    def flag(name: str) -> bool | None:
+        raw = values.get(name)
+        if raw is None:
+            return None
+        return raw not in ("0", "")
+
+    count: int | None = None
+    raw_records = values.get(CLEAN_RECORDS)
+    if raw_records is not None:
+        try:
+            count = int(raw_records)
+        except ValueError:
+            count = None
+    return {"root": flag("root"), "records": count,
+            "files": {name: flag(name) for name in CLEAN_FILES}}
+
+
+def clean_failures(state: dict[str, Any]) -> list[str]:
+    """回读说「没清干净 / 读不到」的那几句人话（空表 = 干净，可以直接开跑）。"""
+    root = state.get("root")
+    if root is None:
+        return ["读不到设备上的 `%s`（`run-as` 被拒？debug 包才有它；或者 adb shell 没回话）"
+                % CLEAN_ROOT]
+    if not root:
+        # 根目录还没有 = 这一趟本来就是第一局。**不静默**：`clean_note` 会把这句话写进报告。
+        return []
+    out: list[str] = []
+    count = state.get("records")
+    if count is None:
+        out.append("读不到 `%s/%s` 里还剩几个文件" % (CLEAN_ROOT, CLEAN_RECORDS))
+    elif count < 0:
+        out.append("`%s/%s` 不是目录（镜像侧同名文件那个坑，`_pull` 的注释里有）"
+                   % (CLEAN_ROOT, CLEAN_RECORDS))
+    elif count > 0:
+        out.append("`%s/%s` 里还有 %d 个文件" % (CLEAN_ROOT, CLEAN_RECORDS, count))
+    for name in CLEAN_FILES:
+        present = (state.get("files") or {}).get(name)
+        if present is None:
+            out.append("读不到 `%s/%s` 在不在" % (CLEAN_ROOT, name))
+        elif present:
+            out.append("`%s/%s` 还在" % (CLEAN_ROOT, name))
+    return out
+
+
+def clean_round(adb: Any, root: str = CLEAN_ROOT, *, pkg: str = lab.APK_PKG) -> dict[str, Any]:
+    """发那两条命令并回读，返回读数（`ok` / `failures` / `state` / `commands`）。
+
+    `adb` 只要能 `shell(command, check=False)`（`lab.Adb` 与测试里的假 adb 都行）。
+    adb 卡死/断开仍按 `lab.EnvError` 往上抛：那是环境不合格，与「清不掉」不是一回事。
+    """
+    commands = clean_commands(root, pkg=pkg)
+    adb.shell(commands[0], check=False)         # 清场那条失败也照旧回读：回读才说得出「为什么」
+    probe_error = ""
+    text = ""
+    try:
+        text = str(adb.shell(commands[1], check=False) or "")   # 回读（唯一说「清干净了」的地方）
+    except lab.EnvError as exc:                 # adb 卡住：也落成「读不到」，报错里带原因
+        probe_error = str(exc)
+    state = clean_state(text)
+    failures = clean_failures(state)
+    if probe_error and not failures:
+        failures = ["读不到清场回读（%s）" % probe_error]
+    status = "ok" if not failures else ("unreadable" if state.get("root") is None else "dirty")
+    return {"root": str(root).rstrip("/"), "pkg": pkg, "commands": commands,
+            "state": state, "failures": failures, "ok": not failures, "status": status}
+
+
+def clean_note(readout: dict[str, Any], *, keep: bool = False) -> str:
+    """一行读数（进 `notes` → `accept_v0` 报告的 `driver.notes`）：`clean=ok(…)`。"""
+    if keep:
+        return "clean=skipped(keep)"
+    failures = list(readout.get("failures") or [])
+    if failures:
+        return "clean=%s(%s)" % (readout.get("status") or "dirty", "；".join(failures))
+    if (readout.get("state") or {}).get("root") is False:
+        return "clean=ok(设备上还没有 %s)" % CLEAN_ROOT
+    return "clean=ok(%s/%s 空；%s 都不在)" % (CLEAN_ROOT, CLEAN_RECORDS,
+                                          "/".join(CLEAN_FILES))
+
+
+def clean_message(failures: Sequence[str], root: str = CLEAN_ROOT) -> str:
+    """报错那一段：**指名「先清设备」**，并给出可直接复制的命令（不是一句「8 局」了事）。"""
+    detail = "；".join(str(item) for item in failures) or "回读说还不干净"
+    return "设备上还不是「干净一局」：%s。先清设备再跑：\n  %s" % (
+        detail, clean_command_line(root))
 
 
 class DeviceApp(uiapp.App):
@@ -114,6 +277,9 @@ class DeviceApp(uiapp.App):
         self._kinds: dict[str, bool] = {}
         self._misses: dict[str, float] = {}
         self._last_sync = 0.0
+        #: 「干净一局」清过一次没有：`restart_kernel()` 会再走一遍 `start()`，那一步是
+        #: 「存档续训 / 主题持久化」要的 —— 再清一次就把被测的行为也清掉了。
+        self._cleaned = False
 
     # -- 生命周期 ---------------------------------------------------
     def __enter__(self) -> "DeviceApp":
@@ -136,6 +302,9 @@ class DeviceApp(uiapp.App):
         self.mirror.mkdir(parents=True, exist_ok=True)
         self.adb.shell("am force-stop " + lab.APK_PKG, check=False)
         time.sleep(0.4)
+        # 「干净一局」：断言开始前把设备侧清掉。位置有讲究 —— 在 `am force-stop` **之后**
+        # （没有内核在写）、`am start` **之前**（让内核直接在一份空根上开局）。
+        self._clean_round()
         # 屏幕必须钉住（`tablet_lab.pin_awake` 的实测结论）：这台平板唤醒后 8 s 就 Dozing，
         # 屏幕一灭 WebView 的 renderer 就不再 ack 触摸、CDP 的 keepalive 也会断 ——
         # 2026-11-30 首次真机旅程就是这样挂的：前 3 步绿、第 4 步 90 s 超时、截图 90 s。
@@ -143,6 +312,36 @@ class DeviceApp(uiapp.App):
         self._awake_prev = lab.pin_awake(self.adb, self.prep)
         self.adb.shell(lab.am_start_command(embedded=True))
         self._attach()
+
+    def _clean_round(self) -> None:
+        """「这是本趟旅程的第一局」：把设备侧清掉并回读确认（`keep` 时不代劳）。
+
+        为什么要写在驱动里（2026-11-30 两次白跑）：`first_run` 断言 `home.stat.sessions = '0 局'`、
+        `accept_v0` 的 `chart.daily` 断言主指标是 `MA`，而嵌入形态的根目录是**持久**的
+        （「覆盖安装不清存档」正是它要的）—— 不清就红成「设备上有旧局」，而那句话读起来
+        跟产品缺陷一模一样。清不掉时这里是 `EnvError`（退出 2，不是产品红）：**先清设备**
+        这件事必须有人做，报错里带着能直接复制的命令。
+
+        `--keep` 不清：那是「留着现场排障」，不是「复用上一次的脏状态」——报告里记
+        `clean=skipped(keep)`，读报告的人知道这一趟不能当「第一局」的证据。
+        """
+        if self._cleaned:                       # 一局只清一次（`restart_kernel` 不再清）
+            return
+        self._cleaned = True
+        if self.keep:
+            self.prep["clean"] = {"status": "skipped", "reason": "keep",
+                                  "commands": clean_commands()}
+            self.notes.append(clean_note({}, keep=True))
+            print("[device] --keep：不清设备（留着上一次的现场排障）")
+            return
+        if self.adb is None:                    # 构造时就没 adb：`start()` 已经先拦了
+            return
+        readout = clean_round(self.adb)
+        self.prep["clean"] = readout
+        self.notes.append(clean_note(readout))
+        if readout.get("failures"):
+            raise lab.EnvError(clean_message(readout["failures"]))
+        print("[device] 干净一局：%s" % clean_note(readout))
 
     def _attach(self) -> None:
         """等壳把页面挂上：pid → devtools socket → CDP → `boot.json` → 内核 API 的 forward。"""
