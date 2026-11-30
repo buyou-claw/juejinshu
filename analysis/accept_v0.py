@@ -47,6 +47,12 @@ if str(ROOT) not in sys.path:
 from analysis import cdp, uiapp  # noqa: E402
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
+#: 报告落点的环境变量（票 05）：**没给 `--json` 时**才生效。为什么要有这一层：
+#: 39 步门会从两条路被起 —— `gate.py --lane e2e` 要写默认那份（报告入库、`docs/05` §12.8
+#: 都指着它），而 `analysis/tests/test_accept_run.py` 从用例里再起一遍门时不该踩同一个文件
+#: （谁后跑谁盖掉，还得每次 `git checkout -- analysis/reports` 清脏）。`e2e` 步会把这个变量
+#: 从子进程环境里摘掉，所以它只影响「显式设了它的那一次」。
+ENV_REPORT_JSON = "JJS_ACCEPT_JSON"
 TABLET_WINDOW = (1200, 800)          # `docs/02` §2 平板最小窗口
 DATE_RE = re.compile(r"20\d\d-\d\d-\d\d")
 CODE_RE = re.compile(r"(?:sh|sz)\d{6}")
@@ -1906,6 +1912,20 @@ def build_driver(*, root: str | Path, resource_lib: str | Path | None, seed: int
                      window_size=(1440, 900), timeout=90.0, keep=keep)
 
 
+# --------------------------------------------------------------------------- 报告落点
+
+def report_target(explicit: str | Path | None = None) -> Path:
+    """这次跑的报告写哪：`--json` > `$JJS_ACCEPT_JSON` > `analysis/reports/accept_v0.json`。
+
+    纯查表，不碰磁盘 —— 所以「用例不踩 `e2e` 那份」这件事可以一条纯逻辑用例钉住
+    （`analysis/tests/test_accept_run.py`）。空字符串当作没设（命令行里 `$env:X=` 很常见）。
+    """
+    if explicit is not None and str(explicit).strip():
+        return Path(explicit)
+    raw = os.environ.get(ENV_REPORT_JSON, "").strip()
+    return Path(raw) if raw else REPORT_DEFAULT
+
+
 def run_gate(seed: int | None, keep: bool, json_path: str | None,
              quiet: bool = False, title: str = "accept_v0",
              resource_lib: str | None = None,
@@ -2025,7 +2045,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
         # selfcheck 只跑了一段：报告里标出来，别让人误当成一次真门的结果
         report["partial"] = True
         report["only_until"] = only_until
-    target = Path(json_path) if json_path else REPORT_DEFAULT
+    target = report_target(json_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     failed_keys = [key for key in ALL_KEYS if by_key.get(key) != "pass"]

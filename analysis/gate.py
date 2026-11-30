@@ -4,6 +4,7 @@ r"""`analysis/gate.py` —— 唯一入口：**选 → 跑 → 判 → 写报告
 ```powershell
 python analysis\gate.py --lane docs          # 提交前（0.7 s）
 python analysis\gate.py --lane fast          # 默认迭代门（今天 69 s）
+python analysis\gate.py --lane pytest        # 只问「全量用例绿不绿」（不过滤，8–9 min）
 python analysis\gate.py --lane ui            # 改了界面
 python analysis\gate.py --lane e2e           # 只问 39 键（约 75 s）
 python analysis\gate.py --lane teeth         # 证明门有牙齿
@@ -15,6 +16,11 @@ python analysis\gate.py --changed            # 按 git diff 选车道
 
 退出码只有三种：`0` 全绿 / `1` 产品红 / `2` 环境或用法错误（重跑 / 改命令）。
 口径见 `docs/05-测试框架.md` §1，设计见 `.scratch/gate/design.md`。
+
+**`full` 里那两条满载敏感的用例单列一步**（票 05）：`test_accept_run` 的整局 39 步与
+`test_cdp_smoke` 的进程树都带 `heavy`，`full` 跑 `-m "not heavy"` + `-m heavy` 两步 ——
+不是缩判据（`full` 仍一条不少），是把它们从「和 1600 条抢 CPU」的场面里摘出来，
+红了也知道该怪谁。`--lane pytest` 仍是全量、不过滤。
 
 这一版是**骨架**（设计第 2 步的 2a）：选车道、跑子进程、判退出码、写 `gate.json` 都已可用；
 两件事按设计故意留到后面：
@@ -74,7 +80,22 @@ TABLET_780_JSON = "analysis/reports/tablet-journey-780.json"
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
-VALID_LANES = ("docs", "fast", "ui", "e2e", "teeth", "journey", "full", "soak", "doctor")
+VALID_LANES = ("docs", "fast", "pytest", "ui", "e2e", "teeth", "journey", "full", "soak",
+               "doctor")
+
+#: `heavy`：满载下会抖的两条（票 05）—— `test_accept_run` 里真跑整局 39 步的那条、
+#: `test_cdp_smoke` 里数进程树的那条。它们**不是不重要**，而是量大：一条自带一整套浏览器，
+#: 和 1600 条串行跑到最后时，别的树同时在跑门就会把它们挤到超时（2026-11-30 的两次 `full`
+#: 红都是这一类，单跑都绿）。`full` 因此把它们拆成**单独一步**，红了也能一眼看出是谁。
+HEAVY_EXPR = "heavy"
+#: `full` 的第一条 pytest 步：全量减去 `heavy`。两条合起来仍是「一条不少」。
+FULL_EXPR = "not heavy"
+
+#: `--lane pytest` 的**卡死兜底**（不是性能判据，与 `JOURNEY_TIMEOUT_S` 同一个道理）。
+#: 这条车道本来就要跑全量 1600 条（含两条整局），空闲 8–9 min；600 s 那个默认值在满载时
+#: 会把它掐死 —— 2026-11-30 实测 `--lane pytest` 第一步就撞在 600.0 s 上，一条用例没跑完。
+#: 长车道给长兜底：1800 s 只用来区分「慢」和「卡死」。
+PYTEST_LANE_TIMEOUT_S = 1800
 
 #: 体验旅程的**卡死兜底**，不是性能判据（每条旅程自己的 `budget.seconds` 才是：`full_cycle`
 #: 420 s、`intraday` 180 s…）。六条旅程里 `full_cycle` 要连点 299 下，机器冷或忙时单按成本
@@ -198,6 +219,18 @@ def selection_from_changed(paths: Sequence[str], *, lane_spec: str | None = None
                      reason="changed:%s" % ("full" if forced == "full" else ",".join(sorted(lanes))))
 
 
+def whole_suite_steps(prefix: str, timeout_s: int, k: str = "") -> tuple[PlannedStep, ...]:
+    """全量用例的**两步**：`-m "not heavy"` + `-m heavy`（票 05）。
+
+    合起来仍是「一条不少」（`full` 与 `--lane pytest` 都靠这一步保证覆盖），分成两步只为
+    把满载敏感的那两条（整局 39 步 / 进程树）从「和 1600 条抢 CPU」的场面里摘出来 ——
+    那种红不是产品红：2026-11-30 实测 `--lane pytest` 一趟全量里就它一条红，单跑 21.8 s 绿。
+    `prefix` 只是两步在 `gate.json` / 诊断包目录里的名字（`full` / `full-heavy` 等）。
+    """
+    return (PlannedStep("pytest", prefix, timeout_s, expr=FULL_EXPR, k=k),
+            PlannedStep("pytest", prefix + "-heavy", timeout_s, expr=HEAVY_EXPR, k=k))
+
+
 def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     """把 `Selection` 变成一串要跑的子进程。纯函数：不读 marker、不碰磁盘。"""
 
@@ -207,7 +240,9 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     if "full" in lanes or sel.forced == "full":
         return Plan(sel, (
             PlannedStep("docs", "docs", 120),
-            PlannedStep("pytest", "full", timeout_s),             # 不过滤 = 1000 条
+            # 1619 条拆成「全量减 heavy」+「heavy」两步（票 05）：合起来一条不少，
+            # 但满载敏感的那两条不再和整局抢 CPU —— 它们单列一步，红的时候只怪它们自己。
+            *whole_suite_steps("full", timeout_s),
             PlannedStep("accept", "e2e", 300),
             PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S),  # 六条旅程，见下
             PlannedStep("tablet_journey", "tablet780", 240),       # 平板 780 那一档的画线旅程
@@ -220,6 +255,13 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         steps.append(PlannedStep("doctor", "doctor", 120))
     if "docs" in lanes:
         steps.append(PlannedStep("docs", "docs", 120))
+    if "pytest" in lanes:
+        # 「只想知道全量用例绿不绿」：`analysis/tests` 一条不落（`not heavy` + `heavy` 合起来
+        # 就是全量，含 slow），不跑 docs / e2e / journey / tablet780。退出码与门同口径（票 05）。
+        # 为什么也拆两步：满载敏感的那条在 1665 条的尾巴上会抖红（单跑 21.8 s 绿），
+        # 拆分让「红的是谁」一眼可见；兜底单独放宽（见 PYTEST_LANE_TIMEOUT_S）。
+        steps.extend(whole_suite_steps("pytest", max(int(timeout_s), PYTEST_LANE_TIMEOUT_S),
+                                       sel.k))
     if "fast" in lanes:
         expr = FAST_EXPR
         if sel.markers:
@@ -710,6 +752,11 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
         if step.kind == "pytest":
             # 目录**不预建**：绿的一步一个目录都不许留（conftest 只在失败时 mkdir）
             step_env["JJS_BUNDLE_DIR"] = str(bundle_at)
+        if step.kind == "accept":
+            # `e2e` 步**永远**写默认那份 `analysis/reports/accept_v0.json`：报告入库与
+            # `docs/05` §12.8 都指着它。`JJS_ACCEPT_JSON` 是给「从用例里再起一遍门」用的
+            # （票 05：`test_accept_run` 不许和这一步抢同一个文件），不许漏进这条车道。
+            step_env.pop(_accept_v0().ENV_REPORT_JSON, None)
         step_wall = time.time()          # 这一步的开跑时刻：读报告时用来分「这一轮的」与「上一轮的」
         result = _run_doctor_step(step, quiet=quiet) if step.kind == "doctor" \
             else _run_step(step, step_env)
@@ -881,8 +928,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="gate", description="车道入口：选 → 跑 → 判 → 写 analysis/reports/gate.json")
     parser.add_argument("--lane", default=None,
-                        help="docs / fast / ui / e2e / teeth / journey / full / soak / doctor，"
-                             "逗号并列")
+                        help="docs / fast / pytest / ui / e2e / teeth / journey / full / soak /"
+                             " doctor，逗号并列")
     parser.add_argument("--changed", action="store_true", help="按 git diff 选车道（docs/05 §7）")
     parser.add_argument("--key", action="append", default=[],
                         help="按 docs/03 §14 的覆盖键选用例（2c 未落地，现在会拒绝）")
