@@ -2,6 +2,13 @@
 # 提交信息前缀（`docs/agents/issue-tracker.md` 的五种）：
 #   <NN>: …   merge: <NN> …   v0: …   评审 <编号>: …   accept_v0: …
 # 另放行 git 自己生成的 Merge / Revert。
+#
+# 解释器走 `.githooks/_python.sh`（票 02）：这条钩子**自己不跑 python**（只读第一行），
+# 但仍要过同一个解析器 —— 三条钩子在「树内没有 .venv」时必须给同一个答案（打印怎么装 +
+# 退出 2），而不是「pre-commit 拦、commit-msg 放」这种按钩子而异的半截状态。
+# 以后这条要加 python 检查时，用的只能是 `$JJS_PY`，不许再写裸 `python`。
+. "$(dirname "$0")/_python.sh"
+
 msg_file="$1"
 first_line=$(head -n 1 "$msg_file")
 

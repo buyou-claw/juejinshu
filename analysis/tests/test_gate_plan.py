@@ -146,6 +146,22 @@ def test_plan_full_expands_to_docs_all_tests_and_gate():
     assert steps[1].expr == "", "full 的 pytest 步不许带 -m（1000 条一条不少）"
 
 
+def test_plan_doctor_is_its_own_lane_and_never_rides_along():
+    """doctor 只在 `--lane doctor` 里出现（票 02）：别的车道一条都不许带它。"""
+    steps = gate.plan(gate.selection_of("doctor")).steps
+    assert [step.kind for step in steps] == ["doctor"]
+    assert gate._step_argv(steps[0]) == (), "体检在门自己的进程里查，不是子进程"
+
+    for lane in gate.VALID_LANES:
+        if lane == "doctor":
+            continue
+        kinds = [step.kind for step in gate.plan(gate.selection_of(lane, repeat=1)).steps]
+        assert "doctor" not in kinds, "`--lane %s` 把体检带上了：每次迭代都白付一次" % lane
+
+    combined = gate.plan(gate.selection_of("doctor,docs")).steps
+    assert [step.kind for step in combined] == ["doctor", "docs"], "体检排在最前（环境先看）"
+
+
 def test_plan_soak_repeats_inner_lane():
     steps = gate.plan(gate.selection_of("soak", repeat=3)).steps
     assert [step.lane for step in steps] == ["soak[1]", "soak[2]", "soak[3]"]

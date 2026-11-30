@@ -11,4 +11,7 @@ set -e
 
 cd "$(git rev-parse --show-toplevel)"
 
-python analysis/pre_merge.py
+# 解释器走 `.githooks/_python.sh`（票 02）：`$JJS_PYTHON` → 树内 `.venv` → 打印怎么装 + 退出 2。
+. "$(dirname "$0")/_python.sh"
+
+"$JJS_PY" analysis/pre_merge.py
