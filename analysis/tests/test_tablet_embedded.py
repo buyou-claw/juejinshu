@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """嵌入形态的判据**自己会不会红**（不需要平板，跑在 `--lane fast`）。
 
 票 07 的两条新入口（`tablet_lab --apk --embedded` / `accept_v0 --device`）只有真平板才跑得起来，
@@ -465,3 +465,23 @@ def test_click_falls_back_to_an_element_click_when_the_hit_layer_blocks(tmp_path
     assert app.input_fallbacks and app.input_fallbacks[-1].startswith("click(nav.settings)→js")
 
 
+
+def test_click_does_not_swallow_a_real_cdp_error(tmp_path, monkeypatch):
+    """只有「命中层被挡住」才兜底；元素真不在 / 驱动坏了一律往上抛（别把真红吞成绿）。"""
+    class _Page(_FakePage):
+        def settle(self, selector, timeout=8.0):
+            return True
+
+        def eval_js(self, expr):
+            return "ok"
+
+    app = device_app.DeviceApp(adb=_FakeAdb(), mirror_root=tmp_path / "mirror")
+    app.cdp = _Page()
+
+    def broken(self, data_id, timeout=5.0):
+        raise device_app.cdp_mod.CDPError("浏览器连接断了（no close frame）")
+
+    monkeypatch.setattr(device_app.uiapp.App, "click", broken)
+    with pytest.raises(device_app.cdp_mod.CDPError):
+        app.click("nav.settings")
+    assert not any("nav.settings" in item for item in app.input_fallbacks)

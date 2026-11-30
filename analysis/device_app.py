@@ -330,9 +330,13 @@ class DeviceApp(uiapp.App):
         try:
             super().click(data_id, timeout=timeout)
             return
-        except Exception as exc:                # noqa: BLE001 — 命中层报「点在别的东西上」
-            self.input_fallbacks.append("click(%s)→js: %s"
-                                        % (data_id, str(exc).split("：")[0][:40]))
+        except cdp_mod.CDPError as exc:
+            # 只兜「命中层被浮层挡住」这一种（`cdp` 的原话：点在别的东西上 / 找不到可见元素）。
+            # 别的一律往上抛 —— 元素真不在、驱动自己坏了都该红，兜底不许把真红吞成绿。
+            text = str(exc)
+            if "点在别的东西上" not in text and "找不到可见元素" not in text:
+                raise
+            self.input_fallbacks.append("click(%s)→js: %s" % (data_id, text.split("：")[0][:40]))
         selector = uiapp._pick(data_id)
         page = self._need_cdp()
         with self._frozen():

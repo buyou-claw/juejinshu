@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """自足证据的两条**反证**（P3b 票 07）：没数据时的空态、飞行模式下一局。
 
 门（`accept_v0`）证明「有数据时一局能走完」；这两条证明**另外两面**：
@@ -410,9 +410,10 @@ def airplane(args: argparse.Namespace) -> int:
             # 三条并列的判决依据（任一条成立就算走完一局）：脚本自己说 settled、页面停在结算屏、
             # 或「两张以上截图拉回来了 + 设备侧脚本跑到 disable 之后的 done」。第三条是给
             # 「重连那一拍接了旧上下文 / CDP 掉了」留的退路 —— 截图与设备日志同样是这次真跑的物证。
-            shot_count = sum(1 for v in report["shots"].values() if v)
-            settled = (final == "settled" or report.get("screen_final") == "settle"
-                       or (shot_count >= 2 and "done" in script_log))
+            # 只认两条与**页面**绑定的证据：脚本自己说 settled，或者页面就停在结算屏上。
+            # 「截了几张 + 脚本 echo 过 done」**不算**：那是固定 sleep 的副产物，首页卡死也满足
+            # （评审：别把证据放宽成能被一条死页面满足的形状）。
+            settled = final == "settled" or report.get("screen_final") == "settle"
             report["conclusion"] = (
                 "飞行模式下走完一局：%s，最后游标 %s，屏幕 %r；截图 %d 张，logcat 无 FATAL"
                 % ("页面脚本 settled" if final == "settled"
@@ -483,6 +484,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
