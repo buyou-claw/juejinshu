@@ -141,6 +141,23 @@ v1 的 `w13` 有未合并的 I-01，`w12` 被 reset。要参考就取已提交�
 `window.error-page` 绿之后 `adb reverse --remove` 先超时，接着 `dumpsys window` 30 s 不回，整跑落到
 退出 2（环境不合格）。分开跑各一条命令就都绿 —— 别为了省一次起窗把两个开关并起来。
 
+### T12 PowerShell 的 `>` / `Out-File` 默认不是 UTF-8
+
+`git diff -- x.py > .tmp_x\x.patch` 在 PowerShell 5.1 上写出的是 **UTF-16**：每行 CRLF，文件头
+`FF FE`（本机实测 7,806 B 的补丁开头是 `ff fe 64 00`）。`git apply` 读它只回一句
+`error: No valid patches in input` —— 不说编码。更坏的是它看起来「导出成功」：等要贴回时才发现，
+而那时 `git checkout --` 已经把未提交的改动撤掉了（这一批三处改动只能凭上下文重贴）。
+
+- 导出补丁**只有这两条合规写法**：`git diff --output=<f>`（git 自己写，UTF-8/LF）、
+  `Out-File -Encoding utf8`（PS 5.1 会带 BOM，`git apply` 不剥 BOM；本工具的 `apply` 会剥）。
+  裸 `>` 不在其中。
+- **撤改动只用补丁往返**：导出 → `git checkout -- <补丁点名的文件>` → 跑红 → `git apply` 贴回。
+  没有补丁就不要 `git checkout --`，那不是「撤」是「删」。
+- 一条命令做完：`python tools\patch_roundtrip.py export --out <f> [--path <文件> ...]` /
+  `python tools\patch_roundtrip.py apply <f>`。`apply` 在 `git apply` **之前**挡掉 UTF-16 / 非 UTF-8
+  （退 2 并给两条修法），`--check-only` 只验不打；退出码 `0` 成 / `1` 没有改动可导出或补丁打不上 /
+  `2` 环境或用法（不是仓库、补丁编码不能用）。
+
 ## Agent skills
 
 ### Issue tracker

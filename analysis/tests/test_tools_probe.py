@@ -393,7 +393,8 @@ def test_relative_mirror_is_resolved_against_the_repo(monkeypatch):
     assert probe.main(["--snapshot", "--mirror", ".tmp_x\\probe"]) == probe.EXIT_ENV == 2
     assert Path(seen["mirror"]).is_absolute()
     assert str(seen["mirror"]).endswith(str(Path(".tmp_x") / "probe"))
-    assert not (ROOT / ".tmp_x").exists(), "起会话失败不该在工作树里留目录"
+    # 只断言**这一条**镜像没留下：`.tmp_x\` 本身是给补丁用的目录（票 10），它存不存在不归这条用例管
+    assert not (ROOT / ".tmp_x" / "probe").exists(), "起会话失败不该在工作树里留镜像"
 
 
 if __name__ == "__main__":  # pragma: no cover
