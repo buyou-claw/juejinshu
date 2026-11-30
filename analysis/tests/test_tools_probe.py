@@ -69,6 +69,7 @@ class FakeAdb:
     def __init__(self, fail_on_run: bool = False) -> None:
         self.calls: list[tuple[str, ...]] = []
         self.fail_on_run = fail_on_run
+        self.serial = "fake:5555"
 
     def run(self, *args, check=True, timeout=None):
         self.calls.append(tuple(args))
@@ -370,6 +371,41 @@ def test_close_records_but_does_not_raise_when_adb_is_stuck(tmp_path):
                             forward_port=41004)
     session.close()
     assert session.notes and "41004" in session.notes[0]
+
+
+def test_probe_does_not_inherit_the_clean_round(monkeypatch, tmp_path):
+    """票 06 的「干净一跑」在 `DeviceApp.start()` 里会删设备根；探针**必须**要「不清」那一档。
+
+    判据是构造参数：`keep=True`（= `DeviceApp` 的「不清」档，报告里记 `clean=skipped(keep)`）。
+    这条用例守的是**合并之后**的语义 —— 06 改了 `device_app.py`，探针不能跟着变成「问一句先清一次」。
+    """
+    captured: dict[str, object] = {}
+
+    class FakeDeviceApp:
+        def __init__(self, adb, mirror, **kwargs):
+            captured.update(kwargs)
+            captured["mirror"] = mirror
+            self.boot = {"port": 34347, "url": "http://127.0.0.1:34347/",
+                         "pack": "files/pack/device.jjspack", "boot_ms": 69, "python": "3.12"}
+            self.port = 0
+            self.forward_port = 0
+            self.device_root = "/data/user/0/com.juejinshu.shell/files/jjs-root"
+
+        def start(self):
+            captured["started"] = True
+
+        def close(self):
+            captured["closed"] = True
+
+    monkeypatch.setattr(probe.device_mod, "DeviceApp", FakeDeviceApp)
+    adb = FakeAdb()
+    session = probe.open_device_session(probe.parse_args(["--snapshot"]), adb, tmp_path)
+    assert captured["started"] is True
+    assert captured["keep"] is True, "探针不许继承「干净一跑」：构造时恒 keep=True"
+    assert session.kind == "device" and session.keep is False   # 但收摊仍按命令行来
+    session.close()
+    assert captured["closed"] is True
+    assert ("shell", "am force-stop %s" % probe.lab.APK_PKG) in adb.calls
 
 
 # --------------------------------------------------------------------- 8 镜像落点

@@ -29,8 +29,10 @@ python tools\\probe_device.py --wait "!!document.querySelector('[data-id=\\"char
 --------------------------
 * 缺省 = **平板上的内嵌壳**（`analysis.device_app.DeviceApp`）：壳自己起 CPython 内核，页面与数据
   都在平板上，PC 只经 `adb forward` 接管 CDP 与内核 HTTP。这条路**不需要资源库**（数据来自
-  `files/pack/*.jjspack`），也不需要 `adb reverse`。`accept_v0 --device` 与 `tablet_journey --apk
-  --embedded` 走的就是它 —— 所以这里问到的读数与那两条环**同源**。
+  `files/pack/*.jjspack`），也不需要 `adb reverse`，而且**不清设备**（构造时恒传 `keep=True`：
+  票 06 的「干净一跑」是三条**环**的语义，探针问一句「设备上有几局」不该先把答案清成 0）。
+  `accept_v0 --device` 与 `tablet_journey --apk --embedded` 走的就是这个适配器 ——
+  所以这里问到的读数与那两条环**同源**。
 * `--edge` = **平板 Edge + PC 内核**（P3a 调试回路，`tablet_lab.open_window(apk=False)`）：`am start
   -a VIEW -d <PC 内核地址>` + `adb reverse`，这条路**要资源库**（`YF_RESOURCE_LIB` 或 `--lib`），
   缺了就是环境不合格（退 2）。
@@ -50,6 +52,7 @@ python tools\\probe_device.py --wait "!!document.querySelector('[data-id=\\"char
 `adb reverse`）、删镜像目录。`--keep` 保留镜像与截图并把路径打出来（它隐含 `--shot`：票面那句
 是「保留镜像**与截图**」）；壳也不关，方便紧接着再问一句。
 镜像缺省落 `<仓库>\\.tmp_probe\\<时间戳>\\`（`.gitignore` 的 `.tmp*` 覆盖，不入库）。
+**设备侧的东西一个字节都不删**：探针只读页面与快照（存档、主题、设置、数据包都留在原处）。
 
 约定
 ----
@@ -505,9 +508,15 @@ class Session:
                 pass
         if self.kind == "device" and self.host is not None:
             try:
-                self.host.app.close()                  # `--keep` 时 DeviceApp 自己不 force-stop
+                self.host.app.close()                  # 恒 keep=True 的 DeviceApp：自己不 force-stop
             except Exception:                          # noqa: BLE001
                 pass
+            if not self.keep:
+                # 关壳这一步由本工具做（`DeviceApp` 收的是 keep=True，它不会替我们关）
+                try:
+                    self.adb.shell("am force-stop %s" % lab.APK_PKG, check=False)
+                except lab.EnvError as exc:
+                    self.notes.append("关壳没做完（%s）" % exc)
         if self.kind == "edge" and not self.keep:
             try:
                 self.adb.shell("am force-stop %s" % EDGE_PKG, check=False)
@@ -560,7 +569,12 @@ def resolve_lib(explicit: str | None) -> Path:
 
 def open_device_session(opts: Options, adb: Any, mirror: Path) -> Session:
     """缺省路由：让平板上的壳自己起内核，接管它的 CDP 与内核转发。"""
-    app = device_mod.DeviceApp(adb, mirror, keep=opts.keep, timeout=90.0, boot_timeout=60.0)
+    # **不继承票 06 的「干净一跑」**：`DeviceApp.start()` 默认会先把设备根清成「本趟的第一局」
+    # （records / config / theme / annotations 全删）。那是三条**环**的语义（`first_run` 断言
+    # `0 局`、`accept_v0` 断言主指标是 MA），探针不能要：问一句「设备上有几局 / 主题是什么」
+    # 不该先把答案清成 0，更不该删掉存档。所以构造时恒传 `keep=True`（= `DeviceApp` 的「不清」档，
+    # 报告里记 `clean=skipped(keep)`），收摊时由本工具按 `--keep` 决定关不关壳。
+    app = device_mod.DeviceApp(adb, mirror, keep=True, timeout=90.0, boot_timeout=60.0)
     try:
         app.start()          # pin_awake → am start（不带 -e url）→ pid → socket → CDP → boot.json
     except BaseException:
