@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import inspect
+import json
 import sys
 from pathlib import Path
 
@@ -22,6 +24,8 @@ from analysis import accept_v0
 pytestmark = pytest.mark.gate
 
 ROOT = Path(__file__).resolve().parents[2]
+#: 门自己写的报告（入库的证据）：报告形状的判据读它，不读源码文本。
+REPORT = ROOT / "analysis" / "reports" / "accept_v0.json"
 
 #: `docs/03` §14 表里的 31 行（逐字，顺序同文档）
 DOC_ROWS = (
@@ -73,24 +77,39 @@ def test_step_dependencies_point_at_real_keys():
 
 
 def test_selfcheck_helper_is_wired_to_a_real_step():
-    """`--selfcheck` 必须真的改坏一条**存在的**断言（不是空跑一遍）。"""
-    source = (ROOT / "analysis" / "accept_v0.py").read_text(encoding="utf-8")
-    assert "def selfcheck(" in source
-    assert "only_until=\"chart.daily\"" in source, (
-        "selfcheck 应该只跑到被判的那一步（否则要白等两分钟）")
-    assert "status.price" in source and "close + 1.0" in source, (
-        "selfcheck 改坏的断言应该还是 `status.price` 期望 +1")
-    assert "step_chart_daily" in source
+    """`--selfcheck` 必须真的改坏一条**存在的**断言（不是空跑一遍）。
+
+    判据走**运行时对象**，不读源码文本（`docs/agents/review-checklist.md` §6）：`mutate=` 与
+    `only_until=` 是 selfcheck 的两个接点，`chart.daily` 必须在花名册里、且挂着一个可调用的
+    步骤函数 —— 改坏一条不存在的断言，门当然还是绿的。
+
+    「改坏就真的红」那一半由 `--lane teeth`（`accept_v0 --selfcheck` 双向实测）与
+    `test_accept_run.py` 的 slow 用例真跑一遍门来守，不在这里拿源码字面当替身。
+    """
+    params = inspect.signature(accept_v0.run_gate).parameters
+    for name in ("mutate", "only_until"):
+        assert name in params, (
+            "selfcheck 的接点 `%s=` 没了：改坏一条断言之后就没法只跑那一步" % name)
+    steps = {key: fn for key, fn, _needs in accept_v0.SEQUENCE}
+    assert "chart.daily" in steps, "selfcheck 盯的那一步不在花名册里"
+    assert callable(steps["chart.daily"]), "`chart.daily` 没挂步骤函数"
 
 
 def test_report_shape_helper_fields_are_declared():
-    """报告字段名是契约（判据 4）：这些键名不许改名。"""
-    source = (ROOT / "analysis" / "accept_v0.py").read_text(encoding="utf-8")
-    for field in ('"ok"', '"version"', '"started_at"', '"duration_ms"', '"seed"',
-                  '"resource_lib"', '"git"', '"steps"', '"coverage"', '"artifacts"'):
-        assert field in source, "报告缺字段 %s" % field
-    for field in ('"key"', '"status"', '"detail"', '"ms"'):
-        assert field in source, "步骤记录缺字段 %s" % field
+    """报告字段名是契约（判据 4）：这些键名不许改名。
+
+    判据读的是**门自己的产物** `analysis/reports/accept_v0.json`（入库的证据，`docs/05` §1
+    「报告即结论」），不是 `accept_v0.py` 的源码文本（`docs/agents/review-checklist.md` §6）。
+    """
+    report = json.loads(REPORT.read_text(encoding="utf-8"))
+    for field in ("ok", "version", "started_at", "duration_ms", "seed",
+                  "resource_lib", "git", "steps", "coverage", "artifacts"):
+        assert field in report, "报告缺字段 %s" % field
+    steps = report["steps"]
+    assert steps, "报告里一步都没有"
+    for step in steps:
+        missing = {"key", "status", "detail", "ms"} - set(step)
+        assert not missing, "步骤记录 %r 缺字段 %r" % (step.get("key"), sorted(missing))
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -353,19 +353,74 @@ def test_a_non_png_screencap_falls_back_to_cdp(tmp_path, monkeypatch):
 def test_the_screen_is_pinned_before_the_shell_starts(tmp_path, monkeypatch):
     """钉屏必须在 `am start` **之前**：这台平板唤醒后 8 s 就 Dozing，屏幕一灭 renderer 就不 ack。
 
-    红的样子（修前）：`start()` 里一句钉屏都没有 —— 旅程前 3 步绿、第 4 步 90 s 超时、
-    截图 90 s（2026-11-30 首次真机旅程的原样）。
-    """
-    # 这条判据看**源码里的顺序**而不是跑一遍 `start()`：`fast` 车道的守卫不许构造
-    # `uiapp.App`（`DeviceApp.start()` 会调它），而这条判据要守的正是那一句的位置。
-    import inspect
+    判据是**运行时行为**（`docs/agents/review-checklist.md` §6：源码文本不进红绿）：造一个只记
+    命令的假 adb，真跑一遍 `DeviceApp.start()`，用**它下发的 adb 命令序列**回答两件事 ——
+    「钉屏那一段在不在」与「它是不是整段都在 `am start` 之前」。改名、抽函数、加注释都不再影响它。
 
-    source = inspect.getsource(device_app.DeviceApp.start)
-    pin_at = source.find("pin_awake")
-    launch_at = source.find("am_start_command")
-    assert pin_at >= 0, "起壳之前没有钉屏（start() 里找不到 pin_awake）"
-    assert launch_at >= 0, "start() 里找不到 am_start_command？"
-    assert pin_at < launch_at, "钉屏在起壳之后：抹锁屏会打断 CDP 会话（实测第 4 步 90 s 超时）"
+    红的样子（两种都实测过）：
+    * `start()` 里那两行对调（先 `am start` 再钉屏）→ 「钉屏的命令跑到起壳之后了」；
+    * 钉屏整段删掉 → 「start() 根本没调 pin_awake」。
+
+    为什么非钉不可：2026-11-30 首次真机旅程前 3 步绿、第 4 步 90 s 超时、截图 90 s
+    （屏幕一灭 WebView renderer 不再 ack 触摸，CDP keepalive 也断）。
+    """
+    adb = _FakeAdb()
+    marks: dict[str, int] = {}
+    real_pin = lab.pin_awake
+
+    def spy_pin(a, report):
+        """记下钉屏这一段在命令流里的起止，其余照跑真实现（不另造一个假 `pin_awake`）。"""
+        marks["pin_at"] = len(a.calls)
+        try:
+            return real_pin(a, report)
+        finally:
+            marks["pin_end"] = len(a.calls)
+
+    monkeypatch.setattr(lab, "pin_awake", spy_pin)
+    # `fast` 车道的守卫不许构造 `uiapp.App`（`docs/05` §4），而这条判据要跑的正是 `start()` 的顺序：
+    # 把「起宿主」与「接管 CDP」这两件与顺序无关的事换成空操作，顺序逻辑本身一个字不改。
+    monkeypatch.setattr(device_app.uiapp.App, "__init__", lambda self, **kwargs: None)
+    monkeypatch.setattr(device_app.DeviceApp, "_attach", lambda self: None)
+    monkeypatch.setattr(device_app.time, "sleep", lambda seconds: None)   # 0.4 s + 钉屏那 0.6 s
+
+    app = device_app.DeviceApp(adb=adb, mirror_root=tmp_path / "mirror")
+    app.start()
+
+    commands = adb.shells()
+    launches = [index for index, line in enumerate(commands) if line.startswith("am start")]
+    assert len(launches) == 1, "start() 应该只起一次壳：%r" % (commands,)
+    assert "pin_at" in marks, "start() 根本没调 pin_awake（钉屏被删了？）"
+    assert marks["pin_end"] > marks["pin_at"], "pin_awake 一条 adb 命令都没下发"
+    assert marks["pin_end"] <= launches[0], (
+        "钉屏的命令跑到起壳之后了（`am start` 是第 %d 条）：%r" % (launches[0], commands))
+    assert any("stayon true" in line for line in commands[:launches[0]]), (
+        "起壳之前没把屏幕钉住（`svc power stayon true` 不在 `am start` 前面）：%r" % (commands,))
+    # 钉屏的现场要留给收尾（`_teardown` 拿 `_awake_prev` 调 `unpin_awake` 原样还回去）
+    assert app._awake_prev is not None, "钉屏现场没留给收尾：屏幕会一直开着"
+
+
+def test_a_pin_failure_is_not_silently_swallowed(tmp_path, monkeypatch):
+    """钉屏那一步炸了，`start()` 就必须在起壳之前炸掉 —— 不许「屏幕没钉住但照样开跑」。
+
+    红的样子（修前）：`pin_awake` 的异常被 `try/except` 吞掉，然后照样 `am start`：
+    一趟 90 s 后挂在第 4 步，现场只剩「renderer 不 ack」，没人知道是钉屏没成功。
+    """
+    adb = _FakeAdb()
+
+    def boom(a, report):
+        raise lab.EnvError("这台机器不认 `dumpsys battery set ac 1`")
+
+    monkeypatch.setattr(lab, "pin_awake", boom)
+    monkeypatch.setattr(device_app.uiapp.App, "__init__", lambda self, **kwargs: None)
+    monkeypatch.setattr(device_app.DeviceApp, "_attach", lambda self: None)
+    monkeypatch.setattr(device_app.time, "sleep", lambda seconds: None)
+
+    app = device_app.DeviceApp(adb=adb, mirror_root=tmp_path / "mirror")
+    with pytest.raises(lab.EnvError):
+        app.start()
+    assert not any(line.startswith("am start") for line in adb.shells()), (
+        "钉屏失败还是把壳起起来了：%r" % (adb.shells(),))
+
 
 def test_pull_refuses_a_directory_path(tmp_path, monkeypatch):
     """目录不走 `_pull`：这台平板上 `exec-out run-as cat <目录>` 回**退出码 0** + 一行报错文本。
