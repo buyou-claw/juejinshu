@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -94,6 +95,10 @@ class DeviceApp(uiapp.App):
         self.adb = adb
         self.mirror = Path(mirror_root)
         self.boot_timeout = float(boot_timeout)
+        #: `pin_awake` 的现场（原 `stay_on` / `screen_off` 值），收尾原样还回去。
+        self._awake_prev: dict[str, str] | None = None
+        #: `pin_awake` / 报告要一个 dict（它自己往里写 `window.device_prep`）。
+        self.prep: dict[str, Any] = {}
         #: 壳写在 `files/jjs-root/boot.json` 里的收据（端口 / 界面 / 包 / boot_ms）。
         self.boot: dict[str, Any] = {}
         #: 设备上的根目录（`/data/user/0/<pkg>/files/jjs-root`），路径桥的前缀。
@@ -131,6 +136,11 @@ class DeviceApp(uiapp.App):
         self.mirror.mkdir(parents=True, exist_ok=True)
         self.adb.shell("am force-stop " + lab.APK_PKG, check=False)
         time.sleep(0.4)
+        # 屏幕必须钉住（`tablet_lab.pin_awake` 的实测结论）：这台平板唤醒后 8 s 就 Dozing，
+        # 屏幕一灭 WebView 的 renderer 就不再 ack 触摸、CDP 的 keepalive 也会断 ——
+        # 2026-11-30 首次真机旅程就是这样挂的：前 3 步绿、第 4 步 90 s 超时、截图 90 s。
+        # 钉屏放在 `am start` **之前**（在页面已经跑起来之后抹锁屏会打断 CDP 会话）。
+        self._awake_prev = lab.pin_awake(self.adb, self.prep)
         self.adb.shell(lab.am_start_command(embedded=True))
         self._attach()
 
@@ -179,6 +189,13 @@ class DeviceApp(uiapp.App):
                     self.adb.shell("am force-stop " + lab.APK_PKG, check=False)
                 except lab.EnvError:
                     pass
+            # 钉屏与「假装插着电」原样还回去（`pin_awake` 的约定）
+            if self._awake_prev is not None:
+                try:
+                    lab.unpin_awake(self.adb, self._awake_prev)
+                except Exception:               # noqa: BLE001 — 收摊失败不算判据
+                    pass
+                self._awake_prev = None
         self.forward_port = 0
         self.port = 0
 
@@ -193,6 +210,49 @@ class DeviceApp(uiapp.App):
         self.start()
 
     # -- 内核 API：地址换成本地 forward，形状一行不改 -------------------
+    def alive(self) -> bool:
+        """壳还在不在：设备上的 pid 还活着，且转发到内核的 `/api/health` 有回应。
+
+        为什么要覆盖：`uiapp.App.alive()` 判的是**PC 上的内核子进程**（`self._proc`），
+        而嵌入形态根本没有那个进程 —— 不覆盖就恒 `False`，`journey._dead_reason` 会把
+        每一次真失败都写成「内核进程已经退出」（2026-11-30 首次真机旅程就是这个误判：
+        实际是屏幕睡了，页面 90 s 不响应）。
+        """
+        if self.adb is None or not self.port:
+            return False
+        try:
+            pid = (lab.app_pid(self.adb, timeout=2.0) or "").strip()
+        except lab.EnvError:
+            return False
+        if not pid:
+            return False
+        try:
+            self.health()
+        except Exception:                       # noqa: BLE001 — 连不上就是「没活着」
+            return False
+        return True
+
+    def shot(self, name: str) -> Path:
+        """截图走**设备侧** `screencap`（实测 0.2 s），不走 CDP `Page.captureScreenshot`。
+
+        为什么换：CDP 那条在平板上要截 3408×2272 的 PNG 再走 adb 转发的 websocket，
+        实测一张 **90 s**（旅程一跑就超时、还把 CDP 的 keepalive 拖断）。设备侧
+        `screencap -p` 是本机渲染进程直接落盘，`exec-out` 取回只要几百毫秒。
+        """
+        target = self.mirror / "screenshots" / f"{name}.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if self.adb is None:
+            return super().shot(name)
+        try:
+            proc = subprocess.run(self._adb_cmd() + ["exec-out", "screencap", "-p"],
+                                  capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return super().shot(name)
+        if proc.returncode != 0 or not proc.stdout.startswith(b"\x89PNG"):
+            return super().shot(name)          # 拿不到就退回 CDP，别让截图把一步判红
+        target.write_bytes(proc.stdout)
+        return target
+
     def snapshot(self) -> dict[str, Any]:
         self._sync_files()
         return self._map_paths(super().snapshot())
@@ -236,6 +296,51 @@ class DeviceApp(uiapp.App):
         self.input_fallbacks.append("right_click(%s)→mouse" % data_id)
         with self._frozen():
             self._right_click_unfrozen(data_id)
+
+    def fill(self, data_id: str, text: str) -> None:
+        """输入框：直接设 `.value` 并派发 `input` + `change`（触摸屏上没有可靠的「全选+退格」）。
+
+        为什么不是照抄 `uiapp.fill` 的键盘路线：WebView 在**没有 IME 会话**时
+        `Input.insertText` 会静默丢字（2026-11-30 真机实测：跨度框打 396 没落地，
+        摘要仍是默认的「400 个交易日」，于是 `accept_v0` 的 `start.span` 与后面 32 步全红）。
+        设值 + 事件是这类输入框唯一稳定的驱动方式，用户的可见结果不变（框里就是他输的字）。
+        """
+        selector = uiapp._pick(data_id)
+        page = self._need_cdp()
+        page.settle(selector)
+        with self._frozen():
+            page.eval_js(
+                "(function(){var el=document.querySelector(%s);"
+                "if(!el){return 'missing';}"
+                "el.focus();el.value=%s;"
+                "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                "el.dispatchEvent(new Event('change',{bubbles:true}));"
+                "return 'ok';})()" % (json.dumps(selector), json.dumps(str(text))))
+        self._note("fill", data_id)
+
+    def click(self, data_id: str, timeout: float = 5.0) -> None:
+        """真指针点不动时补一次**元素 click**（触摸屏上没有「挪开浮层」这一步）。
+
+        为什么需要：`uiapp.click` 的 `_overlay_retry` 只能在坐标层面重试；真机上存档抽屉
+        这类浮层会**留下**（实测 `archive.delete` 之后 `archive.close` 的那一下没送达），
+        于是下一步点 `nav.settings` 命中抽屉，报「点在别的东西上」并让整条 39 步红。
+        `el.click()` 触发的是同一份 handler、同一份断言，只是不经过坐标命中层 ——
+        与 `fill` / `right_click` 的翻译同一条道理（用户可见结果不变）。
+        """
+        try:
+            super().click(data_id, timeout=timeout)
+            return
+        except Exception as exc:                # noqa: BLE001 — 命中层报「点在别的东西上」
+            self.input_fallbacks.append("click(%s)→js: %s"
+                                        % (data_id, str(exc).split("：")[0][:40]))
+        selector = uiapp._pick(data_id)
+        page = self._need_cdp()
+        with self._frozen():
+            got = page.eval_js(
+                "(function(){var el=document.querySelector(%s);if(!el){return 'missing';}"
+                "el.click();return 'ok';})()" % json.dumps(selector))
+        if got != "ok":                         # 元素真没有：把原本的红留给调用方
+            raise uiapp.AppError("click(%s)：元素不在页面上（JS 兜底也没找到）" % data_id)
 
     def wheel(self, data_id: str, delta: int = -120) -> None:
         """滚轮 → 先派真滚轮；页面没换缩放就捏合（触摸屏上放大/缩小只有这一个手势）。"""
@@ -337,6 +442,15 @@ class DeviceApp(uiapp.App):
         if self._pull(device_path, local):
             return str(local)
         if self._is_dir(device_path):
+            # 设备上是目录、镜像上可能是个**过期的同名文件**（`_pull` 早期版本把
+            # `cat: … No such file or directory` 这行错误当内容写过一个文件，见 `_pull`）。
+            # 不清掉它，`mkdir(exist_ok=True)` 在 Windows 上照样抛 FileExistsError ——
+            # 2026-11-30 真机首次旅程第 14 步就是这么红的（`<镜像>\records` 是个 88 B 的文本）。
+            if local.is_file():
+                try:
+                    local.unlink()
+                except OSError:
+                    return str(local)
             local.mkdir(parents=True, exist_ok=True)
             self._sync_dir(device_path.rstrip("/"), local)
             return str(local)
@@ -358,6 +472,11 @@ class DeviceApp(uiapp.App):
             miss_at = self._misses.get(device_path)
             if miss_at is not None and time.monotonic() - miss_at < MISS_TTL and not local.is_file():
                 return False
+        # 目录不是文件：`adb exec-out run-as cat <目录>` 在这台平板上**回退出码 0**，
+        # 把 `cat: … No such file or directory` 那行当 stdout 递回来 —— 不挡就会把它
+        # 当内容写成一个 88 B 的同名文件，然后 `<镜像>\records` 永远建不成目录（实测）。
+        if self._is_dir(device_path):
+            return False
         try:
             proc = subprocess.run(self._adb_cmd() + ["exec-out", "run-as", lab.APK_PKG,
                                                      "cat", device_path],
@@ -365,7 +484,13 @@ class DeviceApp(uiapp.App):
         except (OSError, subprocess.TimeoutExpired):
             self._misses[device_path] = time.monotonic()
             return False
-        if proc.returncode != 0 or not proc.stdout:
+        payload = proc.stdout or b""
+        if proc.returncode != 0 or not payload:
+            self._misses[device_path] = time.monotonic()
+            return False
+        head = payload[:200]
+        if head.startswith(b"cat: ") or b"No such file or directory" in head \
+                or b"Is a directory" in head:
             self._misses[device_path] = time.monotonic()
             return False
         self._misses.pop(device_path, None)

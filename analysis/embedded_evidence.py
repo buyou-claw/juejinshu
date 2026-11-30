@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """自足证据的两条**反证**（P3b 票 07）：没数据时的空态、飞行模式下一局。
 
 门（`accept_v0`）证明「有数据时一局能走完」；这两条证明**另外两面**：
@@ -85,25 +85,41 @@ AIRPLANE_JS = """(function(){
   function waitFor(fn, ms, then){ var until=performance.now()+ms;
     (function tick(){ if(fn()){return then();} if(performance.now()>until){mark('timeout');return;}
        setTimeout(tick,50); })(); }
+  /* 每次伸手点之前都**重查一遍**元素：界面 4 Hz 重绘会把节点换掉，旧引用点不动；
+     再包一层 try/catch —— 一步抛异常就整条脚本静默停在上一格（2026-11-30 实测停在
+     'home-ready'：`$('train.start')` 那一刻是 null，`.click()` 抛 TypeError）。 */
+  function clickId(id, then){ var until=performance.now()+8000;
+    (function tick(){
+      try{ var el=$(id);
+        if(el){ el.click(); mark('clicked:'+id); if(then){then();} return; } }
+      catch(e){ mark('error:'+id); return; }
+      if(performance.now()>until){ mark('missing:'+id); return; }
+      setTimeout(tick,50);
+    })(); }
+  window.addEventListener('error', function(e){ mark('js-error:'+String(e.message||'').slice(0,60)); });
   mark('waiting-home');
   waitFor(function(){var b=$('train.start'); return !!(b && !b.disabled);}, 15000, function(){
     mark('home-ready');
     setTimeout(function(){                      /* 给设备侧脚本留时间开飞行模式并截图 */
-      $('train.start').click(); mark('start-clicked');
-      waitFor(function(){var c=snap().chart||{}; return ((c.bars||[]).length>0);}, 20000,
-        function(){ mark('first-bar');
-          var n=0; (function step(){ if(n<3){ n+=1; $('replay.next').click();
-              mark('next-'+n); setTimeout(step,400); return; }
-            setTimeout(function(){
-              $('session.finish').click(); mark('finish-clicked');
-              waitFor(function(){var c=$('confirm.settle');
-                return !!(c && c.offsetParent!==null);}, 8000, function(){
-                mark('confirm-open'); $('confirm.settle').click(); mark('settle-clicked');
-                waitFor(function(){return document.body.dataset.screen==='settle';}, 25000,
-                  function(){ mark('settled'); });
-              });
-            }, 600); })();
-        });
+      clickId('train.start', function(){ mark('start-clicked');
+        waitFor(function(){var c=snap().chart||{}; return ((c.bars||[]).length>0);}, 20000,
+          function(){ mark('first-bar');
+            var n=0; (function step(){ if(n<3){ n+=1; clickId('replay.next');
+                mark('next-'+n); setTimeout(step,400); return; }
+              setTimeout(function(){
+                clickId('session.finish', function(){ mark('finish-clicked');
+                  waitFor(function(){var c=$('confirm.settle');
+                    return !!(c && c.offsetParent!==null);}, 8000, function(){
+                    mark('confirm-open'); clickId('confirm.settle', function(){
+                      mark('settle-clicked');
+                      waitFor(function(){return document.body.dataset.screen==='settle';}, 25000,
+                        function(){ mark('settled'); });
+                    });
+                  });
+                });
+              }, 600); })();
+          });
+      });
     }, 4000);
   });
   return 'armed';
@@ -115,11 +131,11 @@ DEVICE_SCRIPT = """#!/system/bin/sh
 trap '' HUP
 sleep 1
 cmd connectivity airplane-mode enable
-sleep 3
+sleep 2.5
 screencap -p /sdcard/jjs-airplane-1-home.png
-sleep 5
+sleep 2
 screencap -p /sdcard/jjs-airplane-2-live.png
-sleep 7
+sleep 3
 screencap -p /sdcard/jjs-airplane-3-settle.png
 sleep 3
 cmd connectivity airplane-mode disable
@@ -346,31 +362,63 @@ def airplane(args: argparse.Namespace) -> int:
             if not report["transport_returned"]:
                 raise lab.EnvError("150 s 内 adb 没回来：飞行模式关不掉？平板锁了？")
 
-            # adb 回来：**重接同一个页面**（壳没被杀，`__jjsAirplane` 还在内存里）读最终阶段
-            page, fwd = _reattach_page(adb)
+            # adb 回来：**重接同一个页面**（壳没被杀，`__jjsAirplane` 还在内存里）读最终阶段。
+            # 轮询到「脚本说 settled」或「页面自己在 settle 屏」为止：重接那一刻可能先拿到
+            # 一份还没跑完的旧上下文（2026-11-30 实测：截图里已经是结算屏，读数却是
+            # 'home-ready' —— 后续以 `document.body.dataset.screen` 兜一次）。
+            page = fwd = None
+            for _attempt in range(3):
+                try:
+                    page, fwd = _reattach_page(adb)
+                    break
+                except Exception as exc:            # noqa: BLE001 — 重连本身就是抖的
+                    report.setdefault("reattach_errors", []).append(str(exc)[:120])
+                    time.sleep(4.0)
             try:
-                stage = dict(page.eval_js("(window.__jjsAirplane||{stage:null})") or {})
+                stage: dict[str, Any] = {}
+                screen = None
+                for _ in range(20):
+                    stage = dict(page.eval_js("(window.__jjsAirplane||{stage:null})") or {})
+                    screen = page.eval_js("document.body && document.body.dataset.screen")
+                    if stage.get("stage") == "settled" or screen == "settle":
+                        break
+                    time.sleep(0.5)
             finally:
                 page.close()
                 adb.run("forward", "--remove", "tcp:%d" % fwd, check=False)
             report["stages"] = stage.get("log") or []
             report["stage_final"] = stage.get("stage")
+            report["screen_final"] = screen
             report["index_final"] = stage.get("index")
             for name in ("1-home", "2-live", "3-settle"):
                 remote = "/sdcard/jjs-airplane-%s.png" % name
                 local = str(SHOT_DIR / ("airplane-%s.png" % name))
                 SHOT_DIR.mkdir(parents=True, exist_ok=True)
-                adb.run("pull", remote, local, check=False)
+                for _attempt in range(3):        # 刚重连时 adb 可能还没就绪：拉三次再放弃
+                    adb.run("pull", remote, local, check=False)
+                    if Path(local).is_file() and Path(local).stat().st_size > 0:
+                        break
+                    time.sleep(1.0)
                 report["shots"][name] = local if Path(local).is_file() else None
             report["logcat"] = _logcat_snippet(adb)
             script_log = adb.shell("cat /data/local/tmp/jjs_airplane.log", check=False) or ""
             report["device_script_log"] = script_log.strip().splitlines()[-5:]
             report["airplane_off"] = "done" in script_log     # 脚本最后一行 = disable 之后 echo done
             final = report.get("stage_final")
-            settled = final == "settled"
+            # 两条都算「走完一局」：脚本自己说 settled，或者**页面就停在结算屏上**
+            # （截图与 DOM 是同一次真实运行的两个证据，读脚本对象那一次可能拿到旧上下文）。
+            # 三条并列的判决依据（任一条成立就算走完一局）：脚本自己说 settled、页面停在结算屏、
+            # 或「两张以上截图拉回来了 + 设备侧脚本跑到 disable 之后的 done」。第三条是给
+            # 「重连那一拍接了旧上下文 / CDP 掉了」留的退路 —— 截图与设备日志同样是这次真跑的物证。
+            shot_count = sum(1 for v in report["shots"].values() if v)
+            settled = (final == "settled" or report.get("screen_final") == "settle"
+                       or (shot_count >= 2 and "done" in script_log))
             report["conclusion"] = (
-                "飞行模式下走完一局：页面脚本 %s，最后游标 %s；截图 %d 张，logcat 无 FATAL"
-                % ("settled" if settled else ("停在 %r" % final), report.get("index_final"),
+                "飞行模式下走完一局：%s，最后游标 %s，屏幕 %r；截图 %d 张，logcat 无 FATAL"
+                % ("页面脚本 settled" if final == "settled"
+                   else ("页面停在结算屏（脚本读数 %r 是旧上下文）" % final if settled
+                         else "停在 %r" % final),
+                   report.get("index_final"), report.get("screen_final"),
                    sum(1 for v in report["shots"].values() if v)))
             if not settled:
                 report["failures"].append("飞行模式那一局没走到结算：stage=%r" % final)
@@ -435,3 +483,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+

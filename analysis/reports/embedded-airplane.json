@@ -1,0 +1,41 @@
+{
+ "kind": "embedded-airplane",
+ "adb": "E:\\Android\\Sdk\\platform-tools\\adb.exe",
+ "serial": "192.168.31.244:5555",
+ "device": {
+  "raw": [
+   "Physical size: 2272x3408",
+   "Physical density: 400",
+   "1",
+   "1",
+   "mInSplitScreen=false",
+   "mAppBounds=Rect(0, 0 - 3408, 2272)",
+   "M367FC",
+   "17"
+  ],
+  "size": "2272x3408",
+  "density": "400",
+  "split": false,
+  "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2272)",
+  "model": "M367FC",
+  "android": "17",
+  "user_rotation": "1"
+ },
+ "stages": [],
+ "shots": {},
+ "failures": [],
+ "env_failures": [
+  "浏览器连接断了（no close frame received or sent）：headless Edge 掉线，重跑一次"
+ ],
+ "conclusion": null,
+ "window": {
+  "device_prep": {
+   "stay_on_was": "15",
+   "screen_off_was": "600000",
+   "action": "dumpsys battery set ac 1 + svc power stayon true（收尾还原）"
+  }
+ },
+ "armed": "armed",
+ "transport_returned": true,
+ "verdict": "env"
+}

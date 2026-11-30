@@ -1,0 +1,459 @@
+{
+ "kind": "tablet-device",
+ "adb": "E:\\Android\\Sdk\\platform-tools\\adb.exe",
+ "device": {
+  "raw": [
+   "Physical size: 2272x3408",
+   "Physical density: 400",
+   "1",
+   "0",
+   "mInSplitScreen=false",
+   "mAppBounds=Rect(0, 0 - 3408, 2272)",
+   "M367FC",
+   "17"
+  ],
+  "size": "2272x3408",
+  "density": "400",
+  "split": false,
+  "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2272)",
+  "model": "M367FC",
+  "android": "17",
+  "user_rotation": "1",
+  "keyguard": false
+ },
+ "steps": [
+  {
+   "at": "home",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "home",
+    "panes": {
+     "main": null,
+     "vol": null,
+     "sub": null
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": null,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": null,
+    "touch": "true",
+    "targets": {
+     "total": 12,
+     "small": [],
+     "in_bar": []
+    }
+   },
+   "failures": [],
+   "notes": [],
+   "screenshot": null
+  },
+  {
+   "at": "live",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 381,
+     "vol": 82.55,
+     "sub": 143.45
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 808.2,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 40,
+     "small": [],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": [],
+   "notes": [],
+   "screenshot": null
+  },
+  {
+   "at": "tap-next-x3",
+   "ok": true,
+   "index_before": 0,
+   "index_after": 3
+  },
+  {
+   "at": "portrait",
+   "probe": {
+    "viewport": {
+     "w": 909,
+     "h": 1363,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 653.4,
+     "vol": 141.57,
+     "sub": 266.03
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 1262.2,
+    "doc": {
+     "h": 1363,
+     "viewport_h": 1363
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 40,
+     "small": [],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": false,
+       "hit": "offview"
+      }
+     ]
+    }
+   },
+   "bar_scroll": {
+    "sw": 1215,
+    "cw": 909,
+    "scrollLeft": 0,
+    "scrollable": true
+   },
+   "failures": [],
+   "deferred": [],
+   "notes": [],
+   "screenshot": null
+  },
+  {
+   "at": "landscape-again",
+   "probe": {
+    "viewport": {
+     "w": 1363,
+     "h": 909,
+     "dpr": 2.5
+    },
+    "screen": "live",
+    "panes": {
+     "main": 381,
+     "vol": 82.55,
+     "sub": 143.45
+    },
+    "floors": {
+     "main": 280.0,
+     "vol": 44.0,
+     "sub": 96.0
+    },
+    "axis_bottom": 808.2,
+    "doc": {
+     "h": 909,
+     "viewport_h": 909
+    },
+    "render_scale": "2",
+    "touch": "true",
+    "targets": {
+     "total": 40,
+     "small": [],
+     "in_bar": [
+      {
+       "id": "order.buy",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.sell",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.short",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.cover",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "order.hold",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.next",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.play",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.1",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.2",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "replay.speed.4",
+       "w": 104,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      },
+      {
+       "id": "session.finish",
+       "w": 106,
+       "h": 68,
+       "inView": true,
+       "hit": "ok"
+      }
+     ]
+    }
+   },
+   "failures": []
+  }
+ ],
+ "failures": [],
+ "env_failures": [],
+ "json_path": "E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\tablet-device-embedded.json",
+ "evidence_note": "截图落在 --shots 指定的目录（默认不入库、也不当判据）；判红只看几何与命中层，复跑同一条命令可重生成图。",
+ "kernel": {
+  "embedded": true,
+  "host": "device",
+  "resource_lib": null,
+  "note": "壳自己起 CPython（assets 里的内核 + files/pack 的数据）；PC 只经 adb forward 接管 CDP，不参与页面",
+  "device_port": 41019,
+  "url": "http://127.0.0.1:41019/",
+  "root": "/data/user/0/com.juejinshu.shell/files/jjs-root",
+  "pack": "/data/user/0/com.juejinshu.shell/files/pack/device.jjspack",
+  "boot_ms": 52,
+  "python": "3.12.15",
+  "page_url": "http://127.0.0.1:41019/"
+ },
+ "sim_agreement": {
+  "status": "compared",
+  "viewport": {
+   "w": 1363,
+   "h": 909,
+   "dpr": 2.5
+  },
+  "sim": {
+   "main": 381,
+   "vol": 82.55,
+   "sub": 143.45
+  },
+  "device": {
+   "main": 381,
+   "vol": 82.55,
+   "sub": 143.45
+  },
+  "delta": {
+   "main": 0.0,
+   "vol": 0.0,
+   "sub": 0.0
+  },
+  "worst_px": 0.0,
+  "agree": true
+ },
+ "elapsed_s": 14.5,
+ "verdict": "pass"
+}

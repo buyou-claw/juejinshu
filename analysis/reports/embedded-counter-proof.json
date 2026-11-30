@@ -1,0 +1,98 @@
+{
+ "kind": "embedded-counter-proof",
+ "adb": "E:\\Android\\Sdk\\platform-tools\\adb.exe",
+ "serial": "192.168.31.244:5555",
+ "device": {
+  "raw": [
+   "Physical size: 2272x3408",
+   "Physical density: 400",
+   "1",
+   "1",
+   "mInSplitScreen=false",
+   "mAppBounds=Rect(0, 0 - 3408, 2232)",
+   "M367FC",
+   "17"
+  ],
+  "size": "2272x3408",
+  "density": "400",
+  "split": false,
+  "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2232)",
+  "model": "M367FC",
+  "android": "17",
+  "user_rotation": "1"
+ },
+ "states": {
+  "with_pack": {
+   "ready": true,
+   "source": "pack",
+   "screen": "home",
+   "hint_visible": false,
+   "hint_text": "还没有行情数据",
+   "start_exists": true,
+   "start_disabled": false,
+   "body_chars": 293,
+   "minute_pack": {
+    "state": "full",
+    "path": "/data/user/0/com.juejinshu.shell/files/pack/device.jjspack",
+    "years": 23
+   },
+   "ready_clickable": true
+  },
+  "without_pack": {
+   "ready": false,
+   "source": "none",
+   "screen": "home",
+   "hint_visible": true,
+   "hint_text": "还没有行情数据",
+   "start_exists": true,
+   "start_disabled": true,
+   "body_chars": 259,
+   "minute_pack": {
+    "state": "none",
+    "path": null,
+    "years": 10
+   },
+   "pid": "27218"
+  },
+  "restored": {
+   "ready": true,
+   "source": "pack",
+   "screen": "home",
+   "hint_visible": false,
+   "hint_text": "还没有行情数据",
+   "start_exists": true,
+   "start_disabled": false,
+   "body_chars": 293,
+   "minute_pack": {
+    "state": "full",
+    "path": "/data/user/0/com.juejinshu.shell/files/pack/device.jjspack",
+    "years": 23
+   },
+   "ready_clickable": true
+  }
+ },
+ "shots": {
+  "with_pack": "E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\journey\\embedded\\counter-1-with-pack.png",
+  "without_pack": "E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\journey\\embedded\\counter-2-empty.png",
+  "restored": "E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\journey\\embedded\\counter-3-restored.png"
+ },
+ "failures": [],
+ "env_failures": [],
+ "window": {
+  "device_prep": {
+   "stay_on_was": "0",
+   "screen_off_was": "600000",
+   "action": "dumpsys battery set ac 1 + svc power stayon true（收尾还原）"
+  }
+ },
+ "packs": [
+  "device.jjspack"
+ ],
+ "moved_away": [
+  "device.jjspack.bak"
+ ],
+ "moved_back": [
+  "device.jjspack"
+ ],
+ "verdict": "pass"
+}

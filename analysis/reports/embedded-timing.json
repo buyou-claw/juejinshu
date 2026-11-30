@@ -1,0 +1,111 @@
+{
+ "kind": "embedded-timing",
+ "device": {
+  "raw": [
+   "Physical size: 2272x3408",
+   "Physical density: 400",
+   "1",
+   "1",
+   "mInSplitScreen=false",
+   "mAppBounds=Rect(0, 0 - 3408, 2232)",
+   "M367FC",
+   "17"
+  ],
+  "size": "2272x3408",
+  "density": "400",
+  "split": false,
+  "app_bounds": "mAppBounds=Rect(0, 0 - 3408, 2232)",
+  "model": "M367FC",
+  "android": "17",
+  "user_rotation": "1"
+ },
+ "adb": "E:\\Android\\Sdk\\platform-tools\\adb.exe",
+ "definition": {
+  "cold_start": "按下图标（`am start -W`）→ 首页 `train.start` 可点（`disabled === false` 且 `data.ready === true` 且 `screen === home`）。报告同时给 `am_total_ms`（Activity 首帧）、`attach_ms`（接管 CDP）、`tail_ms`（接管后到可点）；**结论用 `ready_ms`**，不把两件事混成一个数。",
+  "first_bar": "点「开始训练」→ 快照 `chart.bars ≥ 1` 且 SVG 里画出蜡烛（`rect ≥ 1`）",
+  "repeat": "各三遍取中位（`median`）；每遍都先 `force-stop`，都是冷进程"
+ },
+ "budgets_ms": {
+  "cold_start": 5000,
+  "first_bar": 3000
+ },
+ "cold_start": {
+  "runs": [
+   {
+    "am_total_ms": 196,
+    "am_wall_ms": 312.0,
+    "start_ms": 312.0,
+    "attach_ms": 937.0,
+    "tail_ms": 16.0,
+    "ready_ms": 953.0,
+    "ready": true,
+    "url": "http://127.0.0.1:40121/",
+    "run": 1
+   },
+   {
+    "am_total_ms": 189,
+    "am_wall_ms": 360.0,
+    "start_ms": 360.0,
+    "attach_ms": 969.0,
+    "tail_ms": 0.0,
+    "ready_ms": 969.0,
+    "ready": true,
+    "url": "http://127.0.0.1:33265/",
+    "run": 2
+   },
+   {
+    "am_total_ms": 192,
+    "am_wall_ms": 235.0,
+    "start_ms": 235.0,
+    "attach_ms": 860.0,
+    "tail_ms": 0.0,
+    "ready_ms": 860.0,
+    "ready": true,
+    "url": "http://127.0.0.1:43721/",
+    "run": 3
+   }
+  ],
+  "median_ms": 953.0
+ },
+ "first_bar": {
+  "runs": [
+   {
+    "ms": 422.0,
+    "bars": 375,
+    "rects": 380,
+    "phase": "training",
+    "index": 0,
+    "run": 1
+   },
+   {
+    "ms": 531.0,
+    "bars": 655,
+    "rects": 660,
+    "phase": "training",
+    "index": 0,
+    "run": 2
+   },
+   {
+    "ms": 485.0,
+    "bars": 309,
+    "rects": 314,
+    "phase": "training",
+    "index": 0,
+    "run": 3
+   }
+  ],
+  "median_ms": 485.0
+ },
+ "env_failures": [],
+ "notes": [],
+ "window": {
+  "device_prep": {
+   "stay_on_was": "0",
+   "screen_off_was": "600000",
+   "action": "dumpsys battery set ac 1 + svc power stayon true（收尾还原）"
+  }
+ },
+ "verdict": "pass",
+ "over_budget": [],
+ "elapsed_s": 22.4
+}
