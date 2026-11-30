@@ -58,8 +58,10 @@
 选车道（改了 `juejinshu/ui/**` 就补 `--lane e2e`，因为 `fast` 是 `-m "not ui and not slow"`，
 39 步验收不在里面）。快进合并不造提交，不经过它。
 
-评审（`code-review` 的 Standards 轴）另读 `docs/agents/review-checklist.md`：那七条是只有人能判的
-（判据必须能红、证据不许说过头、数字要带分母……），机械可判的都已进钩子或门。
+评审（`code-review` 的 Standards 轴）的 brief **必须**含 `docs/agents/review-checklist.md` 这个路径：
+那七条是只有人能判的（判据必须能红、证据不许说过头、数字要带分母……），机械可判的都已进钩子或门。
+Standards 轴逐条对照之后，回报里要列出「查了哪几条、结论是什么」—— 没读这一页的评审不算评审
+（`tablet-p3b` 的 §6 就是这么漏的）。
 
 车道、入口、判决口径与失败诊断包见 `docs/05-测试框架.md`（第 1 步 marker 化已落：76 个文件声明层、
 车道守卫、`check_docs` 第 7 条与第 11 条；`run_tests.py --fast` 已删，选车道只有 `gate.py` 一份真值）。

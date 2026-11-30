@@ -25,7 +25,10 @@ python analysis\\check_docs.py          # 全绿退出 0；任何一条对不上
 另加两条卫生检查：T1（会打印的脚本必须把 stdout 设成 utf-8）、仓库卫生（`.tmp/` `cache/`
 `__pycache__` 不进库）。
 第 11 条（`docs/05` §4）：调真门的测试必须带 `slow`，防「快车道悄悄变慢」。
-第 12 条（39 个覆盖键每个都得有非 gate 用例）随 2c 的 `--key` 一起落，排在第 11 条之后。
+第 12 条：文档里的池子数字与生成物 `pool.json` 一致（没有生成物就跳过，不制造假红）。
+第 13 条（`docs/agents/issue-tracker.md` 生命周期）：`.scratch/<批次>/` 下 `spec.md` 与
+`issues/` 必须成对出现 —— 只有一半就是「批次入库入了一半」；`.scratch/gate/` 这类运行期
+目录不是批次，两个都没有时这条空转并在输出里说明跳过。
 """
 from __future__ import annotations
 
@@ -349,6 +352,64 @@ def pool_findings(root: Path, expected: int) -> list[tuple[str, int, int]]:
     return [item for item in pool_claims(root) if item[2] != expected]
 
 
+# --------------------------------------------------------------------------- 第 13 条：批次票据成对
+#
+# 2026-11-30 复盘第 5 条：七个实现者各自在自己树里勾票、写交付证据，`.scratch/` 未跟踪，分支上
+# 一点痕迹都没有 —— 收口时只能靠账本重建。口径改成「批次进行中入库、结项那一提交里删除」之后，
+# 「半套批次」就必须能被机械看见：只有 `spec.md` 没有 `issues/` = 规格写了没拆票；只有 `issues/`
+# 没有 `spec.md` = 票是从哪儿来的没人知道。
+#
+# 判据是「成对」，不是「必有」：干净 clone 没有 `.scratch/`、或者 `.scratch/gate/` 这种运行期
+# 目录（只有 design.md），都不判红 —— 一条天天红的检查最后一定被人关掉（第 11 条的同一条理由）。
+# 空转时输出里要写明「没扫到批次，跳过」，否则一条永远绿的检查等于没有。
+
+
+def scan_batches(root: Path) -> tuple[list[str], list[str]]:
+    """扫 `root/.scratch/<批次>/`：(认出的批次名, 半套批次的缺口描述)，都按名字排序。
+
+    一个目录算「批次」的条件：它下面有 `spec.md` 或 `issues/`，二者至少一个；两个都没有的
+    目录（`.scratch/gate/` 这类运行期目录）不是批次，不参与判定。`root` 是参数而不是
+    模块级 `ROOT`：用例在 `tmp_path` 里造批次，不碰真仓库。
+    """
+    base = Path(root) / ".scratch"
+    batches: list[str] = []
+    gaps: list[str] = []
+    if not base.is_dir():
+        return batches, gaps
+    for sub in sorted(path for path in base.iterdir() if path.is_dir()):
+        has_spec = (sub / "spec.md").is_file()
+        has_issues = (sub / "issues").is_dir()
+        if not (has_spec or has_issues):
+            continue
+        batches.append(sub.name)
+        if not has_spec:
+            gaps.append(".scratch/%s/ 有 issues/ 但没有 spec.md" % sub.name)
+        elif not has_issues:
+            gaps.append(".scratch/%s/ 有 spec.md 但没有 issues/" % sub.name)
+    return batches, gaps
+
+
+def check_batches(root: Path) -> None:
+    """第 13 条落地：批次票据成对；空转打一行「没扫到批次，跳过」并记一条通过。
+
+    有缺口时**只报缺口本身**（一条缺口一条检查），不再叠一条「N 个批次只入库了一半」的
+    汇总 —— 同一处缺陷报两次，红的时候要多读两行，改的时候也容易被当成两个问题。
+    """
+    batches, gaps = scan_batches(root)
+    if not batches:
+        print("[skip] 没扫到批次（.scratch/<批次>/ 下既没有 spec.md 也没有 issues/），第13条跳过")
+        check("第13条 批次票据（没扫到批次，跳过）", True, "")
+        return
+    if not gaps:
+        check("第13条 %d 个批次的 spec.md 与 issues/ 都在" % len(batches), True, "")
+        return
+    for gap in gaps:
+        check("第13条 " + gap, False,
+              "批次进行中入库时 spec.md 与 issues/NN-*.md 是成对的：补上缺的那一半；"
+              "批次已结项就在结项那一提交里把 .scratch/<批次>/ 整个删掉，不留半套"
+              "（docs/agents/issue-tracker.md 生命周期）")
+
+
 def main() -> int:
     d01, d03, d04 = read(DOCS["01"]), read(DOCS["03"]), read(DOCS["04"])
 
@@ -510,6 +571,11 @@ def main() -> int:
                   not out_wrong,
                   "%d 处与 `pool.json` 的 excluded 条数不一致" % len(out_wrong) if out_wrong
                   else "")
+
+    # ---- 13 批次票据：spec.md 与 issues/ 成对出现（issue-tracker 生命周期）------
+    # 票据「进行中入库」之后，`git ls-files` 里能看见的合格批次一定是一对：规格 + 票。
+    # 缺一半就说明有人漏提交了另一半 —— 这种事在分支上肉眼看不出来，只能机械查。
+    check_batches(ROOT)
 
     # ---- 结果 -------------------------------------------------------------
     if problems:
