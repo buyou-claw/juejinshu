@@ -25,7 +25,12 @@ python analysis\\check_docs.py          # 全绿退出 0；任何一条对不上
 另加两条卫生检查：T1（会打印的脚本必须把 stdout 设成 utf-8）、仓库卫生（`.tmp/` `cache/`
 `__pycache__` 不进库）。
 第 11 条（`docs/05` §4）：调真门的测试必须带 `slow`，防「快车道悄悄变慢」。
-第 12 条（39 个覆盖键每个都得有非 gate 用例）随 2c 的 `--key` 一起落，排在第 11 条之后。
+第 12 条：文档里的池子数字与生成物 `pool.json` 一致（没有生成物就跳过，不制造假红）。
+第 13 条（`docs/agents/issue-tracker.md` 生命周期）：`.scratch/<批次>/` 下 `spec.md` 与
+`issues/` 必须成对出现 —— 只有一半就是「批次入库入了一半」；`.scratch/gate/` 这类运行期
+目录不是批次，两个都没有时这条空转并在输出里说明跳过。
+第 14 条（`docs/05` §12.8 的读数表）：读数表里点名的每个 `analysis/reports/<名字>.json`
+都必须真在仓库里，不在就红并指名行号与路径（只查路径，不查内容）。
 """
 from __future__ import annotations
 
@@ -349,6 +354,169 @@ def pool_findings(root: Path, expected: int) -> list[tuple[str, int, int]]:
     return [item for item in pool_claims(root) if item[2] != expected]
 
 
+# --------------------------------------------------------------------------- 第 13 条：批次票据成对
+#
+# 2026-11-30 复盘第 5 条：七个实现者各自在自己树里勾票、写交付证据，`.scratch/` 未跟踪，分支上
+# 一点痕迹都没有 —— 收口时只能靠账本重建。口径改成「批次进行中入库、结项那一提交里删除」之后，
+# 「半套批次」就必须能被机械看见：只有 `spec.md` 没有 `issues/` = 规格写了没拆票；只有 `issues/`
+# 没有 `spec.md` = 票是从哪儿来的没人知道。
+#
+# 判据是「成对」，不是「必有」：干净 clone 没有 `.scratch/`、或者 `.scratch/gate/` 这种运行期
+# 目录（只有 design.md），都不判红 —— 一条天天红的检查最后一定被人关掉（第 11 条的同一条理由）。
+# 空转时输出里要写明「没扫到批次，跳过」，否则一条永远绿的检查等于没有。
+
+
+def scan_batches(root: Path) -> tuple[list[str], list[str]]:
+    """扫 `root/.scratch/<批次>/`：(认出的批次名, 半套批次的缺口描述)，都按名字排序。
+
+    一个目录算「批次」的条件：它下面有 `spec.md` 或 `issues/`，二者至少一个；两个都没有的
+    目录（`.scratch/gate/` 这类运行期目录）不是批次，不参与判定。`root` 是参数而不是
+    模块级 `ROOT`：用例在 `tmp_path` 里造批次，不碰真仓库。
+    """
+    base = Path(root) / ".scratch"
+    batches: list[str] = []
+    gaps: list[str] = []
+    if not base.is_dir():
+        return batches, gaps
+    for sub in sorted(path for path in base.iterdir() if path.is_dir()):
+        has_spec = (sub / "spec.md").is_file()
+        has_issues = (sub / "issues").is_dir()
+        if not (has_spec or has_issues):
+            continue
+        batches.append(sub.name)
+        if not has_spec:
+            gaps.append(".scratch/%s/ 有 issues/ 但没有 spec.md" % sub.name)
+        elif not has_issues:
+            gaps.append(".scratch/%s/ 有 spec.md 但没有 issues/" % sub.name)
+    return batches, gaps
+
+
+def check_batches(root: Path) -> None:
+    """第 13 条落地：批次票据成对；空转打一行「没扫到批次，跳过」并记一条通过。
+
+    有缺口时**只报缺口本身**（一条缺口一条检查），不再叠一条「N 个批次只入库了一半」的
+    汇总 —— 同一处缺陷报两次，红的时候要多读两行，改的时候也容易被当成两个问题。
+    """
+    batches, gaps = scan_batches(root)
+    if not batches:
+        print("[skip] 没扫到批次（.scratch/<批次>/ 下既没有 spec.md 也没有 issues/），第13条跳过")
+        check("第13条 批次票据（没扫到批次，跳过）", True, "")
+        return
+    if not gaps:
+        check("第13条 %d 个批次的 spec.md 与 issues/ 都在" % len(batches), True, "")
+        return
+    for gap in gaps:
+        check("第13条 " + gap, False,
+              "批次进行中入库时 spec.md 与 issues/NN-*.md 是成对的：补上缺的那一半；"
+              "批次已结项就在结项那一提交里把 .scratch/<批次>/ 整个删掉，不留半套"
+              "（docs/agents/issue-tracker.md 生命周期）")
+
+
+# --------------------------------------------------------------------------- 第 14 条：读数表点名的报告必须在
+#
+# 2026-11-30 的评审抓到：`docs/05` 写着「三张截图 / 设备日志 done」，而入库的
+# `embedded-airplane.json` 是 `verdict=env` —— 一句话读起来像证据，文件里却没有证据。
+# 「内容是否支撑那句话」只有人能判（`docs/agents/review-checklist.md` §2），但「点名的文件在不在」
+# 是机械的：文档点了一个具体路径，那个路径就该在仓库里。
+#
+# 判据口径（只查这三样，多一样都不查）：
+# 1. **只看读数表**：markdown 表格里，**表头含「读数」或「证据」**的那几张 —— `§12.8` 的
+#    `| 要回答的问题 | 命令 | 读数 |` 与同节「真机读数」的 `| 项 | 读数 | 证据 |`。
+#    正文里的路径（「读数落 `analysis/reports/…`」）与表头别的表不查：那是叙述与流水账，
+#    不是「这一行的读数落在这份文件里」。按「整个 `docs/05`」查会把通配与目录全判红。
+# 2. **只认具体文件名**：`analysis/reports/<名字>.json`。目录（`analysis/reports/fail/`、
+#    `analysis/reports/journey/`）、通配（`analysis/reports/*.json`）、占位
+#    （`analysis/reports/tablet-journey-embedded-<journey>.json`）都不是「点名的一份证据」。
+# 3. 截图（`analysis/reports/*.png`）也不查：`.gitignore` 里 `analysis/reports/` 下被忽略的
+#    只有 `*.png` / `fail/` / `journey/`，**没有任何 `.json`** —— 所以「只认具体 `.json`」这一条
+#    同时就是「运行期产物不算」。
+#
+# 只查路径，不查内容：文件里有几条读数、读数是否支撑那句话，归评审。
+
+#: 表头里出现这两个词之一，这张表就是「读数表」（两张现有报表各命中一个）。
+READING_TABLE_HEADS = ("读数", "证据")
+#: 读数表里的具体报告文件名。字符类不含 `*` `<` `>` `/`，通配与占位自然漏不进来。
+REPORT_CLAIM = re.compile(r"analysis/reports/([A-Za-z0-9][A-Za-z0-9._-]*\.json)")
+#: 点名一行出错时抄进证据的原文长度（`§12.8` 有几行近 400 字）
+EXCERPT_CHARS = 70
+
+
+def _table_blocks(text: str) -> list[list[tuple[int, str]]]:
+    """markdown 表格分块：连续的 `|` 行算一张表，返回每张表的 [(行号, 原文)]。"""
+    blocks: list[list[tuple[int, str]]] = []
+    current: list[tuple[int, str]] = []
+    for line_no, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("|"):
+            current.append((line_no, line))
+        elif current:
+            blocks.append(current)
+            current = []
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def scan_report_claims(text: str) -> tuple[list[tuple[int, str]], int]:
+    """读数表里点名的报告：([(行号, 相对路径)], 扫到的读数表行数)。
+
+    `text` 是参数而不是去读文件：用例在 `tmp_path` 里造表，不碰真 `docs/05`。
+    表头是第一行；只有表头含 `READING_TABLE_HEADS` 的表格才扫。
+    """
+    claims: list[tuple[int, str]] = []
+    rows = 0
+    for block in _table_blocks(text):
+        if not any(marker in block[0][1] for marker in READING_TABLE_HEADS):
+            continue
+        for line_no, line in block:
+            rows += 1
+            for match in REPORT_CLAIM.finditer(line):
+                claims.append((line_no, "analysis/reports/" + match.group(1)))
+    return claims, rows
+
+
+def missing_reports(claims: list[tuple[int, str]], exists) -> list[tuple[int, str]]:
+    """点名的报告里哪些不存在。`exists(path) -> bool` 由调用方注入（真实的那个是
+    `(root / path).is_file`），用例就不用造整个仓库。"""
+    return [(line, path) for line, path in claims if not exists(path)]
+
+
+def _excerpt(text: str, line_no: int) -> str:
+    """出错那行的原文（压掉多余空白，超长截断）—— 红了要能一眼看见是哪一行。"""
+    lines = text.splitlines()
+    line = lines[line_no - 1].strip() if 0 < line_no <= len(lines) else ""
+    return line[:EXCERPT_CHARS] + ("…" if len(line) > EXCERPT_CHARS else "")
+
+
+def check_reports(root: Path) -> None:
+    """第 14 条落地：读数表点名的报告必须在；一处不在就红并指名「哪一行、哪个路径」。
+
+    空转不静默：一张读数表都没扫到（表头改了写法？）时打一行「没扫到读数表路径，第14条跳过」
+    并记一条通过 —— 一条永远绿的检查等于没有，但也别为「今天没有这张表」制造假红。
+    """
+    rel = "docs/05-测试框架.md"
+    try:
+        text = (Path(root) / rel).read_text(encoding="utf-8")
+    except OSError:
+        print("[skip] 没读到 %s，第14条跳过" % rel)
+        check("第14条 读数表路径（没读到 docs/05，跳过）", True, "")
+        return
+    claims, rows = scan_report_claims(text)
+    if not claims:
+        print("[skip] 没扫到读数表路径，第14条跳过")
+        check("第14条 读数表路径（没扫到，跳过）", True, "")
+        return
+    missing = missing_reports(claims, lambda path: (Path(root) / path).is_file())
+    if not missing:
+        check("第14条 读数表 %d 行、%d 处报告路径都在" % (rows, len(claims)), True, "")
+        return
+    # 一处缺陷一条红：不再叠一条汇总（第 13 条的同一条理由 —— 红的时候少读一行）。
+    for line_no, path in missing:
+        check("第14条 %s:%d 点名的 %s 不存在（原文：%s）"
+              % (rel, line_no, path, _excerpt(text, line_no)), False,
+              "把这一行换成真实落盘的文件名，或先把那份报告跑出来入库；"
+              "内容对不对归评审（docs/agents/review-checklist.md §2），这条只查路径")
+
+
 def main() -> int:
     d01, d03, d04 = read(DOCS["01"]), read(DOCS["03"]), read(DOCS["04"])
 
@@ -510,6 +678,16 @@ def main() -> int:
                   not out_wrong,
                   "%d 处与 `pool.json` 的 excluded 条数不一致" % len(out_wrong) if out_wrong
                   else "")
+
+    # ---- 13 批次票据：spec.md 与 issues/ 成对出现（issue-tracker 生命周期）------
+    # 票据「进行中入库」之后，`git ls-files` 里能看见的合格批次一定是一对：规格 + 票。
+    # 缺一半就说明有人漏提交了另一半 —— 这种事在分支上肉眼看不出来，只能机械查。
+    check_batches(ROOT)
+
+    # ---- 14 读数表点名的报告必须在（docs/05 §12.8）-------------------------
+    # 「文档里写了一条读数，那条读数指向的文件就必须在仓库里」（2026-11-30 复盘第 9 条）。
+    # 只查路径：内容是否支撑那句话归评审（docs/agents/review-checklist.md §2）。
+    check_reports(ROOT)
 
     # ---- 结果 -------------------------------------------------------------
     if problems:

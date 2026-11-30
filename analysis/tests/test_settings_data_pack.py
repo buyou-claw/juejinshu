@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import base64
-import inspect
 import json
 import os
 import struct
@@ -24,7 +23,6 @@ import pytest
 
 from juejinshu.core.errors import KernelError
 from juejinshu.data.resource import ResourceLibrary
-from juejinshu.domain import archive
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import settings as provider
 
@@ -207,12 +205,34 @@ def test_pack_formats_are_advertised_for_the_hint(root, lib):
 # ---------------------------------------------------------------- 存档包导出
 
 
-def test_pack_export_capability_matches_domain_stub(root, lib):
-    """导出归票 11：它没落地就置灰 + 写明原因；落地后这里自动变成可用。"""
-    ready = "not_implemented(" not in inspect.getsource(archive.export_pack)
-    cap = api.snapshot(make_ctx(root, lib))["settings"]["pack_export"]
-    assert cap["available"] is ready
-    if not ready:
+def test_pack_export_capability_matches_the_real_export_entry(root, lib):
+    """设置页的能力位必须与「真的去导出一次」的结果一致（运行时判据）。
+
+    判据不看源码文本（`docs/agents/review-checklist.md` §6：源码文本不进红绿）：
+    这里真走一遍界面点「导出存档包」时走的那条命令 `archive.export`，用它的**错误码**
+    回答「导出到底落地了没有」。空 `records/` 上两条路的错误码不同：
+
+    * 已实现 → `ARCHIVE_FAILED`（找不到这条存档）；
+    * 还是票 01 留的桩 → `NOT_IMPLEMENTED`（`domain/__init__.py::not_implemented`）。
+
+    红的样子：把 `archive.export_pack` 换回 `raise not_implemented(...)`，能力位仍是「可用」；
+    或者反过来，桩还在却报可用 —— 两边都靠同一次真调用的错误码对齐，不靠字面。
+
+    导出本身的内容判据（11 列 / 明细 / 理由 / 版本号）在 `test_archive_delete_pack.py`，
+    这里只管「能力位说得出真话」。
+    """
+    ctx = make_ctx(root, lib)
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(ctx, "archive.export", {"id": "B1"})
+    ready = exc.value.code != "NOT_IMPLEMENTED"
+
+    cap = api.snapshot(ctx)["settings"]["pack_export"]
+    assert cap["available"] is ready, (
+        "能力位与真去导出一次的结果不一致：available=%r，导出错误码=%s"
+        % (cap["available"], exc.value.code))
+    if ready:
+        assert cap["reason"] == "", "可用了却还留着置灰原因：%r" % (cap["reason"],)
+    else:
         assert cap["reason"].strip(), "置灰必须给原因（docs/03 §11）"
         assert "11" in cap["reason"]
 

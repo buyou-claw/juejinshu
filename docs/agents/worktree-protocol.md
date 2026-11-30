@@ -20,8 +20,9 @@ git -C <你的树> status --porcelain              # 必须干净（脏了就说
 git -C <你的树> reset --hard v0.x-integration   # 落后就对齐，动手之前做
 ```
 
-一条票做完：`git merge -m "merge: <NN> <标题>" v0.x-integration` 把集成分支的进展并进来，
-冲突自己解，解完重跑自己的验收。**别把冲突留给集成的人**。
+一条票做完，用 `python tools\jmerge.py -m "merge: <NN> <标题>" v0.x-integration` 把集成分支的进展
+并进来（它就是「先恢复生成物、再 `git merge`」，见下面「生成物：`merge=ours`」一节）。冲突自己解，
+解完重跑自己的验收。**别把冲突留给集成的人**。
 
 **别用 `--no-edit`**：它产出 `Merge branch 'v0.x-integration' into ticket/…`，不在
 `issue-tracker.md` 的五种前缀里 —— 2026-11-28 的 17 条 `Merge branch …` 就是这么来的，
@@ -52,6 +53,25 @@ git apply .tmp_x\before.patch                             # 贴回来
 `analysis/reports/*.json` 是每跑一次门就变的生成物。多棵树同时跑门必然互相踩，
 所以 `.gitattributes` 把它们标成 `merge=ours`（`git config merge.ours.driver true` 一次即可）：
 合并时一律取集成分支那份，最后由收口那一趟 `--lane full` 重新生成。
+
+`merge=ours` 只管「合并时内容取谁」，管不了「工作树脏了开工就被拒」：跑过一次门，
+`analysis/reports/*.json` 就是脏的，`git merge` 在**开始之前**就退回来
+（`error: Your local changes to the following files would be overwritten by merge`），
+`.githooks/pre-merge-commit` 那时还没被叫到。所以合并走一条命令：
+
+```
+python tools\jmerge.py -m "merge: <NN> <标题>" v0.x-integration [--keep-dirty]
+```
+
+它做两件事：① 调 `analysis/pre_merge.py --restore-generated`，把 `analysis/reports/**` 恢复成
+`HEAD` 版本（只这一组路径，别的改动一个字节不动；`--keep-dirty` 时把被覆盖的脏副本留到
+`.tmp_dirty/reports-<stamp>/` 并打印路径，不留就什么都不建）；② 原样调 `git merge -m … <ref>`，
+合并门照旧由 `pre-merge-commit` 跑。恢复逻辑**只有一个落点**（`analysis/pre_merge.py` 的
+`restore_generated()`），钩子里不重复写 `git checkout --`。
+
+口径偏离一句（`review-checklist.md` §4）：票上写的判据是「`git merge` 一次成功」，机制上落成
+「**一条命令**一次成功」—— 钩子跑得太晚，救不了它之前就被拒的那个 merge，所以修的是合并那条
+命令本身，不是钩子。
 
 ## 提交真相
 
@@ -90,3 +110,9 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
 一张票做完，按 `docs/agents/issue-tracker.md` 的「Ticket format」与「收尾」：勾选项改 `[x]`、
 状态行改 `resolved`、末尾追加「交付证据」（命令 + 关键数字 + commit sha）。字段名以那份文档为准，
 不要在这里另立一套。集成分支收口时再把这些证据汇总进 `.audit/`。
+
+**改完票就提交，别留未跟踪。** `.scratch/<批次>/` 从 2026-11-30 起是「进行中入库、结项删除」
+（`issue-tracker.md`「生命周期」）：票改完随**自己那条** `<NN>: …` 提交一起入库，前缀照那张表；
+`git status` 里不该留未跟踪或未提交的 `.scratch/…`。没提交的票只活在你这一棵树里，合并时不会
+跟着分支走 —— 收口时集成分支上没有它，等于这张票没存在过（`retro-2026-11-30` 的七张票就是这么
+丢的痕迹的）。结项那一提交里再把整个 `.scratch/<批次>/` 删掉，删票与交付同一提交。
