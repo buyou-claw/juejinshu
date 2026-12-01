@@ -30,7 +30,8 @@ python analysis\\check_docs.py          # 全绿退出 0；任何一条对不上
 `issues/` 必须成对出现 —— 只有一半就是「批次入库入了一半」；`.scratch/gate/` 这类运行期
 目录不是批次，两个都没有时这条空转并在输出里说明跳过。
 第 14 条（`docs/05` §12.8 的读数表）：读数表里点名的每个 `analysis/reports/<名字>.json`
-都必须真在仓库里，不在就红并指名行号与路径（只查路径，不查内容）。
+都必须真在仓库里 —— 盘上有 **且** 进了 `git ls-files`（未入库的报告不是证据，评审 R1 §11），
+不对就红并指名行号与路径（只查路径，不查内容）。
 """
 from __future__ import annotations
 
@@ -474,10 +475,36 @@ def scan_report_claims(text: str) -> tuple[list[tuple[int, str]], int]:
     return claims, rows
 
 
+def tracked_files(root: Path) -> set[str] | None:
+    """`git ls-files` 的结果（相对仓库根）；读不到（不是仓库 / 没有 git）给 `None`。
+
+    第 10 条（仓库卫生）与第 14 条（读数表点名的报告）共用这一份：**「入库了没有」只有
+    一个来源**。评审 R1 §11 之前第 14 条用的是 `is_file()` —— 盘上有、git 里没有的报告
+    也算证据，而那正是「本地跑出来一份就不入库」的假绿。
+    """
+    try:
+        done = subprocess.run(["git", "ls-files"], cwd=str(root), capture_output=True,
+                              text=True, timeout=20)
+    except Exception:                                        # noqa: BLE001
+        return None
+    if done.returncode != 0:
+        return None
+    return {line.strip() for line in (done.stdout or "").splitlines() if line.strip()}
+
+
 def missing_reports(claims: list[tuple[int, str]], exists) -> list[tuple[int, str]]:
     """点名的报告里哪些不存在。`exists(path) -> bool` 由调用方注入（真实的那个是
     `(root / path).is_file`），用例就不用造整个仓库。"""
     return [(line, path) for line, path in claims if not exists(path)]
+
+
+def untracked_reports(claims: list[tuple[int, str]], tracked: set[str]) -> list[tuple[int, str]]:
+    """点名的报告里哪些**在盘上但没入库**（第 14 条的第二半，评审 R1 §11）。
+
+    只看 `is_file()` 时，「跑出来一份、忘了 `git add`」与「真入库的证据」长得一模一样；
+    未入库的那份换台机器、换个 clone 就不存在了，它不是证据。
+    """
+    return [(line, path) for line, path in claims if path not in tracked]
 
 
 def _excerpt(text: str, line_no: int) -> str:
@@ -487,8 +514,12 @@ def _excerpt(text: str, line_no: int) -> str:
     return line[:EXCERPT_CHARS] + ("…" if len(line) > EXCERPT_CHARS else "")
 
 
-def check_reports(root: Path) -> None:
-    """第 14 条落地：读数表点名的报告必须在；一处不在就红并指名「哪一行、哪个路径」。
+def check_reports(root: Path, tracked: set[str] | None = None) -> None:
+    """第 14 条落地：读数表点名的报告必须**在仓库里**；一处不对就红并指名「哪一行、哪个路径」。
+
+    「在仓库里」= 盘上有 **且** 在 `git ls-files` 里（评审 R1 §11，与第 10 条同一个来源）：
+    只看 `is_file()` 时，本地跑出来却忘了入库的那份报告也算证据 —— 换个 clone 它就不在了。
+    不是 git 仓库（`tracked is None`，用例的 `tmp_path` 就是）时只查盘上有没有，不制造假红。
 
     空转不静默：一张读数表都没扫到（表头改了写法？）时打一行「没扫到读数表路径，第14条跳过」
     并记一条通过 —— 一条永远绿的检查等于没有，但也别为「今天没有这张表」制造假红。
@@ -506,8 +537,12 @@ def check_reports(root: Path) -> None:
         check("第14条 读数表路径（没扫到，跳过）", True, "")
         return
     missing = missing_reports(claims, lambda path: (Path(root) / path).is_file())
-    if not missing:
-        check("第14条 读数表 %d 行、%d 处报告路径都在" % (rows, len(claims)), True, "")
+    if tracked is None:
+        tracked = tracked_files(root)
+    absent = [] if tracked is None else untracked_reports(
+        [item for item in claims if item not in missing], tracked)
+    if not missing and not absent:
+        check("第14条 读数表 %d 行、%d 处报告路径都在且已入库" % (rows, len(claims)), True, "")
         return
     # 一处缺陷一条红：不再叠一条汇总（第 13 条的同一条理由 —— 红的时候少读一行）。
     for line_no, path in missing:
@@ -515,6 +550,11 @@ def check_reports(root: Path) -> None:
               % (rel, line_no, path, _excerpt(text, line_no)), False,
               "把这一行换成真实落盘的文件名，或先把那份报告跑出来入库；"
               "内容对不对归评审（docs/agents/review-checklist.md §2），这条只查路径")
+    for line_no, path in absent:
+        check("第14条 %s:%d 点名的 %s 没入库（盘上有，git ls-files 里没有）"
+              % (rel, line_no, path), False,
+              "`git add %s` 之后重跑：未入库的报告不是证据，换个 clone 就不在了"
+              "（第 10 条与这条同一个来源：git ls-files）" % path)
 
 
 def main() -> int:
@@ -610,11 +650,7 @@ def main() -> int:
               "（本机控制台是 GBK，T1）")
 
     # ---- 10 仓库卫生 ------------------------------------------------------
-    try:
-        tracked = subprocess.run(["git", "ls-files"], cwd=str(ROOT), capture_output=True,
-                                 text=True, timeout=20).stdout.splitlines()
-    except Exception:                                        # noqa: BLE001
-        tracked = []
+    tracked = tracked_files(ROOT) or []           # 与第 14 条同一个来源（git ls-files）
     # `.tmp` 这一族**没有固定形状**：`.tmp/`、`.tmp_*`、`.tmpXXX` 都是同一件事（临时目录
     # 被误提交）。判据写成子串 `".tmp/"` 时抓不到 `.tmp_probe5_run/…` —— 2026-11 那次
     # 真被提上去过一次，而这条检查当时是绿的（评审 A8）。所以用路径分量前缀匹配。

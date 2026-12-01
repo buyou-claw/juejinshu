@@ -53,6 +53,7 @@ def test_it_catches_tracked_temp_files(monkeypatch, capsys):
     real_run = check_docs.subprocess.run
 
     class Fake:
+        returncode = 0
         stdout = "juejinshu/core/store.py\n.tmp/scratch.py\n"
 
     def fake_run(*args, **kwargs):                      # noqa: ANN002, ANN003
@@ -96,6 +97,7 @@ def test_it_catches_a_tmp_underscore_directory(monkeypatch, capsys):
     real_run = check_docs.subprocess.run
 
     class Fake:
+        returncode = 0
         stdout = "juejinshu/core/store.py\n.tmp_probe5_run/run/logs/app.log\n"
 
     def fake_run(*args, **kwargs):                      # noqa: ANN002, ANN003

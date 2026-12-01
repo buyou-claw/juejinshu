@@ -15,7 +15,12 @@ python analysis\pre_merge.py --restore-generated [--keep-dirty]   # 只恢复生
 `.githooks/pre-merge-commit` 那时还没被叫到 —— 在钩子里恢复等于太晚，那是 2026-11-30 这一批
 四个合并撞了四次的那句话。
 
-所以恢复逻辑落在这里，由**合并那条命令**（`tools/jmerge.py`）在 `git merge` 之前调用：
+所以恢复逻辑落在这里，由**合并那条命令**（`tools/jmerge.py`）在 `git merge` 之前调用；
+`analysis/pre_merge.py` 自己跑车道之前也恢复一次 —— 合并钩子（`.githooks/pre-merge-commit`）
+调的就是它，于是票 03 勾1 的字面口径（「钩子在跑门之前把生成物恢复成 `HEAD` 版本」）成立：
+门是在一份干净的 `analysis/reports/**` 上开跑的。它仍然救不了「`git merge` 一开始就被 git
+自己拒掉」那件事（恢复发生在钩子里，太晚），那一条由 `tools/jmerge.py` 在更早的地方解决
+（口径偏离见下）。
 
 * `restore_generated()` 是**唯一落点**：只对 `GENERATED_PATHS`（今天 = `analysis/reports`）
   做 `git reset`（index 里也暂存了生成物时）+ `git checkout --`，别的路径一个字节不动；
@@ -90,8 +95,16 @@ DIRTY_KEEP_ROOT = ".tmp_dirty"
 #: 的语义是「git 一律打在这个仓库上」，所以这几个不带进子进程。2026-11-30 的现场：合并钩子里
 #: `GIT_DIR` 指向真实仓库，于是 `restore_generated(root=临时仓库)` 读到的是真实仓库的一长串
 #: 脏报告 —— 一次提交钩子把两个临时仓库用例判红在一句莫名其妙的话上。
+#:
+#: 这一份列表是**全仓库唯一的一份**（评审 R1 §10）：`tools/patch_roundtrip.py` 原来自己抄了
+#: 一份 9 个变量的，两处口径（5 vs 9）迟早分叉。合并之后取并集 —— 多剥几个只会更安全
+#: （`GIT_OBJECT_DIRECTORY` / `GIT_ALTERNATE_OBJECT_DIRECTORIES` / `GIT_NAMESPACE` /
+#: `GIT_CEILING_DIRECTORIES` 同样能把对象库或搜索边界钉到别处）；配置类的 `GIT_CONFIG_*`
+#: **不剥**：测试与 CI 靠它做隔离。
 ENV_LOCATORS: tuple[str, ...] = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                                 "GIT_PREFIX", "GIT_COMMON_DIR")
+                                 "GIT_PREFIX", "GIT_COMMON_DIR",
+                                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                                 "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES")
 
 
 def git_env(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -114,19 +127,23 @@ def staged_files(rev_range: str | None = None) -> list[str]:
 
     merge 时 index 已经是合并结果，`git diff --cached --name-only` 就是答案；
     手工预演（`--dry-run` 且没有进行中的 merge）时退成「工作区相对 HEAD 的改动」。
+
+    两条 git 一律走 `git_env()`（评审 R1 §6）：`_git()` 早就剥了 `ENV_LOCATORS`，这里漏了 ——
+    同一个函数里两套口径，钩子里（`GIT_DIR` 指向真实仓库）就会读出**别人仓库**的改动面，
+    于是「合并门该跑哪几条车道」按另一个仓库的改动算。
     """
     if rev_range:
         cmd = ["git", "diff", "--name-only", rev_range]
     else:
         cmd = ["git", "diff", "--cached", "--name-only"]
-    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=git_env())
     files = [line.strip() for line in (out.stdout or "").splitlines() if line.strip()]
     if files:
         return files
     if rev_range:
         return []
     fallback = subprocess.run(["git", "diff", "--name-only", "HEAD"], cwd=ROOT,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env=git_env())
     return [line.strip() for line in (fallback.stdout or "").splitlines() if line.strip()]
 
 
@@ -387,6 +404,17 @@ def main(argv: list[str] | None = None) -> int:
         print("  -", name)
     if len(files) > 40:
         print("  … 另有 %d 个" % (len(files) - 40))
+
+    # 跑门之前先把生成物恢复成 `HEAD`（票 03 勾1 的字面口径：**钩子**也恢复）。
+    # 钩子在 `git merge` 开始之后才被叫到，那时 git 已经放行了脏报告（拒绝发生在钩子之前），
+    # 但门一跑就会把 `analysis/reports/*.json` 再写脏 —— 于是下一个 `git merge` 又被挡。
+    # 入口这里统一恢复，`tools/jmerge.py`（合并那条命令）与钩子走的是同一个函数。
+    if not args.dry_run:
+        try:
+            print_restore(restore_generated(keep_dirty=args.keep_dirty, stamp=args.stamp))
+        except GitError as exc:
+            print("[pre-merge] 恢复生成物失败（%s）：不跑门，先修它" % exc)
+            return 2
 
     if args.dry_run or not files:
         if not files:

@@ -168,6 +168,23 @@ def test_plan_pytest_lane_is_the_whole_suite_and_nothing_else():
         assert gate.TESTS in gate._step_argv(step)
 
 
+def test_pytest_lane_gives_the_k_filter_to_the_light_step_only():
+    """`--k` 只给 `not heavy` 一步（评审 R1 §9）：否则 `--lane pytest --k <普通用例>` 必假红。
+
+    两步是「全量减 heavy」+「heavy」。`-k` 命中的用例几乎必然在第一千八百条那一步里，
+    另一步于是 0 条 —— `_run_step` 把「no tests ran」判成环境红（exit=2），
+    一条探针命令就变成一次假红。只给第一步之后：`heavy` 那一步照旧跑它的两条判据，
+    探针也不会被自己的过滤条件顶红。
+    """
+    light, heavy = gate.plan(gate.selection_of("pytest", k="bundle")).steps
+    assert light.k == "bundle", "`--k` 要落在 not heavy 那一步上"
+    assert heavy.k == "", "heavy 那一步不许再带 -k（它只收两条，必然被过滤成 0 条）"
+    assert heavy.expr == gate.HEAVY_EXPR and light.expr == gate.FULL_EXPR
+    assert "-k" not in gate._step_argv(heavy), "argv 里也不许出现 -k：%r" % (
+        gate._step_argv(heavy),)
+    assert gate._step_argv(light)[-2:] == ("-k", "bundle")
+
+
 def test_pytest_lane_deadlock_guard_is_looser_than_the_default():
     """全量车道的卡死兜底要放宽（票 05）：600 s 的默认值在满载时会把它掐死。
 
@@ -304,31 +321,40 @@ def test_main_rejects_unknown_lane(capsys):
     assert "用法错误" in capsys.readouterr().out
 
 
-def test_marker_lane_holds_exactly_the_browser_files():
-    """`-m ui` 收进来的文件必须**正好**是碰浏览器的那些。
-
-    不钉数字（126/130 每加一条 ui 用例就变一次，钉了只会被改数字绕过），钉两边的集合相等：
-    `check_docs` 第 7 条的判据（`BROWSER_HINTS`）扫出来的文件，与 `-m ui` 真收到的文件，
-    互不缺失。少了 = 有文件漏标（快车道偷偷起浏览器），多了 = 不碰浏览器的文件被标成 ui。
-
-    一个文件都不少的前提：11 个 `*_ui.py` + `uiapp_smoke` / `data_home_section` /
-    `tools_window` / `accept_host` / `cdp_smoke`（直连 `cdp.CDP`，绕过 `uiapp`）。
-    """
-    from analysis.check_docs import BROWSER_HINTS        # 判据只有一份，别抄第二份
-
-    tests_dir = gate.ROOT / "analysis" / "tests"
-    browser = {path.name for path in sorted(tests_dir.glob("test_*.py"))
-               if any(hint in path.read_text(encoding="utf-8-sig") for hint in BROWSER_HINTS)}
-
-    done = subprocess.run([gate.PY, "-m", "pytest", gate.TESTS,
-                           "--collect-only", "-q", "-m", "ui"],
+def _collected(*selectors: str) -> set[str]:
+    """`pytest --collect-only -q <选择器…>` 收进来的文件名集合（运行时，不读源码文本）。"""
+    done = subprocess.run([gate.PY, "-m", "pytest", gate.TESTS, "--collect-only", "-q",
+                           *selectors],
                           cwd=str(gate.ROOT), capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=180)
-    collected = {line.split("::")[0].rsplit("/", 1)[-1]
-                 for line in done.stdout.splitlines() if "::" in line}
+    return {line.split("::")[0].rsplit("/", 1)[-1]
+            for line in done.stdout.splitlines() if "::" in line}
 
-    assert collected == browser, ("漏标 ui：%s；多标 ui：%s"
-                                  % (sorted(browser - collected), sorted(collected - browser)))
+
+def test_the_documented_l3_files_are_on_the_ui_side_at_runtime():
+    """`docs/05` §4 点名的那 5 个「名字里没有 `_ui` 但真起浏览器」的文件，运行时必须在 ui 一侧。
+
+    判据两边都是 pytest **真收集**的结果（评审 R1 §6）：这些文件必须被 `-m ui` 收走，并且
+    不被 `-m "not ui"` 收走 —— 掉到后者就是「快车道里真起浏览器」，也就是 §4 记录的原始事故
+    （`test_uiapp_smoke` / `test_data_home_section` / `test_tools_window` / `test_accept_host` /
+    `test_cdp_smoke` 五个文件合计 30 条用例、16 次浏览器启停 ≈ 26 s 曾经全在快车道里）。
+
+    这条以前是拿源码文本判的（文件里出现构造 uiapp 宿主的那一句就算碰浏览器，再与 `-m ui`
+    的集合比）。那种判据两边都能骗过：在注释里写一句「导入浏览器宿主」就红，
+    把 `pytestmark` 换成别的写法却照样绿。
+    「哪个文件算碰浏览器」的真源只有一处 —— `check_docs` 第 7 条（`docs` 车道，每次提交都跑），
+    这里不抄第二份，只钉运行时收集的结果。
+    """
+    ui = _collected("-m", "ui")
+    rest = _collected("-m", "not ui")
+    documented = {"test_uiapp_smoke.py", "test_data_home_section.py", "test_tools_window.py",
+                  "test_accept_host.py", "test_cdp_smoke.py"}
+
+    assert ui, "`-m ui` 一条都没收到：marker 或 pytest.ini 出问题了"
+    assert not (documented - ui), ("这些 L3 文件没进 ui 车道（快车道会真的起浏览器）：%r"
+                                   % sorted(documented - ui))
+    assert not (documented & rest), "这些文件同时被 `-m \"not ui\"` 收走：%r" % sorted(
+        documented & rest)
 
 
 def test_step_env_carries_the_lane_name(monkeypatch):

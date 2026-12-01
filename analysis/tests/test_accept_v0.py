@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""票 14 · `accept_v0` 的**形状**与**花名册**（不跑真项目的那一半）。
+"""票 14 · `accept_v0` 的**形状**与**花名册**（只真跑 6 步的那一半）。
 
 判据（票面 2、4）：
 * 报告必须有 `ok/version/started_at/duration_ms/seed/resource_lib/git/steps/coverage/artifacts`；
@@ -8,7 +8,9 @@
 * 每一步都要有 `{key, status, detail, ms}`，`detail` 不许空（判据要能落到「控件编号 + 期望/实际」）；
 * 步骤之间声明的依赖必须都是花名册里的键（写错键名 = 依赖悄悄失效）。
 
-真跑一遍门的那条在 `test_accept_run.py`（慢层）。
+报告形状那一条真的跑一遍门（`only_until="chart.daily"`，4–5 s，带 `slow` + `requires_lib`）：
+判据必须与**当次改动**挂钩，而不是读一份入库的旧报告 —— 那是评审 R1 §6 的正题。
+整局 39 步的那条在 `test_accept_run.py`（`slow` + `heavy` 层）。
 """
 from __future__ import annotations
 
@@ -21,11 +23,11 @@ import pytest
 
 from analysis import accept_v0
 
+from v1_golden import requires_lib
+
 pytestmark = pytest.mark.gate
 
 ROOT = Path(__file__).resolve().parents[2]
-#: 门自己写的报告（入库的证据）：报告形状的判据读它，不读源码文本。
-REPORT = ROOT / "analysis" / "reports" / "accept_v0.json"
 
 #: `docs/03` §14 表里的 31 行（逐字，顺序同文档）
 DOC_ROWS = (
@@ -95,21 +97,41 @@ def test_selfcheck_helper_is_wired_to_a_real_step():
     assert callable(steps["chart.daily"]), "`chart.daily` 没挂步骤函数"
 
 
-def test_report_shape_helper_fields_are_declared():
+@pytest.mark.slow
+@requires_lib
+def test_report_shape_is_read_from_a_run_the_test_itself_made(tmp_path):
     """报告字段名是契约（判据 4）：这些键名不许改名。
 
-    判据读的是**门自己的产物** `analysis/reports/accept_v0.json`（入库的证据，`docs/05` §1
-    「报告即结论」），不是 `accept_v0.py` 的源码文本（`docs/agents/review-checklist.md` §6）。
+    判据读的是**这一条用例刚刚真跑出来的那份报告**（`run_gate(only_until=…, json_path=…)`，
+    跑到 `chart.daily` 就收工，4–5 s），不是 `accept_v0.py` 的源码文本，也不是入库的旧产物
+    （`docs/agents/review-checklist.md` §6）：改一次字段名，这一跑当次就红 —— 而读
+    `analysis/reports/accept_v0.json` 时，改代码不会红，要等下一次重跑 e2e 覆盖了那份报告才红，
+    于是「判据」与「改动」之间隔了一次别人跑的 e2e。
+
+    `only_until` 让报告小一号，但它与真门走的是同一条 `run_gate`、同一个 `report` 字典 ——
+    字段集合就是那一份（`partial` / `only_until` 两个键正是「这一跑是分段跑」的标记，
+    也在下面钉着：读到的必须是这一趟写的，不是上一趟留下的）。
     """
-    report = json.loads(REPORT.read_text(encoding="utf-8"))
+    target = tmp_path / "accept-shape.json"
+    code, returned = accept_v0.run_gate(seed=20260101, keep=False, json_path=str(target),
+                                        quiet=True, only_until="chart.daily")
+    assert target.is_file(), "门没把报告写到 --json 指的落点"
+    report = json.loads(target.read_text(encoding="utf-8"))
+
     for field in ("ok", "version", "started_at", "duration_ms", "seed",
                   "resource_lib", "git", "steps", "coverage", "artifacts"):
         assert field in report, "报告缺字段 %s" % field
+    assert report["partial"] is True and report["only_until"] == "chart.daily", (
+        "读到的不是这一趟（分段跑）写的报告：partial=%r only_until=%r"
+        % (report.get("partial"), report.get("only_until")))
+    assert report["seed"] == 20260101 and report["version"] == "2.0.0"
+
     steps = report["steps"]
     assert steps, "报告里一步都没有"
     for step in steps:
         missing = {"key", "status", "detail", "ms"} - set(step)
         assert not missing, "步骤记录 %r 缺字段 %r" % (step.get("key"), sorted(missing))
+    assert code in (0, 1), "分段跑的退出码只该是「全绿」或「有红」：%r" % (code,)
 
 
 if __name__ == "__main__":  # pragma: no cover

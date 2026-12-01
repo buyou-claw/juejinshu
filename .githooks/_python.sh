@@ -17,6 +17,33 @@
 #     $JJS_PY       解释器（可能含空格，调用时请加引号）
 #     $JJS_PY_FROM  它来自哪一跳，只用于打印
 # 任何一跳都不通时：stderr 说清「怎么装」，退出码 **2** —— 绝不退回系统解释器。
+#
+# 只问「解析成哪个」时直接执行它（**不要** `.` 引入）：
+#
+#     sh .githooks/_python.sh --print        # 打印解释器的绝对路径，退出 0
+#     JJS_PYTHON=/opt/py sh .githooks/_python.sh --print
+#
+# 这一档只打印、不 exec 任何门 —— 用例因此能真跑三种环境（`$JJS_PYTHON` / 树内 `.venv` /
+# 都没有 → 退 2），而不是对着本文件的源码文本做 `text.index()` 顺序断言（评审 R1 §6：
+# 源码文本不进红绿）。解析不到时同样退 2、同样在 stderr 说清怎么装。
+
+# `--print` 只在**直接执行**时生效：`.` 引入时 `$0` 是调用它的钩子，那时 `$1` 是钩子的参数
+# （`commit-msg` 的 `$1` 是提交信息文件），别把它当成我们的开关。
+# 认「是不是自己」用后缀通配而不是等值比较：Windows 上传进来的路径是反斜杠，
+# `${0##*/}` 剥不掉它（`sh E:\…\.githooks\_python.sh` 时 `$0` 就是那一整串）。
+case "${0##*/}" in
+    *_python.sh)
+        if [ "${1:-}" = "--print" ]; then
+            _JJS_PRINT=1
+            shift
+        else
+            _JJS_PRINT=0
+        fi
+        ;;
+    *)
+        _JJS_PRINT=0
+        ;;
+esac
 
 _jjs_root=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 if [ -z "$_jjs_root" ]; then
@@ -70,4 +97,10 @@ if [ -z "$JJS_PY" ]; then
         （分诊：python analysis/gate.py --lane doctor）
 EOF
     exit 2
+fi
+
+# 5 `--print`：只回答「解析成哪个」，不 exec 门（用例与手工排查用）。
+if [ "$_JJS_PRINT" = "1" ]; then
+    echo "$JJS_PY"
+    exit 0
 fi
