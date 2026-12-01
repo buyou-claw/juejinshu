@@ -70,7 +70,6 @@ import os
 import shutil
 import sys
 import time
-import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -78,31 +77,14 @@ from typing import Any, Callable, Sequence
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-
-def _utf8_console() -> None:
-    """Windows 控制台默认代码页 936：把 UTF-8 字节直接打出去会整屏乱码（T1 的另一半）。
-
-    只在**输出是终端**时切代码页；被管道/文件捕获时不动（那种场合由调用方按 utf-8 解）。
-    """
-    if os.name != "nt":
-        return
-    try:
-        if not sys.stdout.isatty():
-            return
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        kernel32.SetConsoleOutputCP(65001)
-        kernel32.SetConsoleCP(65001)
-    except Exception:            # 没有控制台（pythonw）或 API 不可用都不该影响启动
-        pass
-
-
-_utf8_console()
-
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# 控制台三件在 `tools/_console.py`（评审 R1 §10）：三个工具各抄过一份，宽度还不一样。
+from tools._console import rule, say, utf8_console, width    # noqa: E402
+
+utf8_console()
 
 from analysis import cdp as cdp_mod            # noqa: E402
 from analysis import device_app as device_mod  # noqa: E402
@@ -192,26 +174,9 @@ class EnvProblem(ProbeError):
 
 # --------------------------------------------------------------------- 输出
 
-def width(text: str) -> int:
-    """显示宽度：中文/全角算 2，其余算 1（表格对齐用；与 `tools/exp.py` 同一条口径）。"""
-    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in str(text))
-
-
 def pad(text: Any, size: int = 10) -> str:
     text = str(text)
     return text + " " * max(0, size - width(text))
-
-
-def say(*parts: Any) -> None:
-    print(*parts, flush=True)
-
-
-def rule(title: str = "", size: int = 72) -> None:
-    if not title:
-        say("-" * size)
-        return
-    head = f"- {title} "
-    say(head + "-" * max(0, size - width(head)))
 
 
 def format_value(value: Any) -> str:

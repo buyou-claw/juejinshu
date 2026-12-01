@@ -4,7 +4,7 @@ r"""`analysis/gate.py` —— 唯一入口：**选 → 跑 → 判 → 写报告
 ```powershell
 python analysis\gate.py --lane docs          # 提交前（0.7 s）
 python analysis\gate.py --lane fast          # 默认迭代门（今天 69 s）
-python analysis\gate.py --lane pytest        # 只问「全量用例绿不绿」（不过滤，8–9 min）
+python analysis\gate.py --lane pytest        # 只问「全量用例绿不绿」（两步：not heavy + heavy，10–11 min）
 python analysis\gate.py --lane ui            # 改了界面
 python analysis\gate.py --lane e2e           # 只问 39 键（约 75 s）
 python analysis\gate.py --lane teeth         # 证明门有牙齿
@@ -20,7 +20,8 @@ python analysis\gate.py --changed            # 按 git diff 选车道
 **`full` 里那两条满载敏感的用例单列一步**（票 05）：`test_accept_run` 的整局 39 步与
 `test_cdp_smoke` 的进程树都带 `heavy`，`full` 跑 `-m "not heavy"` + `-m heavy` 两步 ——
 不是缩判据（`full` 仍一条不少），是把它们从「和 1600 条抢 CPU」的场面里摘出来，
-红了也知道该怪谁。`--lane pytest` 仍是全量、不过滤。
+红了也知道该怪谁。`--lane pytest` 同样是这两步（合起来 = 全量），只是不带 docs / e2e /
+journey / tablet780。
 
 这一版是**骨架**（设计第 2 步的 2a）：选车道、跑子进程、判退出码、写 `gate.json` 都已可用；
 两件事按设计故意留到后面：
@@ -92,7 +93,7 @@ HEAVY_EXPR = "heavy"
 FULL_EXPR = "not heavy"
 
 #: `--lane pytest` 的**卡死兜底**（不是性能判据，与 `JOURNEY_TIMEOUT_S` 同一个道理）。
-#: 这条车道本来就要跑全量 1600 条（含两条整局），空闲 8–9 min；600 s 那个默认值在满载时
+#: 这条车道本来就要跑全量（含两条整局），空闲 10–11 min；600 s 那个默认值在满载时
 #: 会把它掐死 —— 2026-11-30 实测 `--lane pytest` 第一步就撞在 600.0 s 上，一条用例没跑完。
 #: 长车道给长兜底：1800 s 只用来区分「慢」和「卡死」。
 PYTEST_LANE_TIMEOUT_S = 1800
@@ -226,9 +227,16 @@ def whole_suite_steps(prefix: str, timeout_s: int, k: str = "") -> tuple[Planned
     把满载敏感的那两条（整局 39 步 / 进程树）从「和 1600 条抢 CPU」的场面里摘出来 ——
     那种红不是产品红：2026-11-30 实测 `--lane pytest` 一趟全量里就它一条红，单跑 21.8 s 绿。
     `prefix` 只是两步在 `gate.json` / 诊断包目录里的名字（`full` / `full-heavy` 等）。
+
+    **`-k` 只给 `not heavy` 那一步**（评审 R1 §9）：`--k` 是用来「造一次失败只要几秒」的探针，
+    它命中的用例几乎必然在那一千八百条里；两步都塞 `k` 时，另一步必然 0 条 ——
+    `_run_step` 把 0 条判成环境红（`exit=2`），于是 `--lane pytest --k <普通用例>` 变成假红。
+    只给第一步之后，`heavy` 那两步照旧跑（它是判据的一部分，不因探针而消失）；
+    反过来「`-k` 只命中 heavy 那条」时第一步会 0 条 —— 那是**如实**的「没命中」，
+    报错里会点名 `--k`（见 `_run_step`），要单跑那一条请直接用 pytest。
     """
     return (PlannedStep("pytest", prefix, timeout_s, expr=FULL_EXPR, k=k),
-            PlannedStep("pytest", prefix + "-heavy", timeout_s, expr=HEAVY_EXPR, k=k))
+            PlannedStep("pytest", prefix + "-heavy", timeout_s, expr=HEAVY_EXPR))
 
 
 def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
@@ -371,16 +379,27 @@ def importable_modules(names: Sequence[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
-def hooks_path_matches(raw: str | None) -> bool:
-    """`core.hooksPath` 是否指向本仓库的 `.githooks`（相对路径就写 `.githooks`）。
+def hooks_path_matches(raw: str | None, root: Path | None = None) -> bool:
+    """`core.hooksPath` 是否指向**本仓库**的 `.githooks`（相对路径按仓库根解析）。
 
     它是**机器本地配置**（`git config core.hooksPath`），不在仓库里、新 clone 也没有 ——
     所以它只能靠体检发现，文档里写一句「装钩子」是查不出漏的。
+
+    判据是**绝对路径相等**（评审 R1 §8）：只比末段 `.githooks` 时，指到别的仓库（甚至
+    别的批次的树）的 `.githooks` 也算绿 —— 那台机器上的提交门跑的是别人那份门脚本，
+    而体检一句话都不说。相对路径照 git 的口径按仓库根解析。
     """
     text = str(raw or "").strip()
     if not text:
         return False
-    return text.replace("\\", "/").rstrip("/").split("/")[-1] == ".githooks"
+    base = Path(root or ROOT)
+    target = Path(text.replace("\\", "/")).expanduser()
+    if not target.is_absolute():
+        target = base / target
+    try:
+        return target.resolve() == (base / ".githooks").resolve()
+    except OSError:
+        return False
 
 
 def lib_usable(path: Path) -> bool:
@@ -511,15 +530,17 @@ def doctor_checks(root: Path | None = None, *,
             % " / ".join(gone)))
 
     # 4 hooksPath：没有 CI，钩子是唯一每次提交都过的门（机器本地配置，新 clone 没有）。
-    if hooks_path_matches(hooks):
+    if hooks_path_matches(hooks, base):
         checks.append(Check("core.hooksPath", True,
                             "%s（钩子解释器走 `.githooks/_python.sh`："
                             "`$JJS_PYTHON` → 树内 `.venv`）" % hooks))
     else:
         checks.append(Check(
             "core.hooksPath", False,
-            "现在是 %r，要指向 `.githooks` → `git config core.hooksPath .githooks`"
-            "（没 CI，这一条不通就等于没有提交门）" % (hooks or "（没设置）")))
+            "现在是 %r，要指向本仓库的 `%s` → `git config core.hooksPath .githooks`"
+            "（指到别的仓库的 `.githooks` 也在这里判红：那台机器的提交门跑的是别人那份；"
+            "没 CI，这一条不通就等于没有提交门）"
+            % (hooks or "（没设置）", (base / ".githooks").resolve())))
 
     # 5 资源库四跳：`fast` / `pytest` 不需要它，`e2e` / `journey` 与门本体要。
     hops = resource_lib_hops(env, root=base)
@@ -653,8 +674,11 @@ def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
                       skipped=counts["skipped"], errors=counts["errors"])
         result["failed_ids"] = counts["failed_ids"]
         if "no tests ran" in text:
+            # `-k` 命中不到也是 0 条：那是「这次探针没命中」，不是 marker 配错 —— 分开说。
+            hint = ("`--k %s` 没命中任何用例（要单跑那条请直接用 pytest）" % step.k
+                    if step.k else "marker 或 --ignore 没生效")
             result.update(ok=False, exit=EXIT_ENV,
-                          env_reason="选择为空（0 条用例）：marker 或 --ignore 没生效")
+                          env_reason="选择为空（0 条用例）：" + hint)
     elif step.kind == "selfcheck":
         # `--selfcheck` 返回 0 = 门确实变红了（牙齿有效），返回非 0 才是假门
         if code == EXIT_OK:

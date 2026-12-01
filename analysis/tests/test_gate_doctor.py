@@ -13,6 +13,10 @@
 """
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,17 +81,38 @@ def test_missing_modules_is_the_set_difference():
 # --------------------------------------------------------------------------- hooksPath
 
 @pytest.mark.parametrize("raw,ok", [
-    (".githooks", True),
+    (".githooks", True),                                  # 相对路径：按仓库根解析
     (".githooks/", True),
-    ("E:\\ai_project\\juejinshu-wt\\t02\\.githooks", True),
-    ("/home/u/repo/.githooks", True),
-    (None, False),
+    ("{root}/.githooks", True),                           # 绝对路径：这是本仓库那一份
+    (None, False),                                        # 没配：等于没有提交门
     ("", False),
-    (".git/hooks", False),            # 默认目录：装没装钩子看不出来，等于没装
+    (".git/hooks", False),                                # 默认目录：装没装钩子看不出来，等于没装
     ("hooks", False),
+    ("{tmp}/other-repo/.githooks", False),                # 别的仓库的 .githooks：评审 §8 的假绿
+    ("{root}/.git/hooks", False),
 ])
-def test_hooks_path_matches(raw, ok):
-    assert gate.hooks_path_matches(raw) is ok
+def test_hooks_path_matches(raw, ok, tmp_path):
+    """判据是**绝对路径相等**（评审 R1 §8）：只比末段 `.githooks` 时，指到别人仓库那份也绿。"""
+    root = tmp_path / "repo"
+    (root / ".githooks").mkdir(parents=True)
+    (tmp_path / "other-repo" / ".githooks").mkdir(parents=True)
+    if raw is not None:
+        raw = raw.format(root=str(root).replace("\\", "/"), tmp=str(tmp_path).replace("\\", "/"))
+    assert gate.hooks_path_matches(raw, root) is ok
+
+
+def test_hooks_path_matches_reads_relative_to_the_repo_not_the_cwd(tmp_path):
+    """相对路径按**仓库根**解析（git 的口径）；绝对路径则必须指向**这个**仓库。
+
+    后半句是评审 R1 §8 的正题：`A/.githooks` 的绝对路径拿 `B` 当仓库根时必须是红。
+    """
+    root = tmp_path / "repo"
+    (root / ".githooks").mkdir(parents=True)
+    other = tmp_path / "another"
+    (other / ".githooks").mkdir(parents=True)
+    assert gate.hooks_path_matches(".githooks", root) is True
+    assert gate.hooks_path_matches(str(root / ".githooks"), root) is True
+    assert gate.hooks_path_matches(str(root / ".githooks"), other) is False
 
 
 # --------------------------------------------------------------------------- 资源库四跳
@@ -212,34 +237,170 @@ def test_doctor_says_it_out_loud_when_the_two_resolvers_disagree(tmp_path):
     assert "分叉" in lib_check.detail and str(other) in lib_check.detail
 
 
-# --------------------------------------------------------------------------- 钩子护栏
+# --------------------------------------------------------------------------- 钩子护栏（运行时）
+#
+# 2026-12-01 评审（§6）：这一段原来是**对着源码文本**判红绿 —— `text.index()` 比解析顺序、
+# `"exit 2" in text`、扫文本找裸 `python`。那种判据的毛病是双向的：把注释里的一句话改掉就红，
+# 把实现改成「先试 `.venv` 再试 `$JJS_PYTHON`」却照样绿。现在全部真跑：
+#
+# * `_python.sh --print`（票 R1 新增的只打印模式）在三种环境里各跑一次；
+# * 三条钩子各跑一次：解释器给一个**记录器**，钩子必须通过 `$JJS_PY` 调它（记下 argv）；
+#   再给一个**指错的** `$JJS_PYTHON`，三条都必须退 2 —— 那正是「绝不退回系统 python」的判据。
 
-def test_every_hook_resolves_the_interpreter_through_the_helper():
-    """票 02 的护栏：三条钩子里的解释器只能来自 `.githooks/_python.sh`。
+#: 只在测试里用的记录器：被当成解释器调用时把 argv 逐行写进 `$JJS_RECORD`。
+#: 带 shebang 是必须的：MSYS 的 `access(X_OK)` 认 shebang，不认 `chmod +x`（2026-12-01 实测）。
+RECORDER = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$JJS_RECORD\"\n"
 
-    判据是文本不是执行：把裸 `python analysis/...` 写回钩子，本机就会拿 3.14 去跑门 ——
-    那一类事故的症状不是「找不到 python」，而是「红得莫名其妙」（本机 PATH 是 3.14）。
+
+def _hook_sh() -> Path:
+    """跑钩子的 POSIX `sh`：git 自带的那个（本机 PATH 上只有 WSL 的 bash，不是它）。
+
+    找不到就跳过 —— 钩子是 sh 脚本，这台机器上真要有人提交，git 一定会带 sh 来跑它们。
     """
-    hooks = [path for path in sorted((ROOT / ".githooks").iterdir())
-             if path.is_file() and path.name != "_python.sh"]
-    assert {path.name for path in hooks} >= {"pre-commit", "commit-msg", "pre-merge-commit"}
-    for path in hooks:
-        text = path.read_text(encoding="utf-8")
-        assert "_python.sh" in text, "%s 没走 `.githooks/_python.sh`（票 02）" % path.name
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                continue
-            assert not stripped.startswith(("python ", "python3 ")), (
-                "%s 里又写了裸 python：%r" % (path.name, stripped))
+    found = shutil.which("sh")
+    if found and "System32" not in found:
+        return Path(found)
+    candidates: list[Path] = []
+    try:
+        done = subprocess.run(["git", "--exec-path"], capture_output=True, text=True,
+                              timeout=20, encoding="utf-8", errors="replace")
+        exec_path = Path((done.stdout or "").strip())
+        candidates += [exec_path.parents[2] / "usr" / "bin" / "sh.exe",   # <git>/mingw64/libexec/git-core
+                       exec_path.parents[1] / "bin" / "sh.exe"]
+    except Exception:                                        # noqa: BLE001
+        pass
+    git = shutil.which("git")
+    if git:
+        candidates.append(Path(git).resolve().parent.parent / "usr" / "bin" / "sh.exe")
+    for path in candidates:
+        if path.is_file():
+            return path
+    pytest.skip("这台机器上没有可用的 POSIX sh（钩子是 sh 脚本）", allow_module_level=True)
 
 
-def test_helper_resolution_order_and_no_system_python_fallback():
-    """解析顺序：`$JJS_PYTHON` → 树内 `.venv/Scripts` → 树内 `.venv/bin`，然后退出 2。"""
-    text = (ROOT / ".githooks" / "_python.sh").read_text(encoding="utf-8")
-    positions = [text.index(token) for token in
-                 ("${JJS_PYTHON:-}", ".venv/Scripts/python.exe", ".venv/bin/python")]
-    assert positions == sorted(positions), "解析顺序被改过（$JJS_PYTHON 必须最先）"
-    assert "exit 2" in text, "解析不到时要退出 2，不是静默往下跑"
-    assert "JJS_PY=python" not in text.replace(" ", ""), "不许退回系统解释器"
-    assert "uv sync" in text, "退出前要说清怎么装（uv sync）"
+SH = _hook_sh()
+
+
+def _sh(argv: list[str], *, cwd: Path, extra_env: dict[str, str] | None = None):
+    """跑一次 `sh <argv…>`：环境剥掉 `GIT_*` / `JJS_*`，PATH 补上 sh 自己的目录。
+
+    剥 `GIT_*` 是因为这些用例会在提交钩子里被跑（外层 git 会导出 `GIT_DIR` 等）；
+    补 PATH 是因为 `_python.sh` 的兜底分支用 `dirname` / `cat`，而它们住在 git 的 `/usr/bin`，
+    钩子被 git 调起时天然在 PATH 上、被我们用 Windows 路径调起时不在。
+    """
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("GIT_", "JJS_"))}
+    env.update(extra_env or {})
+    # PATH 一定要带上 sh 自己的目录（`dirname` / `cat` 住在那儿），`extra_env` 给的 PATH 也一样。
+    env["PATH"] = str(SH.parent) + os.pathsep + env.get("PATH", "")
+    return subprocess.run([str(SH), *argv], cwd=str(cwd), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=120, env=env)
+
+
+def _helper() -> Path:
+    return ROOT / ".githooks" / "_python.sh"
+
+
+def test_helper_print_mode_prints_the_explicit_override():
+    """`$JJS_PYTHON` 指对了：打印它本身（第一条跳，优先级最高）。"""
+    done = _sh([str(_helper()), "--print"], cwd=ROOT,
+               extra_env={"JJS_PYTHON": sys.executable})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == sys.executable
+
+
+def test_helper_print_mode_prefers_the_tree_venv_over_path_python(tmp_path):
+    """树内有 `.venv` 时打印树内那个 —— 即使 PATH 上还站着一个别的 `python`。"""
+    root = tmp_path / "repo"
+    venv = root / ".venv" / "Scripts"
+    venv.mkdir(parents=True)
+    (root / ".githooks").mkdir()
+    shutil.copy2(_helper(), root / ".githooks" / "_python.sh")
+    shutil.copy2(sys.executable, venv / "python.exe")      # 真 · 可执行（空文件过不了 `[ -x ]`）
+    (root / ".python-version").write_text("3.12\n", encoding="utf-8")
+
+    decoy = root / "decoy-bin"
+    decoy.mkdir()
+    (decoy / "python").write_text(RECORDER, encoding="utf-8")   # PATH 上的诱饵
+
+    done = _sh([str(root / ".githooks" / "_python.sh"), "--print"], cwd=root,
+               extra_env={"PATH": str(decoy) + os.pathsep + os.environ.get("PATH", "")})
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.strip()
+    assert out.endswith(".venv/Scripts/python.exe"), out
+    assert "decoy-bin" not in out, "退回了 PATH 上的 python（树内优先被改过）：%r" % out
+
+
+def test_helper_print_mode_exits_2_and_says_how_to_install(tmp_path):
+    """都没有：退 **2**，stderr 说清怎么装（`uv sync` / `$JJS_PYTHON`），stdout 一个字都不给。"""
+    root = tmp_path / "bare"
+    (root / ".githooks").mkdir(parents=True)
+    shutil.copy2(_helper(), root / ".githooks" / "_python.sh")   # 只有钩子的副本
+    (root / ".python-version").write_text("3.12\n", encoding="utf-8")
+
+    done = _sh([str(root / ".githooks" / "_python.sh"), "--print"], cwd=root)
+    assert done.returncode == 2, (done.stdout, done.stderr)
+    assert done.stdout.strip() == "", "解析不到时不许往 stdout 打一个假的解释器"
+    assert "uv sync" in done.stderr and "JJS_PYTHON" in done.stderr, done.stderr
+    assert "3.12" in done.stderr, "要说清仓库 pin 的是哪个版本"
+
+
+HOOKS = ("pre-commit", "commit-msg", "pre-merge-commit")
+
+
+def _hook_argv(hook: str, root: Path) -> list[str]:
+    """跑这条钩子的 argv。`commit-msg` 要一个提交信息文件（第一行是合法前缀）。"""
+    argv = [str(root / ".githooks" / hook)]
+    if hook == "commit-msg":
+        message = root / ".tmp_msg"
+        message.write_text("99: 用例跑的提交信息\n", encoding="utf-8")
+        argv.append(str(message))
+    return argv
+
+
+@pytest.mark.parametrize("hook", HOOKS)
+def test_every_hook_refuses_to_run_without_the_repo_interpreter(hook, tmp_path):
+    """三条钩子对「解释器在哪」必须给同一个答案：指错了 → 退 2，不静默往下跑。
+
+    这就是原来那句「扫文本找裸 `python`」的运行时版本：真写了裸 `python` 的话，这里会
+    拿系统解释器跑起来（本机是 3.14）而不是退 2。
+    """
+    done = _sh(_hook_argv(hook, ROOT), cwd=ROOT,
+               extra_env={"JJS_PYTHON": str(tmp_path / "nowhere" / "python.exe")})
+    assert done.returncode == 2, (done.stdout, done.stderr)
+    assert "JJS_PYTHON" in done.stderr and ".venv" in done.stderr, done.stderr
+    assert "_python.sh" in done.stderr, "要说清是哪个文件在解析解释器：%s" % done.stderr
+
+
+@pytest.mark.parametrize("hook,script", [
+    ("pre-commit", "analysis/gate.py"),
+    ("pre-merge-commit", "analysis/pre_merge.py"),
+])
+def test_every_hook_gets_its_interpreter_from_the_helper(hook, script, tmp_path):
+    """解释器由 `.githooks/_python.sh` 给：钩子真跑，`$JJS_PY` 必须是我们放进去的记录器。
+
+    记录器记下的 argv 只有两段（`<脚本> …`）：解释器那一格被记录器占住了，说明钩子调的
+    是 `"$JJS_PY"`，不是裸 `python`（裸 `python` 会把真门跑起来，记录器一个字都收不到）。
+    """
+    recorder = tmp_path / "recorder.sh"
+    recorder.write_text(RECORDER, encoding="utf-8")
+    record = tmp_path / "record.txt"
+
+    done = _sh(_hook_argv(hook, ROOT), cwd=ROOT,
+               extra_env={"JJS_PYTHON": str(recorder), "JJS_RECORD": str(record)})
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert record.is_file(), "钩子没通过 $JJS_PY 调任何东西（裸 python？）\n%s" % done.stdout
+    lines = record.read_text(encoding="utf-8").splitlines()
+    assert lines and lines[0] == script, lines
+
+
+def test_commit_msg_runs_no_python_at_all(tmp_path):
+    """`commit-msg` 只读第一行：给个合法前缀直接放行，一次子进程都不起（记录器收不到东西）。"""
+    recorder = tmp_path / "recorder.sh"
+    recorder.write_text(RECORDER, encoding="utf-8")
+    record = tmp_path / "record.txt"
+
+    done = _sh(_hook_argv("commit-msg", ROOT), cwd=ROOT,
+               extra_env={"JJS_PYTHON": str(recorder), "JJS_RECORD": str(record)})
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert not record.exists(), "commit-msg 不该起 python（也不该起 $JJS_PY）"

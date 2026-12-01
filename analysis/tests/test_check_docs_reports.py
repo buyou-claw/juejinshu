@@ -151,7 +151,7 @@ def test_two_missing_reports_are_both_named(tmp_path, fresh_counts):
 
 
 def test_every_named_report_present_is_one_green_check(tmp_path, fresh_counts):
-    """都在 → 零 problems，结算成一条通过（条数要数得到它）。"""
+    """都在且都入库 → 零 problems，结算成一条通过（条数要数得到它）。"""
     text = "\n".join([
         _row("项", "读数", "证据"),
         _row("---", "---", "---"),
@@ -161,10 +161,53 @@ def test_every_named_report_present_is_one_green_check(tmp_path, fresh_counts):
     reports.mkdir(parents=True)
     (reports / "a.json").write_text("{}\n", encoding="utf-8")
 
-    check_docs.check_reports(tmp_path)
+    check_docs.check_reports(tmp_path, tracked={"analysis/reports/a.json"})
 
     assert check_docs.problems == []
     assert check_docs.checked == 1
+
+
+def test_a_report_on_disk_but_not_in_git_is_red(tmp_path, fresh_counts):
+    """盘上有、`git ls-files` 里没有 → 红（评审 R1 §11）：未入库的报告不是证据。
+
+    判据以前是 `is_file()`：本地跑出来一份、忘了 `git add`，这条照样绿 —— 而那份报告
+    换个 clone 就不在了。「入库了没有」与第 10 条同一个来源。
+    """
+    text = "\n".join([
+        _row("项", "读数", "证据"),
+        _row("---", "---", "---"),
+        _row("甲", "1", "`analysis/reports/a.json`"),
+    ])
+    reports = _docs_with(text, tmp_path)
+    reports.mkdir(parents=True)
+    (reports / "a.json").write_text("{}\n", encoding="utf-8")     # 盘上有
+
+    check_docs.check_reports(tmp_path, tracked=set())              # 但没入库
+
+    assert len(check_docs.problems) == 1, "一处缺陷一条红"
+    item = check_docs.problems[0]
+    assert "analysis/reports/a.json" in item and "没入库" in item
+    assert "git add" in item, "修法要能照着做"
+    assert check_docs.checked == 1
+
+
+def test_missing_and_untracked_are_reported_as_two_different_things(tmp_path, fresh_counts):
+    """「不在盘上」与「在盘上没入库」是两种缺陷，各报各的（修法不一样）。"""
+    text = "\n".join([
+        _row("项", "读数", "证据"),
+        _row("---", "---", "---"),
+        _row("甲", "1", "`analysis/reports/ghost.json`"),
+        _row("乙", "2", "`analysis/reports/on-disk.json`"),
+    ])
+    reports = _docs_with(text, tmp_path)
+    reports.mkdir(parents=True)
+    (reports / "on-disk.json").write_text("{}\n", encoding="utf-8")
+
+    check_docs.check_reports(tmp_path, tracked=set())
+
+    assert len(check_docs.problems) == 2, check_docs.problems
+    assert "不存在" in check_docs.problems[0] and "ghost.json" in check_docs.problems[0]
+    assert "没入库" in check_docs.problems[1] and "on-disk.json" in check_docs.problems[1]
 
 
 def test_no_claims_is_green_and_says_it_skipped(tmp_path, fresh_counts, capsys):
@@ -192,7 +235,7 @@ def test_missing_docs05_is_not_a_red(tmp_path, fresh_counts, capsys):
 
 
 def test_the_shipped_readings_tables_are_all_green():
-    """真 `docs/05`：两张读数表一共 13 处具体路径，逐一在仓库里（票 06 复核过的那 13 处）。"""
+    """真 `docs/05`：两张读数表一共 13 处具体路径，都在仓库里**且已入库**。"""
     text = (check_docs.ROOT / "docs" / "05-测试框架.md").read_text(encoding="utf-8")
     claims, rows = check_docs.scan_report_claims(text)
     assert rows >= 20, "§12.8 的读数表 + 真机读数表，行数不该这么少（表头写法变了？）"
@@ -200,3 +243,7 @@ def test_the_shipped_readings_tables_are_all_green():
     missing = check_docs.missing_reports(
         claims, lambda path: (check_docs.ROOT / path).is_file())
     assert missing == [], "读数表点名了不存在的报告：%r" % (missing,)
+    tracked = check_docs.tracked_files(check_docs.ROOT)
+    assert tracked is not None, "这不是 git 仓库？第 14 条要靠 `git ls-files`"
+    assert check_docs.untracked_reports(claims, tracked) == [], (
+        "读数表点名了没入库的报告：%r" % (check_docs.untracked_reports(claims, tracked),))

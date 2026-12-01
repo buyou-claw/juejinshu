@@ -60,26 +60,19 @@ from typing import Sequence
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-
-def _utf8_console() -> None:
-    """Windows 控制台默认代码页 936：把 UTF-8 字节直接打出去会整屏乱码（T1 的另一半）。"""
-    if os.name != "nt":
-        return
-    try:
-        if not sys.stdout.isatty():
-            return
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        kernel32.SetConsoleOutputCP(65001)
-        kernel32.SetConsoleCP(65001)
-    except Exception:            # 没有控制台（pythonw）或 API 不可用都不该影响启动
-        pass
-
-
-_utf8_console()
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+# 控制台那三件（`utf8_console` / `say` / `rule`）与 `git_env()` 都是**共用**的，别在这里抄第二份：
+# * 前者在 `tools/_console.py`（评审 R1 §10：三个工具各抄过一份，宽度还不一样）；
+# * 后者在 `analysis/pre_merge.py`（评审 R1 §10：这里原来自己抄了 9 个变量，那份只有 5 个 ——
+#   同一件事两套口径，剥哪个变量就变成了「看你在哪个工具里跑」）。
+from analysis.pre_merge import git_env            # noqa: E402
+from tools._console import rule, say, utf8_console  # noqa: E402
+
+utf8_console()
+
 VERSION = "1.0"
 
 EXIT_OK = 0
@@ -154,18 +147,6 @@ class BadPatch(PatchError):
 
 
 # --------------------------------------------------------------------- 输出
-
-def say(*parts: object) -> None:
-    print(*parts, flush=True)
-
-
-def rule(title: str = "", size: int = 68) -> None:
-    if not title:
-        say("-" * size)
-        return
-    head = "- %s " % title
-    say(head + "-" * max(0, size - len(head)))
-
 
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -375,10 +356,14 @@ def run_git(args: Sequence[str], *, cwd: Path, stdin: bytes | None = None,
     那几个变量。不摘的话，`--repo <别的目录>` 会被它们钉回调用者的仓库 —— 实测表现是
     `git apply` 报 `error: tools/probe_device.py: No such file or directory`（在临时仓库里读的却是
     本仓库的索引）。「在哪儿跑」只由 `--repo` / `cwd` 决定，不许被继承来的环境偷偷改掉。
+
+    剥哪几个变量由 `analysis/pre_merge.git_env()` 说了算（评审 R1 §10）：这里原来自己抄了一份
+    9 个变量的清单，`restore_generated()` 那份只有 5 个 —— 同一件事两套口径，同一个提交里
+    两个工具会因为「在哪跑」剥得不一样。
     """
     command = ["git"] + list(args)
     try:
-        done = subprocess.run(command, cwd=str(cwd), input=stdin, env=_git_env(),
+        done = subprocess.run(command, cwd=str(cwd), input=stdin, env=git_env(),
                               capture_output=True, timeout=120)
     except FileNotFoundError:
         raise EnvProblem("找不到 git：把它加进 PATH（本工具不替你找 git 的安装位置）") from None
@@ -390,20 +375,6 @@ def run_git(args: Sequence[str], *, cwd: Path, stdin: bytes | None = None,
                          % (" ".join(args), done.returncode,
                             (done.stderr or done.stdout).decode("utf-8", "replace").strip()))
     return done
-
-
-#: 会被 git 传给钩子、并且能把「在哪个仓库里干活」偷偷换掉的那一族环境变量。
-#: **只摘这一族**：`GIT_CONFIG_GLOBAL` / `GIT_CONFIG_NOSYSTEM` 是配置，测试与 CI 都靠它做隔离。
-_REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-             "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_PREFIX",
-             "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES")
-
-
-def _git_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for name in _REPO_ENV:
-        env.pop(name, None)
-    return env
 
 
 def _text(done: subprocess.CompletedProcess) -> str:

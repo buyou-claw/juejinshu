@@ -58,13 +58,48 @@ def test_git_env_drops_the_locator_variables(monkeypatch):
     2026-11-30 的现场：合并钩子里 `GIT_DIR` / `GIT_INDEX_FILE` 指向真实仓库，于是
     `restore_generated(root=临时仓库)` 读到了真实仓库的一长串脏报告。这条是那次事故的牙齿。
     """
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                "GIT_CEILING_DIRECTORIES"):
         monkeypatch.setenv(key, "X:/别处")
     monkeypatch.setenv("GIT_AUTHOR_NAME", "无害的变量")
     env = pre_merge.git_env()
 
     assert [key for key in env if key in pre_merge.ENV_LOCATORS] == []
     assert env["GIT_AUTHOR_NAME"] == "无害的变量", "只剥定位变量，别的一律不动"
+
+
+def test_staged_files_uses_the_same_git_env(monkeypatch):
+    """`staged_files()` 的两次 git 调用也必须剥定位变量（评审 R1 §6：同一函数两套口径）。
+
+    `_git()` 早就走 `git_env()`，`staged_files()` 却裸跑 `subprocess.run` —— 钩子里
+    （`GIT_DIR` 指向真实仓库）它会读出**别人仓库**的改动面，于是「合并门该跑哪几条车道」
+    按另一个仓库的改动算：要么白跑，要么该跑的没跑。
+    """
+    for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
+        monkeypatch.setenv(key, "X:/别处")
+    seen: list[dict[str, str] | None] = []          # None = 这次调用**没传 env**（就是漏了）
+
+    def fake_run(argv, **kwargs):
+        seen.append(kwargs.get("env"))
+        return subprocess.CompletedProcess(argv, 0, "analysis/gate.py\n", "")
+
+    monkeypatch.setattr(pre_merge.subprocess, "run", fake_run)
+    assert pre_merge.staged_files() == ["analysis/gate.py"]
+    assert len(seen) == 1, "读到文件就不该再退成 `diff HEAD`"
+    assert seen[0] is not None, "staged_files 没给子进程传 env —— 那就是漏了 git_env()"
+    assert [key for key in seen[0] if key in pre_merge.ENV_LOCATORS] == [], (
+        "staged_files 漏了 git_env()：%r" % sorted(seen[0]))
+
+    seen.clear()
+    monkeypatch.setattr(pre_merge.subprocess, "run",
+                        lambda argv, **kwargs: (seen.append(kwargs.get("env")),
+                                                subprocess.CompletedProcess(argv, 0, "", ""))[1])
+    assert pre_merge.staged_files() == []
+    assert len(seen) == 2, "index 空时要退成 `diff --name-only HEAD`（同样得剥环境）"
+    for env in seen:
+        assert env is not None and [key for key in env if key in pre_merge.ENV_LOCATORS] == [], (
+            "staged_files 的兜底那条也漏了 git_env()：%r" % (sorted(env) if env else None,))
 
 
 # ---------------------------------------------------------------- 解析（纯）
