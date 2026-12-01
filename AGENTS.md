@@ -36,7 +36,9 @@
 |---|---|---|
 | `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
 | `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：跑到 `chart.daily` 故意改坏一条断言，必须变红 | **4–5 秒**（`only_until` 只跑到第 6 步；`--lane teeth` 就是它） |
-| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `ui` / `e2e` / `teeth` / `full` / `soak`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（**1414 条**，2026-11-30 收口实跑：1414 passed / 0 failed / 1 skipped，78 s；`tablet-p3b` 把数据包的五码坏包、f32 投影等价、打包器 19 条与空态两条纯函数判据都放进了这条车道）；`ui` 车道含**平板契约** 12 条 + P2 触摸层 24 条（手势 6 / 画线 12 / 命中清账 6；`docs/05` §12–13） | docs 1.6 s / fast 60–90 s / ui 202 条 360 s（负载下）/ e2e 75–90 s |
+| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `pytest` / `ui` / `e2e` / `teeth` / `journey` / `full` / `soak` / `doctor`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒）；**默认迭代门是 `--lane fast`**（**1414 条**，2026-11-30 收口实跑：1414 passed / 0 failed / 1 skipped，78 s；`tablet-p3b` 把数据包的五码坏包、f32 投影等价、打包器 19 条与空态两条纯函数判据都放进了这条车道）；`ui` 车道含**平板契约** 12 条 + P2 触摸层 24 条（手势 6 / 画线 12 / 命中清账 6；`docs/05` §12–13） | docs 1.6 s / fast 60–90 s / ui 202 条 360 s（负载下）/ e2e 75–90 s |
+| `python analysis\gate.py --lane pytest` | **只问「全量用例绿不绿」**（票 05）：跑全量 `analysis/tests` —— 一条不落（`-m "not heavy"` + `-m heavy` 两步合起来 = 全量，含 `slow`），不跑 `docs` / `e2e` / `journey` / `tablet780`；退出码与门同口径。`full` 的 pytest 那一段就是同一对步，两条合起来条数相等；`--timeout` 兜底在这条车道上放宽到 1800 s（600 s 会误杀 10 分钟的全量） | **10–11 min**（2026-11-30 实测：1666 条，601 s；`full` 里那一段同量级） |
+| `python analysis\gate.py --lane doctor` | **环境体检五条**（票 02）：解释器版本 = `.python-version`、依赖写进了 `pyproject.toml`（pytest / websockets / **numpy**）、这个解释器真能 import 它们、`core.hooksPath` 指向 `.githooks`、资源库四跳能找到；全过退 0，否则退 2 并**逐条**说缺什么（怎么补写在同一行里）。只在显式写 `--lane doctor` 时跑，别的车道一条都不带它 | **0.2 s**（2026-11-30 实测，五条全绿） |
 | `python analysis\gate.py --lane teeth` | **证明门有牙齿**：`accept_v0 --selfcheck` —— 跑到 `chart.daily` 改坏一条断言，门必须红；把 selfcheck 的改坏动作弄失效则必须退 1（双向都实测过）；另跑 `-m "gate and not slow"` 那 122 条轻用例 | **8.3 s**（2026-11-29 收口实测：selfcheck 5.0 + pytest 3.2，122 passed） |
 | `python analysis\gate.py --lane journey` | **体验旅程**：6 条真人路径（首跑闭环 / 缺库降级 / 换主题+键盘 / **300 根长训**：8 周期 + 指标 + 画图 + 大盘对照 / 画线八项 / 日内 15 分）+ 体验探针；判红只看 `high`，`medium` 记账不翻红；口径见 `docs/07`。**第七条 `drawings_touch`（P2 触摸画线）带 `requires_touch`，这一环会跳过它并打印一行提示** —— 跑它的是下面那行的 `tablet_journey.py`（工具轨在 PC 上不渲染）。P2-10 起这一步后面还跟一步**平板 780 档**（`tablet_journey --only drawings_touch --viewport 1363x780`，36 步 / ≈5 s）：909 有 16px 余量、挡住不矮视口的事故 | **54–57 s + ≈5 s**（243 步 / 409 次点击，2026-11-28 连跑七次都 `high 0`；`full_cycle` 一条 35–37 s） |
 | `python analysis\gate.py --lane soak --repeat 3 --seed 42` | **稳定性**：同一 seed 连跑三次 `ui` 车道，比 passed/failed/skipped 与失败集合是否逐条相同 | 3 × 170–203 s |
@@ -51,9 +53,14 @@
 
 **表里的数字只在收口提交里更新一次**：`fast` 1414 条 / `ui` 202 条 / `check_docs` 400 条 / `drawings_touch` 36 步都是 2026-11-30 收口那一跑的读数 —— 平时跑门**不改文档**（每加一条用例都要改三处，改本身就成了新的不一致源）；要判「文档旧了还是门漏了」，看这一次实跑的尾行，别看表。
 
-提交时 `.githooks/pre-commit` 跑 `python analysis\gate.py --lane docs,fast`（docs 约 2 s + fast 约 60 s，
-合计 55–90 s）；装钩子：`git config core.hooksPath .githooks`（本机已装）。钩子墙钟超过 90 s 就退回
+提交时 `.githooks/pre-commit` 跑 `analysis\gate.py --lane docs,fast`（docs 约 2 s + fast 约 60 s，
+合计 55–90 s）；装钩子：`git config core.hooksPath .githooks`（本机已装；新 clone / 新工作树漏了
+这一条 `--lane doctor` 会报）。钩子墙钟超过 90 s 就退回
 `docs` 一级 —— 慢钩子的下场是 `--no-verify` 常态化，比没有钩子更糟。
+**钩子里的解释器由 `.githooks/_python.sh` 解析**（票 02）：`$JJS_PYTHON` → 树内
+`.venv\Scripts\python.exe` → 树内 `.venv/bin/python`；三跳都不通就打印怎么装（`uv sync`）并
+**退出 2**，绝不退回 PATH 上的 `python`（本机是 3.14，仓库 pin 3.12 —— 用错了只会红得莫名其妙）。
+`commit-msg` 自己也过这个解析器（它不跑 python，但三条钩子的失败口径必须一致）。
 `commit-msg` 校验提交前缀（见 `docs/agents/issue-tracker.md`）。
 `git merge` 造合并提交前跑 `.githooks/pre-merge-commit` → `python analysis\pre_merge.py`：按改动面
 选车道（改了 `juejinshu/ui/**` 就补 `--lane e2e`，因为 `fast` 是 `-m "not ui and not slow"`，

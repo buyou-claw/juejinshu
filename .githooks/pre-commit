@@ -14,10 +14,14 @@ set -e
 
 cd "$(git rev-parse --show-toplevel)"
 
+# 解释器走 `.githooks/_python.sh`（票 02）：`$JJS_PYTHON` → 树内 `.venv` → 打印怎么装 + 退出 2。
+# 以前这里写裸 `python`，本机解析到 3.14、仓库 pin 是 3.12 —— 钩子验的是另一个解释器。
+. "$(dirname "$0")/_python.sh"
+
 if git diff --cached --name-only | grep -qxE '\.tmp/.*|cache/.*'; then
     echo "[pre-commit] .tmp/ 与 cache/ 不进库（AGENTS T4）：git rm --cached <文件>" >&2
     git diff --cached --name-only | grep -E '\.tmp/|cache/' >&2
     exit 1
 fi
 
-python analysis/gate.py --lane docs,fast
+"$JJS_PY" analysis/gate.py --lane docs,fast

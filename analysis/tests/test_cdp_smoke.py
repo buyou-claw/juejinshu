@@ -119,6 +119,7 @@ def _profile_processes(profile) -> int:
     return sum(1 for line in out.splitlines() if needle in line.lower())
 
 
+@pytest.mark.heavy
 @pytest.mark.skipif(os.name != "nt", reason="进程树统计只在 Windows 上做")
 def test_closing_the_browser_kills_the_whole_process_tree(page_url):
     """关浏览器要连子进程一起收（票 17）。
@@ -132,6 +133,10 @@ def test_closing_the_browser_kills_the_whole_process_tree(page_url):
     **坦白一句**：把 taskkill 关掉再跑，这条在本机也过（`terminate` 之后子进程多数会跟着退），
     所以它不是那个坑的确定性复现，只是**回归护栏**：哪次关闭真把子进程留在盘上，它能看见。
     那个坑的真实现场是 `--lane full` 连跑攒到 16 个孤儿、journey 从 51 s 涨到 240 s。
+
+    挂 `heavy`（票 05）：它起关五轮浏览器并数进程，满载时那一两个进程的进出会被别的树挤歪。
+    `--lane full` 因此把它和 `test_accept_run` 的整局一起单列一步（`-m heavy`），
+    `--lane pytest` 仍是全量。
     """
     for round_no in range(1, 6):
         b = cdp.CDP(headless=True, window_size=(1024, 768))

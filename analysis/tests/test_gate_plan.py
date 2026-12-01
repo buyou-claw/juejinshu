@@ -139,11 +139,62 @@ def test_plan_fast_narrows_by_markers_from_changed():
 
 def test_plan_full_expands_to_docs_all_tests_and_gate():
     steps = gate.plan(gate.selection_of("full")).steps
-    assert [step.kind for step in steps] == ["docs", "pytest", "accept", "journey",
-                                            "tablet_journey"], (
+    assert [step.kind for step in steps] == ["docs", "pytest", "pytest", "accept", "journey",
+                                             "tablet_journey"], (
         "full 收工前还要过体验旅程（docs/07）：功能在不在问 accept，顺不顺手问 journey；"
-        "平板 780 那一档的画线旅程也是 full 的一部分（909 的 sim 环会把它挡住）")
-    assert steps[1].expr == "", "full 的 pytest 步不许带 -m（1000 条一条不少）"
+        "平板 780 那一档的画线旅程也是 full 的一部分（909 的 sim 环会把它挡住）；"
+        "两条 pytest 步是票 05 的拆分：全量减 heavy + heavy（合起来一条不少）")
+    assert (steps[1].expr, steps[2].expr) == (gate.FULL_EXPR, gate.HEAVY_EXPR)
+    assert (gate.FULL_EXPR, gate.HEAVY_EXPR) == ("not heavy", "heavy"), (
+        "重的一条不许被拆丢：两个表达式必须是同一个 marker 的正反两面")
+    assert steps[1].lane != steps[2].lane, "两步同名会把 gate.json 与诊断包目录混成一份"
+
+
+def test_plan_pytest_lane_is_the_whole_suite_and_nothing_else():
+    """`--lane pytest`：只跑全量 `analysis/tests` —— 一条不落，不跑别的步（票 05）。
+
+    两步（`not heavy` + `heavy`）合起来就是全量：它拆的是**进程分组**，不是判据 ——
+    满载敏感的那条在 1665 条的尾巴上会抖红（2026-11-30 实测，单跑 21.8 s 绿）。
+    """
+    steps = gate.plan(gate.selection_of("pytest")).steps
+    assert [step.kind for step in steps] == ["pytest", "pytest"]
+    assert [step.expr for step in steps] == [gate.FULL_EXPR, gate.HEAVY_EXPR]
+    assert (gate.FULL_EXPR, gate.HEAVY_EXPR) == ("not heavy", "heavy"), (
+        "两个表达式必须是同一个 marker 的正反两面：合起来才是全量")
+    assert steps[0].lane != steps[1].lane, "两步同名会把 gate.json 与诊断包目录混成一份"
+    for step in steps:
+        assert step.files == (), "全量车道不许改成文件清单"
+        assert gate._step_argv(step)[:3] == (sys.executable, "-m", "pytest")
+        assert gate.TESTS in gate._step_argv(step)
+
+
+def test_pytest_lane_deadlock_guard_is_looser_than_the_default():
+    """全量车道的卡死兜底要放宽（票 05）：600 s 的默认值在满载时会把它掐死。
+
+    2026-11-30 实测过一次：`--lane pytest` 第一步撞在 600.0 s 上，一条用例都没跑完 ——
+    那不是「卡死」，是「长车道配了个短兜底」。兜底放大到 1800 s，仍然拦得住真卡死。
+    """
+    assert gate.PYTEST_LANE_TIMEOUT_S >= 1200
+    steps = gate.plan(gate.selection_of("pytest")).steps
+    assert all(step.timeout_s == gate.PYTEST_LANE_TIMEOUT_S for step in steps)
+    louder = gate.plan(gate.selection_of("pytest"), timeout_s=3600).steps
+    assert all(step.timeout_s == 3600 for step in louder), "显式 --timeout 更大时以它为准"
+
+
+def test_plan_doctor_is_its_own_lane_and_never_rides_along():
+    """doctor 只在 `--lane doctor` 里出现（票 02）：别的车道一条都不许带它。"""
+    steps = gate.plan(gate.selection_of("doctor")).steps
+    assert [step.kind for step in steps] == ["doctor"]
+    assert gate._step_argv(steps[0]) == (), "体检在门自己的进程里查，不是子进程"
+
+    for lane in gate.VALID_LANES:
+        if lane == "doctor":
+            continue
+        kinds = [step.kind for step in gate.plan(gate.selection_of(lane, repeat=1)).steps]
+        assert "doctor" not in kinds, "`--lane %s` 把体检带上了：每次迭代都白付一次" % lane
+
+    combined = gate.plan(gate.selection_of("doctor,docs")).steps
+    assert [step.kind for step in combined] == ["doctor", "docs"], "体检排在最前（环境先看）"
 
 
 def test_plan_soak_repeats_inner_lane():

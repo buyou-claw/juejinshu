@@ -4,9 +4,11 @@ r"""`analysis/gate.py` —— 唯一入口：**选 → 跑 → 判 → 写报告
 ```powershell
 python analysis\gate.py --lane docs          # 提交前（0.7 s）
 python analysis\gate.py --lane fast          # 默认迭代门（今天 69 s）
+python analysis\gate.py --lane pytest        # 只问「全量用例绿不绿」（不过滤，8–9 min）
 python analysis\gate.py --lane ui            # 改了界面
 python analysis\gate.py --lane e2e           # 只问 39 键（约 75 s）
 python analysis\gate.py --lane teeth         # 证明门有牙齿
+python analysis\gate.py --lane doctor        # 环境体检：解释器/依赖/hooksPath/资源库（1 s）
 python analysis\gate.py --lane full          # 收工（约 6 min）
 python analysis\gate.py --lane soak --repeat 3
 python analysis\gate.py --changed            # 按 git diff 选车道
@@ -14,6 +16,11 @@ python analysis\gate.py --changed            # 按 git diff 选车道
 
 退出码只有三种：`0` 全绿 / `1` 产品红 / `2` 环境或用法错误（重跑 / 改命令）。
 口径见 `docs/05-测试框架.md` §1，设计见 `.scratch/gate/design.md`。
+
+**`full` 里那两条满载敏感的用例单列一步**（票 05）：`test_accept_run` 的整局 39 步与
+`test_cdp_smoke` 的进程树都带 `heavy`，`full` 跑 `-m "not heavy"` + `-m heavy` 两步 ——
+不是缩判据（`full` 仍一条不少），是把它们从「和 1600 条抢 CPU」的场面里摘出来，
+红了也知道该怪谁。`--lane pytest` 仍是全量、不过滤。
 
 这一版是**骨架**（设计第 2 步的 2a）：选车道、跑子进程、判退出码、写 `gate.json` 都已可用；
 两件事按设计故意留到后面：
@@ -29,16 +36,18 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -71,7 +80,22 @@ TABLET_780_JSON = "analysis/reports/tablet-journey-780.json"
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
-VALID_LANES = ("docs", "fast", "ui", "e2e", "teeth", "journey", "full", "soak")
+VALID_LANES = ("docs", "fast", "pytest", "ui", "e2e", "teeth", "journey", "full", "soak",
+               "doctor")
+
+#: `heavy`：满载下会抖的两条（票 05）—— `test_accept_run` 里真跑整局 39 步的那条、
+#: `test_cdp_smoke` 里数进程树的那条。它们**不是不重要**，而是量大：一条自带一整套浏览器，
+#: 和 1600 条串行跑到最后时，别的树同时在跑门就会把它们挤到超时（2026-11-30 的两次 `full`
+#: 红都是这一类，单跑都绿）。`full` 因此把它们拆成**单独一步**，红了也能一眼看出是谁。
+HEAVY_EXPR = "heavy"
+#: `full` 的第一条 pytest 步：全量减去 `heavy`。两条合起来仍是「一条不少」。
+FULL_EXPR = "not heavy"
+
+#: `--lane pytest` 的**卡死兜底**（不是性能判据，与 `JOURNEY_TIMEOUT_S` 同一个道理）。
+#: 这条车道本来就要跑全量 1600 条（含两条整局），空闲 8–9 min；600 s 那个默认值在满载时
+#: 会把它掐死 —— 2026-11-30 实测 `--lane pytest` 第一步就撞在 600.0 s 上，一条用例没跑完。
+#: 长车道给长兜底：1800 s 只用来区分「慢」和「卡死」。
+PYTEST_LANE_TIMEOUT_S = 1800
 
 #: 体验旅程的**卡死兜底**，不是性能判据（每条旅程自己的 `budget.seconds` 才是：`full_cycle`
 #: 420 s、`intraday` 180 s…）。六条旅程里 `full_cycle` 要连点 299 下，机器冷或忙时单按成本
@@ -195,6 +219,18 @@ def selection_from_changed(paths: Sequence[str], *, lane_spec: str | None = None
                      reason="changed:%s" % ("full" if forced == "full" else ",".join(sorted(lanes))))
 
 
+def whole_suite_steps(prefix: str, timeout_s: int, k: str = "") -> tuple[PlannedStep, ...]:
+    """全量用例的**两步**：`-m "not heavy"` + `-m heavy`（票 05）。
+
+    合起来仍是「一条不少」（`full` 与 `--lane pytest` 都靠这一步保证覆盖），分成两步只为
+    把满载敏感的那两条（整局 39 步 / 进程树）从「和 1600 条抢 CPU」的场面里摘出来 ——
+    那种红不是产品红：2026-11-30 实测 `--lane pytest` 一趟全量里就它一条红，单跑 21.8 s 绿。
+    `prefix` 只是两步在 `gate.json` / 诊断包目录里的名字（`full` / `full-heavy` 等）。
+    """
+    return (PlannedStep("pytest", prefix, timeout_s, expr=FULL_EXPR, k=k),
+            PlannedStep("pytest", prefix + "-heavy", timeout_s, expr=HEAVY_EXPR, k=k))
+
+
 def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     """把 `Selection` 变成一串要跑的子进程。纯函数：不读 marker、不碰磁盘。"""
 
@@ -204,15 +240,28 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     if "full" in lanes or sel.forced == "full":
         return Plan(sel, (
             PlannedStep("docs", "docs", 120),
-            PlannedStep("pytest", "full", timeout_s),             # 不过滤 = 1000 条
+            # 1619 条拆成「全量减 heavy」+「heavy」两步（票 05）：合起来一条不少，
+            # 但满载敏感的那两条不再和整局抢 CPU —— 它们单列一步，红的时候只怪它们自己。
+            *whole_suite_steps("full", timeout_s),
             PlannedStep("accept", "e2e", 300),
             PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S),  # 六条旅程，见下
             PlannedStep("tablet_journey", "tablet780", 240),       # 平板 780 那一档的画线旅程
         ), tuple(notes))
 
     steps: list[PlannedStep] = []
+    if "doctor" in lanes:
+        # 环境体检排在最前：环境不合格时后面每一条都会红，先看体检能省掉一次 60 s 的误判。
+        # 它**只**在这条车道里出现（别的车道一条都不带），否则每次 fast 都要多花 1 s。
+        steps.append(PlannedStep("doctor", "doctor", 120))
     if "docs" in lanes:
         steps.append(PlannedStep("docs", "docs", 120))
+    if "pytest" in lanes:
+        # 「只想知道全量用例绿不绿」：`analysis/tests` 一条不落（`not heavy` + `heavy` 合起来
+        # 就是全量，含 slow），不跑 docs / e2e / journey / tablet780。退出码与门同口径（票 05）。
+        # 为什么也拆两步：满载敏感的那条在 1665 条的尾巴上会抖红（单跑 21.8 s 绿），
+        # 拆分让「红的是谁」一眼可见；兜底单独放宽（见 PYTEST_LANE_TIMEOUT_S）。
+        steps.extend(whole_suite_steps("pytest", max(int(timeout_s), PYTEST_LANE_TIMEOUT_S),
+                                       sel.k))
     if "fast" in lanes:
         expr = FAST_EXPR
         if sel.markers:
@@ -247,6 +296,286 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     return Plan(sel, tuple(steps), tuple(notes))
 
 
+# --------------------------------------------------------------------------- 体检（doctor，票 02）
+
+#: 依赖体检的三件：`pytest` 跑用例、`websockets` 是内核协议、`numpy` 是 v1 黄金对照要的
+#: （`analysis/tests/test_indicators_v1.py` → v1 的 `yifei_clone.indicators` → `import numpy`）。
+#: 第三条是 2026-11-30 补的：写进 `pyproject.toml` 之前，干净 venv 跑 `--lane fast` 是 96 条假红。
+DOCTOR_DEPS = ("pytest", "websockets", "numpy")
+
+#: 资源库四跳，顺序 = `accept_v0.resolve_resource_lib`（**门**的那份，也是 `--lane e2e` /
+#: `journey` 真正用的那份）。注意它与**产品**那四跳（`core.paths.resource_lib_candidates()`：
+#: YF → JJS → `<data_root>` → 仓库旁）**不是同一份**：产品没有 v1 主 clone 那一跳，所以
+#: `python -m juejinshu` 在这些机器上首屏会说「找不到行情资源库」（AGENTS T2）。
+#: 体检问的是「门能不能跑」，所以跟门那份对齐；两处分叉由 `_live_lib()` 的交叉核对拦住。
+LIB_HOPS = ("$env:YF_RESOURCE_LIB", "$env:JJS_RESOURCE_LIB", "v1 主 clone", "<仓库>/resource_lib")
+
+#: v1 主 clone 的默认位置（`accept_v0.resolve_resource_lib` 的第三跳；可用 `$JJS_V1_ROOT` 改，
+#: 与 `analysis/tests/v1_golden.py` 同一个变量名 —— 一台机器上只有一份 v1 仓库）。
+LIB_V1_DEFAULT = r"E:\ai_project\trader-pratice"
+
+
+@dataclass(frozen=True)
+class Check:
+    """体检的一条。`ok` 为假时 `detail` 必须说清「缺什么 + 怎么补」，别只说「失败」。"""
+
+    name: str
+    ok: bool
+    detail: str
+
+
+def python_version_matches(actual: str, pin: str) -> bool:
+    """`3.12.14` 与 `.python-version` 的 `3.12` 是否一致（pin 只到次版本时按前缀比）。"""
+    want = str(pin or "").strip().lstrip("v")
+    got = str(actual or "").strip()
+    if not want or not got:
+        return False
+    return got == want or got.startswith(want + ".")
+
+
+def declared_dist_names(pyproject_text: str) -> tuple[str, ...]:
+    """`[project].dependencies` 里的项目名（`numpy>=2.0` → `numpy`）。
+
+    读的是**仓库里写的那份**，不是「这台机器装了什么」：`uv sync` 只装写进去的东西，
+    「本机有、仓库没写」正是干净环境必红的那个洞。
+    """
+    try:
+        data = tomllib.loads(pyproject_text)
+    except Exception:                                        # noqa: BLE001 - 坏 TOML 由别处报
+        return ()
+    raw = (data.get("project") or {}).get("dependencies") or []
+    names: list[str] = []
+    for item in raw:
+        name = re.split(r"[<>=!~\[\s;(]", str(item), maxsplit=1)[0].strip().lower()
+        if name:
+            names.append(name.replace("_", "-"))
+    return tuple(names)
+
+
+def missing_modules(declared: Sequence[str], available: Sequence[str]) -> tuple[str, ...]:
+    """声明的依赖里哪几条这个解释器 import 不到。纯函数：`available` 由调用方算。"""
+    have = {str(name).lower().replace("_", "-") for name in available}
+    return tuple(str(name) for name in declared
+                 if str(name).lower().replace("_", "-") not in have)
+
+
+def importable_modules(names: Sequence[str]) -> tuple[str, ...]:
+    """这个解释器能 import 的名字（`find_spec` 不执行被测代码，几十微秒）。"""
+    out: list[str] = []
+    for name in names:
+        try:
+            if importlib.util.find_spec(name) is not None:
+                out.append(name)
+        except (ImportError, ValueError, AttributeError):
+            continue
+    return tuple(out)
+
+
+def hooks_path_matches(raw: str | None) -> bool:
+    """`core.hooksPath` 是否指向本仓库的 `.githooks`（相对路径就写 `.githooks`）。
+
+    它是**机器本地配置**（`git config core.hooksPath`），不在仓库里、新 clone 也没有 ——
+    所以它只能靠体检发现，文档里写一句「装钩子」是查不出漏的。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return False
+    return text.replace("\\", "/").rstrip("/").split("/")[-1] == ".githooks"
+
+
+def lib_usable(path: Path) -> bool:
+    """一跳「算找到了」：目录存在且非空（与 `accept_v0.resolve_resource_lib` 同一口径）。"""
+    try:
+        return path.is_dir() and any(path.iterdir())
+    except OSError:
+        return False
+
+
+def resource_lib_hops(env: Mapping[str, str] | None = None, *,
+                      root: Path | None = None) -> tuple[tuple[str, Path], ...]:
+    """资源库四跳：`(标签, 路径)`。纯函数 —— 只吃 env 与仓库根，不碰磁盘。
+
+    顺序 = `accept_v0.resolve_resource_lib`（门的那份）：v1 旧变量 → 本产品变量 →
+    v1 主 clone → 仓库旁。体检要回答的是「门能不能跑」，所以跟门走、不跟产品走
+    （产品那四跳里没有 v1 主 clone，见 AGENTS T2）。
+    """
+    env = os.environ if env is None else env
+    base = Path(root or ROOT)
+    hops: list[tuple[str, Path]] = []
+    for label, name in ((LIB_HOPS[0], "YF_RESOURCE_LIB"), (LIB_HOPS[1], "JJS_RESOURCE_LIB")):
+        raw = str(env.get(name) or "").strip()
+        if raw:
+            hops.append((label, Path(raw).expanduser()))
+    v1_root = str(env.get("JJS_V1_ROOT") or "").strip() or LIB_V1_DEFAULT
+    hops.append((LIB_HOPS[2], Path(v1_root).expanduser() / "resource_lib"))
+    hops.append((LIB_HOPS[3], base / "resource_lib"))
+    return tuple(hops)
+
+
+def first_usable_lib(hops: Sequence[tuple[str, Path]],
+                     usable: Callable[[Path], bool] = lib_usable,
+                     ) -> tuple[str, Path] | None:
+    """按顺序找第一跳能用的，返回 `(标签, 路径)`；都找不到就 `None`。"""
+    for label, path in hops:
+        if usable(path):
+            return label, path
+    return None
+
+
+def _git_hooks_path(root: Path) -> str | None:
+    """`git config --get core.hooksPath`（读不到就给 None，由调用方说缺什么）。"""
+    try:
+        done = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=str(root),
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=15)
+    except Exception:                                        # noqa: BLE001
+        return None
+    return (done.stdout or "").strip() or None
+
+
+def _live_lib() -> Path | None:
+    """门自己的答案：`accept_v0.resolve_resource_lib(None)`。
+
+    四跳都找不到时那个函数是 `SystemExit`（不是异常），所以这里单独接住 —— 体检要**报**它，
+    不该跟着一起退 2。它是这一条的**唯一真源**：`resource_lib_hops` 只是给它补标签，
+    两处分叉时体检会把这句说出来（比再抄一份 hop 表更可靠）。
+    """
+    try:
+        return Path(_accept_v0().resolve_resource_lib(None))
+    except SystemExit:
+        return None
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
+def doctor_checks(root: Path | None = None, *,
+                  env: Mapping[str, str] | None = None,
+                  version: tuple[int, int, int] | None = None,
+                  available: Sequence[str] | None = None,
+                  hooks_path: str | None = None,
+                  usable: Callable[[Path], bool] | None = None,
+                  resolve: Callable[[], Path | None] | None = None) -> list[Check]:
+    """体检五条（票 02 的四件事，依赖拆成「声明」与「能 import」两条）。
+
+    外部世界的东西全部可注入（版本 / 能 import 的包 / hooksPath / 库探测 / 门的库解析），
+    所以 `analysis/tests/test_gate_doctor.py` 不必起子进程、也不依赖本机装了什么。
+    """
+    base = Path(root or ROOT)
+    env = os.environ if env is None else env
+    got_version = tuple(version or sys.version_info[:3])
+    have = tuple(available) if available is not None else importable_modules(DOCTOR_DEPS)
+    hooks = hooks_path if hooks_path is not None else _git_hooks_path(base)
+    usable = usable or lib_usable
+    live_lib = resolve or _live_lib
+    checks: list[Check] = []
+
+    # 1 解释器版本：本机 PATH 上是 3.14，仓库 pin 是 3.12（`.python-version`）。
+    try:
+        pin = (base / ".python-version").read_text(encoding="utf-8").strip()
+    except OSError:
+        pin = ""
+    got = "%d.%d.%d" % got_version[:3]
+    if python_version_matches(got, pin):
+        checks.append(Check("解释器版本", True, "%s = `.python-version` %s" % (got, pin)))
+    else:
+        checks.append(Check(
+            "解释器版本", False,
+            "这个解释器是 %s，`.python-version` 要 %s → 用树内 `.venv\\Scripts\\python.exe`"
+            "（`uv sync` 会照 .python-version 建），别用 PATH 上的 python"
+            % (got, pin or "（缺 .python-version 文件）")))
+
+    # 2 依赖写进仓库：`uv sync` 只装 pyproject.toml 里写的东西。
+    try:
+        pyproject = (base / "pyproject.toml").read_text(encoding="utf-8")
+    except OSError:
+        pyproject = ""
+    declared = declared_dist_names(pyproject)
+    absent = tuple(name for name in DOCTOR_DEPS if name not in declared)
+    if not absent:
+        checks.append(Check("依赖声明", True,
+                            "`pyproject.toml` 声明了 %s" % " / ".join(DOCTOR_DEPS)))
+    else:
+        checks.append(Check(
+            "依赖声明", False,
+            "`pyproject.toml` 少了 %s → 加进 `[project].dependencies` 再 `uv lock`"
+            "（干净 venv 全靠这一行）" % " / ".join(absent)))
+
+    # 3 依赖真的能 import：声明对了但环境没装（或装到别的解释器上）同样跑不动。
+    gone = missing_modules(DOCTOR_DEPS, have)
+    if not gone:
+        checks.append(Check("依赖可 import", True, "%s 都在" % " / ".join(DOCTOR_DEPS)))
+    else:
+        checks.append(Check(
+            "依赖可 import", False,
+            "这个解释器 import 不到 %s → 在仓库根跑 `uv sync`（别 pip 装到系统解释器）"
+            % " / ".join(gone)))
+
+    # 4 hooksPath：没有 CI，钩子是唯一每次提交都过的门（机器本地配置，新 clone 没有）。
+    if hooks_path_matches(hooks):
+        checks.append(Check("core.hooksPath", True,
+                            "%s（钩子解释器走 `.githooks/_python.sh`："
+                            "`$JJS_PYTHON` → 树内 `.venv`）" % hooks))
+    else:
+        checks.append(Check(
+            "core.hooksPath", False,
+            "现在是 %r，要指向 `.githooks` → `git config core.hooksPath .githooks`"
+            "（没 CI，这一条不通就等于没有提交门）" % (hooks or "（没设置）")))
+
+    # 5 资源库四跳：`fast` / `pytest` 不需要它，`e2e` / `journey` 与门本体要。
+    hops = resource_lib_hops(env, root=base)
+    hit = first_usable_lib(hops, usable)
+    try:
+        live = live_lib()
+    except SystemExit:                                       # 真源的「找不到」是 SystemExit
+        live = None
+    if live is not None:
+        detail = "门用的是 %s" % live
+        if hit is None or Path(hit[1]) != Path(live):
+            detail += "（体检自己的四跳给出 %s —— 两处解析分叉了，改 gate.resource_lib_hops）" % (
+                "都没有" if hit is None else hit[1])
+        checks.append(Check("资源库四跳", True, detail))
+    else:
+        detail = ("四跳都没有可用的库（%s）→ 设 `$env:YF_RESOURCE_LIB` 指到 resource_lib；"
+                  "只跑 `fast` / `pytest` 不需要它"
+                  % "；".join("%s=%s" % (label, path) for label, path in hops))
+        if hit is not None:
+            detail += "；但体检自己的四跳命中了 %s —— 两处解析分叉了（gate.resource_lib_hops）" % (
+                hit[1],)
+        checks.append(Check("资源库四跳", False, detail))
+    return checks
+
+
+def doctor_exit(checks: Sequence[Check]) -> int:
+    """全过 `0`，否则 `2`（环境问题，不是产品红 —— 与门的三态同口径）。"""
+    return EXIT_OK if all(item.ok for item in checks) else EXIT_ENV
+
+
+def _run_doctor_step(step: PlannedStep, *, quiet: bool = False) -> dict[str, Any]:
+    """在门自己的进程里体检（不是子进程）：逐条打印，结论进 `gate.json`。"""
+    started = time.perf_counter()
+    checks = doctor_checks()
+    lines: list[str] = []
+    for item in checks:
+        line = "%s %s：%s" % ("ok" if item.ok else "NO", item.name, item.detail)
+        lines.append(line)
+        if not quiet:
+            print("[doctor] %s %s：%s" % ("✓" if item.ok else "✗", item.name, item.detail),
+                  flush=True)
+    bad = [item for item in checks if not item.ok]
+    code = doctor_exit(checks)
+    return {
+        "name": step.lane, "kind": step.kind, "ok": code == EXIT_OK, "exit": code,
+        "duration_ms": int((time.perf_counter() - started) * 1000),
+        "passed": len(checks) - len(bad), "failed": 0, "skipped": 0, "errors": 0,
+        "retries": None, "instances": None,
+        "selector": "doctor（环境体检 %d 条）" % len(checks), "report": None,
+        # 体检不通过是**环境**问题（退出 2），不是产品红：failed 留 0，理由走 env_reason。
+        "env_reason": None if not bad else "体检 %d 条不通过：%s" % (
+            len(bad), "、".join(item.name for item in bad)),
+        "output_tail": "\n".join(lines),
+    }
+
+
 # --------------------------------------------------------------------------- 跑
 
 def changed_paths(cwd: Path | None = None) -> list[str]:
@@ -268,6 +597,10 @@ def changed_paths(cwd: Path | None = None) -> list[str]:
 
 
 def _step_argv(step: PlannedStep) -> tuple[str, ...]:
+    if step.kind == "doctor":
+        # 体检不是子进程：同一条判据要被 `test_gate_doctor.py` 当纯逻辑调，起进程只为打印
+        # 不值。`run()` 认得这个空元组（`_run_doctor_step` 在本进程里查）。
+        return ()
     if step.kind == "docs":
         return (PY, CHECKS)
     if step.kind == "accept":
@@ -419,8 +752,14 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
         if step.kind == "pytest":
             # 目录**不预建**：绿的一步一个目录都不许留（conftest 只在失败时 mkdir）
             step_env["JJS_BUNDLE_DIR"] = str(bundle_at)
+        if step.kind == "accept":
+            # `e2e` 步**永远**写默认那份 `analysis/reports/accept_v0.json`：报告入库与
+            # `docs/05` §12.8 都指着它。`JJS_ACCEPT_JSON` 是给「从用例里再起一遍门」用的
+            # （票 05：`test_accept_run` 不许和这一步抢同一个文件），不许漏进这条车道。
+            step_env.pop(_accept_v0().ENV_REPORT_JSON, None)
         step_wall = time.time()          # 这一步的开跑时刻：读报告时用来分「这一轮的」与「上一轮的」
-        result = _run_step(step, step_env)
+        result = _run_doctor_step(step, quiet=quiet) if step.kind == "doctor" \
+            else _run_step(step, step_env)
         if step.kind == "accept":
             report = _run_accept_report()
             result["report"] = "analysis/reports/accept_v0.json"
@@ -589,7 +928,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="gate", description="车道入口：选 → 跑 → 判 → 写 analysis/reports/gate.json")
     parser.add_argument("--lane", default=None,
-                        help="docs / fast / ui / e2e / teeth / full / soak，逗号并列")
+                        help="docs / fast / pytest / ui / e2e / teeth / journey / full / soak /"
+                             " doctor，逗号并列")
     parser.add_argument("--changed", action="store_true", help="按 git diff 选车道（docs/05 §7）")
     parser.add_argument("--key", action="append", default=[],
                         help="按 docs/03 §14 的覆盖键选用例（2c 未落地，现在会拒绝）")

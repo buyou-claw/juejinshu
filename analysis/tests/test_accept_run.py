@@ -11,6 +11,10 @@
 慢：一次真门约 2–4 分钟（含推 311 根到期、两次关内核重起、一个平板实例）。
 所以**只有真起窗口的那两条**挂 `@pytest.mark.slow`（`-m "not slow"` 排掉它们，`--lane fast`
 就是这么排的）；截图的假 app 那条不碰浏览器，留在 `gate` 层里跟 `fast` 一起跑。
+
+整局那条另挂 `@pytest.mark.heavy`（票 05）：它自带一整套浏览器，满载时会和别的树抢 CPU 而
+不是产品红。`--lane full` 把它与 `test_cdp_smoke` 的进程树那条**单列一步**跑（`-m heavy`），
+`full` 仍一条不少。
 """
 from __future__ import annotations
 
@@ -58,14 +62,49 @@ def test_shot_failure_is_counted_and_printed_not_silent(capsys):
     assert "t04-live-day" in out, "要指名是哪一张"
 
 
+@pytest.mark.parametrize("explicit,env,expect", [
+    (None, None, "default"),                       # 什么都没给：写默认那份
+    (None, "", "default"),                         # 空字符串等于没设（命令行里很常见）
+    (None, "{tmp}/from-env.json", "env"),          # 票 05：用例用它避开 e2e 那份
+    ("{tmp}/from-arg.json", "{tmp}/from-env.json", "arg"),   # 显式 --json 最优先
+])
+def test_report_target_precedence(tmp_path, monkeypatch, explicit, env, expect):
+    """报告落点的三级优先（票 05）：`--json` > `$JJS_ACCEPT_JSON` > 默认。
+
+    这条是纯逻辑（不跑门）：真正起门的那条只验「没踩默认那份」，落点规则的边界在这里钉。
+    """
+    monkeypatch.delenv(accept_v0.ENV_REPORT_JSON, raising=False)
+    if env:
+        monkeypatch.setenv(accept_v0.ENV_REPORT_JSON, env.format(tmp=tmp_path))
+    elif env is not None:
+        monkeypatch.setenv(accept_v0.ENV_REPORT_JSON, "")
+    want = {"default": accept_v0.REPORT_DEFAULT,
+            "env": tmp_path / "from-env.json",
+            "arg": tmp_path / "from-arg.json"}[expect]
+    got = accept_v0.report_target(None if explicit is None else explicit.format(tmp=tmp_path))
+    assert Path(got) == Path(want)
+
+
 @pytest.mark.slow
+@pytest.mark.heavy
 @requires_lib
-def test_gate_report_has_every_key_and_matching_exit_code(tmp_path):
-    """真跑一遍：报告形状 + 39 个键一个不缺 + 退出码即结论。"""
+def test_gate_report_has_every_key_and_matching_exit_code(tmp_path, monkeypatch):
+    """真跑一遍：报告形状 + 39 个键一个不缺 + 退出码即结论。
+
+    报告落点走 `$JJS_ACCEPT_JSON`（票 05）：`--lane e2e` 那一步写的是默认的
+    `analysis/reports/accept_v0.json`（报告入库、`docs/05` §12.8 都指着它），这条用例
+    再起一遍门时**不许**踩同一份 —— 谁后跑谁盖掉，还得每次 `git checkout --` 清脏。
+    """
     target = tmp_path / "accept_v0.json"
+    monkeypatch.setenv(accept_v0.ENV_REPORT_JSON, str(target))
+    stale = accept_v0.REPORT_DEFAULT
+    before = stale.stat().st_mtime_ns if stale.is_file() else None
     code, report = accept_v0.run_gate(seed=20260101, keep=False,
-                                      json_path=str(target), quiet=True)
+                                      json_path=None, quiet=True)
     saved = json.loads(target.read_text(encoding="utf-8"))
+    after = stale.stat().st_mtime_ns if stale.is_file() else None
+    assert after == before, ("真门写到了 %s：它和 `--lane e2e` 那一步抢同一份报告"
+                             "（票 05：用例必须用 JJS_ACCEPT_JSON 指到临时路径）" % stale)
 
     # 形状（判据 4）；`artifacts_failed` 是评审 N6 加的计数，形状里也要在
     for field in ("ok", "version", "started_at", "duration_ms", "seed",

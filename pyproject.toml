@@ -6,6 +6,10 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "pytest>=8.0",
     "websockets>=12.0",
+    # `analysis/tests/test_indicators_v1.py` 的黄金对照要 import v1 的
+    # `yifei_clone.indicators`，而它 `import numpy as np`（v1 的直接依赖，scipy 是可选）。
+    # 缺这条时干净 venv 跑 `--lane fast` 是 96 条假红：与代码无关，是环境没装。
+    "numpy>=2.0",
 ]
 
 [tool.uv]
