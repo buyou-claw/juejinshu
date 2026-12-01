@@ -293,3 +293,21 @@ def test_a_blocked_clean_is_printed_in_the_journey_output(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "[环境]" in out and "先清设备" in out, out
     assert device_app.clean_command_line() in out
+
+
+def test_the_device_readout_reaches_the_journey_report():
+    """设备侧的 `notes` 要进旅程报告（票 06 补口）。
+
+    2026-12-01 真机两连跑卡在 `first_run` 第 27 步，第一件要回答的事是「这一趟清没清」——
+    读数原来只在 `DeviceApp` 对象上，报告里没有，只能回头翻代码。
+    `uiapp.App`（sim / 调试壳）没有 `notes`：那时报告形状不许变。
+    """
+    class _Fake:
+        def __init__(self, notes):
+            if notes is not None:
+                self.notes = notes
+
+    assert tablet_journey.driver_notes(_Fake(["clean=ok(records 空；config.json 不在)"])) == {
+        "notes": ["clean=ok(records 空；config.json 不在)"]}
+    assert tablet_journey.driver_notes(_Fake([])) == {}
+    assert tablet_journey.driver_notes(_Fake(None)) == {}

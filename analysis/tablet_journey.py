@@ -224,6 +224,18 @@ def _open_embedded(lib: Path | None, seed: int, args: argparse.Namespace) -> Ite
         app.close()
 
 
+def driver_notes(app: Any) -> dict[str, Any]:
+    """设备侧读数的落点（票 06 补口）：`DeviceApp.notes` 里是「干净一局」的三档读数
+    （`clean=ok(…)` / `clean=skipped(keep)` / `clean=unreadable(…)`）。
+
+    为什么要进旅程报告：2026-12-01 真机两连跑卡在 `first_run` 第 27 步，第一件要回答的事
+    就是「这一趟到底清没清」——读数只在 `DeviceApp` 的对象上，报告里没有，就得回头翻代码。
+    `uiapp.App`（sim / 调试壳）没有 `notes`，那时返回空 dict，报告形状不变。
+    """
+    notes = list(getattr(app, "notes", None) or [])
+    return {"notes": notes} if notes else {}
+
+
 def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
             args: argparse.Namespace) -> dict[str, Any]:
     allow = _allow()
@@ -243,6 +255,8 @@ def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
     try:
         with opener as app:
             probes = probe_mod.Probes(app)
+            if mode != "sim":                      # 设备侧读数：清没清、包名、端口（票 06）
+                result["driver"] = driver_notes(app)
             for index, step in enumerate(spec.get("steps") or [], 1):
                 op = str(step.get("op"))
                 touched = time.perf_counter()
