@@ -145,8 +145,11 @@ def test_closing_the_browser_kills_the_whole_process_tree(page_url):
         profile = b.profile_dir
         assert _profile_processes(profile) > 0, "第 %d 轮：浏览器没真的起进程" % round_no
         b.close()
-        deadline = time.time() + 10
+        # 30 s（原来 10 s）：满载时一轮要收 GPU / renderer / utility 好几个进程，而每次计数本身
+        # 要起一次 `wmic`（机器忙时一次就 1–2 s），10 s 只够采样几次 —— 2026-12-01 的 `--lane full`
+        # 在 `full-heavy` 这一步上就是这么红的（单跑 22 s 绿）。判据不变，只把「等多久」放宽。
+        deadline = time.time() + 30
         while time.time() < deadline and _profile_processes(profile) > 0:
-            time.sleep(0.2)
+            time.sleep(0.3)
         left = _profile_processes(profile)
-        assert left == 0, "第 %d 轮关掉之后这个 profile 还剩 %d 个进程" % (round_no, left)
+        assert left == 0, "第 %d 轮关掉之后这个 profile 还剩 %d 个进程（等了 30 s）" % (round_no, left)

@@ -684,10 +684,15 @@ def step_note_reason(g: Gate) -> str:
            "markers[].has_reason：期望 true，实际 %r" % saved().get("has_reason"))
     # 图上那一颗标记也要跟着长圆点：按 **seq** 找元素（四个标记挨得近，DOM 顺序≠seq 顺序）
     marker_sel = '[data-id="chart.marker"][data-seq="%s"]' % seq
-    expect(app.wait_until(
-        lambda: app.attr(marker_sel, "data-has-reason") == "1", timeout=30),
-        "chart.marker[data-seq=%s][data-has-reason]：期望 1（有理由才有小圆点），实际 %r"
-        % (seq, app.attr(marker_sel, "data-has-reason")))
+    marker_ok = app.wait_until(
+        lambda: app.attr(marker_sel, "data-has-reason") == "1", timeout=30)
+    if not marker_ok:
+        # **只在红的时候再读一次**：`expect(cond, detail)` 的 detail 是立刻求值的，写成
+        # `expect(app.wait_until(...), "…%r" % (app.attr(...),))` 会在等到终态之后立刻又读一次 DOM，
+        # 落进 docs/05 §6 的 50 ms 窗口（2026-12-01 的 `--lane full` 就这么记了一次 early_read 而判红：
+        # `attr([data-id="chart.marker"][data-seq="4"])` 47.0 ms）。
+        raise StepFail("chart.marker[data-seq=%s][data-has-reason]：期望 1（有理由才有小圆点），实际 %r"
+                       % (seq, app.attr(marker_sel, "data-has-reason")))
     expect(app.wait_until(lambda: not app.visible("note.bubble"), timeout=30),
            "note.save 之后：期望气泡收起")
 
