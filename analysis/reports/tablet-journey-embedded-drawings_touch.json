@@ -1,0 +1,480 @@
+{
+ "kind": "tablet-journey",
+ "mode": "device",
+ "form": "embedded",
+ "profile": {
+  "viewport": {
+   "w": 1363,
+   "h": 909
+  },
+  "dpr": 2.5
+ },
+ "journeys": [
+  {
+   "name": "drawings_touch",
+   "title": "平板画线：工具轨 → 准星取点 → 连续线段 → 选中拖手柄 → 删除与撤销",
+   "mode": "device",
+   "ok": false,
+   "blocked": null,
+   "steps": [
+    {
+     "n": 1,
+     "op": "wait_screen",
+     "status": "pass",
+     "detail": "屏幕 home（10 ms）",
+     "ms": 9,
+     "target": "home"
+    },
+    {
+     "n": 2,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 train.start → 349 ms 生效",
+     "ms": 417,
+     "target": "train.start"
+    },
+    {
+     "n": 3,
+     "op": "expect_text",
+     "status": "pass",
+     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 7 ms）",
+     "ms": 7,
+     "target": "status.progress"
+    },
+    {
+     "n": 4,
+     "op": "expect_snapshot",
+     "status": "pass",
+     "detail": "快照 chart.drawings = '...'（等 365 ms）",
+     "ms": 365,
+     "target": ""
+    },
+    {
+     "n": 5,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 01-live.png",
+     "ms": 385,
+     "target": "01-live"
+    },
+    {
+     "n": 6,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 draw.rail.h",
+     "ms": 65,
+     "target": "draw.rail.h"
+    },
+    {
+     "n": 7,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.draw.armedTool() = 'horizontal'（等 354 ms）",
+     "ms": 354,
+     "target": ""
+    },
+    {
+     "n": 8,
+     "op": "expect_visible",
+     "status": "pass",
+     "detail": "mark.hint 可见",
+     "ms": 11,
+     "target": "mark.hint"
+    },
+    {
+     "n": 9,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.42, 0.30)",
+     "ms": 123,
+     "target": ""
+    },
+    {
+     "n": 10,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 7 ms）",
+     "ms": 7,
+     "target": ""
+    },
+    {
+     "n": 11,
+     "op": "expect_text",
+     "status": "pass",
+     "detail": "chart.drawings = '画线 1 条（撤销 1）'（等 9 ms）",
+     "ms": 9,
+     "target": "chart.drawings"
+    },
+    {
+     "n": 12,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 draw.rail.polyline",
+     "ms": 74,
+     "target": "draw.rail.polyline"
+    },
+    {
+     "n": 13,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.draw.armedTool() = 'polyline'（等 318 ms）",
+     "ms": 318,
+     "target": ""
+    },
+    {
+     "n": 14,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.30, 0.30)",
+     "ms": 71,
+     "target": ""
+    },
+    {
+     "n": 15,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.45, 0.22)",
+     "ms": 73,
+     "target": ""
+    },
+    {
+     "n": 16,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.60, 0.34)",
+     "ms": 102,
+     "target": ""
+    },
+    {
+     "n": 17,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.60, 0.34)",
+     "ms": 91,
+     "target": ""
+    },
+    {
+     "n": 18,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.draw.isArmed() = 'false'（等 7 ms）",
+     "ms": 7,
+     "target": ""
+    },
+    {
+     "n": 19,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 65 ms）",
+     "ms": 65,
+     "target": ""
+    },
+    {
+     "n": 20,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings[1] = '3'（等 10 ms）",
+     "ms": 10,
+     "target": ""
+    },
+    {
+     "n": 21,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 02-two-drawings.png",
+     "ms": 757,
+     "target": "02-two-drawings"
+    },
+    {
+     "n": 22,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.53, 0.28)",
+     "ms": 89,
+     "target": ""
+    },
+    {
+     "n": 23,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "!!JJS.draw.selection() = 'true'（等 11 ms）",
+     "ms": 11,
+     "target": ""
+    },
+    {
+     "n": 24,
+     "op": "expect_visible",
+     "status": "pass",
+     "detail": "draw.sel.bar 可见",
+     "ms": 13,
+     "target": "draw.sel.bar"
+    },
+    {
+     "n": 25,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "(() => { const IDS = ['draw.sel. = 'true'（等 10 ms）",
+     "ms": 10,
+     "target": ""
+    },
+    {
+     "n": 26,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "(() => { const bar = Array.from( = 'true'（等 11 ms）",
+     "ms": 11,
+     "target": ""
+    },
+    {
+     "n": 27,
+     "op": "touch_drag",
+     "status": "pass",
+     "detail": "拖 (436,344)→(436,362)",
+     "ms": 222,
+     "target": ""
+    },
+    {
+     "n": 28,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.undo_depth  = 'true'（等 68 ms）",
+     "ms": 68,
+     "target": ""
+    },
+    {
+     "n": 29,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 draw.sel.delete",
+     "ms": 90,
+     "target": "draw.sel.delete"
+    },
+    {
+     "n": 30,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 68 ms）",
+     "ms": 68,
+     "target": ""
+    },
+    {
+     "n": 31,
+     "op": "expect_visible",
+     "status": "pass",
+     "detail": "draw.snackbar 可见",
+     "ms": 11,
+     "target": "draw.snackbar"
+    },
+    {
+     "n": 32,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 draw.snackbar.undo",
+     "ms": 70,
+     "target": "draw.snackbar.undo"
+    },
+    {
+     "n": 33,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 383 ms）",
+     "ms": 383,
+     "target": ""
+    },
+    {
+     "n": 34,
+     "op": "expect_text",
+     "status": "pass",
+     "detail": "chart.drawings = '画线 2 条（撤销 4）'（等 9 ms）",
+     "ms": 9,
+     "target": "chart.drawings"
+    },
+    {
+     "n": 35,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 03-after-undo.png",
+     "ms": 734,
+     "target": "03-after-undo"
+    },
+    {
+     "n": 36,
+     "op": "probe",
+     "status": "pass",
+     "detail": "探针：量 241 次 / 跳 4 次 / 发现 0 条",
+     "ms": 72,
+     "target": "final"
+    }
+   ],
+   "geometry": [
+    {
+     "step": 1,
+     "op": "wait_screen",
+     "screen": "home",
+     "summary": {
+      "viewport": {
+       "w": 909,
+       "h": 1363,
+       "dpr": 2.5
+      },
+      "screen": "home",
+      "panes": {
+       "main": null,
+       "vol": null,
+       "sub": null
+      },
+      "floors": {
+       "main": 280.0,
+       "vol": 44.0,
+       "sub": 96.0
+      },
+      "axis_bottom": null,
+      "doc": {
+       "h": 1363,
+       "viewport_h": 1363
+      },
+      "render_scale": null,
+      "touch": "true",
+      "targets": {
+       "total": 12,
+       "small": [],
+       "in_bar": []
+      }
+     },
+     "failures": []
+    },
+    {
+     "step": 3,
+     "op": "expect_text",
+     "screen": "live",
+     "summary": {
+      "viewport": {
+       "w": 909,
+       "h": 1363,
+       "dpr": 2.5
+      },
+      "screen": "live",
+      "panes": {
+       "main": 653.4,
+       "vol": 141.57,
+       "sub": 266.03
+      },
+      "floors": {
+       "main": 280.0,
+       "vol": 44.0,
+       "sub": 96.0
+      },
+      "axis_bottom": 1262.2,
+      "doc": {
+       "h": 1363,
+       "viewport_h": 1363
+      },
+      "render_scale": "2",
+      "touch": "true",
+      "targets": {
+       "total": 40,
+       "small": [],
+       "in_bar": [
+        {
+         "id": "order.buy",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "order.sell",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "order.short",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "order.cover",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "order.hold",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.next",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.play",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.speed.1",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.speed.2",
+         "w": 104,
+         "h": 68,
+         "inView": false,
+         "hit": "offview"
+        },
+        {
+         "id": "replay.speed.4",
+         "w": 104,
+         "h": 68,
+         "inView": false,
+         "hit": "offview"
+        },
+        {
+         "id": "session.finish",
+         "w": 106,
+         "h": 68,
+         "inView": false,
+         "hit": "offview"
+        }
+       ]
+      }
+     },
+     "failures": [
+      "909x1363：操作按钮 replay.speed.2 不在视口里（点不到）",
+      "909x1363：操作按钮 replay.speed.4 不在视口里（点不到）",
+      "909x1363：操作按钮 session.finish 不在视口里（点不到）"
+     ]
+    }
+   ],
+   "clicks": 12,
+   "seconds": 10.9,
+   "steps_total": 36,
+   "findings": {
+    "total": 0,
+    "high": []
+   },
+   "geometry_failures": [
+    "909x1363：操作按钮 replay.speed.2 不在视口里（点不到）",
+    "909x1363：操作按钮 replay.speed.4 不在视口里（点不到）",
+    "909x1363：操作按钮 session.finish 不在视口里（点不到）"
+   ]
+  }
+ ],
+ "verdict": "fail"
+}

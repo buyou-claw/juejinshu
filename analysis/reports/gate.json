@@ -1,17 +1,17 @@
 {
  "version": "1.0",
- "lane": "full",
+ "lane": "docs,fast",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-11-30T06:25:47+08:00",
- "finished_at": "2026-11-30T06:36:25+08:00",
- "duration_ms": 637051,
+ "started_at": "2026-12-01T22:09:35+08:00",
+ "finished_at": "2026-12-01T22:11:07+08:00",
+ "duration_ms": 92173,
  "git": {
-  "branch": "v0.7-integration",
-  "head": "d75f7c5",
+  "branch": "v0.8-integration",
+  "head": "dddbe88",
   "dirty": "1",
-  "head_after": "d75f7c5"
+  "head_after": "dddbe88"
  },
  "stale": false,
  "seed": null,
@@ -33,7 +33,7 @@
    "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 1622,
+   "duration_ms": 1710,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
@@ -43,77 +43,25 @@
    "selector": "docs",
    "report": null,
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（400 条检查）\n"
+   "output_tail": "[ok] 文档与代码对齐（410 条检查）\n"
   },
   {
-   "name": "full",
+   "name": "fast",
    "kind": "pytest",
    "ok": true,
    "exit": 0,
-   "duration_ms": 510115,
-   "passed": 1619,
+   "duration_ms": 90408,
+   "passed": 1622,
    "failed": 0,
-   "skipped": 2,
+   "skipped": 1,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short",
+   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
    "report": null,
    "env_reason": null,
    "failed_ids": [],
-   "output_tail": "%]\n.....................................                                    [100%]\n============================== warnings summary ===============================\nanalysis/tests/test_accept_host.py: 1 warning\nanalysis/tests/test_accept_run.py: 3 warnings\nanalysis/tests/test_canvas_dpr.py: 1 warning\nanalysis/tests/test_cdp_smoke.py: 7 warnings\nanalysis/tests/test_csv_ui.py: 1 warning\nanalysis/tests/test_data_home_section.py: 2 warnings\nanalysis/tests/test_draw_ui.py: 1 warning\nanalysis/tests/test_expiry_ui.py: 1 warning\nanalysis/tests/test_home_no_data.py: 1 warning\nanalysis/tests/test_indicators_ui.py: 3 warnings\nanalysis/tests/test_live_ui.py: 1 warning\nanalysis/tests/test_menu_ui.py: 4 warnings\nanalysis/tests/test_minute_lazy_ui.py: 1 warning\nanalysis/tests/test_note_ui.py: 1 warning\nanalysis/tests/test_order_fraction.py: 1 warning\nanalysis/tests/test_order_ui.py: 1 warning\nanalysis/tests/test_pack_chart_ui.py: 1 warning\nanalysis/tests/test_replay_ui.py: 1 warning\nanalysis/tests/test_settings_ui.py: 9 warnings\nanalysis/tests/test_settle_ui.py: 1 warning\nanalysis/tests/test_shell_tablet_layout.py: 1 warning\nanalysis/tests/test_shell_ui.py: 3 warnings\nanalysis/tests/test_tablet_contract.py: 2 warnings\nanalysis/tests/test_tablet_draw_touch.py: 12 warnings\nanalysis/tests/test_tablet_gesture.py: 1 warning\nanalysis/tests/test_tablet_hit_targets.py: 1 warning\nanalysis/tests/test_tools_window.py: 1 warning\nanalysis/tests/test_ui_idle_redraw.py: 1 warning\nanalysis/tests/test_uiapp_reset.py: 1 warning\nanalysis/tests/test_uiapp_smoke.py: 5 warnings\n  E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\cdp.py:241: DeprecationWarning: connect() must be used as a context manager: with connect(...) as websocket: ...; alternatively, use websocket = connect(..., legacy=True) to connect directly\n    self._ws.send(json.dumps({\"id\": msg_id, \"method\": method,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1619 passed, 2 skipped, 70 warnings in 509.09s (0:08:29)\n"
-  },
-  {
-   "name": "e2e",
-   "kind": "accept",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 63293,
-   "passed": 39,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "accept",
-   "report": "analysis/reports/accept_v0.json",
-   "env_reason": null,
-   "output_tail": "跟着画/擦）\n  ✓ menu.indicator_params     83 ms  右键「指标参数」直达面板；SAR.N：4 → 7\n  ✓ menu.overlay             125 ms  大盘对照 {'index': 'sh000001', 'label': '上证指数', 'covered': False, 'base_index': 0, 'ratios': [], 'pct': [], 'first\n  ✓ menu.chart_settings       59 ms  图表设置可开可改可关（主图 60% · VOL 13% · MACD 27%；线宽 1.5）\n  ✓ menu.draw                207 ms  菜单 19 项（画线 11）；menu.draw.trend 画出 1 条（2 点）→ 撤销回 0 条\n  ✓ tools.trade_history       43 ms  交易记录 4 行 × 8 列：时间/动作/价格/数量/金额/费用/理由/操作（票 10 追加：操作）\n  ✓ tools.journal             29 ms  交易日志 1 行（与 trades[].reason 同源）\n  ✓ csv.export               140 ms  交易记录-20261130-063431.csv：5 行 × 15 列（序号…交易理由）\n  ✓ session.expiry         43289 ms  第 346/346 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）\n  ✓ session.finish           373 ms  三选一 → 结算，phase=reviewing（游标锁在 345）\n  ✓ settle.summary            88 ms  -0.01%｜跨度 346 天 · 持仓 3 天 · 4 笔｜6 项 ['50.00%', '0.064', '-0.01%', '4', '346 天', '343']｜结算页导出 交易记录-20261130-0635\n  ✓ settle.full_stats         48 ms  14 项展开：¥499,954.10 / ¥0.00 / ¥499,954.10 / -¥45.90 / -0.01% / -0.01%\n  ✓ settle.jump              123 ms  点第 2 行 → 第 5 根（session.index 与 markers[].index 同套）\n  ✓ tools.orig_detail         36 ms  原版明细 1 行 × 11 列（只读 · C:\\Users\\Administra）\n  ✓ archive.list              69 ms  首页 1 行存档（'2026-11-30 · 346 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…\n  ✓ archive.resume           909 ms  重起 373 ms → 续训接上第 345 根 → 放弃回 idle\n  ✓ archive.pack             646 ms  包 B1.zip（3 项）→ 删 → 导入：收益率 -0.0092 一致\n  ✓ archive.delete           360 ms  取消不动、确认才删（1 → 0）\n  ✓ settings.four            352 ms  四段都切过：appearance/training/data/about；费率 0.003 → 0.004\n  ✓ theme.daynight            35 ms  日 rgb(243, 245, 249) → 夜 rgb(11, 18, 32) → 日（只换颜色，屏不变）\n  ✓ theme.persist           1108 ms  调色 accent #e8467c → #123456：落 theme.json、重起后仍在\n  ✓ ui.tablet_buttons       2958 ms  12 个按钮：最小高 68 / 最小宽 104（规格高 68 / 宽 104；docs/00 §6 的下限 64dp）\n[accept_v0] 全绿｜失败 0 步｜覆盖 39/39｜62826 ms｜seed=578392080｜HEAD=d75f7c5｜报告 E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\accept_v0.json\n"
-  },
-  {
-   "name": "journey",
-   "kind": "journey",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 56688,
-   "passed": 6,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "journey",
-   "report": "analysis/reports/journey.json",
-   "env_reason": null,
-   "output_tail": "图 04-zoom-pull-left.png\n  ✓ 36 expect_eval      0 ms  JJS.state.snap.chart.bars.length = 'true'（等 0 ms）\n  ✓ 37 expect_eval      0 ms  JJS.state.snap.chart.zoom.total  = 'true'（等 0 ms）\n  ✓ 38 expect_eval      0 ms  JJS.state.snap.chart.zoom.visibl = 'true'（等 0 ms）\n  ✓ 39 click           53 ms  点 order.buy → 47 ms 生效\n  ✓ 40 fill           232 ms  order.qty ← '100'\n  ✓ 41 click           76 ms  点 order.submit → 68 ms 生效\n  ✓ 42 shot           228 ms  截图 05-position.png\n  ✓ 43 expect_snapshot    30 ms  快照 trades = '...'（等 30 ms）\n  ✓ 44 click           94 ms  点 session.finish → 64 ms 生效\n  ✓ 45 click           89 ms  点 confirm.settle → 77 ms 生效\n  ✓ 46 shot           201 ms  截图 06-settle.png\n  ✓ 47 expect_text      0 ms  settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'（等 0 ms）\n  ✓ 48 expect_snapshot    35 ms  快照 trades = '...'（等 35 ms）\n  ✓ 49 expect_text      0 ms  settle.marker.price = '5.87'（等 0 ms）\n  ✓ 50 probe            2 ms  探针：量 369 次 / 跳 0 次 / 发现 17 条\n[journey] intraday 绿｜50 步｜点 32｜6.4s｜量 395 跳 0｜high 0 / medium 5 / low 0\n[journey] theme_keys   换主题 + 键盘开局：不点鼠标也能走到训练屏（资源库=E:\\ai_project\\trader-pratice\\resource_lib）\n  ✓  1 wait_screen      9 ms  屏幕 home（9 ms）\n  ✓  2 expect_eval      0 ms  document.body.dataset.theme = 'day'（等 0 ms）\n  ✓  3 shot           343 ms  截图 01-home-day.png\n  ✓  4 click           21 ms  点 theme.toggle → 3 ms 生效\n  ✓  5 expect_eval      4 ms  document.body.dataset.theme = 'night'（等 4 ms）\n  ✓  6 expect_eval      6 ms  (getComputedStyle(document.body) = '#0b1220'（等 6 ms）\n  ✓  7 shot           276 ms  截图 02-home-night.png\n  ✓  8 press          169 ms  按 Enter → 167 ms 生效\n  ✓  9 expect_eval      0 ms  document.body.dataset.theme = 'night'（等 0 ms）\n  ✓ 10 shot           230 ms  截图 03-live-night.png\n  ✓ 11 probe            2 ms  探针：量 164 次 / 跳 0 次 / 发现 8 条\n[journey] theme_keys 绿｜11 步｜点 2｜2.9s｜量 219 跳 0｜high 0 / medium 4 / low 0\n[journey] 全绿｜6/6 条｜243 步｜点 409 次｜56.3s｜high 0 medium 26 low 0｜报告 E:\\ai_project\\juejinshu-wt\\_integration\\analysis\\reports\\journey.json\n",
-   "high": 0
-  },
-  {
-   "name": "tablet780",
-   "kind": "tablet_journey",
-   "ok": true,
-   "exit": 0,
-   "duration_ms": 5187,
-   "passed": 0,
-   "failed": 0,
-   "skipped": 0,
-   "errors": 0,
-   "retries": null,
-   "instances": null,
-   "selector": "tablet_journey",
-   "report": null,
-   "env_reason": null,
-   "output_tail": "h\n  ✓  7 expect_eval      0 ms  JJS.draw.armedTool() = 'horizontal'（等 0 ms）\n  ✓  8 expect_visible     1 ms  mark.hint 可见\n  ✓  9 click_chart     40 ms  点画布 (0.42, 0.30)\n  ✓ 10 expect_eval    145 ms  JJS.state.snap.chart.drawings.ma = 'horizontal'（等 145 ms）\n  ✓ 11 expect_text      1 ms  chart.drawings = '画线 1 条（撤销 1）'（等 1 ms）\n  ✓ 12 click           11 ms  点 draw.rail.polyline\n  ✓ 13 expect_eval      0 ms  JJS.draw.armedTool() = 'polyline'（等 0 ms）\n  ✓ 14 click_chart     23 ms  点画布 (0.30, 0.30)\n  ✓ 15 click_chart     18 ms  点画布 (0.45, 0.22)\n  ✓ 16 click_chart     15 ms  点画布 (0.60, 0.34)\n  ✓ 17 click_chart     14 ms  点画布 (0.60, 0.34)\n  ✓ 18 expect_eval    149 ms  JJS.draw.isArmed() = 'false'（等 149 ms）\n  ✓ 19 expect_eval      1 ms  JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 1 ms）\n  ✓ 20 expect_eval      0 ms  JJS.state.snap.chart.drawings[1] = '3'（等 0 ms）\n  ✓ 21 shot           222 ms  截图 02-two-drawings.png\n  ✓ 22 click_chart     15 ms  点画布 (0.53, 0.28)\n  ✓ 23 expect_eval      0 ms  !!JJS.draw.selection() = 'true'（等 0 ms）\n  ✓ 24 expect_visible     2 ms  draw.sel.bar 可见\n  ✓ 25 expect_eval     21 ms  (() => { const IDS = ['draw.sel. = 'true'（等 21 ms）\n  ✓ 26 expect_eval      2 ms  (() => { const bar = Array.from( = 'true'（等 2 ms）\n  ✓ 27 touch_drag     282 ms  拖 (640,216)→(640,234)\n  ✓ 28 expect_eval     73 ms  JJS.state.snap.chart.undo_depth  = 'true'（等 73 ms）\n  ✓ 29 click            8 ms  点 draw.sel.delete\n  ✓ 30 expect_eval     73 ms  JJS.state.snap.chart.drawings.ma = 'horizontal'（等 73 ms）\n  ✓ 31 expect_visible     1 ms  draw.snackbar 可见\n  ✓ 32 click            7 ms  点 draw.snackbar.undo\n  ✓ 33 expect_eval     79 ms  JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 79 ms）\n  ✓ 34 expect_text      2 ms  chart.drawings = '画线 2 条（撤销 4）'（等 2 ms）\n  ✓ 35 shot           228 ms  截图 03-after-undo.png\n  ✓ 36 probe            4 ms  探针：量 241 次 / 跳 4 次 / 发现 0 条\n[tablet-journey] 绿 → analysis\\reports\\tablet-journey-780.json\n  drawings_touch 步 36/36 点 12 次 4.9 s\n"
+   "output_tail": "........................................................................ [  4%]\n........................................................................ [  8%]\n........................................................................ [ 13%]\n........................................................................ [ 17%]\n........................................................................ [ 22%]\n........................................................................ [ 26%]\n........................................................................ [ 31%]\n........................................................................ [ 35%]\n........................................................................ [ 39%]\n........................................................................ [ 44%]\n........................................................................ [ 48%]\n........................................................................ [ 53%]\n........................................................................ [ 57%]\n........................................................................ [ 62%]\n........................................................................ [ 66%]\n..s..................................................................... [ 70%]\n........................................................................ [ 75%]\n........................................................................ [ 79%]\n........................................................................ [ 84%]\n........................................................................ [ 88%]\n........................................................................ [ 93%]\n........................................................................ [ 97%]\n.......................................                                  [100%]\n1622 passed, 1 skipped, 207 deselected in 89.32s (0:01:29)\n"
   }
  ],
  "failures": [],
@@ -124,6 +72,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "full"
+  "lane_env": "docs,fast"
  }
 }
