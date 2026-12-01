@@ -36,7 +36,7 @@
 |---|---|---|
 | `python analysis\accept_v0.py` | **验收门**：39 步真点击走完一局，退出码即结论（`0` 全绿 / `1` 产品红 / `2` 环境失败：浏览器掉线或被慢机饿死） | 1–2 分钟 |
 | `python analysis\accept_v0.py --selfcheck` | 证明门有牙齿：跑到 `chart.daily` 故意改坏一条断言，必须变红 | **4–5 秒**（`only_until` 只跑到第 6 步；`--lane teeth` 就是它） |
-| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `pytest` / `ui` / `e2e` / `teeth` / `journey` / `full` / `soak` / `doctor`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒；`--lane pytest --k` 只给 `not heavy` 那一步，见 `adr/0019`）；**默认迭代门是 `--lane fast`**（**1622 条**，2026-12-01 收口实跑：1622 passed / 0 failed / 1 skipped，107 s；`tablet-p3b` 把数据包的五码坏包、f32 投影等价、打包器 19 条与空态两条纯函数判据都放进了这条车道）；`ui` 车道含**平板契约** 12 条 + P2 触摸层 24 条（手势 6 / 画线 12 / 命中清账 6；`docs/05` §12–13） | docs 1.6 s / fast 60–100 s / ui 202 条 360 s（负载下）/ e2e 75–90 s |
+| `python analysis\gate.py --lane <车道>` | **唯一入口**：`docs` / `fast` / `pytest` / `ui` / `e2e` / `teeth` / `journey` / `full` / `soak` / `doctor`，选 → 跑 → 判 → 写 `analysis/reports/gate.json`，退出码 0/1/2 与门同口径；`--changed` 按 `docs/05` §7 自动选；`--k` 透传 `pytest -k`（造一次失败几秒；`--lane pytest --k` 只给 `not heavy` 那一步，见 `adr/0019`）；**默认迭代门是 `--lane fast`**（**1623 条**，2026-12-01 收口实跑：1623 passed / 0 failed / 1 skipped，100 s；`tablet-p3b` 把数据包的五码坏包、f32 投影等价、打包器 19 条与空态两条纯函数判据都放进了这条车道）；`ui` 车道含**平板契约** 12 条 + P2 触摸层 24 条（手势 6 / 画线 12 / 命中清账 6；`docs/05` §12–13） | docs 1.6 s / fast 60–100 s / ui 202 条 360 s（负载下）/ e2e 75–90 s |
 | `python analysis\gate.py --lane pytest` | **只问「全量用例绿不绿」**（票 05）：跑全量 `analysis/tests` —— 一条不落（`-m "not heavy"` + `-m heavy` 两步合起来 = 全量，含 `slow`），不跑 `docs` / `e2e` / `journey` / `tablet780`；退出码与门同口径。`full` 的 pytest 那一段就是同一对步，两条合起来条数相等；`--timeout` 兜底在这条车道上放宽到 1800 s（600 s 会误杀 10 分钟的全量） | **10–12 min**（2026-12-01 实测：**517.6 s**，1666 passed + 2 skipped；R1 又加了 13 条判据用例，`full` 那一段同量级） |
 | `python analysis\gate.py --lane doctor` | **环境体检五条**（票 02）：解释器版本 = `.python-version`、依赖写进了 `pyproject.toml`（pytest / websockets / **numpy**）、这个解释器真能 import 它们、`core.hooksPath` 指向**本仓库**的 `.githooks`（绝对路径相等：指到别的仓库也算红）、资源库四跳能找到；全过退 0，否则退 2 并**逐条**说缺什么（怎么补写在同一行里）。只在显式写 `--lane doctor` 时跑，别的车道一条都不带它 | **0.2 s**（2026-11-30 实测，五条全绿） |
 | `python analysis\gate.py --lane teeth` | **证明门有牙齿**：`accept_v0 --selfcheck` —— 跑到 `chart.daily` 改坏一条断言，门必须红；把 selfcheck 的改坏动作弄失效则必须退 1（双向都实测过）；另跑 `-m "gate and not slow"` 那 **302** 条轻用例 | **17.7 s**（2026-12-01 收口实测：selfcheck 5.1 + 12.6 s pytest，302 passed） |
@@ -51,7 +51,7 @@
 | `python tools\exp.py --check --all` | **体验自检**（不是验收门）：7 个场景各起一次内核 → `/api/snapshot` → 需要开局的再发 `train.start`，退出码 0/1/2；不开窗口 | **4 秒**（实测 4.1–4.3 s，7/7） |
 | `start.cmd` / `python tools\exp.py <场景>` | **体验启动**：定位资源库（含 v1 主 clone 那一跳）+ 场景预设 + 开 Edge 应用窗；场景与排障见 `docs/06` | 起窗即用 |
 
-**表里的数字只在收口提交里更新一次**：`fast` **1622** 条 / `ui` 202 条 / `check_docs` **410** 条 /
+**表里的数字只在收口提交里更新一次**：`fast` **1623** 条 / `ui` 202 条 / `check_docs` **410** 条 /
 `teeth` **302** 条 / `drawings_touch` 36 步都是 **2026-12-01 收口那一跑**在集成分支上的读数
 （`full` 两步合起来 **1873** 条＝1873 passed + 2 skipped，697.1 s）—— 平时跑门**不改文档**
 （每加一条用例都要改三处，改本身就成了新的不一致源）；要判「文档旧了还是门漏了」，看这一次
