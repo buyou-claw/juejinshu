@@ -404,3 +404,32 @@ def test_commit_msg_runs_no_python_at_all(tmp_path):
                extra_env={"JJS_PYTHON": str(recorder), "JJS_RECORD": str(record)})
     assert done.returncode == 0, (done.stdout, done.stderr)
     assert not record.exists(), "commit-msg 不该起 python（也不该起 $JJS_PY）"
+
+
+def test_doctor_reds_when_the_lib_is_found_but_the_env_var_is_missing(tmp_path):
+    """库能找到 ≠ 门里的**子进程**能找到（2026-12-01 `--lane full` 的那次红）。
+
+    `analysis/tests/conftest.py` 在 `YF_RESOURCE_LIB` 没设时会从 `v1_golden.LIB_PATH` 桥接一份
+    —— 那只对 **pytest 进程**生效。`--lane e2e` / `journey` / `full` 起的是子进程（`accept_v0.py`、
+    `journey.py`），它们只看环境变量。于是体检五条全绿、而 `full` 红在 4 步 + 6 skipped。
+
+    判据：解析到库、但两个环境变量都没设 → 第 5 条**红**，并把要敲的那条命令给出来。
+    """
+    root = _fake_root(tmp_path)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "coverage.db").write_text("x", encoding="utf-8")
+    checks = gate.doctor_checks(root, env={}, version=(3, 12, 14), available=gate.DOCTOR_DEPS,
+                                hooks_path=".githooks", resolve=lambda: lib)
+    last = checks[-1]
+    assert last.name == "资源库四跳"
+    assert last.ok is False, last.detail
+    assert "YF_RESOURCE_LIB" in last.detail and str(lib) in last.detail
+    assert "子进程" in last.detail
+    assert gate.doctor_exit(checks) == 2
+
+    # 设了环境变量就是绿（同一条解析，只是「子进程也能看见」）
+    ok_checks = gate.doctor_checks(root, env={"YF_RESOURCE_LIB": str(lib)}, version=(3, 12, 14),
+                                   available=gate.DOCTOR_DEPS, hooks_path=".githooks",
+                                   resolve=lambda: lib)
+    assert ok_checks[-1].ok is True

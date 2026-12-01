@@ -554,6 +554,18 @@ def doctor_checks(root: Path | None = None, *,
         if hit is None or Path(hit[1]) != Path(live):
             detail += "（体检自己的四跳给出 %s —— 两处解析分叉了，改 gate.resource_lib_hops）" % (
                 "都没有" if hit is None else hit[1])
+        env_names = ("YF_RESOURCE_LIB", "JJS_RESOURCE_LIB")
+        if not any(env.get(name, "").strip() for name in env_names):
+            # 库能找到 ≠ 门里的**子进程**能找到：`--lane e2e` / `journey` / `full` 起的是新进程，
+            # `analysis/tests/conftest.py` 那条「从 v1_golden 桥接 `YF_RESOURCE_LIB`」只对 pytest
+            # 进程生效。2026-12-01 的 `--lane full` 就是这么红的：体检五条全绿，而 e2e 4 步红
+            # （archive.delete / settings.four / theme.daynight / theme.persist）+ 6 skipped。
+            checks.append(Check("资源库四跳", False,
+                                detail + "；**但 `YF_RESOURCE_LIB` / `JJS_RESOURCE_LIB` 都没设** —— "
+                                "`--lane e2e` / `journey` / `full` 起的是子进程，看不到 conftest 的桥接，"
+                                "那几步会缺库（`requires_lib` 用例 skip、门本体报 RESOURCE_MISSING）→ "
+                                "设 `$env:YF_RESOURCE_LIB=%s`" % live))
+            return checks
         checks.append(Check("资源库四跳", True, detail))
     else:
         detail = ("四跳都没有可用的库（%s）→ 设 `$env:YF_RESOURCE_LIB` 指到 resource_lib；"
