@@ -20,3 +20,6 @@ analysis/reports/journey/
 # 界面审核图库的中间件（design/ui-audit/shots/*.png 是成品，raw 可重跑）
 design/ui-audit/shots/raw/
 design/ui-audit/shots/
+# 抖动排查现场（.scratch 里只留结论文档，如 gate/design.md）：run*/ 是每次重跑的应用日志、
+# soak-*.log / tenx-*.log 是连跑读数、probe_*.py 是一次性探针 —— 全都能重跑，入库只是噪声。
+.scratch/flake/
