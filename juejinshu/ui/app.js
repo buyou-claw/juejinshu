@@ -74,6 +74,12 @@
     archiveId: null,
     /* 内核提示条看过的序号：同一条只弹一次（`docs/03` §7 的 `ui.toast`） */
     toastSeq: 0,
+    /* 成交反馈（04）：这一局已经认过账的成交序号、已经播过入场的那些、数量闪的定时器。
+       `feedbackGame` 是「认账的是哪一局」——换局（含读档进来）第一帧只认账不播。 */
+    feedbackGame: null,
+    tradeSeqs: {},
+    markerEntered: {},
+    qtyFlashTimer: 0,
     /* 重绘闸：门/C 端在派发一次真实输入前后把它按住，别让 4 Hz 的整屏重绘
        在「读到坐标」和「按下」之间把目标挪走（评审 B2 实测过这个竞态：
        标记盒子被重画挪位，按下落在空处）。只影响渲染时机，不动数据。 */
@@ -704,6 +710,80 @@
     toast(payload.text);
   }
 
+  /* ── 成交反馈（04）：标记 200 ms 入场 + 持仓数量闪一次 ─────────────────
+     票面（`.scratch/tablet-ux-2026-12-03/issues/04-成交反馈.md`）：
+     「标记 200 ms 入场（只做一次，不循环）；`prefers-reduced-motion` 下不动」
+     「持仓数量闪一次（颜色变一下再回来），闪的是数量不是整块面板」。
+
+     数据只有一份来源：快照的 `chart.markers[]`（一笔成交一条，`seq` = 成交序号）。
+     「多了一笔」= 出现一个这一局没见过的 `seq` —— 于是入场只跟**新成交**有关，不跟重绘次数
+     有关（`chart.markers` 每次重绘都会重建 DOM 节点，靠「节点是新的」判断会每帧播一次）。
+     换局（含读档进来）的第一帧只**认账**不播：那是历史成交，不是刚刚成交的。 */
+  var QTY_FLASH_MS = 600;      // 数量闪：颜色去、颜色回；别拖成「一直高亮」
+
+  function reducedMotion() {
+    /* 系统说「减少动态效果」就一个动作都不做（不挂类，CSS 那条 `*{animation:none}` 是兜底） */
+    try {
+      return !!(window.matchMedia
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function markerSeqs(snap) {
+    var rows = (snap && snap.chart && snap.chart.markers) || [];
+    var out = {};
+    rows.forEach(function (m) {
+      if (m && m.seq != null) out[String(m.seq)] = true;
+    });
+    return out;
+  }
+
+  /* 这一笔的标记入场：只挂一次类（`state.markerEntered` 记着播过没有）。
+     标记没画出来（`chart_index` 为 null：窗口外 / 还没揭示）就什么都不做 —— 气泡仍可开。 */
+  function enterMarker(seq) {
+    if (state.markerEntered[seq]) return;
+    state.markerEntered[seq] = true;
+    var node = $('[data-id="chart.marker"][data-seq="' + seq + '"]');
+    if (!node || reducedMotion()) return;
+    node.classList.add("marker-enter");
+    node.setAttribute("data-enter", "1");
+  }
+
+  /* 持仓数量闪一下：颜色变一下再回来（不是把整块面板点亮）。 */
+  function flashQty() {
+    var el = $('[data-test="account.qty"]');
+    if (!el) return;
+    clearTimeout(state.qtyFlashTimer);
+    el.classList.remove("qty-flash");
+    void el.offsetWidth;      // 让「第二笔」的闪真的从头再来（同一类名不会自己重播）
+    el.classList.add("qty-flash");
+    state.qtyFlashTimer = setTimeout(function () {
+      el.classList.remove("qty-flash");
+    }, QTY_FLASH_MS);
+  }
+
+  function syncFillFeedback(snap) {
+    var session = (snap && snap.session) || {};
+    var game = String(session.game_id == null ? "" : session.game_id);
+    var seqs = markerSeqs(snap);
+    if (game !== state.feedbackGame) {          // 换局 / 读档进来：只认账，不播
+      state.feedbackGame = game;
+      state.tradeSeqs = seqs;
+      state.markerEntered = {};
+      return;
+    }
+    var fresh = [];
+    Object.keys(seqs).forEach(function (seq) {
+      if (!state.tradeSeqs[seq]) fresh.push(seq);
+    });
+    state.tradeSeqs = seqs;
+    if (!fresh.length) return;
+    fresh.forEach(enterMarker);
+    flashQty();
+  }
+
   /* ── 渲染：实战（本票只填空值，行为归 04/05/08）────────────────────── */
 
   /* 状态条右上角「统计」：当前盈亏 + 浮盈比例（票 08）。
@@ -1181,6 +1261,8 @@
     // 票 11：`screens.live.js` 只认三选一，二元确认框要在它之后摆正
     renderArchiveConfirm(snap);
     renderKernelToast(snap);
+    // 票 04：成交的那一帧才有活干（标记入场 + 数量闪），历史成交不动
+    syncFillFeedback(snap);
     /* 「画上去的是哪一帧」只在这一帧**全部画完**之后才记（评审 B1）：任一 `render*` 抛错时
        这一帧不算画过，下一拍同一份快照会再画一次（T5「动作要能重试」）。 */
     lastSnapText = text;
