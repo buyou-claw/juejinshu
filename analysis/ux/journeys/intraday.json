@@ -1,9 +1,9 @@
 {
   "name": "intraday",
   "title": "日内一局：切 15 分 → 连推 5 根 → 缩放两端 → 下一单 → 结算",
-  "why": "用户反馈 2 的口径（adr/0012）只有点出来的才算：15 分下一根一根推，交易游标必须停在当天；缩放要能推到最大放大（可见 30 根）与往左拉一屏（多取一屏更早的分钟 K）；再照常下一单、结算。全程鼠标 + 键盘，不碰接口。截图都放在断言之前，失败时报告目录里留下的是「出问题那一刻」的屏。",
+  "why": "用户反馈 2 的口径（adr/0012）只有点出来的才算：15 分下一根一根推，交易游标必须停在当天；缩放要能推到最大放大（可见 30 根）与回到 100%（整段分钟都已在图上，`adr/0020` 起不再有「往左拉一屏」）；再照常下一单、结算。全程鼠标 + 键盘，不碰接口。截图都放在断言之前，失败时报告目录里留下的是「出问题那一刻」的屏。",
   "seed": 42,
-  "budget": {"clicks": 36, "seconds": 180},
+  "budget": {"clicks": 66, "seconds": 180},
   "steps": [
     {"op": "wait_screen", "screen": "home", "ms": 30000},
     {"op": "expect_text", "test": "data.summary", "contains": "资源库就绪", "ms": 20000},
@@ -34,18 +34,16 @@
     {"op": "expect_snapshot", "path": "session.index", "equals": 0},
     {"op": "expect_text", "test": "status.progress", "contains": "第 1 / 313"},
 
-    {"op": "repeat_click", "id": "chart.zoom.in", "times": 18, "every_ms": 40,
-     "until": {"eval": "JJS.state.snap.chart.zoom.visible === 30"}, "ms": 25000},
+    {"op": "repeat_click", "id": "chart.zoom.in", "times": 40, "every_ms": 30,
+     "until": {"eval": "JJS.state.snap.chart.zoom.visible === 30"}, "ms": 30000},
     {"op": "shot", "name": "03-zoom-max"},
     {"op": "expect_snapshot", "path": "chart.zoom.visible", "equals": 30},
-    {"op": "expect_eval", "js": "JJS.state.snap.chart.zoom.pct > 100", "equals": "true"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.bars.length > 3000", "equals": "true"},
+    {"op": "expect_eval", "js": "!('load_ms' in JJS.state.snap.chart)", "equals": "true"},
 
     {"op": "click", "id": "chart.zoom.pct", "until": {"eval": "JJS.state.snap.chart.zoom.visible === JJS.state.snap.chart.zoom.total"}, "ms": 15000},
     {"op": "expect_text", "test": "chart.zoom_label", "equals": "100%"},
-    {"op": "expect_snapshot", "path": "chart.load_ms", "equals": 0},
-    {"op": "click", "id": "chart.zoom.out", "until": {"eval": "JJS.state.snap.chart.load_ms > 0"}, "ms": 25000},
-    {"op": "shot", "name": "04-zoom-pull-left"},
-    {"op": "expect_eval", "js": "JJS.state.snap.chart.bars.length >= 900", "equals": "true"},
+    {"op": "shot", "name": "04-zoom-all"},
     {"op": "expect_eval", "js": "JJS.state.snap.chart.zoom.total === JJS.state.snap.chart.bars.length", "equals": "true"},
     {"op": "expect_eval", "js": "JJS.state.snap.chart.zoom.visible === JJS.state.snap.chart.zoom.total", "equals": "true"},
 

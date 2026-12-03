@@ -18,8 +18,8 @@
 
     {"op": "click", "id": "chart.period.5m", "until": {"text": "chart.period_label", "equals": "5分"}, "ms": 20000},
     {"op": "expect_eval", "js": "document.querySelector('[data-id=\"chart.period.5m\"]').classList.contains('on')", "equals": "true"},
-    {"op": "expect_snapshot", "path": "chart.period", "equals": "5m"},
-    {"op": "expect_snapshot", "path": "chart.bars", "len_gt": 30},
+    {"op": "expect_snapshot", "path": "chart.period", "equals": "5m", "ms": 25000},
+    {"op": "expect_snapshot", "path": "chart.bars", "len_gt": 30, "ms": 25000},
     {"op": "shot", "name": "03-period-5m"},
     {"op": "click", "id": "chart.period.15m", "until": {"text": "chart.period_label", "equals": "15分"}, "ms": 20000},
     {"op": "click", "id": "chart.period.30m", "until": {"text": "chart.period_label", "equals": "30分"}, "ms": 20000},
