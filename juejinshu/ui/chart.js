@@ -7,6 +7,10 @@
      hideDate   隐藏日期时横轴只给 `T-N`（`docs/04` §8 的 ORIGIN_TICK）
      visible    只看尾部 N 根（05 的缩放；缺省 = 全部已揭示）。**裁剪只在这里**：
                 内核给的 `chart.bars` 永远是全量已揭示，别在两边都裁。
+                 票 01（`adr/0020` 决定 4）：8 个级别都是「开局第一根 → 当前游标」的整段，
+                 所以 100% 在 5 分钟档上是上万根。窗口仍然只画视口里的那些根，且当
+                 **一根不到 1px** 时按屏幕列合并（一列一根 1px 蜡烛，见 `mergeColumns`），
+                 节点数跟列数走而不是跟根数走 —— 缩放只改清晰度，不改数据范围。
      lines      [{key,color,kind,data:[v|null,…]}]，主图叠加（MA/BOLL/KTN…）；08 递进来。
                 长度可以给整段已揭示（按可见窗口取尾部对齐），也可以只给可见段 —— 两种都认
 
@@ -263,6 +267,37 @@
     });
   }
 
+  /* 把一段「一根不到 1px」的 bars 按**屏幕列**合并（票 01 / `adr/0020` 决定 4）。
+
+     `xOf(i)` 是第 i 根的中心 x；`Math.round(x)` 相同的根算同一列。合并结果一列一个：
+
+       x    该列的像素中心（`col + 0.5`，1px 竖线才不糊）
+       hi   该列里最高的 high（影线上端）
+       lo   该列里最低的 low（影线下端）
+       o/c  该列**第一根的开盘**与**最后一根的收盘**（蜡烛的方向与实体）
+       v    该列的成交量之和（量窗同一列一根柱）
+
+     于是 5,000 根 5 分钟只画 ~1,300 个屏幕列，而不是 5,000 × 2 个节点；放大回步长 ≥1px
+     时根本不走这里，逐根一个字节都不变。 */
+  function mergeColumns(data, xOf) {
+    var out = [];
+    var cur = null;
+    for (var i = 0; i < data.length; i++) {
+      var d = data[i];
+      var col = Math.round(xOf(i));
+      if (!cur || col !== cur.col) {
+        cur = { col: col, x: col + 0.5, hi: d.h, lo: d.l, o: d.o, c: d.c, v: Number(d.v) || 0 };
+        out.push(cur);
+        continue;
+      }
+      if (d.h > cur.hi) cur.hi = d.h;
+      if (d.l < cur.lo) cur.lo = d.l;
+      cur.c = d.c;
+      cur.v += Number(d.v) || 0;
+    }
+    return out;
+  }
+
   function render(bars, opts) {
     var wrap = host();
     if (!wrap) return 0;
@@ -342,6 +377,13 @@
     var innerH = Math.max(60, h - padT - padB);
     var step = innerW / data.length;
     var bodyW = Math.max(1.6, Math.min(18, step * 0.58));
+    /* 票 01（`adr/0020` 决定 4）：一根不到 1px 时**按屏幕列合并**，不逐根建节点。
+       8 个级别从这一票起都是「开局第一根 → 当前游标」的整段（5000 根 5 分钟压进 1300 列），
+       照旧一根两个节点的话首帧就要建上万个 SVG 元素 —— 缩到 100% 那一下会卡死。
+       合并之后：一个屏幕列 = 一根 1px 的蜡烛（影线取该列高/低，实体取该列首开 → 末收），
+       节点数从「根数 × 2」降到「列数 × 2」；放大回去（步长 ≥ 1px）逐根画，一根不多一根不少。 */
+    var compact = step < 1;
+    var columns = null;              /* 见下面 `xC` 定义之后的 `mergeColumns()` */
 
     /* ── 版面：主图 60% / 量窗 13% / 副图 27%（docs/02 §4） ─────────────── */
     var gap1 = GAPS.priceVol;
@@ -381,6 +423,8 @@
     var xC = function (i) { return padL + step * i + step / 2; };
     var yAt = function (v) { return yP(v).toFixed(1); };
     var xAt = function (i) { return xC(i).toFixed(1); };
+    /* 票 01：一根不到 1px 时把可见段按屏幕列并起来（`compact` 在上面按 `step` 定） */
+    if (compact) columns = mergeColumns(data, xC);
     /* 命中用的几何：`indexAt/priceAt/yOf/barX` 都读这一份（不重新算一遍布局）。
        `priceH` = **主图**那一格的高度：价格轴只管这一格，命中与画线都按它换算
        （票 09：此前 `priceAt/yOf` 用的是 `innerH`，把价压扁 0.6 倍，预览与落笔各偏一处）。
@@ -420,17 +464,30 @@
         '" stroke="' + colors.line + '" stroke-width="1" stroke-dasharray="3 5" opacity=".45"/>');
     }
 
-    /* ── 蜡烛：影线 + 实体（红涨绿跌，docs/02 §1 的语义不在可调范围）───────── */
-    data.forEach(function (d, i) {
-      var x = xC(i);
-      var col = d.c >= d.o ? colors.up : colors.down;
-      var yHigh = yP(d.h), yLow = yP(d.l);
-      var yTop = yP(Math.max(d.o, d.c)), yBot = yP(Math.min(d.o, d.c));
-      out.push('<line x1="' + x + '" y1="' + yHigh + '" x2="' + x + '" y2="' + yLow +
-        '" stroke="' + col + '" stroke-width="' + lw + '"/>');
-      out.push('<rect x="' + (x - bodyW / 2) + '" y="' + yTop + '" width="' + bodyW +
-        '" height="' + Math.max(1, yBot - yTop) + '" fill="' + col + '" rx="0.8"/>');
-    });
+    /* ── 蜡烛：影线 + 实体（红涨绿跌，docs/02 §1 的语义不在可调范围）─────────
+       票 01：`compact` 时按屏幕列画（一列 = 一根 1px 蜡烛），逐根那一路一个字没动 */
+    if (compact) {
+      columns.forEach(function (col) {
+        var color = col.c >= col.o ? colors.up : colors.down;
+        var yTop = yP(Math.max(col.o, col.c));
+        var yBot = yP(Math.min(col.o, col.c));
+        out.push('<line x1="' + col.x + '" y1="' + yP(col.hi) + '" x2="' + col.x +
+          '" y2="' + yP(col.lo) + '" stroke="' + color + '" stroke-width="' + lw + '"/>');
+        out.push('<rect x="' + (col.x - 0.5) + '" y="' + yTop + '" width="1" height="' +
+          Math.max(1, yBot - yTop) + '" fill="' + color + '" rx="0.8"/>');
+      });
+    } else {
+      data.forEach(function (d, i) {
+        var x = xC(i);
+        var col = d.c >= d.o ? colors.up : colors.down;
+        var yHigh = yP(d.h), yLow = yP(d.l);
+        var yTop = yP(Math.max(d.o, d.c)), yBot = yP(Math.min(d.o, d.c));
+        out.push('<line x1="' + x + '" y1="' + yHigh + '" x2="' + x + '" y2="' + yLow +
+          '" stroke="' + col + '" stroke-width="' + lw + '"/>');
+        out.push('<rect x="' + (x - bodyW / 2) + '" y="' + yTop + '" width="' + bodyW +
+          '" height="' + Math.max(1, yBot - yTop) + '" fill="' + col + '" rx="0.8"/>');
+      });
+    }
 
     /* ── 主图指标线（MA/BOLL/BBI/KTN/EXPMA/SAR）：叠加在价格上 ──────────── */
     lines.forEach(function (line, index) {
@@ -549,8 +606,11 @@
       'text-anchor="middle" font-family="Bahnschrift,sans-serif">' + num(last.c, digits) + "</text>");
 
     /* ── 量窗（13%）：成交量柱 + 均量线 ───────────────────────────────────── */
+    /* 票 01：`compact` 时柱子跟着蜡烛按列并（一列一根柱、体积取该列之和），
+       否则 5000 根 5 分钟会写出 5000 个子路径 —— 一样是逐根建几何 */
+    var volRows = compact ? columns : data;
     var maxV = 0;
-    data.forEach(function (d) { if (d.v > maxV) maxV = d.v; });
+    volRows.forEach(function (d) { if (d.v > maxV) maxV = d.v; });
     var yV = function (value) {
       return volY + volH - (maxV > 0 ? (value / maxV) * volH * 0.92 : 0);
     };
@@ -559,11 +619,12 @@
     /* 一根柱一条 `<rect>` 在 400 根以上会把每帧的布局/绘制拖到 100 ms 量级（4× 播不动），
        所以按颜色并成两条 `<path>`（每根柱自己的子路径）：像素一样，节点数从 N 降到 2 */
     var volPath = { up: "", down: "" };
-    data.forEach(function (d, i) {
+    volRows.forEach(function (d, i) {
       var bh = Math.max(0.6, (volY + volH) - yV(d.v));
-      var bx = xC(i) - bodyW / 2;
+      var bw = compact ? 1 : bodyW;
+      var bx = compact ? d.x - 0.5 : xC(i) - bodyW / 2;
       volPath[d.c >= d.o ? "up" : "down"] += "M" + bx.toFixed(1) + " " + yV(d.v).toFixed(1) +
-        "h" + bodyW.toFixed(1) + "v" + bh.toFixed(1) + "h-" + bodyW.toFixed(1) + "z";
+        "h" + bw.toFixed(1) + "v" + bh.toFixed(1) + "h-" + bw.toFixed(1) + "z";
     });
     out.push('<path d="' + volPath.up + '" fill="' + colors.up + '" opacity=".55"/>');
     out.push('<path d="' + volPath.down + '" fill="' + colors.down + '" opacity=".55"/>');
@@ -590,17 +651,39 @@
         var values = line.data;
         var color = lineColor(line, colors, index);
         if (line.kind === "bar") {
-          /* 同上：柱状指标按系列并成一条 `<path>`（同色），不逐根建 `<rect>` */
-          var bars = "";
-          for (var i = 0; i < data.length; i++) {
-            var raw = Number(values[i]);
-            if (values[i] == null || !isFinite(raw)) continue;
-            var top = Math.min(zeroY, yS(raw));
-            var height = Math.max(0.6, Math.abs(yS(raw) - zeroY));
-            var bx = xC(i) - bodyW / 2;
-            bars += "M" + bx.toFixed(1) + " " + top.toFixed(1) + "h" + bodyW.toFixed(1) +
-              "v" + height.toFixed(1) + "h-" + bodyW.toFixed(1) + "z";
+          /* 同上：柱状指标按系列并成一条 `<path>`（同色），不逐根建 `<rect>`。
+             票 01：`compact` 时再按屏幕列并 —— 一列取绝对值最大的那根（尖峰不会被抹平），
+             一列一个子路径；否则 5000 根 5 分钟仍然写出 5000 段几何 */
+          var rows = [];
+          if (compact) {
+            var acc = null;
+            for (var ci = 0; ci < data.length; ci++) {
+              var cv = Number(values[ci]);
+              if (values[ci] == null || !isFinite(cv)) continue;
+              var col = Math.round(xC(ci));
+              if (!acc || col !== acc.col) {
+                if (acc) rows.push(acc);
+                acc = { col: col, x: col + 0.5, w: 1, v: cv };
+              } else if (Math.abs(cv) > Math.abs(acc.v)) {
+                acc.v = cv;
+              }
+            }
+            if (acc) rows.push(acc);
+          } else {
+            for (var si = 0; si < data.length; si++) {
+              var sv = Number(values[si]);
+              if (values[si] == null || !isFinite(sv)) continue;
+              rows.push({ x: xC(si), w: bodyW, v: sv });
+            }
           }
+          var bars = "";
+          rows.forEach(function (row) {
+            var top = Math.min(zeroY, yS(row.v));
+            var height = Math.max(0.6, Math.abs(yS(row.v) - zeroY));
+            var bx = row.x - row.w / 2;
+            bars += "M" + bx.toFixed(1) + " " + top.toFixed(1) + "h" + row.w.toFixed(1) +
+              "v" + height.toFixed(1) + "h-" + row.w.toFixed(1) + "z";
+          });
           if (bars) {
             out.push('<path d="' + bars + '" fill="' + color + '" opacity=".75"/>');
           }
@@ -642,6 +725,8 @@
 
     svg.innerHTML = out.join("");
     svg.setAttribute("data-count", String(data.length));
+    /* 票 01：真画出来的几何个数（`compact` 时 = 屏幕列数，不是根数）—— 判「别逐根建节点」的读数 */
+    svg.setAttribute("data-columns", String(compact ? columns.length : data.length));
     svg.setAttribute("data-visible", String(visible));
     svg.setAttribute("data-last", num(last.c, digits));
     svg.setAttribute("data-period", String(o.period || "1d"));

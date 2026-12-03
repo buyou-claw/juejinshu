@@ -1,18 +1,14 @@
 # -*- coding: utf-8 -*-
 """评审 N7：换资源库后，分钟周期的图表缓存不许把旧库的 bars 端上来。
 
-缓存 key 里带 `id(pack)`，而缓存**不持有** pack —— 旧 pack 被回收后新 pack 可能占到同一地址，
-于是「同一代码、同一周期、同一日期区间」就会命中旧库的那张图。修法是在 `_pack()` 重建
-（`cached.lib is not lib`）时把 `CHART_CACHE_ATTR` 一起扔掉。
+票 01（`adr/0020` 决定 3）把缓存键改成**（票、级别、首日、末日）**—— 不再带 `id(pack)`：
+键里本来就不该有对象地址，否则「同一个库换了个对象」会白白多读一次，而「换了个库、
+地址巧合相同」才是真正要防的那件事。现在**唯一**保证「这张图来自新库」的机制是
+`_pack()` 在发现库换了（`cached.lib is not lib`）时把 `CHART_CACHE_ATTR` 整份扔掉；
+本文件钉的就是这条机制 —— 把它删掉，这条用例立刻红（旧库的价格会端上来）。
 
 **为什么是分钟周期**：`1d` 直接读 `session.bars`，根本不经过 `_minute_window()`
-（那才是带 `id(pack)` 缓存的地方）；只有 15/30/60/120 或 5 分钟才走缓存。
-
-**为什么把 `id` 钉成常数**：Python 什么时候复用对象地址不可控，靠天吃饭的用例会在修好之后
-照样随机红/绿。把 `live` 模块里的 `id` 钉住（只影响这个模块的全局名，不动 `builtins` ——
-`copy.deepcopy` 靠 `id(memo)` 记账，钉 `builtins.id` 会把它带崩），等于把
-「旧 pack 的 key 撞上新 pack」这件事变成必然 —— 判据于是只回答一个问题：
-换库后这张图是不是来自新库。
+（那才是带缓存的地方）；只有 5/15/30/60/120 分钟才走缓存。
 
 **口径**：换库不影响正在跑的这一局（`docs/02` §6「设置里的值是下一局的默认参数」），
 所以顺序是「跑一局 → 放弃 → 换库 → 再开一局」。
@@ -24,7 +20,6 @@ import sys
 import pytest
 
 from juejinshu.kernel import api, bridge
-from juejinshu.kernel.providers import live
 
 from sample_bars import _minutes_of_session, daily
 from juejinshu.data.pack import Bar
@@ -102,14 +97,14 @@ def _closes_of_the_five_minute_chart(ctx) -> list[float]:
     return [float(bar["c"]) for bar in bars]
 
 
-def test_switching_resource_library_refreshes_the_minute_chart(tmp_path, monkeypatch):
+def test_switching_resource_library_refreshes_the_minute_chart(tmp_path):
     """跑一局（库 A）→ 放弃 → 换库（库 B，同样的日期、价格翻倍）→ 再开一局：图必须来自 B。
 
     两个假库只差 `price`（`sample_bars.daily` 的走步是乘性的），所以同一根 5 分钟线的
     收盘在前者是 `x`、在后者是 `≈2x` —— 拿它当「这张图从哪个库来」的指纹。
+    缓存键里只有（票、级别、首日、末日），两次开局的这三项**完全一样**，所以这条用例
+    唯一能靠的就是 `_pack()` 的「换库清缓存」。
     """
-    monkeypatch.setattr(live, "id", lambda obj: 1, raising=False)  # 新旧 pack 的 key 必然撞上
-
     ctx = api.KernelContext(root=tmp_path, resource_lib=MinuteLib(10.0), seed=7)
     _open(ctx)
     before = _closes_of_the_five_minute_chart(ctx)

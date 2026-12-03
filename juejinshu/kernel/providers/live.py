@@ -11,6 +11,9 @@
 * `chart.bars` **只给已揭示部分**，末根 = 当前视图根。裁剪点只有两处、各管一个维度：
   `Session.bars` 管「哪几天已揭示」，`Session.minute_frame` 管「当日已揭示到第几根」
   （票 06 的视图游标，`adr/0012`）—— 别在这里或渲染层再裁第三刀；
+* 分钟级别**没有「最近 N 天」的窗口**（票 01 / `adr/0020`）：取数区间 = 已揭示日线的
+  首日 → 游标日（与日线图同一个左边界），根数只受 `MINUTE_BARS_LIMIT` 的**根数上限**
+  约束，超了留尾部并在 `chart.minute_note` 说一句；
 * 周/月/分钟周期都在这个裁剪结果上再做聚合 —— 训练中切到周/月时，最后一根只用到
   游标日为止的日线（`docs/04` §4.2 的双盲泄漏点，见 `_chart_view()`）；
 * 指标只喂**图表上那一段 bars**（同样不含未来），所以 `MACD` 的末值恒等于
@@ -81,10 +84,9 @@ PLAN_ATTR = "_jjs_order_plan"
 #: 票 10：理由气泡（`dialogs.note`）与最近一次 CSV 的落盘路径（`settlement.csv_path`）
 NOTE_ATTR = "_jjs_note_dialog"
 CSV_PATH_ATTR = "_jjs_csv_path"
-#: 票 07：分钟懒加载的两份状态 —— 「已经往前多取了几天」（按 (票, 周期)）与
-#: 「上一次拉一屏的墙钟毫秒」（`chart.load_ms` 的数据源）。挂在 `ctx` 上，换局/换周期清空。
-LAZY_ATTR = "_jjs_minute_lazy"
-LOAD_MS_ATTR = "_jjs_minute_load_ms"
+#: 票 07 的两份懒加载状态（已删，见 `adr/0020`）：`LAZY_ATTR` = 「已经往前多取了几天」、
+#: `LOAD_MS_ATTR` = 「上一次拉一屏的墙钟毫秒」。票 01 把「一屏一屏往左拉」整条路径拿掉了，
+#: 于是 `chart.load_ms` 这个快照字段一起消失 —— 留一行说明，免得有人照着旧文档再找它。
 #: 票 11：画线（`chart.drawings`）+ 撤销栈（内存；结算/换局/切票清空，`adr/0014`）
 DRAWINGS_ATTR = "_jjs_drawings"
 
@@ -108,10 +110,10 @@ DRAW_UNDO_LIMIT = 20
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
 
-#: 分钟周期一次给多少根（`docs/02` §4：切到 5 分钟要能往左翻 ≥ 240 根）
-MINUTE_CONTEXT_BARS = 480
-#: 各分钟周期每天最多几根（算「要读几天 5 分钟」用；`docs/04` §4.1 的桶数）
-BARS_PER_DAY = {"5m": 48, "15m": 16, "30m": 8, "60m": 4, "120m": 2}
+#: 分钟档一次最多给多少根（票 01 / `adr/0020` 决定 3）：超了**只留尾部**（更早的分钟
+#: 不取），并在 `chart.minute_note` 里说一句。200 000 足够装下「跨度不限 × 5 分钟」
+#: （约 85 000 根）三倍余量，同时挡住「近十年的 5 分钟全铺进来」那种首帧。
+MINUTE_BARS_LIMIT = 200_000
 #: 主图 / 量窗 / 副图的高度比（`docs/02` §4，界面照这个切）
 PANEL_RATIO = {"main": 60, "vol": 13, "sub": 27}
 CHART_CACHE_LIMIT = 8
@@ -856,7 +858,7 @@ def _view_bar(ctx: Any, session: Any) -> Any | None:
     period = chart_state(ctx)["period"]
     if not periods.is_minute(period):
         return None
-    bars, _ = _chart_view(ctx, session, period)
+    bars, _view, _trimmed = _chart_view(ctx, session, period)
     return bars[-1] if bars else None
 
 
@@ -1276,25 +1278,23 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
     state = chart_state(ctx)
     period = state["period"]
     hide_date = bool(session.snapshot().get("hide_date", True))
-    bars, view = _chart_view(ctx, session, period)
+    bars, view, trimmed_from = _chart_view(ctx, session, period)
     rows = [_bar_row(bar, period, hide_date) for bar in bars]
     total = len(rows)
     drawings, undo_depth = _drawings_payload(ctx)
     return {
         "period": period,
         # 可见窗口归票 05：`bars` 永远是**全量已揭示**（渲染层按 `visible` 截取），
-        # 裁剪点只有渲染层一处；`total` 按**当前周期**的根数算 —— 切到 5m 时 480 根
-        # 也是「全部已揭示」，跟日线已揭示根数不是一回事（票 08 的聚合）。
+        # 裁剪点只有渲染层一处；`total` 按**当前周期**的根数算 —— 票 01 起 8 个级别都是
+        # 「开局第一根 → 当前游标」的整段，于是 100% 在任何级别上都等于「开局至今全部」。
         "zoom": session.zoom_view(total),
         "indicators": _indicator_section(bars, state),
         "bars": rows,
         # 票 06：视图游标（`adr/0012`、`docs/08` §5）—— 分钟周期推的是当日下一根，
         # 交易游标只在跨日那一下 +1；界面每 250 ms 读一帧，所以它必须随帧更新。
         "view": view,
-        # 票 06：这票的分钟覆盖（有缺口才给文字，无缺口 null）。缺口文案的细化归票 07。
-        "minute_note": _minute_note(ctx, session),
-        # 票 07：上一次「再往左拉一屏」的墙钟毫秒（0 = 还没拉过；> 500 就是慢的那一下）
-        "load_ms": _minute_load_ms(ctx),
+        # 票 06/01：这票的分钟覆盖（或超预算截过）时给文字，无缺口 null。
+        "minute_note": _minute_note(ctx, session, trimmed_from),
         "overlay": _overlay_payload(ctx),
         # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
         "markers": _markers(ctx, session, bars, period),
@@ -1319,39 +1319,40 @@ def _fmt_minute(date: int, time: int) -> str:
 # ---------------------------------------------------------------- 周期
 
 def _chart_view(ctx: Any, session: Any,
-                period: str) -> tuple[list[Any], dict[str, Any]]:
-    """当前周期的图表 bars（已按视图游标裁）+ `chart.view`（`docs/08` §5）。
+                period: str) -> tuple[list[Any], dict[str, Any], int]:
+    """当前周期的图表 bars（已按视图游标裁）+ `chart.view` + 「超预算截过」的左边界日期。
 
     * `1d`：`Session.bars`（唯一裁剪点，已按交易游标裁过）；
     * `1w` / `1M`：把**已裁过的日线**再聚合 —— 未完成的周/月自然只到游标日
       （`date` = 组内最后一个交易日 = 游标日，`close` = 当日日线 close）；
-    * `5m/15m/30m/60m/120m`：向数据源要「最近若干天」的 5 分钟，聚合成该周期后
-      **按视图游标裁到当日第 `view.index` 根**（票 06）：先由 `Session.bars` 决定哪几天
-      已揭示（游标日之后一分钟都不读：`end` = 游标日），再由 `Session.minute_frame`
-      在当日里裁 —— 裁剪只有这两处，各管一个维度，渲染层不再裁。
+    * `5m/15m/30m/60m/120m`：向数据源要**整段**（已揭示日线的首日 → 游标日，票 01 /
+      `adr/0020`：与日线图同一个左边界，没有「最近 N 天」），聚合成该周期后按视图游标
+      裁到当日第 `view.index` 根（票 06）：先由 `Session.bars` 决定哪几天已揭示
+      （游标日之后一分钟都不读：`end` = 游标日），再由 `Session.minute_frame` 在当日里
+      裁 —— 裁剪只有这两处，各管一个维度，渲染层不再裁。超了 `MINUTE_BARS_LIMIT` 才在
+      **裁完之后**再留尾部（截在前者之前会把当日起点切掉、末根换成别的时点）。
+
+    第三个返回值 = 截尾之后最左那根的日期（没截 = 0）：`chart.minute_note` 靠它说清
+    「图上少的是更早的分钟」。
     """
     if not getattr(session, "opened", False):
-        return [], session.view_payload(period, 0)
+        return [], session.view_payload(period, 0), 0
     if period == "1d":
-        return session.bars, session.view_payload(period, 1)
+        return session.bars, session.view_payload(period, 1), 0
     if period in periods.DAILY_PERIODS:
         return (periods.aggregate(session.bars, period),
-                session.view_payload(period, 1))
+                session.view_payload(period, 1), 0)
     bars, bars_in_day = session.minute_frame(_minute_window(ctx, session, period))
-    return bars, session.view_payload(period, bars_in_day)
+    trimmed_from = 0
+    if len(bars) > MINUTE_BARS_LIMIT:
+        bars = bars[-MINUTE_BARS_LIMIT:]
+        trimmed_from = int(bars[0].date)
+    return bars, session.view_payload(period, bars_in_day), trimmed_from
 
 
 def _chart_bars(ctx: Any, session: Any, period: str) -> list[Any]:
     """`_chart_view` 的 bars 那半边（缩放/指标/标记只关心根数）。"""
     return _chart_view(ctx, session, period)[0]
-
-
-def _context_days(period: str) -> int:
-    """要读几个交易日的 5 分钟，才够 `MINUTE_CONTEXT_BARS` 根该周期的 bars。"""
-    per_day = BARS_PER_DAY.get(period)
-    if not per_day:
-        return 0
-    return -(-MINUTE_CONTEXT_BARS // per_day) + 1      # 向上取整 + 1 天余量（半天市）
 
 
 def _chart_cache(ctx: Any) -> dict[Any, list[Any]]:
@@ -1362,104 +1363,52 @@ def _chart_cache(ctx: Any) -> dict[Any, list[Any]]:
     return got
 
 
-# ---------------------------------------------------------------- 分钟懒加载（票 07）
-
-def _lazy_state(ctx: Any) -> dict[Any, int]:
-    got = getattr(ctx, LAZY_ATTR, None)
-    if got is None:
-        got = {}
-        setattr(ctx, LAZY_ATTR, got)
-    return got
+def _reset_chart_cache(ctx: Any) -> None:
+    """把分钟取数缓存整份扔掉（换局 / 换库时调；`adr/0020` 决定 3「按票失效」）。"""
+    setattr(ctx, CHART_CACHE_ATTR, {})
 
 
-def _reset_lazy(ctx: Any) -> None:
-    """换局 / 换周期：懒加载深度回到默认窗口（不继承上一级取到多远、也不继承耗时读数）。"""
-    setattr(ctx, LAZY_ATTR, {})
-    setattr(ctx, LOAD_MS_ATTR, 0)
+# ---------------------------------------------------------------- 分钟档全量（票 01 / adr/0020）
 
+def _minute_days(session: Any) -> tuple[int, int] | None:
+    """这一局**已揭示**的日线区间 `(首日, 游标日)` —— 分钟窗口的左边界就是它。
 
-def _lazy_days(ctx: Any, session: Any, period: str) -> int:
-    """这一票这个周期「已经往前多取了几天」（0 = 还没拉过）。"""
-    try:
-        return max(0, int(_lazy_state(ctx).get((session.code, period), 0) or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-def _minute_load_ms(ctx: Any) -> int:
-    """`chart.load_ms`：上一次「再往左拉一屏」的墙钟毫秒（0 = 还没拉过）。"""
-    try:
-        return max(0, int(getattr(ctx, LOAD_MS_ATTR, 0) or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-def _grow_minute_window(ctx: Any, session: Any, period: str) -> bool:
-    """「缩到最左再往左拉一屏」：多取一屏更早的分钟 K（懒加载，只取不猜）。
-
-    一屏 = **拉之前看得见的根数**（界面已经 100% 时它就是全部已取的根数），按整交易日
-    取整；能取到多远由「这一局已揭示的天数」（`Session.bars`）封顶 —— 游标日之后一分钟
-    都不读，所以它永远不会把未来露出来。返回 True = 这一下真的多取了根（界面就该重画）。
-
-    取数整段计时写进 `LOAD_MS_ATTR`（`chart.load_ms`）：4 Hz 轮询不该重读库，但**用户
-    按下的那一下**该有人负责，0.5 s 的口径见 `analysis/reports/minute_lazy.json`。
+    「开局第一根」= 已揭示日线的第一根 = 日线图上最左那一根（`Session.bars` 带着
+    左侧 warmup，所以它比 `start_index` 更早，两处必须是同一个日期，否则切级别会断层）。
     """
-    per_day = BARS_PER_DAY.get(period)
-    base_days = _context_days(period)
-    if not per_day or base_days <= 0:
-        return False
-    revealed = len(session.bars)
-    state = _lazy_state(ctx)
-    key = (session.code, period)
-    have = _lazy_days(ctx, session, period)
-    room = max(0, revealed - base_days - have)
-    if room <= 0:
-        return False                       # 到这一局的起点：没有更早的可取了
-    before = len(_chart_bars(ctx, session, period))
-    if before <= 0:
-        return False                       # 一根都没有（缺口票）：没有可往前接的起点
-    screen_days = -(-max(1, before) // per_day)      # 一屏按整天取整
-    state[key] = have + max(1, min(room, screen_days))
-    started = time.perf_counter()
-    after = len(_chart_bars(ctx, session, period))
-    setattr(ctx, LOAD_MS_ATTR,
-            max(0, int(round((time.perf_counter() - started) * 1000.0))))
-    return after > before
+    revealed = getattr(session, "bars", None) or []
+    if not revealed:
+        return None
+    return int(revealed[0].date), int(revealed[-1].date)
 
 
 def _minute_window(ctx: Any, session: Any, period: str) -> list[Any]:
-    """分钟周期的窗口：最近 `_context_days()` 个交易日（含游标日），尾部截到预算根数。
+    """分钟周期的取数窗口：**开局第一根 → 游标日**（`adr/0020` 决定 1）。
 
-    票 07：窗口深度 = 基础天数 + 懒加载多取的天数（`_grow_minute_window`），预算同样跟着
-    长 —— 「可视区 + 缓冲」先给足，再按一屏一屏往回取。取到多远由已揭示的天数封顶。
+    8 个级别一律整段取，与日线图的左边界同一个日期：不再有「最近 N 个交易日」的基础
+    窗口，也不再需要「缩到最左再缩小」去触发取数（懒加载整条路径已删）。取到的根数在
+    `_chart_view` 里按视图游标裁一次、超预算再留尾部 —— 这里只负责「整段读出来」。
 
-    带一层小缓存：4 Hz 轮询不该每次都重读库 + 重聚合（换成新的一天/拉过一屏才会换 key）。
+    缓存键 =（票、级别、首日、末日）：一份已聚合的 bars 在一天之内（同一天里切来切去、
+    4 Hz 轮询）只读一次库；换局 / 换库 / 换一天才换 key。
     """
     pack = _pack(ctx)
     if pack is None or not getattr(session, "code", None):
         return []
-    base_days = _context_days(period)
-    per_day = BARS_PER_DAY.get(period)
-    if base_days <= 0 or not per_day:
+    span = _minute_days(session)
+    if span is None:
         return []
-    revealed = [bar.date for bar in session.bars]
-    if not revealed:
-        return []
-    extra = min(_lazy_days(ctx, session, period), max(0, len(revealed) - base_days))
-    dates = revealed[-(base_days + extra):]
-    budget = MINUTE_CONTEXT_BARS + extra * per_day
-    key = (id(pack), session.code, period, dates[0], dates[-1], budget)
+    first_day, last_day = span
+    key = (session.code, period, first_day, last_day)
     cache = _chart_cache(ctx)
     hit = cache.get(key)
     if hit is not None:
         return hit
     try:
-        got = list(pack.bars(session.code, period, _fmt(dates[0]), _fmt(dates[-1])))
+        got = list(pack.bars(session.code, period, _fmt(first_day), _fmt(last_day)))
     except (KernelError, OSError, ValueError) as exc:      # 取不到就空图，不崩屏
         append_log(f"[WARN] 取 {session.code} {period} 失败：{exc}")
         got = []
-    if len(got) > budget:
-        got = got[-budget:]
     while len(cache) >= CHART_CACHE_LIMIT:
         cache.pop(next(iter(cache)))
     cache[key] = got
@@ -1492,21 +1441,27 @@ def _minute_coverage(session: Any) -> tuple[int, int] | None:
     return (first, last) if first and last else None
 
 
-def _minute_note(ctx: Any, session: Any) -> str | None:
-    """`chart.minute_note`（`docs/08` §5）：这票的分钟覆盖不住**这一局的窗口**时照实说一句。
+def _minute_note(ctx: Any, session: Any, trimmed_from: int = 0) -> str | None:
+    """`chart.minute_note`（`docs/08` §5）：分钟盖不住**开局第一根**时照实说一句。
 
-    覆盖住整段窗口 → `None`（没有缺口就没有提示）；未开局 / 资源库报不出这只票的分钟
-    范围 → `None`（不给假话）。按整段窗口判（不是「已揭示到哪一天」）—— 提示要在一局
-    开头就稳定成立，不能推到缺口那几天才闪出来。缺口文案与懒加载本身归票 07。
+    票 01 起这条提示管两件事（`adr/0020` 决定 3、6），都说「图上为什么看不到更早的分钟」：
+
+    * `trimmed_from > 0` —— 这一段超过 `MINUTE_BARS_LIMIT` 根，只留了尾部；
+    * 这票的分钟覆盖起点晚于开局第一根（或终点早于游标日）—— 数据本身没有。
+
+    两种都不许假装左边界就是开局第一根。覆盖住整段 → `None`；未开局 / 资源库报不出这只票
+    的分钟范围 → `None`（不给假话）。按**已揭示的整段**判（不是「今天推到哪」）—— 提示要
+    在一局开头就稳定成立，不能推到缺口那几天才闪出来。
     """
     if not getattr(session, "opened", False) or not getattr(session, "code", None):
         return None
-    bars = session.all_bars
-    if not bars:
+    span = _minute_days(session)
+    if span is None:
         return None
-    last = len(bars) - 1
-    window_first = int(bars[min(session.start_index, last)].date)
-    window_last = int(bars[min(session.stop_index, last)].date)
+    window_first, window_last = span
+    if trimmed_from and trimmed_from > window_first:
+        return (f"分钟只取了最近 {MINUTE_BARS_LIMIT} 根（{_fmt(trimmed_from)} 起），"
+                "更早的没取")
     coverage = _minute_coverage(session)
     if coverage is None:
         return None
@@ -1635,7 +1590,7 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     session.open(settings, pack, seed=getattr(ctx, "seed", None),
                  symbol=str(symbol) if symbol else None)      # 失败 → DATA_NOT_READY，phase 不变
     reset_drawings(ctx)                              # 票 11：换局（含换票）从零开始画
-    _reset_lazy(ctx)                                 # 票 07：新一局的分钟窗口从默认深度开始
+    _reset_chart_cache(ctx)                          # 票 01：上一局的分钟 bars 不跟过来
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
     _set_note(ctx, None)                             # 上一局的理由气泡也收掉
@@ -1736,7 +1691,7 @@ def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
     if not periods.is_minute(period):
         session.step_level(period)          # 票 02：周/月跨到下一根聚合的结束交易日
         return
-    _, view = _chart_view(ctx, session, period)
+    _, view, _trimmed = _chart_view(ctx, session, period)
     session.step_view(view["bars_in_day"])
 
 
@@ -1757,12 +1712,11 @@ def _cmd_replay_speed(ctx: Any, args: dict[str, Any]) -> None:
 def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:
     """`chart.zoom`：`visible:int`（目标可见根数）或 `delta:int`（档位，负=放大）。
 
-    `total` 取**当前周期**的 bars 根数（票 08 的聚合）：切到 5m 时「全部已揭示」
-    是 480 根而不是日线已揭示根数，否则百分比被日线根数夹住、回不去 100%。
+    `total` 取**当前周期**的 bars 根数（票 08 的聚合）：8 个级别从票 01 起都是「开局第一根
+    → 当前游标」的整段，于是 100% 在任何级别上都 = 开局至今全部已揭示。
 
-    票 07：分钟周期**缩到最左**（100% = 看得见全部已取）之后再按缩小 = 「再往左拉一屏」
-    （`_grow_minute_window`）；拉到这一局的起点后它就不再变，退回普通的缩放语义（原地不动）。
-    日/周/月没有「更早的一屏」，行为与票 05 完全一致。
+    **缩放只改清晰度，不改数据范围**（`adr/0020` 决定 4）：100% 之后再按缩小没有「更早的
+    一屏」可拉，`set_visible` 把它夹回全量 —— 原地不动，一次库都不读。
     """
     session = _require_training(ctx)
     period = chart_state(ctx)["period"]
@@ -1773,14 +1727,6 @@ def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:
     delta = args.get("delta")
     if delta is None:
         raise KernelError("BAD_REQUEST", "chart.zoom 需要 visible 或 delta 之一")
-    try:
-        steps = int(delta)
-    except (TypeError, ValueError):
-        steps = 0
-    if (steps > 0 and periods.is_minute(period)
-            and session.zoom_view(total)["visible"] >= total
-            and _grow_minute_window(ctx, session, period)):
-        return
     session.zoom(delta, total)
 
 
@@ -1791,6 +1737,10 @@ def _cmd_chart_period(ctx: Any, args: dict[str, Any]) -> None:
 
     票 06：视图游标跟着回到**当日起点** —— 否则切到分钟周期后的第一次「下一根」又会
     跳整天（那正是用户反馈 2）；切回日线时 `chart.view.index` 由交易游标算，天然重合。
+
+    票 01：**没有「回到默认窗口深度」这回事了** —— 8 个级别的窗口都是「开局第一根 →
+    当前游标」，切周期只换聚合口径（`adr/0020` 决定 1、2），取数缓存按（票、级别、首日、
+    末日）分键，所以两级各留一份、互不顶掉。
     """
     period = str(args.get("period") or "")
     if period not in periods.PERIODS:
@@ -1800,7 +1750,6 @@ def _cmd_chart_period(ctx: Any, args: dict[str, Any]) -> None:
     state = chart_state(ctx)
     state["period"] = period
     current_session(ctx).reset_view()
-    _reset_lazy(ctx)                     # 票 07：换周期回到该周期的默认窗口深度
     _persist_chart_state(ctx, state)
 
 

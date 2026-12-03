@@ -298,8 +298,8 @@ def test_weekly_and_monthly_advance_by_level(ctx):
 def test_chart_bars_end_on_the_view_bar(ctx):
     """判据 4：`chart.bars` 只画到视图游标那根，推一根多一根（末根 = 视图根）。
 
-    分钟窗口带着左边几天的上下文（`docs/02` §4：切到 5 分钟要能往左翻 ≥ 240 根），
-    所以绝对根数 = 左侧上下文 + `view.index` + 1；这里钉的是「每推一根只多这一根」
+    分钟窗口从票 01 起是**整段**（开局第一根 → 游标日，`adr/0020`），所以绝对根数 =
+    已揭示的整天 × 每天根数 + `view.index` + 1；这里钉的是「每推一根只多这一根」
     与「末根的收盘 = 那一刻 5 分钟根的收盘」（`docs/04` §4.1：`close` = 组内末根）。
     """
     got = open_session(ctx)

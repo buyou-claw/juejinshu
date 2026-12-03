@@ -122,8 +122,13 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: （浮盈 ÷ 持仓总市值；空仓为 `null`，`spec.md` 决定 16）。这份夹具是**空仓**，于是原文多
 #: 出 `, "float_pnl_pct": null` 这 23 字节（270819 → 270842），sha256 随内容换 —— 同一条
 #: 「只增不改」的必然结果，不是原文这条路被动了。字段集仍由 `test_kernel_api.py` 钉着。
-GOLDEN_RAW_BYTES = 270842
-GOLDEN_RAW_SHA256 = "8be986f8818333b907eea138caa9d2f8d7e9de1adb92f93808580d15dc1e940f"
+#:
+#: 票 01（同一批）—— `chart` 分区**删**了 `load_ms`（票 07 懒加载的耗时读数，`adr/0020`
+#: 决定 2「删掉懒加载」连带这一族一起走）：这份夹具是日线，那一项原本恒为 0，于是原文少
+#: `, "load_ms": 0` 这 14 字节（270842 → 270828），sha256 随内容换。**这是删字段，不是
+#: 改字段**：`chart` 剩下的键一个没动（`test_kernel_api.py` 的键集仍钉着）。
+GOLDEN_RAW_BYTES = 270828
+GOLDEN_RAW_SHA256 = "8776ed2a5fee62a7d391ba8bccd2c6a87bfcf20675e42eecfdfc002d2e58c36a"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度

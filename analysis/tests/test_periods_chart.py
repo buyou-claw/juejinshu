@@ -29,7 +29,6 @@ from sample_bars import _minutes_of_session, daily
 pytestmark = pytest.mark.kernel
 
 BARS_PER_DAY = {"5m": 48, "15m": 16, "30m": 8, "60m": 4, "120m": 2}
-MINUTE_CONTEXT = live.MINUTE_CONTEXT_BARS
 
 
 # ---------------------------------------------------------------- 假资源库
@@ -164,10 +163,11 @@ def test_every_period_can_be_switched_and_renders_bars(ctx, period):
 
 
 def test_bar_counts_follow_the_aggregation_rule(ctx):
-    """根数规则独立算一遍：分钟级按「每天桶数 × 窗口天数」，周/月按 ISO 周 / 月份分组数。
+    """根数规则独立算一遍：分钟级按「已揭示交易日 × 每天桶数」，周/月按 ISO 周 / 月份分组数。
 
-    票 06 起，分钟周期的末段是**当日起点**（视图游标 index=0）：根数 = 每天桶数 × 前几天
-    + `view.index` + 1 —— 当日剩下的根还没揭示，一根都不许算进来。
+    票 01 起分钟窗口是**整段**（开局第一根 → 游标日），窗口深度不再由天数预算决定；
+    票 06 起末段是**当日起点**（视图游标 index=0）：根数 = 每天桶数 × 前几天 + `view.index` + 1
+    —— 当日剩下的根还没揭示，一根都不许算进来。
     """
     open_session(ctx, hide_date=False)
     session = live.current_session(ctx)
@@ -179,8 +179,10 @@ def test_bar_counts_follow_the_aggregation_rule(ctx):
         days = len({_bar_date(bar) for bar in bars})
         assert view["index"] == 0, period
         assert view["bars_in_day"] == per_day, period
+        assert days == len(revealed), f"{period} 的交易日数 = 已揭示的日线根数（整段）"
         assert len(bars) == per_day * (days - 1) + view["index"] + 1, period
-        assert len(bars) <= live.MINUTE_CONTEXT_BARS, f"{period} 超出窗口预算"
+        assert len(bars) <= live.MINUTE_BARS_LIMIT, f"{period} 超出根数上限"
+        assert _bar_date(bars[0]) == int(revealed[0].date), f"{period} 起点不是开局第一根"
         assert _bar_date(bars[-1]) == session.bar().date, f"{period} 末根不是游标日"
     weeks = len({_iso_week(bar.date) for bar in revealed})
     months = len({bar.date // 100 for bar in revealed})
@@ -188,15 +190,19 @@ def test_bar_counts_follow_the_aggregation_rule(ctx):
     assert len(switch(ctx, "1M")["chart"]["bars"]) == months
 
 
-def test_five_minute_keeps_at_least_240_bars_of_left_context(ctx):
-    """票面判据 1：切到 5 分钟，游标左侧 ≥ 240 根上下文可往左翻。"""
+def test_five_minute_keeps_the_whole_left_context(ctx):
+    """票面判据 1：切到 5 分钟，游标左侧 ≥ 240 根上下文可往左翻。
+
+    票 01 之后这句话更强了：左侧上下文就是**已揭示的全部**（从开局第一根起），
+    不再有「最近 480 根」这种上限。
+    """
     open_session(ctx, hide_date=False)
     got = switch(ctx, "5m")
     bars = got["chart"]["bars"]
     cursor = cursor_date(ctx)
     assert len(bars) >= 241
     assert sum(1 for bar in bars if _bar_date(bar) < cursor) >= 240
-    assert MINUTE_CONTEXT >= 480, "窗口预算（根）必须容得下 240 根上下文 + 当日"
+    assert _bar_date(bars[0]) == int(live.current_session(ctx).bars[0].date)
 
 
 def test_minute_bars_carry_hhmm_and_respect_the_blind_mask(ctx):
@@ -323,7 +329,12 @@ def test_both_commands_are_registered_by_this_provider():
 
 # ---------------------------------------------------------------- 拿真数据前的静态自检
 
-def test_minute_window_budget_covers_the_required_context():
-    """`MINUTE_CONTEXT_BARS` 的预算推导：5m 每天 48 根 → 480 根 = 10 天 ≥ 240 根上下文。"""
-    assert MINUTE_CONTEXT // BARS_PER_DAY["5m"] >= 5, "至少留 5 天 = 240 根"
+def test_the_minute_budget_is_a_bar_count_not_a_day_window():
+    """票 01：预算从「最近 N 天 / 480 根」换成**根数上限**（`adr/0020` 决定 3）。
+
+    480 根那一族（`MINUTE_CONTEXT_BARS`、`_context_days`、懒加载）已经整条删掉；
+    上限要能装下「跨度不限 × 5 分钟」那约 85 000 根，否则一局长票连整段都放不进。
+    """
+    assert not hasattr(live, "MINUTE_CONTEXT_BARS"), "480 根的基础窗口已经删掉"
+    assert live.MINUTE_BARS_LIMIT >= 100_000, "上限要装得下跨度不限的那 85 000 根"
     assert blind.WARMUP >= 121
