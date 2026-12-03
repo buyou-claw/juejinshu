@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """P2-01 · 触屏手势（单指拖 / 双指捏合 / 长按 600ms / 双击 / `←`）。
 
 判据全是**外部可观察**的那几样：`JJS.chart.pan()`（渲染偏移）、快照里的
@@ -55,14 +55,24 @@ def zoom_in(app: uiapp.App, delta: int = 30) -> None:
 
 
 def test_single_finger_drag_pans_without_moving_the_cursor(app):
-    """单指左拖 = 往更早看：`pan()` 变大，而 `session.index` / `chart.zoom.visible` 一个不动。"""
+    """单指右拖 = **跟手**（`spec` 决定 12）：画面跟着手指往右走 → 看到更早的根。
+
+    `windowInfo().from` 因此变小、`pan()` 变大；`session.index` / `chart.zoom.visible` 一个不动。
+    改动前这条拖动的方向是反的（手往右、画面往左），断言 `pan() > before` 会红。
+    """
     zoom_in(app)
+    for _ in range(3):
+        app.press("ArrowLeft")                 # 先把偏移挪到 3：两侧都有余量，反了就能看出「变小」
+    app.wait_until(lambda: app.eval_js("JJS.chart.pan()") >= 3, timeout=8)
     before = app.eval_js("JJS.chart.pan()")
+    from_before = app.eval_js("JJS.chart.windowInfo().from")
     index_before = app.snapshot()["session"]["index"]
     visible_before = app.snapshot()["chart"]["zoom"]["visible"]
     cx, cy = centre(app)
-    app.touch_drag(cx + 160, cy, cx - 160, cy)
-    app.wait_until(lambda: app.eval_js("JJS.chart.pan()") > before, timeout=8)
+    app.touch_drag(cx - 160, cy, cx + 160, cy)
+    app.wait_until(lambda: app.eval_js("JJS.chart.pan()") != before, timeout=8)
+    assert app.eval_js("JJS.chart.pan()") > before, "手指往右 → 偏移应变大（跟手，不是反向）"
+    assert app.eval_js("JJS.chart.windowInfo().from") < from_before
     assert app.snapshot()["session"]["index"] == index_before
     assert app.snapshot()["chart"]["zoom"]["visible"] == visible_before
 

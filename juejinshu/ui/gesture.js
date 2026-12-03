@@ -151,11 +151,15 @@
     if (g.mode === "pan") panTo(ev.clientX);
   }
 
-  /** 单指拖 = 平移：把像素位移换算成「根」，交给 `chart.panBy`（它会钳位，见 chart.js）。 */
+  /** 单指拖 = 平移，**跟手**：手指往右划，画面里的 K 线也往右走（`spec` 决定 12）。
+   *
+   *  `pan` 是「往更早看」的偏移（`chart.js`：`from = total - visible - pan`），所以手指往右
+   *  （`clientX > x0`）= 偏移变大。2026-12-03 平板实机反馈之前这里取的是反号：手往右、图往左。
+   *  像素 → 「根」的换算与两端钳位都在 `chart.js` 的 `panBy`（这里不另钳一次）。 */
   function panTo(clientX) {
     var geo = (JJS.chart && JJS.chart.geometry) ? JJS.chart.geometry() : null;
     if (!geo || !geo.step) return;
-    var want = (g.panStart || 0) + Math.round((g.x0 - clientX) / geo.step);
+    var want = (g.panStart || 0) + Math.round((clientX - g.x0) / geo.step);
     var now = (JJS.chart && JJS.chart.pan) ? JJS.chart.pan() : 0;
     if (want !== now && JJS.chart && JJS.chart.panBy) JJS.chart.panBy(want - now);
   }
