@@ -367,11 +367,12 @@
         </template>      </div>
 
       <footer class="action-bar">
-        <div class="act-group">
+        <div class="act-group" data-test="action.trade">
           <button class="act buy" data-id="order.buy"><span>买入</span><kbd class="key" data-key="B">B</kbd></button>
           <button class="act sell" data-id="order.sell"><span>卖出</span><kbd class="key" data-key="M">M</kbd></button>
-          <button class="act off" data-id="order.short" disabled title="开局未勾选「允许做空」"><span>开空</span><kbd class="key" data-key="X">X</kbd></button>
-          <button class="act off" data-id="order.cover" disabled title="开局未勾选「允许做空」"><span>平空</span><kbd class="key" data-key="C">C</kbd></button>
+          <span class="act-sep" data-test="action.sep" aria-hidden="true"></span>
+          <button class="act short" data-id="order.short"><span>开空</span><kbd class="key" data-key="X">X</kbd></button>
+          <button class="act cover" data-id="order.cover"><span>平空</span><kbd class="key" data-key="C">C</kbd></button>
           <button class="act" data-id="order.hold"><span>持有</span><kbd class="key" data-key="H">H</kbd></button>
         </div>
         <div class="act-group grow">
@@ -383,7 +384,7 @@
             <button data-id="replay.speed.4">4×</button>
           </div>
         </div>
-        <button class="act end" data-id="session.finish"><span>结束并结算</span><kbd class="key" data-key="Enter">Enter</kbd></button>
+        <button class="act end" data-id="session.finish" data-state="finish"><span data-test="action.end_label">结束并结算</span><kbd class="key" data-key="Enter">Enter</kbd></button>
       </footer>
     </section>
 

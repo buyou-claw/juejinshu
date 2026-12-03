@@ -352,6 +352,9 @@
       var node = $('.screen[data-screen="' + name + '"]');
       if (node) node.scrollTop = 0;
     }
+    /* 票 06：切到实战屏时操作条的态要跟上。静止帧会短路 `renderLive`（快照文本没变），
+       而从结算屏「回看 K 线」进来恰恰是「快照没变、屏幕变了」——这条单独刷一次。 */
+    if (name === "live") renderActionBar(state.snap);
     layoutState();
   }
 
@@ -720,6 +723,46 @@
     setText('[data-test="stats.cash"]', acc ? money(acc.cash) : "—");
   }
 
+  /* 操作条三态（票 06）：
+     ①做空没开 → 开空/平空**整条移除**（docs/02 §9：不存在的交易动作整条移除，不是置灰）；
+     ②做空开了 → 正常实心、与买/卖之间一道分隔；
+     ③复盘（`phase === "reviewing"`，含结算后「回看 K 线」的钉住态）→ 交易动作整条移除，
+       主按钮变「返回」。 */
+  /* 正处在「复盘 / 回看」吗。判据取**快照**，不取界面缓存的 `state.phase`：
+     结算后从结算屏「回看 K 线」进来时，快照已经是 `reviewing`，而 `state.phase` 要等下一帧
+     `render*` 才跟上；静止帧短路时它就跟不上（实测：`state.phase` 还停在 `training`）。 */
+  function isReviewing(snap) {
+    var s = snap || (state && state.snap) || {};
+    if (s.phase === "reviewing") return true;
+    return !!(s.session && s.session.finished);
+  }
+
+  function renderActionBar(snap) {
+    var s = (snap && snap.session) || null;
+    var reviewing = isReviewing(snap);
+    var shorts = s ? !!s.allow_short
+      : !!((snap && snap.start && snap.start.allow_short) || false);
+    var trade = document.querySelector('[data-test="action.trade"]');
+    if (trade) trade.hidden = reviewing;
+    ["order.short", "order.cover"].forEach(function (id) {
+      var b = byId(id);
+      if (!b) return;
+      b.hidden = !shorts || reviewing;      // 整条移除：`hidden` 由 CSS 的 `.act[hidden]` 兜住
+      b.disabled = false;                   // 能开空的局里它必须是可点的
+      b.classList.remove("off");            // 旧样式类是「灰 + 虚线」，与状态无关，一律去掉
+      if (!shorts) b.removeAttribute("title");
+    });
+    var sep = document.querySelector('[data-test="action.sep"]');
+    if (sep) sep.hidden = !shorts || reviewing;
+    var end = byId("session.finish");
+    if (end) {
+      var label = end.querySelector('[data-test="action.end_label"]');
+      if (label) label.textContent = reviewing ? "返回" : "结束并结算";
+      end.setAttribute("data-state", reviewing ? "back" : "finish");
+      end.title = reviewing ? "返回结算结果（复盘只读，不能下单）" : "结束这一局并结算";
+    }
+  }
+
   function renderLive(snap) {
     var s = snap && snap.session;
     var bar = s && s.bar;
@@ -766,14 +809,7 @@
     $$(".speed button").forEach(function (b) {
       b.classList.toggle("on", b.getAttribute("data-id") === "replay.speed." + speed);
     });
-    var shorts = (snap && snap.start && snap.start.allow_short) || (s && s.allow_short);
-    ["order.short", "order.cover"].forEach(function (id) {
-      var b = byId(id);
-      if (!b) return;
-      b.disabled = !shorts;
-      if (!shorts) b.title = "开局未勾选「允许做空」";
-      else b.removeAttribute("title");
-    });
+    renderActionBar(snap);
   }
 
   function periodLabel(p) {
@@ -1323,7 +1359,9 @@
           var start = byId("train.start");
           if (start && !start.disabled) dispatch("train.start", start, ev);
         } else if (state.screen === "live") {
-          dispatch("session.finish", byId("session.finish"), ev);
+          /* 复盘只读（票 06）：主按钮此时是「返回」，Enter 不许再发一次结算 */
+          if (isReviewing(state.snap)) goBack();
+          else dispatch("session.finish", byId("session.finish"), ev);
         }
         return;
       }
@@ -1490,7 +1528,11 @@
      ["replay.speed.4", "replay.speed", { speed: 4 }],
      ["session.finish", "train.finish", {}]
     ].forEach(function (row) {
-      on(row[0], function () { send(row[1], row[2]); });
+      on(row[0], function () {
+        /* 复盘只读（票 06）：`session.finish` 在回看态是「返回」，不发 `train.finish` */
+        if (row[0] === "session.finish" && isReviewing(state.snap)) { goBack(); return; }
+        send(row[1], row[2]);
+      });
     });
   }
 

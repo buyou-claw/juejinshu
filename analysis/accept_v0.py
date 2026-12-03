@@ -1683,10 +1683,11 @@ def step_theme_persist(g: Gate) -> str:
 
 def step_ui_tablet_buttons(g: Gate) -> str:
     """流程 6 + `docs/02` §2：平板分辨率下 12 个按钮 ≥64dp（规格 68 / 宽 104 / 命中 48）。"""
-    roster = ("order.buy", "order.sell", "order.short", "order.cover", "order.hold",
+    roster = ["order.buy", "order.sell", "order.hold",
               "replay.next", "replay.play", "replay.speed.1", "replay.speed.2",
-              "replay.speed.4", "session.finish", "order.submit")
-    expect(len(roster) == 12, "平板按钮花名册：期望 12 个，实际 %d" % len(roster))
+              "replay.speed.4", "session.finish", "order.submit"]
+    # 票 06：做空没开的一局，开空/平空**整条移除**（docs/02 §9），所以花名册按这一局
+    # 的 `allow_short` 算 —— 10 个，或者 12 个。移除本身在下面有一条正向断言。
     env = {"JJS_CAPABILITIES": "touch=1,dpi=2"}
     root = g.root.parent / (g.root.name + "-tablet")
     with uiapp.App(root=root, resource_lib=g.resource_lib, seed=g.seed,
@@ -1717,6 +1718,7 @@ def step_ui_tablet_buttons(g: Gate) -> str:
             lambda: tablet.eval_js("document.body.dataset.screen") == "live", 60),
             "平板能力下没切到实战屏（screen=%r）"
             % tablet.eval_js("document.body.dataset.screen"))
+        allow_short = bool((tablet.snapshot().get("session") or {}).get("allow_short"))
         measured = []
         for ident in roster:
             if ident == "order.submit":
@@ -1728,10 +1730,29 @@ def step_ui_tablet_buttons(g: Gate) -> str:
             measured.append({"id": ident, "w": round(box["width"], 1),
                              "h": round(box["height"], 1)})
         tablet.click("order.cancel")
+        if allow_short:
+            roster[2:2] = ["order.short", "order.cover"]
+            measured = [dict(item) for item in measured]
+            for ident in ("order.short", "order.cover"):
+                box = tablet.bounding_box(ident)
+                expect(box is not None, "%s：这一局开着做空，却量不到盒子" % ident)
+                measured.append({"id": ident, "w": round(box["width"], 1),
+                                 "h": round(box["height"], 1)})
+        else:
+            # docs/02 §9：不存在的交易动作**整条移除**，不是置灰。这是票 06 的正向判据。
+            leftovers = tablet.eval_js(
+                "(() => {const out = [];"
+                " ['order.short', 'order.cover'].forEach((id) => {"
+                "   const b = document.querySelector('[data-id=\"' + id + '\"]');"
+                "   if (b && !b.hidden && getComputedStyle(b).display !== 'none') out.push(id);"
+                " }); return out;})()")
+            expect(not leftovers,
+                   "做空关着，操作条上却留着 %r（期望整条移除，不是置灰）" % (leftovers,))
         short = [item for item in measured if item["h"] < 64 or item["w"] < 104]
         tablet.shot("04-tablet")
-        detail = ("12 个按钮：最小高 %.0f / 最小宽 %.0f（规格高 68 / 宽 104；"
+        detail = ("%d 个按钮（这一局%s做空）：最小高 %.0f / 最小宽 %.0f（规格高 68 / 宽 104；"
                   "docs/00 §6 的下限 64dp）" % (
+                      len(measured), "开" if allow_short else "没开",
                       min(item["h"] for item in measured),
                       min(item["w"] for item in measured)))
         expect(not short,

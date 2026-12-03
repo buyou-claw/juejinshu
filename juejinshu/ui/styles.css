@@ -772,6 +772,17 @@ body[data-touch="true"] kbd.key{ display: none; }
 .act[disabled]{ opacity: .42; border-style: dashed; cursor: not-allowed; }
 .act.off:hover,
 .act[disabled]:hover{ border-color: var(--line); }
+/* 票 06：`.act` 是 `display:flex`，UA 的 `[hidden]` 会被盖掉 —— 整条移除要自己兜 */
+.act[hidden]{ display: none; }
+/* 票 06：开空/平空与买/卖之间一道分隔（视觉上分开「平仓方向」与「开仓方向」） */
+.act-sep{
+  width: 1px; align-self: stretch; margin: 6px 2px;
+  background: var(--line);
+}
+.act-sep[hidden]{ display: none; }
+/* 票 06：能开空的局里这两键是正常实心（不是灰、不是虚线），只是区别于买红/卖绿 */
+.act.short, .act.cover{ background: var(--panel2); border-color: var(--line); }
+.act.short kbd.key, .act.cover kbd.key{ border-color: currentColor; }
 
 .speed{ display: flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; height: 32px; }
 .speed button{
