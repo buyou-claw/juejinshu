@@ -386,21 +386,22 @@ def test_bad_quantity_and_insufficient_cash_talk_inside_the_box(app):
 
 
 @requires_lib
-def test_short_off_greys_the_button_and_the_box_can_still_say_why(app):
-    """做空关闭：按钮置灰 + 悬停原因（docs/02 §4）；内核这一侧框里也写明同一句。"""
+def test_short_off_removes_the_button_and_the_box_can_still_say_why(app):
+    """做空关闭：开空/平空**整条移除**（docs/02 §9、票 06）；内核这一侧仍要能说清原因。"""
     start(app, allow_short=False)
     close_box(app)
 
-    title = app.eval_js(
-        "document.querySelector('[data-id=\"order.short\"]').getAttribute('title')")
-    assert app.eval_js("document.querySelector('[data-id=\"order.short\"]').disabled") is True
-    assert title == "开局未勾选「允许做空」", title
+    assert app.eval_js(
+        "(()=>{const b=document.querySelector('[data-id=\"order.short\"]');"
+        "return !b || b.hidden || getComputedStyle(b).display === 'none';})()") is True, \
+        "做空关着，开空还在操作条上（期望整条移除，不是置灰）"
 
+    # 按钮不在，路径改由命令直接戳：内核拒绝的那句话要落在一处（框里或提示条），别静默
     app.eval_js("JJS.menu.openOrder('short')")
-    assert wait(app, lambda: visible(app, "order.dialog"), 6), "做空关闭时框该弹出并写明原因"
-    assert wait(app, lambda: text_of(app, "order.error") == "开局未勾选「允许做空」", 6), \
-        text_of(app, "order.error")
-    assert app.eval_js("document.querySelector('[data-id=\"order.submit\"]').disabled") is True
+    said = wait(app, lambda: ("允许做空" in text_of(app, "order.error"))
+                or ("允许做空" in text_of(app, "toast.text")), 6)
+    assert said, "做空关着，命令被拒却一句话都没说（order.error=%r / toast=%r）" % (
+        text_of(app, "order.error"), text_of(app, "toast.text"))
     assert app.snapshot()["trades"] == []
     close_box(app)
 

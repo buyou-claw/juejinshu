@@ -349,11 +349,12 @@ def test_phase_decides_the_main_screen(home):
 def test_disabled_controls_explain_themselves(home):
     """别的票的控件先置灰，并写明原因（docs/03 §11）。"""
     home.eval_js("JJS.setScreen('live')")
+    # 票 06 / docs/02 §9：做空没开的一局，开空/平空**整条移除**（不是置灰）
     for sid in ("order.short", "order.cover"):
-        assert home.eval_js("document.querySelector('[data-id=\"%s\"]').disabled" % sid) is True
-        assert "允许做空" in home.eval_js(
-            "document.querySelector('[data-id=\"%s\"]').title" % sid
-        )
+        assert home.eval_js(
+            "(()=>{const b=document.querySelector('[data-id=\"%s\"]');"
+            "return !b || b.hidden || getComputedStyle(b).display === 'none';})()" % sid
+        ) is True, "%s 该整条移除，而不是留一个灰键" % sid
     assert home.eval_js("document.querySelector('[data-id=\"order.buy\"]').disabled") is False
     # 08 已接周期与指标（`chart.period.*` / `chart.indicator.*` 不再置灰），这里只剩 05 的缩放
     for sid in ("chart.zoom.in",):

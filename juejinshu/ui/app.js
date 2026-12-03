@@ -749,24 +749,36 @@
     var reviewing = isReviewing(snap);
     var shorts = s ? !!s.allow_short
       : !!((snap && snap.start && snap.start.allow_short) || false);
+    /* 一律「值变了才写」：切屏 / 静止帧也会走到这里（`setScreen` 那一发），
+       无脑写 `hidden` / `textContent` 会多记一次 layout，顶红 `test_ui_idle_redraw`。 */
+    function setHidden(el, want) {
+      if (el && el.hidden !== !!want) el.hidden = !!want;
+    }
+    function setText(el, want) {
+      if (el && el.textContent !== want) el.textContent = want;
+    }
+    function setAttr(el, name, want) {
+      if (el && el.getAttribute(name) !== want) el.setAttribute(name, want);
+    }
     var trade = document.querySelector('[data-test="action.trade"]');
-    if (trade) trade.hidden = reviewing;
+    setHidden(trade, reviewing);
     ["order.short", "order.cover"].forEach(function (id) {
       var b = byId(id);
       if (!b) return;
-      b.hidden = !shorts || reviewing;      // 整条移除：`hidden` 由 CSS 的 `.act[hidden]` 兜住
-      b.disabled = false;                   // 能开空的局里它必须是可点的
-      b.classList.remove("off");            // 旧样式类是「灰 + 虚线」，与状态无关，一律去掉
-      if (!shorts) b.removeAttribute("title");
+      setHidden(b, !shorts || reviewing);   // 整条移除：`hidden` 由 CSS 的 `.act[hidden]` 兜住
+      if (b.disabled) b.disabled = false;   // 能开空的局里它必须是可点的
+      if (b.classList.contains("off")) b.classList.remove("off");
+      if (!shorts && b.getAttribute("title")) b.removeAttribute("title");
     });
     var sep = document.querySelector('[data-test="action.sep"]');
-    if (sep) sep.hidden = !shorts || reviewing;
+    setHidden(sep, !shorts || reviewing);
     var end = byId("session.finish");
     if (end) {
-      var label = end.querySelector('[data-test="action.end_label"]');
-      if (label) label.textContent = reviewing ? "返回" : "结束并结算";
-      end.setAttribute("data-state", reviewing ? "back" : "finish");
-      end.title = reviewing ? "返回结算结果（复盘只读，不能下单）" : "结束这一局并结算";
+      setText(end.querySelector('[data-test="action.end_label"]'),
+              reviewing ? "返回" : "结束并结算");
+      setAttr(end, "data-state", reviewing ? "back" : "finish");
+      var title = reviewing ? "返回结算结果（复盘只读，不能下单）" : "结束这一局并结算";
+      if (end.title !== title) end.title = title;
     }
   }
 
