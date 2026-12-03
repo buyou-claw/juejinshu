@@ -107,6 +107,22 @@ def bar_pos(app: uiapp.App, offset: int, price_key: str) -> tuple[float, float, 
     return float(got["x"]), float(got["y"]), float(got["p"])
 
 
+def bar_index(app: uiapp.App, offset: int) -> int:
+    """可见窗口里第 `offset` 根在 `chart.bars` 里的下标。"""
+    return int(app.eval_js("""(function(){
+      var info = JJS.chart.windowInfo();
+      var bars = (JJS.state.snap.chart.bars || []);
+      return Math.min(bars.length - 1, info.from + %d);
+    })()""" % offset))
+
+
+def crosshair_local_y(app: uiapp.App) -> float:
+    """准星横线在**宿主内**的 y（`.ch-h` 的 `top`，与画线用的那套坐标同一个原点）。"""
+    return float(app.eval_js(
+        "(function(){var el=document.querySelector('.chart-crosshair .ch-h');"
+        "return el ? parseFloat(el.style.top) : NaN;})()"))
+
+
 # ---------------------------------------------------------------- 工具轨与装填
 
 def test_tool_rail_is_six_48px_buttons(app):
@@ -158,7 +174,7 @@ def test_crosshair_reads_the_point_that_gets_committed(app):
     app.click("draw.rail.h")
     app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
     x, y, _price = bar_pos(app, 5, "h")
-    app.touch_press(x, y + 56)                 # 准星在指尖上方 56
+    app.touch_press(x, y)                      # 准星就在落点上（`adr/0021` 决定 1）
     got = app.eval_js("""(function(){
       var el = document.querySelector('[data-id="chart.crosshair"]');
       var rd = document.querySelector('[data-test="chart.crosshair.readout"]');
@@ -203,12 +219,12 @@ def test_crosshair_sticks_to_the_top_edge_and_still_commits(app):
 
 
 def test_crosshair_snaps_to_a_bar_price(app):
-    """把准星停在某根的高点上 → `data-snap="1"`，落点就是那个价（12dp 磁吸）。"""
+    """把准星停在某根的高点上 → `data-snap="1"`，落点就是那个价（18dp 磁吸）。"""
     clear(app)
     app.click("draw.rail.h")
     app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
     x, y, price = bar_pos(app, 7, "h")
-    app.touch_press(x, y + 56)
+    app.touch_press(x, y)
     got = app.eval_js("""(function(){
       var el = document.querySelector('[data-id="chart.crosshair"]');
       var rd = document.querySelector('[data-test="chart.crosshair.readout"]');
@@ -302,7 +318,7 @@ def test_tapping_blank_clears_the_selection_without_deleting(app):
     app.click("draw.rail.h")
     app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
     x, y, _ = bar_pos(app, 4, "c")
-    app.touch_tap_at(x, y + 56)
+    app.touch_tap_at(x, y)
     app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
     line_y = app.eval_js("JJS.chart.yOf(%s)" % drawings(app)[0]["prices"][0])
     app.touch_tap_at(x, line_y)                 # 点在那条横线上 = 选中
@@ -321,7 +337,7 @@ def test_snackbar_offers_one_click_undo_and_expires(app):
     app.click("draw.rail.h")
     app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
     x, y, _ = bar_pos(app, 6, "h")
-    app.touch_tap_at(x, y + 56)
+    app.touch_tap_at(x, y)
     app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
     app.wait_until(lambda: app.visible("draw.snackbar") is True, timeout=6)
     assert app.expect(lambda: text_of(app, "draw.snackbar.text"),
@@ -333,9 +349,123 @@ def test_snackbar_offers_one_click_undo_and_expires(app):
     # 再来一条，不点撤销：4 s 后自己消失
     app.click("draw.rail.h")
     app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
-    app.touch_tap_at(x, y + 56)
+    app.touch_tap_at(x, y)
     app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
     app.wait_until(lambda: app.visible("draw.snackbar") is False, timeout=10)
+
+
+# ---------------------------------------------------------------- 落点 = 手指（adr/0021 决定 1–3）
+
+def test_landing_point_is_the_pixel_you_pressed(app):
+    """落点 = 手指按下的那一点（`adr/0021` 决定 1，推翻 `adr/0018` 决定 3 的 56dp）。
+
+    准星保留，但它只显示读数：横线画在**落点**上，落点就是手指按下去的那一点。
+    改之前这里落点在手背上 56dp 处，读数与落点都跟着偏，所以下面三条一起读：
+    压在影线尖上时读数 = 该根的高、落进快照的价 = 该根的高、准星横线就压在那一点上。
+    """
+    clear(app)
+    app.click("draw.rail.h")
+    app.wait_until(lambda: app.eval_js("JJS.draw.isArmed()") is True, timeout=6)
+    x, y, price = bar_pos(app, 5, "h")
+    app.touch_press(x, y)                       # 手指压在影线尖上（不再上移 56dp）
+    got = app.eval_js("""(function(){
+      var el = document.querySelector('[data-id="chart.crosshair"]');
+      var rd = document.querySelector('[data-test="chart.crosshair.readout"]');
+      var ix = document.querySelector('[data-test="chart.crosshair.index"]');
+      return {readout: String(rd.textContent).trim(), index: String(ix.textContent).trim(),
+              snap: el.getAttribute('data-snap'), localY: (function(){
+                var h = document.querySelector('.chart-crosshair .ch-h');
+                return h ? parseFloat(h.style.top) : NaN;
+              })()};
+    })()""")
+    app.touch_release()
+    app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
+    landed = drawings(app)[0]
+    box = app.bounding_box("chart.canvas")
+    assert got["snap"] == "1", "压在影线尖上要吸住"
+    assert got["readout"] == "%.2f" % round(price, 2), got
+    assert got["index"].startswith("T-"), got
+    assert landed["prices"][0] == round(price, 2), landed
+    assert landed["points"][0]["index"] == bar_index(app, 5), landed
+    assert abs(float(got["localY"]) - (y - box["y"])) <= 2, \
+        "准星横线要画在落点上（差 %.1f px，等于还在搬 56dp）" % (
+            float(got["localY"]) - (y - box["y"]))
+
+
+def test_rect_runs_from_the_press_point_to_the_release_point(app):
+    """矩形从左上拖到右下：起点 = 按下那一点、终点 = 松手那一点（一次拖拽成形）。
+
+    改之前两点工具要两次轻点，拖拽只会落下「松手」那一个点且还在指尖上方 56dp：
+    一次拖拽之后 `chart.drawings` 是空的（点数永远凑不满 2）。
+    """
+    clear(app)
+    app.click("draw.rail.rect")
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "rect", timeout=6)
+    x0, y0, p0 = bar_pos(app, 6, "o")           # 起点：第 6 根的开盘
+    x1, y1, p1 = bar_pos(app, 14, "c")          # 终点：第 14 根的收盘
+    app.touch_drag(x0, y0, x1, y1)
+    app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
+    row = drawings(app)[0]
+    assert row["kind"] == "rect", row
+    assert len(row["points"]) == 2, row
+    assert row["points"][0] == {"index": bar_index(app, 6), "price": round(p0, 2)}, row
+    assert row["points"][1] == {"index": bar_index(app, 14), "price": round(p1, 2)}, row
+
+
+def test_drag_preview_has_the_same_geometry_as_the_landed_drawing(app):
+    """拖动中的预览与松手后的图形**几何一模一样**（`adr/0021` 决定 2：一套坐标变换）。
+
+    预览画在覆盖层（`svg.chart-overlay`），落笔画在主图（`svg.chart-svg`）：
+    两边各算一份 `from/step`，拖动时就会先飘一下、松手再跳回去。这里在拖到终点、
+    还没抬手时读预览的矩形，松手后读落笔的矩形 —— 四条边的读数必须对得上。
+    """
+    clear(app)
+    app.click("draw.rail.rect")
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "rect", timeout=6)
+    x0, y0, _p0 = bar_pos(app, 6, "o")
+    x1, y1, _p1 = bar_pos(app, 14, "c")
+    app.touch_press(x0, y0)
+    app.touch_move(x1, y1)
+    preview = app.eval_js("""(function(){
+      var r = document.querySelector('svg.chart-overlay [data-role="draw-preview"] rect');
+      if (!r) return null;
+      return {x: +r.getAttribute('x'), y: +r.getAttribute('y'),
+              w: +r.getAttribute('width'), h: +r.getAttribute('height')};
+    })()""")
+    app.touch_release()
+    app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
+    app.wait_until(lambda: app.eval_js(
+        "!!document.querySelector('svg.chart-svg [data-role=\"drawings\"] rect')"), timeout=10)
+    landed = app.eval_js("""(function(){
+      var r = document.querySelector('svg.chart-svg [data-role="drawings"] rect');
+      if (!r) return null;
+      return {x: +r.getAttribute('x'), y: +r.getAttribute('y'),
+              w: +r.getAttribute('width'), h: +r.getAttribute('height')};
+    })()""")
+    assert preview is not None, "拖动时覆盖层上没有预览（`[data-role=draw-preview]`）"
+    assert landed is not None, "落笔后主图上没有矩形"
+    for key in ("x", "y", "w", "h"):
+        assert abs(preview[key] - landed[key]) <= 0.6, \
+            "预览与落笔的 %s 不一致：预览 %r / 落笔 %r" % (key, preview, landed)
+
+
+def test_two_coincident_points_do_not_commit_a_drawing(app):
+    """两点重合（< 6dp）只提示、不落零尺寸图形（`adr/0021` 决定 3）。
+
+    改之前第二次点在同一处会照常提交——图上多一条看不见的矩形，用户以为自己没画上。
+    """
+    clear(app)
+    app.click("draw.rail.rect")
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "rect", timeout=6)
+    x, y, _ = bar_pos(app, 8, "c")
+    app.touch_tap_at(x, y)
+    app.wait_until(lambda: app.eval_js("JJS.draw.pendingPoints().length") == 1, timeout=8)
+    app.touch_tap_at(x, y)                       # 同一点再来一下
+    app.wait_until(lambda: "两点太近" in text_of(app, "mark.hint"), timeout=8)
+    assert drawings(app) == [], "零尺寸矩形不该落进 chart.drawings"
+    assert app.eval_js("JJS.draw.pendingPoints().length") == 1, \
+        "第一个点要留着，接着往外拉一格就成形"
+    assert app.eval_js("JJS.draw.isArmed()") is True, "还在画，别退出装填"
 
 
 

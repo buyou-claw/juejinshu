@@ -60,6 +60,8 @@
   var painted = { w: 0, h: 0 };
   /* 最近一次画的几何（命中要把屏幕坐标换算成「第几根 / 什么价」） */
   var geom = null;
+  /* 最近一次渲染用的颜色/线宽/小数位（票 09：拖拽预览要与落笔同一套配色与精度） */
+  var lastPalette = null;
 
   /* ── 票 05 · 设备像素比 ────────────────────────────────────────────────
      规则：**表面 = CSS 尺寸 × min(devicePixelRatio, 2)**，绘制坐标永远是 CSS 像素；
@@ -379,10 +381,14 @@
     var xC = function (i) { return padL + step * i + step / 2; };
     var yAt = function (v) { return yP(v).toFixed(1); };
     var xAt = function (i) { return xC(i).toFixed(1); };
-    /* 命中用的几何：`indexAt/priceAt/yOf/barX` 都读这一份（不重新算一遍布局） */
+    /* 命中用的几何：`indexAt/priceAt/yOf/barX` 都读这一份（不重新算一遍布局）。
+       `priceH` = **主图**那一格的高度：价格轴只管这一格，命中与画线都按它换算
+       （票 09：此前 `priceAt/yOf` 用的是 `innerH`，把价压扁 0.6 倍，预览与落笔各偏一处）。 */
     geom = { w: w, h: h, padL: padL, padR: padR, padT: padT, padB: padB,
-             innerW: innerW, innerH: innerH, step: step, n: data.length, from: from,
-             minP: minP, maxP: maxP };
+             innerW: innerW, innerH: innerH, priceH: priceH, step: step, n: data.length,
+             from: from, minP: minP, maxP: maxP };
+    /* 预览要用同一套颜色/线宽/小数位：存下这一帧渲染用的那份，别让预览自己再取一遍 */
+    lastPalette = { colors: colors, lw: lw, digits: digits };
     var out = [];
     out.push('<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="' + colors.bg + '"/>');
     /* 三段式的三个面板框（`docs/02` §2.1）：只报几何、不画（`fill="none"`）。
@@ -832,6 +838,42 @@
     return out + extra + "</g>";
   }
 
+  /* ── 票 09：拖拽预览 ───────────────────────────────────────────────────
+     预览与落笔必须是**同一套坐标变换**：同一个 `drawingMarkup`、同一份 `geom`
+     （`xC/yP/padL...`）。此前预览画在 `draw.js` 的覆盖层里，自己用
+     `barX/yOf` 又算了一遍，`yOf` 还用了 `innerH` —— 拖的时候先飘、松手再跳。
+     所以这里只把「几何 → `drawingMarkup` 的入参」这一层摊开，预览没有第二份算法。 */
+
+  function drawGeoNow() {
+    if (!geom) return null;
+    var span = geom.maxP - geom.minP;
+    var h = pricePaneH();
+    if (!(span > 0) || !(h > 0)) return null;
+    var pal = lastPalette || {
+      colors: { fg: cssv("--fg", "#0e1726"), accent: cssv("--accent", "#e8467c"),
+                muted: cssv("--muted", "#69747f"), line: cssv("--line", "#e3e8f0"),
+                up: cssv("--up", "#ea3b3b"), down: cssv("--down", "#18a05a"),
+                bg: cssv("--chart-bg", "#ffffff"), overlay: cssv("--overlay", "#c08a00") },
+      lw: 1, digits: 2
+    };
+    return {
+      from: geom.from, n: geom.n,
+      xC: function (i) { return geom.padL + geom.step * i + geom.step / 2; },
+      yP: function (v) { return geom.padT + h * (1 - (Number(v) - geom.minP) / span); },
+      padL: geom.padL, padR: geom.padR, padT: geom.padT, innerH: geom.innerH, w: geom.w,
+      colors: pal.colors, lw: pal.lw, digits: pal.digits,
+      box: { left: geom.padL, right: geom.w - geom.padR, top: geom.padT,
+             bottom: geom.padT + geom.innerH }
+    };
+  }
+
+  /** 一条**还没落笔**的画线 → 与落笔完全一样的 SVG 片段（不在窗口里 / 点数不够 → 空串）。 */
+  function previewSvg(line) {
+    var geo = drawGeoNow();
+    if (!geo || !line) return "";
+    return drawingMarkup(line, geo);
+  }
+
   function reset() {
     var wrap = host();
     if (!wrap) return;
@@ -863,24 +905,35 @@
     return geom.from + i;
   }
 
-  /** 该 y 对应的价格（价格轴线性反算）；在图外返回 null。 */
+  /** 价格轴那一格的高度（主图）。老几何没记过 `priceH` 时退回 `innerH`——
+      只给「渲染之前就有人来问」的场合兜底，正常路径永远走 `priceH`。 */
+  function pricePaneH() {
+    if (!geom) return 0;
+    return geom.priceH > 0 ? geom.priceH : geom.innerH;
+  }
+
+  /** 该 y 对应的价格（**主图价格轴**线性反算）；不在主图里返回 null。
+      口径只有这一处：`yP(price)` 的反函数就是它。用 `innerH` 会把价压扁
+      （主图只占 innerH 的 60%），落点、预览、落笔就各说一套（票 09）。 */
   function priceAt(clientY) {
     var box = wrapBox();
     if (!box || !geom) return null;
     var y = Number(clientY) - box.top;
-    if (y < geom.padT || y > geom.padT + geom.innerH) return null;
+    var h = pricePaneH();
+    if (!(h > 0)) return null;
+    if (y < geom.padT || y > geom.padT + h) return null;
     var span = geom.maxP - geom.minP;
     if (!(span > 0)) return null;
-    return geom.minP + span * (1 - (y - geom.padT) / geom.innerH);
+    return geom.minP + span * (1 - (y - geom.padT) / h);
   }
 
-  /** 价格 → 视口 y（放不进去也照算，调用方自己判断）。 */
+  /** 价格 → 视口 y（放不进去也照算，调用方自己判断）。同样只走主图那一格。 */
   function yOf(price) {
     var box = wrapBox();
     if (!box || !geom) return null;
     var span = geom.maxP - geom.minP;
     if (!(span > 0)) return null;
-    return box.top + geom.padT + geom.innerH * (1 - (Number(price) - geom.minP) / span);
+    return box.top + geom.padT + pricePaneH() * (1 - (Number(price) - geom.minP) / span);
   }
 
   /** 第 index 根的中心 x（视口坐标）；越界返回 null。 */
@@ -940,6 +993,8 @@
     priceAt: priceAt,
     yOf: yOf,
     barX: barX,
+    /* 票 09：预览一条画线的 SVG 片段（与落笔共用 `drawingMarkup` + 同一份 geom） */
+    previewSvg: previewSvg,
     geometry: function () { return geom ? Object.assign({}, geom) : null; },
     /* 从整份快照直接画（界面只有这一个调用点，别的票别自己拼 opts） */
     renderSnapshot: function (snapshot) {
