@@ -1,12 +1,17 @@
-/* P2 画线的触屏层（`adr/0018`）：工具轨、装填、准星与磁吸、连续线段、选中即编辑、误画兜底。
+/* P2 画线的触屏层（`adr/0018`；落点与预览按 `adr/0021` 决定 1–3 改过）：
+ * 工具轨、装填、准星与磁吸、连续线段、选中即编辑、误画兜底。
  *
  * 谁归谁（`docs/02` §7.6、`docs/03` §6.1）：
  *   - 本文件是**装填状态的唯一持有者**：`armed` 只有一份，右键层（`menu.js`）与工具轨都调
  *     `JJS.draw.arm(kind)`，落点由 `JJS.draw.feedPoint()` 收口 —— 两条驱动（手指 / 鼠标）
  *     喂同一台机器，不写第二套取点逻辑。
+ *   - **落点 = 手指按下的那一点**（`adr/0021` 决定 1）：准星只把读数显示在落点上，不再把
+ *     落点搬到指尖上方。拖拽类工具「按下即起点 → 拖动预览 → 松手固定」，一次手势成形。
  *   - 落笔的结果全在快照里（`chart.drawings` / `chart.undo_depth`），`chart.js` 只管画。
- *   - 覆盖层（准星十字/橡皮筋/选中手柄）画在 `svg.chart-overlay` 上：它不在 `chart.js` 的
+ *   - 覆盖层（准星十字/预览/选中手柄）画在 `svg.chart-overlay` 上：它不在 `chart.js` 的
  *     重绘路径里，所以 4 Hz 重绘不会把拖拽中的节点换掉（`cdp.click_at` 记的 40/40 丢事件）。
+ *     **预览的图形由 `JJS.chart.previewSvg()` 生成** —— 与落笔同一个 `drawingMarkup`、
+ *     同一份 geom，不是第二套坐标换算（`adr/0021` 决定 2）。
  *
  * 单位：平板 1dp = 1 CSS px（`adr/0016` 实测 DPR 2.5 / density 400），所以常量直接写 CSS px。
  */
@@ -15,11 +20,17 @@
   var NS = "http://www.w3.org/2000/svg";
   var WRAP = '[data-id="chart.canvas"]';
 
-  var CROSS_UP = 56;          // 准星相对指尖上移（adr/0018 决定 3）
-  var SNAP_RADIUS = 12;       // 磁吸半径
+  var SNAP_RADIUS = 18;       // 磁吸半径（adr/0021 决定 3：12 → 18dp）
+  var MIN_PAIR = 6;           // 两点近于 6dp = 误触：只提示，不落零尺寸图形（adr/0021 决定 3）
+  var SWING_SPAN = 10;        // 「附近摆动高低点」的搜索半径（根）
+  var SWING_WING = 2;         // 摆动点的判定窗口：左右各 N 根里是极值
   var HANDLE_R = 12;          // 手柄命中半径（24dp 直径）
   var LINE_HIT = 12;          // 点线选中的容差（到线段的距离）
   var SNACK_MS = 4000;        // 误画兜底停留时长
+  var MISFIRE_MS = 600;       // 「两点太近」之后多久内不把紧跟的双击当成「退出装填」
+  /* 黄金分割的五档（与内核 `GOLDEN_RATIOS` 同一份口径）：预览要先把五档画出来，
+     落笔后的 `levels` 由内核给 —— 界面只在**预览**这一处自己算，不改落笔数据。 */
+  var GOLDEN = [0.236, 0.382, 0.5, 0.618, 1];
 
   /* 每种工具要几个点（与内核 `DRAW_POINT_COUNT` 同口径；polyline 是「至少 2」） */
   var NEED = { horizontal: 1, vertical: 1, segment: 2, ray: 2, trend: 2,
@@ -38,12 +49,15 @@
 
   var armed = null;        // null | 工具名（string）
   var points = [];         // 已落的点（[{index, price}]）
+  var press = null;        // 本次按下的落点（**按下即起点**，adr/0021 决定 2）
+  var live = null;         // 手指当前所在的落点（吸住之后；预览跟着它走）
   var queued = [];         // 命令在飞时按下的点：**排队**而不是丢掉（手指快的时候一下都不能少）
   var pendingFinish = false;  // 双击收尾时队列还没清空：等最后一个顶点落地再收
   var draftId = null;      // 连续线段成形后的 id（成形前是 null）
   var selected = null;     // 选中的画线 {id, kind, points, period}
   var drag = null;         // 手柄拖动 {at, point}
   var busy = false;        // 一条命令在飞：期间不接受新落点
+  var misfireAt = 0;       // 刚判过「两点太近」的时刻：紧跟的那一下「双击」是同一个误触，不算退出
   var snackTimer = 0;
   var hintEl = null;
   var railOn = false;
@@ -111,6 +125,8 @@
     if (JJS.menu && JJS.menu.closeAll) JJS.menu.closeAll();
     armed = tool;
     points = [];
+    press = null;
+    live = null;
     draftId = null;
     selected = null;
     paintOverlay();
@@ -122,6 +138,8 @@
   function disarm() {
     armed = null;
     points = [];
+    press = null;
+    live = null;
     queued = [];
     draftId = null;
     hideHint();
@@ -166,6 +184,17 @@
   }
 
   function applyPoint(point) {
+    /* 两点太近（< 6dp）＝误触：只提示、**不落零尺寸图形**（`adr/0021` 决定 3）。
+       已经落的那个点留着 —— 用户往外再来一格就成形了，不用从头画。
+       连续线段不吃这条（点一下一个顶点，`drawings_touch` 与 11 号票的口径）。 */
+    if (armed !== "polyline" && points.length) {
+      if (distDp(points[points.length - 1], point) < MIN_PAIR) {
+        misfireAt = Date.now();
+        showHint("两点太近，再拉一格");
+        paintOverlay();
+        return true;
+      }
+    }
     points.push(point);
     if (armed === "polyline") {
       if (points.length === 1) {
@@ -234,6 +263,10 @@
   /** 连续线段收尾（双击 / 浮动条「完成」/ 换工具）：顶点已在内核里，这里只收状态。 */
   function finish() {
     if (!armed) return false;
+    /* 误触的余波：同一点的第二下会在 `menu.js` 的 `dblclick` 里再叫一次 `finish()`。
+       刚提示过「两点太近」就退出装填的话，用户既没画出线、也看不到提示 —— 这一下吞掉，
+       让提示留够时间、已落的那个点也还在（再往外拉一格就成形）。 */
+    if (misfireAt && Date.now() - misfireAt < MISFIRE_MS) { misfireAt = 0; return true; }
     if (busy || queued.length) { pendingFinish = true; flush(); return true; }
     doFinish();
     return true;
@@ -245,64 +278,104 @@
     if (was === "polyline" && draftId) snack(DONE.polyline, true);
   }
 
-  /* ── 准星 + 磁吸（adr/0018 决定 3）──────────────────────────────────── */
+  /* ── 准星 + 磁吸（`adr/0021` 决定 1 / 3，取代 `adr/0018` 决定 3）──────
+     **落点 = 手指按下的那一点**；准星保留，但它只把读数显示在落点上，不再把落点搬到
+     指尖上方 56dp（那样手在哪、图形就不在哪）。吸附半径 18dp，吸住时准星画在吸附点上。 */
 
   function barsOf() { return chartOf().bars || []; }
 
-  /** 屏幕坐标 → 落点（准星在指尖上方 56dp，磁吸半径 12dp）。
-      准星**钳在绘图区内**：手指压在绘图区最上面那条 56dp 带里时，准星贴到上沿（而不是消失），
-      这样「贴着最高价画一条线」仍然画得出来（规格：贴边时准星不动、读数翻到另一侧）。 */
+  function pricePaneH(geo) {
+    if (!geo) return 0;
+    return geo.priceH > 0 ? geo.priceH : geo.innerH;
+  }
+
+  /** 屏幕坐标 → 落点（手指那一点，钳在绘图区里；价位磁吸 18dp）。
+      准星和落点是同一个点：`x/y` 就是「这条线会画在哪」。 */
   function snapPoint(clientX, clientY) {
     var c = JJS.chart;
     if (!c || !c.indexAt) return null;
     var box = wrapBox();
     var geo = c.geometry ? c.geometry() : null;
-    var crossY = Number(clientY) - CROSS_UP;
+    var y = Number(clientY);
     /* 钳位在**客户端坐标**里做：`geo.padT` 是宿主内的局部坐标，`priceAt` 收的是客户端 y ——
-       两套坐标一混，贴顶时准星会飞到视口顶部（`priceAt` 返回 null，整下点击被丢掉）。 */
+       两套坐标一混，贴顶时准星会飞到视口顶部（`priceAt` 返回 null，整下点击被丢掉）。
+       价格轴只覆盖**主图**那一格（`priceH`）：压到量窗 / 副图里的手指贴到主图下沿。 */
     var clamped = false;
     if (box && geo) {
       var topC = box.top + geo.padT + 1;
-      var botC = box.top + geo.padT + geo.innerH - 1;
-      if (crossY < topC) { crossY = topC; clamped = true; }
-      if (crossY > botC) { crossY = botC; clamped = true; }
+      var botC = box.top + geo.padT + pricePaneH(geo) - 1;
+      if (y < topC) { y = topC; clamped = true; }
+      if (y > botC) { y = botC; clamped = true; }
     }
     var index = c.indexAt(Number(clientX));
-    var price = c.priceAt(crossY);
+    var price = c.priceAt(y);
     if (index == null || price == null) return null;
-    /* 磁吸：当前这根的开/高/低/收 + 整价位（按 `decimals` 取整）。**不吸 0.1 档** ——
-       那一档几乎等于原价，会让「吸住变实心」的读数恒为实心（规格只写整价位）。 */
-    var bar = barsOf()[index] || {};
-    var cands = [];
-    ["o", "h", "l", "c"].forEach(function (k) {
-      if (isFinite(Number(bar[k]))) cands.push(Number(bar[k]));
-    });
-    var decimals = Math.max(0, Math.min(2, Number((JJS.state.snap || {}).settings
-      && (JJS.state.snap.settings || {}).decimals || 2)));
-    var grid = Math.pow(10, decimals);
-    cands.push(Math.round(price * grid) / grid);
-    var best = null;
-    var bestD = SNAP_RADIUS + 0.001;
-    cands.forEach(function (v) {
-      var y = c.yOf(v);
-      if (y == null) return;
-      var d = Math.abs(y - crossY);
-      if (d < bestD) { bestD = d; best = v; }
-    });
+    var best = nearestSnap(c, index, y);
+    var at = best == null ? price : best;
+    var bx = c.barX ? c.barX(index) : null;
+    var by = c.yOf ? c.yOf(at) : null;
     return {
       index: index,
-      price: round2(best == null ? price : best),
+      price: round2(at),
       snapped: best != null,
       edge: clamped,
-      x: Number(clientX),
-      y: crossY
+      x: bx == null ? Number(clientX) : bx,
+      y: by == null ? y : by
     };
+  }
+
+  /** 最近的吸附价（同根 开/高/低/收 + 附近摆动高低点）；**只改价、不改列** ——
+      判据要求「落点横坐标 = 手指所在的根」，吸到隔壁摆动点的价位也不许把点挪过去。 */
+  function nearestSnap(c, index, clientY) {
+    var best = null;
+    var bestD = SNAP_RADIUS + 0.001;
+    snapCandidates(index).forEach(function (v) {
+      var y = c.yOf(v);
+      if (y == null) return;
+      var d = Math.abs(y - clientY);
+      if (d < bestD) { bestD = d; best = v; }
+    });
+    return best;
+  }
+
+  function snapCandidates(index) {
+    var bars = barsOf();
+    var out = [];
+    var bar = bars[index] || {};
+    ["o", "h", "l", "c"].forEach(function (k) {
+      if (isFinite(Number(bar[k]))) out.push(Number(bar[k]));
+    });
+    var from = Math.max(0, index - SWING_SPAN);
+    var to = Math.min(bars.length - 1, index + SWING_SPAN);
+    for (var j = from; j <= to; j++) {
+      if (isSwing(bars, j, "h")) out.push(Number(bars[j].h));
+      if (isSwing(bars, j, "l")) out.push(Number(bars[j].l));
+    }
+    return out;
+  }
+
+  /** 第 `j` 根的高（或低）在左右各 `SWING_WING` 根里是不是极值 —— 摆动高低点。 */
+  function isSwing(bars, j, key) {
+    var v = Number(bars[j] && bars[j][key]);
+    if (!isFinite(v)) return false;
+    var a = Math.max(0, j - SWING_WING), b = Math.min(bars.length - 1, j + SWING_WING);
+    for (var k = a; k <= b; k++) {
+      if (k === j) continue;
+      var other = Number(bars[k] && bars[k][key]);
+      if (!isFinite(other)) continue;
+      if (key === "h" ? other > v : other < v) return false;
+    }
+    return true;
   }
 
   function crosshairAt(clientX, clientY) {
     var el = byId("chart.crosshair");
     var hit = snapPoint(clientX, clientY);
-    if (!el || !hit) { hideCrosshair(); return null; }
+    /* 手指滑到图外（`indexAt` 给 null）：只收起准星，**不丢起点** —— 手指还会滑回来 */
+    if (!el || !hit) { hideCrosshairEl(); return null; }
+    /* 按下那一刻记下起点：抬手时它就是要落的那个点（按下即起点，拖动只改第二个点） */
+    if (!press) press = hit;
+    live = hit;
     var box = wrapBox();
     var geo = JJS.chart.geometry ? JJS.chart.geometry() : null;
     if (!box || !geo) return null;
@@ -311,7 +384,7 @@
     /* 钳在绘图区里：贴边时准星不动，读数翻到另一侧 */
     lx = Math.min(Math.max(geo.padL, lx), geo.w - geo.padR);
     var top = geo.padT;
-    var bottom = geo.padT + geo.innerH;
+    var bottom = geo.padT + pricePaneH(geo);
     ly = Math.min(Math.max(top, ly), bottom);
     el.hidden = false;
     el.dataset.snap = hit.snapped ? "1" : "0";
@@ -321,9 +394,8 @@
     if (v) { v.style.left = lx + "px"; v.style.top = top + "px"; v.style.height = (bottom - top) + "px"; }
     if (priceTag) {
       priceTag.textContent = hit.price.toFixed(2);
-      priceTag.style.top = (ly - 9) + "px";
       priceTag.style.right = "4px";
-      /* 贴顶（准星被钳在绘图区上沿）或错误地贴近右边界时，读数换到准星另一侧 */
+      /* 贴顶（准星被钳在绘图区上沿）时读数换到准星另一侧 */
       var flipTop = ly <= top + 2;
       priceTag.dataset.flip = flipTop ? "1" : "0";
       priceTag.style.top = (flipTop ? ly + 3 : ly - 9) + "px";
@@ -338,18 +410,55 @@
     return hit;
   }
 
-  function hideCrosshair() {
+  /** 只收起准星那几条 DOM：**不动**这一笔的起点（手指滑出绘图区还会滑回来）。 */
+  function hideCrosshairEl() {
     var el = byId("chart.crosshair");
     if (el) el.hidden = true;
     paintOverlay();
   }
 
-  /** 抬手提交（只有这一下会产生命令；回拖修正不产生任何命令）。 */
+  /** 收起准星并**丢掉这一笔的起点**：抬手提交之后、双指接管 / 手势被取消时走这条。 */
+  function hideCrosshair() {
+    press = null;
+    live = null;
+    hideCrosshairEl();
+  }
+
+  /** 抬手提交（只有这一下会产生命令；回拖修正不产生任何命令）。
+      拖拽类工具一次落下「按下 → 松手」两个点；轻点仍然只落一个点。 */
   function commitAt(clientX, clientY) {
     var hit = snapPoint(clientX, clientY);
-    hideCrosshair();
+    var start = press;
+    hideCrosshair();              // 收起准星，同时把这一笔的起点清掉
     if (!hit) return false;
-    return feedPoint(hit.index, hit.price);
+    return feedPointsFor(start || hit, hit);
+  }
+
+  /** 这次抬手落几个点：拖拽类工具够两格、且真的拖开了 → 起点与终点一起落（`adr/0021` 决定 2）；
+      否则只落**松手**那一点（轻点 / 只差最后一点的两点工具 / 连续线段）。
+      `MIN_PAIR` 是同一个门槛：不到 6dp 不算「拖」，也就不会有零尺寸图形。 */
+  function feedPointsFor(start, end) {
+    if (!armed) return false;
+    var need = NEED[armed] || 1;
+    var free = need - points.length;
+    if (armed !== "polyline" && free >= 2 && distDp(start, end) >= MIN_PAIR) {
+      feedPoint(start.index, start.price);
+      return feedPoint(end.index, end.price);
+    }
+    return feedPoint(end.index, end.price);
+  }
+
+  /** 两个落点隔几 dp（按当前布局换算；出了可见窗口就退化成「同根同价 = 0」）。 */
+  function distDp(a, b) {
+    var c = JJS.chart;
+    if (!c || !c.barX || !c.yOf) return Infinity;
+    var ax = c.barX(a.index), ay = c.yOf(a.price);
+    var bx = c.barX(b.index), by = c.yOf(b.price);
+    if (ax == null || ay == null || bx == null || by == null) {
+      return (Number(a.index) === Number(b.index)
+              && Math.abs(Number(a.price) - Number(b.price)) < 1e-9) ? 0 : Infinity;
+    }
+    return Math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
   }
 
   /* ── 覆盖层：橡皮筋 / 选中加粗 / 手柄 ───────────────────────────────── */
@@ -416,8 +525,20 @@
       });
     }
 
-    /* 橡皮筋：已落的点 → 指尖（只有按下拖动时画；抬手前可回拖） */
-    if (armed && points.length && hit) {
+    /* 预览：这一笔**还没落笔**的线用「落笔同一个」`drawingMarkup` 画（票 09）——
+       两边同一套 `from/step/xC/yP`，拖的时候不再先飘一下。 */
+    if (armed && armed !== "polyline") {
+      var draft = previewOf();
+      var markup = (draft && JJS.chart.previewSvg) ? JJS.chart.previewSvg(draft) : "";
+      if (markup) {
+        var slot = svgEl("g", { "data-role": "draw-preview" });
+        slot.innerHTML = markup;
+        svg.appendChild(slot);
+      }
+    }
+
+    /* 橡皮筋：连续线段还是「已落的点 → 指尖」（点一下一个顶点，11 号票） */
+    if (armed === "polyline" && points.length && hit) {
       var lastPt = points[points.length - 1];
       var fromPt = toLocal(lastPt.index, lastPt.price);
       if (fromPt) {
@@ -433,6 +554,34 @@
       }
     }
   }
+
+  /** 当前这一笔「还没落笔的线」长什么样（与快照里一条画线同形：`kind` + `points` / `levels`）。
+      点还不够成形 → null（那时预览只是一两个端点圆点，由上面的覆盖层给反馈）。 */
+  function previewOf() {
+    if (!armed) return null;
+    var need = NEED[armed] || 1;
+    var one = live || press;
+    if (need === 1) return one ? { kind: armed, points: [pt(one)] } : null;
+    var seq = points.map(pt).slice(0, need);
+    if (seq.length < need) {
+      /* 还差两格以上才把「按下点」算作一个顶点；只差最后一格时它就是指尖那个点 */
+      if (press && need - seq.length >= 2) seq.push(pt(press));
+      if (seq.length < need && live) seq.push(pt(live));
+    } else if (live) {
+      seq[need - 1] = pt(live);
+    }
+    if (seq.length < 2) return null;
+    var line = { kind: armed, points: seq };
+    if (armed === "golden") {
+      line.levels = GOLDEN.map(function (ratio) {
+        return { ratio: ratio,
+                 price: round2(seq[0].price + (seq[1].price - seq[0].price) * ratio) };
+      });
+    }
+    return line;
+  }
+
+  function pt(p) { return { index: Number(p.index), price: Number(p.price) }; }
 
   /* ── 选中即编辑（adr/0018 决定 5）────────────────────────────────── */
 
