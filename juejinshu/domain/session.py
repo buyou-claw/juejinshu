@@ -52,7 +52,14 @@
 * **视图游标**（`_view_index`，当日内第几根）决定图上画到哪一根，只对分钟周期有意义。
 
 `step_view()` 是分钟周期的「下一根」：日内 +1；当日走完才调一次 `next_bar()`（交易游标 +1、
-记权益、清 T+1、判到期）。日/周/月仍走 `next_bar()`，此时 `chart.view.index` 就是交易游标本身。
+记权益、清 T+1、判到期）。
+
+`step_level()` 是日/周/月周期的「下一根」（票 02，`spec.md` 的「『下一根』按级别」）：
+推进到**下一根聚合的结束交易日**（周 = 该周最后一个交易日、月 = 该月最后一个交易日；
+日线就是下一个交易日），中间逐日调 `next_bar()` —— 跨过的每个交易日按各自收盘记一次权益，
+T+1 与到期锁存在真实的日期变化上判定，与「一天一天推」逐值等价。`next_bar()` 的
+「推进一个交易日」语义没变（交易游标是它），本层只决定「推到哪一天」。
+日/周/月下 `chart.view.index` 仍是交易游标本身（`cursor - start`）。
 
 ## 双盲（`docs/03` §10）
 
@@ -549,6 +556,46 @@ class Session:
             self._expired = True
             self.playing = False          # 到期即停：播放不许推过终点
         self._snapshot_equity()
+        return self.snapshot()
+
+    # -- 按级别推进（票 02：日/周/月的「下一根」，`adr/0012` 的交易游标不动）----
+    def level_target(self, period: str) -> int:
+        """本级别「下一根」要推进到的交易日（绝对下标，已夹在窗口内）。
+
+        日 / 周 / 月都是**下一根聚合的结束交易日**：日线 = 下一个交易日、周线 = 下一周
+        最后一个交易日、月线 = 下个月最后一个交易日。分组口径直接复用
+        `periods.aggregate_daily`（与 `chart.bars` 同一份，不在这里另写一套周/月键），
+        所以「图上多一根」与「游标走到哪」永远说的是同一件事。
+
+        当前组已经是窗口里最后一组（没有下一根）时退回窗口终点 `_stop`：周 / 月也得能
+        把游标推到跨度末端，否则在末段按「下一根」永远到期不了。
+        """
+        self._require_open()
+        if periods.is_minute(period):
+            raise KernelError("BAD_REQUEST", "分钟周期的「下一根」走视图游标（step_view）")
+        tail = self._bars[self._cursor:self._stop + 1]
+        groups = periods.aggregate_daily(tail, period)     # `1d` 原样、`1w`/`1M` 分组
+        if len(groups) < 2:
+            return self._stop                              # 没有下一根聚合
+        end = int(groups[1].date)                          # 下一组的结束交易日
+        for offset, bar in enumerate(tail):
+            if int(bar.date) == end:
+                return self._cursor + offset
+        return self._stop                                  # pragma: no cover — 日期唯一
+
+    def step_level(self, period: str) -> dict[str, Any]:
+        """按当前级别推进一步（「下一根」在日 / 周 / 月上的入口）。
+
+        推到 `level_target(period)` 那根为止，中间**逐日调 `next_bar()`**：跨过的每个
+        交易日按自己的收盘各记一次权益，T+1 解锁与到期锁存都在真实的日期变化上判定 ——
+        与「一天一天推」逐值等价（本方法不另写一套记账，只决定「推到哪一天」）。
+        已在窗口终点时也走一次 `next_bar()`（锁存到期、停播），与旧行为一致。
+        """
+        self._require_open()
+        target = self.level_target(period)
+        self.next_bar()                    # 至少推一下：窗口终点也要锁存到期 / 停播
+        while self._cursor < target:
+            self.next_bar()
         return self.snapshot()
 
     # -- 视图游标（票 06：分钟周期一根一根推，`adr/0012`、`docs/08` §5）----

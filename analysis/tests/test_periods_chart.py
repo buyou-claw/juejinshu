@@ -241,12 +241,15 @@ def test_week_bar_stops_at_the_cursor_and_never_sees_the_future(ctx):
     assert last["h"] >= last["c"] and last["l"] <= last["c"]
     # 图上没有任何游标日之后的时点
     assert max(_bar_date(bar) for bar in got["chart"]["bars"]) <= today
-    # 再推一根：末根跟着游标走（不是整周重算成未来）
+    # 再按一次：周线跨到下一周最后一个交易日（票 02），末根仍然只到游标日、
+    # 图上不会出现游标日之后的任何时点（截止重采样不变）
     bridge.dispatch(ctx, "replay.next", {})
     session = live.current_session(ctx)
-    assert session.cursor == cursor + 1
+    assert session.cursor > cursor + 1, "周线按一次跨多天（票 02：按当前级别推进）"
     last = switch(ctx, "1w")["chart"]["bars"][-1]
     assert _bar_date(last) == session.bar().date
+    assert max(_bar_date(bar) for bar in switch(ctx, "1w")["chart"]["bars"]) \
+        <= session.bar().date
 
 
 def test_month_bar_stops_at_the_cursor(ctx):

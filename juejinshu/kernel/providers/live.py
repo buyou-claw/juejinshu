@@ -21,7 +21,8 @@
 ## 命令
 
 `docs/03` §5：`train.start(cash,span_days,allow_short,hide_date,hide_name,random_pick,symbol?)`、
-`nav.back`（训练中只问不动）、`replay.next`（推进一根）、`train.finish(choice)`、
+`nav.back`（训练中只问不动）、`replay.next`（按当前级别推进一根：日 / 周 / 月推到下一根
+聚合的结束交易日，分钟档推视图游标）、`train.finish(choice)`、
 `chart.period(period)`、`chart.indicator(slot, key, params?)`。
 15 项参数 = `ctx.settings` 逐项被 `args` 覆盖，**只对那一局生效、不写回设置**（`docs/02` §6）。
 
@@ -1607,15 +1608,18 @@ def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
 
     两条游标（`adr/0012`、`docs/08` §5）：
 
-    * 日 / 周 / 月：交易游标 +1（`session.index` 走一格，视图游标跟着它）；
+    * 日 / 周 / 月：**按当前级别推进一根** —— 推到下一根聚合的结束交易日
+      （周 = 该周最后一个交易日、月 = 该月最后一个交易日；日线 = 下一个交易日）。
+      跨过的交易日逐日各记一次权益与 T+1 判定（`Session.step_level`，票 02）；
     * 分钟周期：**视图游标 +1** —— 推的是当前周期的下一根（15 分就是下一根 15 分），
       越过当日末根才把交易游标 +1 并归零。日内推一百根，T+1 / 到期 / 结算口径一厘米不动。
-      界面只发这一条命令，游标一律由内核算（JS 里不许自己推）。
+
+    界面只发这一条命令，游标一律由内核算（JS 里不许自己推）。
     """
     session = _require_training(ctx)
     period = chart_state(ctx)["period"]
     if not periods.is_minute(period):
-        session.next_bar()
+        session.step_level(period)          # 票 02：周/月跨到下一根聚合的结束交易日
         return
     _, view = _chart_view(ctx, session, period)
     session.step_view(view["bars_in_day"])

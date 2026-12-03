@@ -275,14 +275,21 @@ def test_switching_back_to_daily_reanchors_the_view_on_the_trading_cursor(ctx):
     assert again["session"]["index"] == after["session"]["index"]
 
 
-def test_weekly_and_monthly_still_advance_by_trading_day(ctx):
-    """日/周/月按交易日推进（ADR 0012 的表），视图游标 = 交易游标。"""
+def test_weekly_and_monthly_advance_by_level(ctx):
+    """日/周/月按**当前级别**推进（票 02）：按一次多一根，视图游标 = 交易游标。
+
+    周线一下跨 1–5 个交易日（推到下一周最后一个交易日）、月线跨一整月；
+    `chart.view.index` 仍等于 `session.index`（日/周/月共用交易游标，`adr/0012`）。
+    """
     open_session(ctx)
     for period in ("1w", "1M"):
         got = switch(ctx, period)
         assert got["chart"]["view"]["index"] == got["session"]["index"]
-        after = press(ctx, 3)
-        assert after["session"]["index"] == got["session"]["index"] + 3
+        before_index = got["session"]["index"]
+        before_bars = len(got["chart"]["bars"])
+        after = press(ctx, 1)
+        assert after["session"]["index"] > before_index + 1, f"{period} 按一次跨多天"
+        assert len(after["chart"]["bars"]) == before_bars + 1, f"{period} 按一次多一根"
         assert after["chart"]["view"]["index"] == after["session"]["index"]
 
 
