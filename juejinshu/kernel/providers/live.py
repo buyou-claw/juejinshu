@@ -932,6 +932,24 @@ def _cmd_order_plan(ctx: Any, args: dict[str, Any]) -> None:
     _set_plan(ctx, session.position_plan(side, args.get("fraction"), unit))
 
 
+def _fill_text(trade: dict[str, Any]) -> str:
+    """成交之后那一句提示（票 04，`spec.md` 决定 11）。
+
+    形状照票面备注：`已买入 500 股 @ 37.16（费用 3.72，成交额 18,580.00）` —— 方向 / 数量 /
+    价格 / 费用 / 成交额都要能一眼核账，所以数字全部取**这一笔成交**（`submit_order` 的
+    返回值），界面不另算一遍（`docs/03` §1：口径只有内核一份）。
+
+    四个方向各用各的动词（`ORDER_LABELS`：买入 / 卖出 / 开空 / 平空），不统一成「成交」：
+    开仓与平仓在账上是两件事，用户看提示就得能分清。
+    """
+    verb = ORDER_LABELS.get(str(trade.get("side") or ""), "")
+    qty = int(trade.get("qty") or 0)
+    price = float(trade.get("price") or 0.0)
+    fee = float(trade.get("fee_total") or 0.0)
+    amount = float(trade.get("amount") or 0.0)
+    return f"已{verb} {qty} 股 @ {price:.2f}（费用 {fee:.2f}，成交额 {amount:,.2f}）"
+
+
 def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     """提交一单（框里的数量/价格）：成交后框关掉，被拒时框**留着**并把原因写进去。
 
@@ -941,6 +959,10 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     （与 `order.plan` 同一份口径），算出来 0 就拒单并把那句人话当原因（不静默改成别的数量）。
 
     成交记录的 `bar_time` 也在这里定：分钟档 = 视图游标那根的 `HHMM`，日 / 周 / 月 `null`。
+
+    票 04：**成交成功**再走一步 —— 把「已买入 500 股 @ 37.16（费用 3.72，成交额 18,580.00）」
+    送到提示条（`ui.toast`，与 `csv.export` 同一条通道；6 s 自收是界面那一侧的事）。
+    被拒的那一单**只**写框里（`dialogs.order.error`），一条提示都不发：两条通道不混。
     """
     session = _require_training(ctx)
     dialog = getattr(ctx, ORDER_ATTR, None) or {}
@@ -962,7 +984,7 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
                     "ORDER_REJECTED",
                     f"算不出可下数量：{plan['reason'] or '这一档不到一手'}")
             qty = int(plan["qty"])
-        session.submit_dialog(side, qty, price, bar_time=bar_time)
+        trade = session.submit_dialog(side, qty, price, bar_time=bar_time)
     except KernelError as exc:
         if dialog:
             payload = dict(dialog)
@@ -971,6 +993,7 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
         raise
     _set_order_dialog(ctx, None)
     _set_plan(ctx, None)          # 成交了：预估跟着框一起清掉
+    _toast(ctx, _fill_text(trade))
 
 
 def _cmd_order_cancel(ctx: Any, args: dict[str, Any]) -> None:

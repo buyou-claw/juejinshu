@@ -727,6 +727,27 @@ body[data-touch="true"] kbd.key{ display: none; }
 .marker.expanded{ outline: 1px dashed var(--muted); outline-offset: 1px; border-radius: 6px; }
 .marker:hover{ filter: brightness(1.15); }
 
+/* 04：刚成交那一笔的**入场**（200 ms、只播一次，不循环）。
+   类由 `app.js` 的 `syncFillFeedback` 按「这一局没见过的新成交序号」挂一次 —— 标记节点
+   每次重绘都会重建，所以「播过没有」记在 JS 那边，靠节点判断会每帧重播。
+   **只淡入、不缩放/不平移**：`transform` 会改 `getBoundingClientRect()`，而标记的贴边、
+   横坐标都是门在读的几何（票 03 的 `test_a_fill_price_outside_the_window_pins_the_marker…`
+   在成交后立刻量盒子）—— 入场动作不该把「标记在哪」挪走哪怕半个像素。
+   `prefers-reduced-motion: reduce` 下 JS 不挂这个类，文件末尾那条 `*{animation:none}` 兜底。 */
+.marker-enter{ animation: marker-enter 200ms ease-out 1 both; }
+@keyframes marker-enter{
+  from{ opacity: 0; }
+  to{ opacity: 1; }
+}
+
+/* 04：成交后持仓数量闪一下（颜色变一下再回来；闪的是数量那一格，不是整块面板）。
+   600 ms 后由 JS 摘掉这个类 → `animation-name` 回到 `none`，不留在高亮态。 */
+.qty-flash{ animation: qty-flash 600ms ease-out 1 both; }
+@keyframes qty-flash{
+  0%{ color: var(--accent); }
+  100%{ color: currentColor; }
+}
+
 .action-bar{
   flex: 0 0 var(--h-action);
   height: var(--h-action);
