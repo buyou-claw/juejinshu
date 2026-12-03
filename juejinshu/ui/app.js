@@ -40,7 +40,7 @@
     { key: "s+ctrl", id: "archive.save", label: "存档（Ctrl+S）" }
   ];
 
-  var LS = { theme: "jjs.theme", tokens: "jjs.tokens" };
+  var LS = { theme: "jjs.theme", tokens: "jjs.tokens", showPnlPct: "jjs.show_pnl_pct" };
   var COLOR_KEYS = ["bg", "panel", "fg", "accent", "up", "down", "line", "muted"];
   var TOKEN_KEYS = COLOR_KEYS.concat(["radius", "fontScale"]);
   var POLL_MS = { idle: 250, playing: 100 }; // 静止 4 Hz / 播放 10 Hz（docs/03 §4）
@@ -63,6 +63,10 @@
     tokens: { day: {}, night: {} },
     tokensFromUser: false, // 用户调过色就不再让内核默认值覆盖
     kernelTokensKey: "",
+    /* 设置「显示浮盈比例」（票 08）：界面偏好，只决定那一行要不要括号里的百分比。
+       内核照算 `account.float_pnl_pct`（关掉不动计算，`docs/02` §6 的口径是「下一局」，
+       这一项连下一局都不影响，纯显示）。默认开；持久化在 localStorage（与主题同一个落点）。 */
+    showPnlPct: true,
     pushed: false,
     failures: 0,
     toastTimer: 0,
@@ -699,9 +703,12 @@
 
   /* ── 渲染：实战（本票只填空值，行为归 04/05/08）────────────────────── */
 
-  /* 状态条右上角「统计」：当前盈亏。
+  /* 状态条右上角「统计」：当前盈亏 + 浮盈比例（票 08）。
      浮盈 = 多头 (现价−成本)×数量 + 空头 (成本−现价)×数量；`cost` 是**含费均价**
-     （`trading.py` 的 `leg.cost` 口径），所以这里不再扣一次费。 */
+     （`trading.py` 的 `leg.cost` 口径），所以这里不再扣一次费。
+     比例是**内核算的**（`account.float_pnl_pct` = 浮盈 ÷ 持仓总市值，百分数）：界面只加
+     括号与 `%`，不自己再算一遍（`docs/03` §1：界面不算口径）。空仓（`null`）只显示「—」；
+     设置里关掉「显示浮盈比例」就只剩金额（内核那一份照旧算，`JJS.setShowFloatPnlPct`）。 */
   function renderStats(acc, bar) {
     var price = bar ? Number(bar.close) || 0 : 0;
     var longLeg = (acc && acc.long) || { qty: 0, cost: 0 };
@@ -712,13 +719,37 @@
     var pnl = longQty * (price - Number(longLeg.cost || 0))
             + shortQty * (Number(shortLeg.cost || 0) - price);
     setText('[data-test="stats.float_pnl"]',
-      hasPos ? (pnl >= 0 ? "+" : "-") + money(Math.abs(pnl)) : "—");
+      hasPos ? (pnl >= 0 ? "+" : "-") + money(Math.abs(pnl)) + pnlPctSuffix(acc) : "—");
     setText('[data-test="stats.qty"]', String(longQty - shortQty));
     setText('[data-test="stats.price"]',
       hasPos ? Number(longQty ? longLeg.cost : shortLeg.cost).toFixed(2)
         + " / " + Number(price).toFixed(2) : "—");
     setText('[data-test="stats.cash"]', acc ? money(acc.cash) : "—");
   }
+
+  /* 括号里那一段：` (+2.35%)`。数据只有一份来源 —— 内核的 `account.float_pnl_pct`
+     （百分数，两位小数由 `pct()` 收口）。关掉设置、空仓、内核还没给值 → 空串。 */
+  function pnlPctSuffix(acc) {
+    if (state.showPnlPct === false || !acc) return "";
+    var ratio = acc.float_pnl_pct;
+    if (ratio == null || !isFinite(Number(ratio))) return "";
+    return " (" + pct(Number(ratio)) + ")";
+  }
+
+  /* 设置「显示浮盈比例」的读写口（`screens.settings.js` 调它；默认开）。
+     写的时候顺手把这一行按当前快照重画一遍：4 Hz 轮询只在「快照文本变了」时才重绘，
+     光改开关不动快照的话，用户会以为点了没反应（T5 的短路只跳重绘，不跳路由）。 */
+  function showFloatPnlPct() {
+    return state.showPnlPct !== false;
+  }
+
+  function setShowFloatPnlPct(on) {
+    state.showPnlPct = !!on;
+    try { localStorage.setItem(LS.showPnlPct, on ? "1" : "0"); } catch (e) { /* 隐私模式忽略 */ }
+    if (state.snap) renderStats(state.snap.account, state.snap.session && state.snap.session.bar);
+  }
+  JJS.showFloatPnlPct = showFloatPnlPct;
+  JJS.setShowFloatPnlPct = setShowFloatPnlPct;
 
   function renderLive(snap) {
     var s = snap && snap.session;
@@ -1520,6 +1551,12 @@
       state.localTheme = localStorage.getItem(LS.theme);
     } catch (e) {
       state.localTheme = null;
+    }
+    try {
+      // 票 08：只有明确关过（"0"）才关；没存过 / 坏值一律按默认开
+      state.showPnlPct = localStorage.getItem(LS.showPnlPct) !== "0";
+    } catch (e) {
+      state.showPnlPct = true;
     }
     if (state.localTheme === "day" || state.localTheme === "night") {
       applyThemeName(state.localTheme, { persist: false });
