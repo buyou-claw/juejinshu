@@ -3,7 +3,7 @@
   "title": "平板画线：工具轨 → 准星取点 → 连续线段 → 选中拖手柄 → 删除与撤销",
   "why": "P2 的画线这条路只有手指走得到：工具轨在大屏上不渲染、准星只在落点上显示读数、连续线段靠连点成形、选中与手柄是触摸专属入口。这条旅程把 adr/0018 的七件事串成一次真人操作（落点口径按 adr/0021 改：手指按在哪、图形就画在哪），模拟环（1363×909 + DPR 2.5 + 假 touch）与真机环（CDP 真触摸）跑同一份步骤。",
   "requires_touch": true,
-  "budget": {"clicks": 26, "seconds": 180},
+  "budget": {"clicks": 32, "seconds": 180},
   "steps": [
     {"op": "wait_screen", "screen": "home", "ms": 30000},
     {"op": "click", "id": "train.start", "until": {"screen": "live"}, "ms": 25000},
@@ -45,6 +45,20 @@
     {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.map(function(d){return d.kind;}).join(',')", "equals": "horizontal,polyline", "ms": 10000},
     {"op": "expect_text", "test": "chart.drawings", "contains": "画线 2 条", "ms": 8000},
     {"op": "shot", "name": "03-after-undo"},
+
+    {"op": "click", "id": "draw.rail.polyline"},
+    {"op": "expect_eval", "js": "JJS.draw.armedTool()", "equals": "polyline", "ms": 6000},
+    {"op": "click_chart", "rx": 0.32, "ry": 0.52},
+    {"op": "click_chart", "rx": 0.44, "ry": 0.46},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.length", "equals": 3, "ms": 10000},
+    {"op": "expect_eval", "js": "document.querySelectorAll('svg.chart-svg [data-role=\"drawings\"] circle').length", "equals": 2, "ms": 4000},
+    {"op": "pinch", "rx": 0.52, "ry": 0.72, "d0": 120, "d1": 120,
+     "until": {"eval": "JJS.draw.isArmed() === false"}, "ms": 8000},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings.length", "equals": 2, "ms": 10000},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.drawings[1].points.length", "equals": 3, "ms": 8000},
+    {"op": "expect_eval", "js": "document.querySelectorAll('svg.chart-svg [data-role=\"drawings\"] circle').length", "equals": 0, "ms": 4000},
+    {"op": "expect_text", "test": "chart.drawings", "contains": "画线 2 条", "ms": 8000},
+    {"op": "shot", "name": "04-after-cancel"},
     {"op": "probe", "name": "final"}
   ]
 }

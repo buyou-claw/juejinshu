@@ -1,6 +1,14 @@
 /* P2 画线的触屏层（`adr/0018`；落点与预览按 `adr/0021` 决定 1–3 改过）：
  * 工具轨、装填、准星与磁吸、连续线段、选中即编辑、误画兜底。
  *
+ * 票 11（`spec` 决定 21–22、`adr/0021` 决定 9）补三件事：
+ *   - **长按 350ms 命中任意一条线 → 整条拖动**（横线上下、竖线左右、两点线与多段线整体平移），
+ *     松手落位；手柄仍只改单个顶点（`adr/0018` 决定 5 的「选中即编辑」不变）。
+ *   - **连续线收尾 / 取消**：点一下一个顶点、≥2 立刻成线；双击或浮动条「完成」收尾；
+ *     浮动条「撤销上一点」退最后一个顶点；**双指点一下整条丢弃**（草稿也不留）。
+ *     长按留给拖动，不抢作取消。
+ *   - **端点圆点只在选中 / 绘制中**（`chart.setEditing`：主图层只给那一条点头）。
+ *
  * 谁归谁（`docs/02` §7.6、`docs/03` §6.1）：
  *   - 本文件是**装填状态的唯一持有者**：`armed` 只有一份，右键层（`menu.js`）与工具轨都调
  *     `JJS.draw.arm(kind)`，落点由 `JJS.draw.feedPoint()` 收口 —— 两条驱动（手指 / 鼠标）
@@ -28,6 +36,11 @@
   var LINE_HIT = 12;          // 点线选中的容差（到线段的距离）
   var SNACK_MS = 4000;        // 误画兜底停留时长
   var MISFIRE_MS = 600;       // 「两点太近」之后多久内不把紧跟的双击当成「退出装填」
+  /* 票 11：长按多久算「要整条拖动」（`spec` 决定 22）。必须**短于** `gesture.js` 的
+     600ms 长按（那一拍弹右键层）：350ms 先到，拖动先接管，600ms 那一拍被吞掉。 */
+  var LONG_LINE_MS = 350;
+  var TAP_SLOP = 8;           // 按下后挪这么多就不算长按（与 `gesture.js` 的 TAP_MOVE 同口径）
+  var PINCH_TAP_MS = 600;     // 双指按下到抬起在这以内、且两指都没挪 = 「双指点一下」
   /* 黄金分割的五档（与内核 `GOLDEN_RATIOS` 同一份口径）：预览要先把五档画出来，
      落笔后的 `levels` 由内核给 —— 界面只在**预览**这一处自己算，不改落笔数据。 */
   var GOLDEN = [0.236, 0.382, 0.5, 0.618, 1];
@@ -61,6 +74,15 @@
   var snackTimer = 0;
   var hintEl = null;
   var railOn = false;
+  /* 票 11：手势。`down` 记着按在图表里的每根手指（双指要数得清）；
+     `pressLine` 是「可能变成整条拖动」的按下；`lineDrag` 是已经接管的那一次拖动；
+     `pinchWatch` 用来分「双指点一下（取消）」与「双指捏合（缩放）」。 */
+  var down = {};           // pointerId → {x, y}
+  var pressLine = null;    // {x, y, pointerId, row, timer}
+  var lineDrag = null;     // {id, kind, points0, from, delta}
+  var pinchWatch = null;   // {t0, ids, from:[{x,y}], moved, draft}
+  var discardId = null;    // 双指取消时命令还在飞：等 `draw.add` 回执再删
+  var lastUp = null;       // 图表里最近一次抬起 {x, y, t}：合成 click 打到浮动条时用它挡
 
   function $(sel) { return document.querySelector(sel); }
   function byId(id) { return document.querySelector('[data-id="' + id + '"]'); }
@@ -129,6 +151,7 @@
     live = null;
     draftId = null;
     selected = null;
+    editing(null);
     paintOverlay();
     placeSelBar();
     showHint(HINT[tool] || "在图上点一下取点");
@@ -142,10 +165,18 @@
     live = null;
     queued = [];
     draftId = null;
+    discardId = null;
+    editing(null);
     hideHint();
     hideCrosshair();
     paintOverlay();
+    placeSelBar();          // 绘制中的那条浮动条跟着收起来（收尾 / 取消 / 换工具都要收）
     syncRail();
+  }
+
+  /** 告诉 `chart.js` 谁在被编辑（端点圆点只给它画，整条拖动时主图层让开）。 */
+  function editing(id, hide) {
+    if (JJS.chart && JJS.chart.setEditing) JJS.chart.setEditing(id, hide);
   }
 
   function isArmed() { return !!armed; }
@@ -200,6 +231,7 @@
       if (points.length === 1) {
         paintOverlay();
         showHint("再点一下加下一个顶点，双击结束");
+        placeSelBar();
         return true;
       }
       if (!draftId) {
@@ -208,13 +240,19 @@
           busy = false;
           if (res && res.ok) {
             draftId = lastDrawingId(res.snapshot || snap());
-            points = points.slice(0, 2);
-            showHint("再点一下加下一个顶点，双击结束");
+            /* 取消赶在回执前面（双指比这一发还快）：这条线不要了 —— 删掉、别把它晾在图上 */
+            if (discardId) { discardId = null; discard(draftId); draftId = null; }
+            else {
+              points = points.slice(0, 2);
+              editing(draftId);
+              showHint("再点一下加下一个顶点，双击结束");
+            }
           } else {
             points = [];
             toastErr(res, "连续线段没画上");
           }
           paintOverlay();
+          placeSelBar();
           flush();
           return res;
         });
@@ -223,8 +261,10 @@
       busy = true;
       send("draw.vertex", { id: draftId, op: "add", point: point }).then(function (res) {
         busy = false;
+        if (!armed) { paintOverlay(); return res; }        // 期间被取消了：这条线已经不在了
         if (!(res && res.ok)) { points.pop(); toastErr(res, "这个顶点没加上"); }
         paintOverlay();
+        placeSelBar();
         flush();
         return res;
       });
@@ -276,6 +316,67 @@
     var was = armed;
     disarm();
     if (was === "polyline" && draftId) snack(DONE.polyline, true);
+  }
+
+  /* ── 连续线段的收尾 / 退一点 / 取消（11 号票；`spec` 决定 21）────────────
+     「装填中、已落点、未收尾」= `drafting()`。三个出口：
+       完成（双击 / 浮动条）→ `finish()`，线留着；
+       撤销上一点（浮动条）→ `undoVertex()`，退最后一个顶点；
+       双指点一下 → `cancelDraft()`，**整条丢弃**（草稿也不留，`chart.drawings` 回到画之前）。 */
+
+  /** 正在画一条还没收尾的线（≥1 个点，或内核里已经有那条草稿）。 */
+  function drafting() {
+    return !!armed && (points.length > 0 || draftId != null);
+  }
+
+  /** 删掉内核里的那条草稿（取消的落手处）。 */
+  function discard(id) {
+    if (id == null) return;
+    send("draw.delete", { id: id }).then(function (res) {
+      if (!(res && res.ok)) toastErr(res, "草稿没删掉");
+      return res;
+    });
+  }
+
+  /** 双指点一下：整条丢弃（`spec` 决定 21）。界面状态与内核那条草稿一起收掉。 */
+  function cancelDraft() {
+    if (!drafting()) return false;
+    var id = draftId;
+    var flying = busy && id == null;      // `draw.add` 还在飞：等回执再删（见 `applyPoint`）
+    disarm();
+    discardId = flying ? "pending" : null;
+    if (id != null) discard(id);
+    /* 走同一条兜底通道（「已画连续线段」那个条）：条上有「撤销」，取消错了还能一步撤回。
+       **不留只有字的那种条** —— 触控命中 <48 的可见控件会撞平板契约（`tablet_contract`）。 */
+    snack("已取消这一条", true);
+    return true;
+  }
+
+  /** 浮动条「撤销上一点」：退掉最后一个顶点（`adr/0018` 决定 4 的顶点级撤销）。
+      顶点在内核里（≥2 个点时线已经落笔），所以先撤内核那一笔再撤界面读数；
+      退到只剩 1 个点 = 内核那条 `add` 也被撤掉，`draftId` 归空 —— 下一个点重新成一条线。 */
+  function undoVertex() {
+    if (!armed || !points.length) return false;
+    if (points.length === 1) {
+      points.pop();
+      paintOverlay();
+      placeSelBar();
+      return true;
+    }
+    busy = true;
+    send("draw.undo", {}).then(function (res) {
+      busy = false;
+      if (!armed) return res;
+      if (!(res && res.ok)) { toastErr(res, "没退掉这个顶点"); return res; }
+      points.pop();
+      if (points.length < 2) { draftId = null; editing(null); }
+      showHint(points.length ? "再点一下加下一个顶点，双击结束" : (HINT[armed] || ""));
+      paintOverlay();
+      placeSelBar();
+      flush();
+      return res;
+    });
+    return true;
   }
 
   /* ── 准星 + 磁吸（`adr/0021` 决定 1 / 3，取代 `adr/0018` 决定 3）──────
@@ -491,8 +592,9 @@
     }
     while (svg.firstChild) svg.removeChild(svg.firstChild);
 
-    /* 选中：加粗重画一遍（不改主图：主图的重画判据里没有「选中」这一项） */
-    if (selected) {
+    /* 选中：加粗重画一遍（不改主图：主图的重画判据里没有「选中」这一项）。
+       整条拖动中跳过：那一条由下面的拖动预览跟手画，画两遍会看见「两根线」。 */
+    if (selected && !lineDrag) {
       var pts = (selected.points || []).map(function (p) { return toLocal(p.index, p.price); });
       if (pts.length >= 2 && pts.every(Boolean)) {
         var d = pts.map(function (p, i) { return (i ? "L" : "M") + p.x.toFixed(1) + " " + p.y.toFixed(1); }).join(" ");
@@ -537,20 +639,35 @@
       }
     }
 
-    /* 橡皮筋：连续线段还是「已落的点 → 指尖」（点一下一个顶点，11 号票） */
-    if (armed === "polyline" && points.length && hit) {
-      var lastPt = points[points.length - 1];
-      var fromPt = toLocal(lastPt.index, lastPt.price);
-      if (fromPt) {
-        svg.appendChild(svgEl("line", {
-          x1: fromPt.x, y1: fromPt.y, x2: hit.x - (wrapBox() || {}).left,
-          y2: hit.y - (wrapBox() || {}).top,
-          stroke: "var(--accent)", "stroke-width": "1.2", "stroke-dasharray": "4 4"
-        }));
-        points.forEach(function (p) {
-          var loc = toLocal(p.index, p.price);
-          if (loc) svg.appendChild(svgEl("circle", { cx: loc.x, cy: loc.y, r: 3.5, fill: "var(--accent)" }));
-        });
+    /* 整条拖动：那条线按「原坐标 + 位移」重画一遍（与落笔同一个 `drawingMarkup`），
+       主图层那一条此时被 `chart.setEditing(id, true)` 让开 —— 手在哪、线就在哪。 */
+    if (lineDrag) {
+      var moving = draggedRow();
+      var ghost = (moving && JJS.chart.previewSvg) ? JJS.chart.previewSvg(moving) : "";
+      if (ghost) {
+        var gslot = svgEl("g", { "data-role": "draw-drag" });
+        gslot.innerHTML = ghost;
+        svg.appendChild(gslot);
+      }
+    }
+
+    /* 连续线段：已落的顶点画成圆点（「绘制中看得见端点」，`adr/0021` 决定 9）；
+       指尖还在图上时再连一条「上一顶点 → 指尖」的橡皮筋（点一下一个顶点）。 */
+    if (armed === "polyline" && points.length) {
+      points.forEach(function (p) {
+        var loc = toLocal(p.index, p.price);
+        if (loc) svg.appendChild(svgEl("circle", { cx: loc.x, cy: loc.y, r: 3.5, fill: "var(--accent)" }));
+      });
+      if (hit) {
+        var lastPt = points[points.length - 1];
+        var fromPt = toLocal(lastPt.index, lastPt.price);
+        var host = wrapBox();
+        if (fromPt && host) {
+          svg.appendChild(svgEl("line", {
+            x1: fromPt.x, y1: fromPt.y, x2: hit.x - host.left, y2: hit.y - host.top,
+            stroke: "var(--accent)", "stroke-width": "1.2", "stroke-dasharray": "4 4"
+          }));
+        }
       }
     }
   }
@@ -659,6 +776,8 @@
 
   function select(row) {
     selected = row ? { id: row.id, kind: row.kind, points: (row.points || []).map(function (p) { return { index: p.index, price: p.price }; }) } : null;
+    /* 端点圆点只给选中的那条线画（`adr/0021` 决定 9）；整条拖动时主图层让开（见 `lineDrag`） */
+    editing(selected ? selected.id : null, !!lineDrag);
     paintOverlay();
     placeSelBar();
   }
@@ -666,6 +785,7 @@
   function clearSelection() {
     selected = null;
     drag = null;
+    editing(armed === "polyline" ? draftId : null);
     paintOverlay();
     placeSelBar();
   }
@@ -714,17 +834,56 @@
     return { dock: "corner-tr", x: W - size.w - BAR_EDGE, y: BAR_EDGE };
   }
 
+  /** 浮动条跟着谁走：选中的那条线；没有选中时跟着**正在画的那条连续线**的顶点
+      （`spec` 决定 21：装填中要有「撤销上一点 / 完成 / 删除」）。整条拖动中不出现 ——
+      它会挡住手指往下拖的那条线。 */
+  function barPoints() {
+    if (lineDrag) return [];
+    if (selected) return selected.points || [];
+    if (armed === "polyline") return points;
+    return [];
+  }
+
+  /** 绘制中的浮动条：**钉在离「最后一个顶点」最远的那个角**。
+      为什么不是「离线最近」（选中态那条配方）：画连续线时手指还在图上，条离顶点 24px
+      就必然被下一次点击 / 下一个落点踩到 —— 实测第一下之后条出现在第 1 个顶点上方
+      （y-24-58），第二下落在它上方 27px，那一下直接打在「完成」上，线没画成还把工具收了。
+      四角离笔画至少半个屏；画着的时候它本来就是个工具条，贴着线没有好处。 */
+  function draftBarSlot(last, size, W, H) {
+    var x = last ? last.x : W / 2, y = last ? last.y : H / 2;
+    var corners = [
+      { dock: "corner-tl", x: BAR_EDGE, y: BAR_EDGE },
+      { dock: "corner-tr", x: W - size.w - BAR_EDGE, y: BAR_EDGE },
+      { dock: "corner-bl", x: BAR_EDGE, y: H - size.h - BAR_EDGE },
+      { dock: "corner-br", x: W - size.w - BAR_EDGE, y: H - size.h - BAR_EDGE }
+    ];
+    var best = corners[0], bestD = -1;
+    corners.forEach(function (s) {
+      var cx = s.x + size.w / 2, cy = s.y + size.h / 2;
+      var d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+      if (d > bestD) { bestD = d; best = s; }
+    });
+    return { dock: best.dock, x: Math.round(best.x), y: Math.round(best.y) };
+  }
+
   function placeSelBar() {
     var bar = byId("draw.sel.bar");
     var box = wrapBox();
     if (!bar) return;
-    if (!selected || !box) { bar.hidden = true; return; }
-    var pts = (selected.points || []).map(function (p) { return toLocal(p.index, p.price); }).filter(Boolean);
+    var anchor = barPoints();
+    if (!anchor.length || !box) { bar.hidden = true; return; }
+    var pts = anchor.map(function (p) { return toLocal(p.index, p.price); }).filter(Boolean);
     if (!pts.length) { bar.hidden = true; return; }
     bar.hidden = false;
-    /* 尺寸按**量出来的**走：三个键最小 96 宽、padding 4、border 1 —— 写死 310/58 会和样式脱钩 */
+    /* 同一个键在两种态下意思不同：选中一条线时是「撤销上一步」，画着的时候是「撤销上一点」 */
+    var undo = byId("draw.sel.undo");
+    if (undo) undo.textContent = selected ? "撤销" : "撤销上一点";
+    /* 尺寸按**量出来的**走：三个键最小 96 宽、padding 4、border 1 —— 写死 310/58 会和样式脱钩
+       （文案换成「撤销上一点」之后更宽，所以量尺寸必须在换字之后） */
     var size = { w: bar.offsetWidth || 310, h: bar.offsetHeight || 58 };
-    var slot = bestBarSlot(pts, size, box.width, box.height);
+    var slot = selected
+      ? bestBarSlot(pts, size, box.width, box.height)
+      : draftBarSlot(pts[pts.length - 1], size, box.width, box.height);
     bar.style.left = Math.round(slot.x) + "px";
     bar.style.top = slot.y + "px";
     bar.dataset.dock = slot.dock;
@@ -786,6 +945,302 @@
     });
   }
 
+  /* ── 长按整条拖动（11 号票；`spec` 决定 22）─────────────────────────────
+     长按 350ms 命中任意一条线 → 选中并进入整条拖动：横线只能上下、竖线只能左右、
+     两点线与多段线整体平移（**每个顶点同一个位移**，不吸附到某根 K 线的价位 ——
+     吸附会让各顶点的差值不一致，线就被拉变形了）。松手写进内核。
+
+     两次「抢同一串手势」的处理（这是这段代码唯一的难点）：
+       1. **move 要拦**：`gesture.js` 在 `pending` 里看位移就转 `pan`，不拦的话拖线的同时
+          图表也在平移。拦在 **document 捕获**上（宿主上的监听是同节点的冒泡，拦不住）。
+       2. **up/cancel 不拦**：`gesture.js` 的 `onUp` 会收掉它 600ms 的长按计时器 ——
+          拦了它，右键层会在松手之后自己弹出来（实测：`drawings_touch` 拖动结束弹菜单）。
+       3. **600ms 那一拍不弹菜单**：拖动一般超过 600ms，`gesture.js` 的长按到点会叫
+          `menu.openChart` —— 拖动期间把它吞掉（`muteMenuDuringDrag`）。
+     内核没有「整条平移」命令（本票不动内核），所以落位是 `draw.delete` + `draw.add`：
+     代价是撤销走两步，收益是八种线共用一条路径、id 与周期都由内核重新给。 */
+
+  function insideChart(ev) {
+    var box = wrapBox();
+    if (!box) return false;
+    var x = Number(ev.clientX), y = Number(ev.clientY);
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }
+
+  function round4(v) { return Math.round(Number(v) * 10000) / 10000; }
+
+  /** 把客户端 y 钳进主图价格轴（与 `snapPoint` 同一套钳位；越界时取不到价）。 */
+  function clampPaneY(clientY) {
+    var box = wrapBox();
+    var geo = JJS.chart && JJS.chart.geometry ? JJS.chart.geometry() : null;
+    if (!box || !geo) return null;
+    var top = box.top + geo.padT + 1;
+    var bot = box.top + geo.padT + pricePaneH(geo) - 1;
+    return Math.min(Math.max(Number(clientY), top), bot);
+  }
+
+  /** 手指从按下点挪到现在 = 整条线该挪多少（下标取整到根，价位用同一份价格轴反算）。 */
+  function lineDelta(dragState, x, y) {
+    var c = JJS.chart;
+    var geo = c && c.geometry ? c.geometry() : null;
+    if (!geo || !(geo.step > 0)) return dragState.delta;
+    var idx = dragState.points0.map(function (p) { return Number(p.index); });
+    var pr = dragState.points0.map(function (p) { return Number(p.price); });
+    var dIndex = Math.round((Number(x) - dragState.from.x) / geo.step);
+    var y0 = clampPaneY(dragState.from.y), y1 = clampPaneY(y);
+    var p0 = y0 == null ? null : c.priceAt(y0);
+    var p1 = y1 == null ? null : c.priceAt(y1);
+    if (p0 == null || p1 == null) return dragState.delta;
+    var dPrice = p1 - p0;
+    /* 整条线不许被拖出可见窗口：任何一个顶点出了窗口，`chart.js` 就整条不画（画半条更糟），
+       看上去像「拖没了」。钳的是**位移**而不是单个顶点 —— 钳顶点会让差值不一致。 */
+    var lo = geo.from, hi = geo.from + Math.max(0, geo.n - 1);
+    dIndex = Math.max(lo - Math.min.apply(null, idx),
+                      Math.min(hi - Math.max.apply(null, idx), dIndex));
+    dPrice = Math.max(geo.minP - Math.min.apply(null, pr),
+                      Math.min(geo.maxP - Math.max.apply(null, pr), dPrice));
+    return { index: dIndex, price: dPrice };
+  }
+
+  /** 这条线实际会挪多少：**横线只认价位（上下）、竖线只认下标（左右）**，
+      其余六种两轴都动（`spec` 决定 22 的「横线上下、竖线左右、两点线与多段线整体平移」）。
+      横线的下标、竖线的价位在渲染里根本用不上：一起挪只会让「拖回来」不回到原值。 */
+  function lineShift(dragState) {
+    var d = dragState.delta || { index: 0, price: 0 };
+    return { index: dragState.kind === "horizontal" ? 0 : d.index,
+             price: dragState.kind === "vertical" ? 0 : d.price };
+  }
+
+  /** 拖动中的那条线（原坐标 + 位移）—— 覆盖层与落笔都用它。 */
+  function draggedRow(state) {
+    var dragState = state || lineDrag;
+    if (!dragState) return null;
+    var d = lineShift(dragState);
+    return { id: dragState.id, kind: dragState.kind,
+             period: chartOf().period,
+             points: dragState.points0.map(function (p) {
+               return { index: Math.round(Number(p.index) + d.index),
+                        price: round4(Number(p.price) + d.price) };
+             }) };
+  }
+
+  function beginLineDrag(row, x, y) {
+    var pts = (row.points || []).map(pt);
+    if (!pts.length) return;
+    lineDrag = { id: row.id, kind: row.kind, points0: pts,
+                 from: { x: Number(x), y: Number(y) }, delta: { index: 0, price: 0 } };
+    select(row);                 // 长按也等于选中：加粗、手柄、浮动条一起到位
+    editing(row.id, true);       // 主图层这一条让开（覆盖层画「跟手的那一份」）
+    paintOverlay();
+    placeSelBar();
+  }
+
+  function moveLineDrag(x, y) {
+    if (!lineDrag) return;
+    lineDrag.delta = lineDelta(lineDrag, x, y);
+    paintOverlay();
+  }
+
+  /** 松手落位：差值全 0 就只当「选中」，不发命令。 */
+  function endLineDrag() {
+    if (!lineDrag) return;
+    var dragState = lineDrag;
+    lineDrag = null;
+    var moved = draggedRow(dragState);
+    var d = lineShift(dragState);
+    if (!d.index && Math.abs(d.price) < 1e-9) { afterLineDrag(); return; }
+    /* 界面先跟到新位置（覆盖层的加粗那一份），主图层由 `setEditing` 让开：
+       两次命令之间不会闪回原位 */
+    selected = { id: dragState.id, kind: dragState.kind, points: moved.points.map(pt) };
+    paintOverlay();
+    busy = true;
+    send("draw.delete", { id: dragState.id }).then(function (res) {
+      if (!(res && res.ok)) {
+        busy = false;
+        toastErr(res, "这条线没拖动");
+        afterLineDrag();
+        return res;
+      }
+      editing(null);
+      return send("draw.add", { kind: dragState.kind, points: moved.points }).then(function (res2) {
+        busy = false;
+        if (res2 && res2.ok) {
+          var id = lastDrawingId(res2.snapshot || snap());
+          select({ id: id, kind: dragState.kind, points: moved.points });
+        } else {
+          toastErr(res2, "这条线没拖动");
+          /* 删掉了却没加回来：把原样的那条补回去（宁可回到原位，也不能把用户的线弄丢） */
+          send("draw.add", { kind: dragState.kind, points: dragState.points0 })
+            .then(function () { afterLineDrag(); });
+          return res2;
+        }
+        afterLineDrag();
+        return res2;
+      });
+    });
+  }
+
+  /** 拖动收尾后的统一收口：主图层恢复、选中态与快照对齐、条重新挑位置。 */
+  function afterLineDrag() {
+    editing(null);
+    var row = selectedRow();
+    if (row) select(row);
+    else if (selected) { selected = null; }        // 那条线已经不在了（删掉 / 换周期）
+    paintOverlay();
+    placeSelBar();
+  }
+
+  /** 拖动被系统取消（`pointercancel`）：不写内核，线回到原位。 */
+  function abortLineDrag() {
+    if (!lineDrag) return;
+    lineDrag = null;
+    afterLineDrag();
+  }
+
+  /* ── 手势接管（document 捕获；只认触摸，PC 走右键层那一条）────────────── */
+
+  function markPinchMoved() {
+    if (!pinchWatch) return;
+    for (var i = 0; i < pinchWatch.ids.length; i++) {
+      var seen = down[pinchWatch.ids[i]];
+      var start = pinchWatch.from[i];
+      if (!seen || !start) continue;
+      if (Math.abs(seen.x - start.x) > TAP_SLOP || Math.abs(seen.y - start.y) > TAP_SLOP) {
+        pinchWatch.moved = true;
+        return;
+      }
+    }
+  }
+
+  function onSecondFinger() {
+    /* 第二根手指落下：一次「长按拖动」到这儿就结束了（别再等它松手） */
+    if (pressLine) { clearTimeout(pressLine.timer); pressLine = null; }
+    if (lineDrag) endLineDrag();
+    var ids = Object.keys(down).slice(0, 2);
+    pinchWatch = {
+      t0: Date.now(), ids: ids, moved: false,
+      from: ids.map(function (id) { return { x: down[id].x, y: down[id].y }; }),
+      draft: drafting()
+    };
+  }
+
+  function resolvePinchWatch() {
+    var watch = pinchWatch;
+    pinchWatch = null;
+    if (!watch || watch.moved) return;                     // 挪过 = 捏合 / 双指平移，照常缩放
+    if (Date.now() - watch.t0 > PINCH_TAP_MS) return;      // 按太久：不是「点一下」
+    if (!watch.draft) return;                              // 还没落点：装填期双指仍是平移 / 缩放
+    cancelDraft();
+  }
+
+  function onPressDown(ev) {
+    if (!touchOn() || !insideChart(ev)) return;
+    /* 落在按钮上的按下不归手势层（浮动条 / 工具轨要原生 click） */
+    if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+    down[ev.pointerId] = { x: Number(ev.clientX), y: Number(ev.clientY) };
+    if (Object.keys(down).length >= 2) { onSecondFinger(); return; }
+    if (String(ev.pointerType || "") === "mouse") return;  // 鼠标那条路：点线选中 + 右键层
+    if (armed || lineDrag) return;                         // 装填 / 正在拖：不归这里
+    if (hitHandle(ev.clientX, ev.clientY) >= 0) return;     // 手柄拖动归 `gesture.js`（改单个顶点）
+    var row = hitDrawing(ev.clientX, ev.clientY);
+    if (!row) return;                                      // 空白处：平移 / 长按出菜单 / 轻点
+    var x = Number(ev.clientX), y = Number(ev.clientY);
+    var at = { x: x, y: y, pointerId: ev.pointerId, row: row, timer: 0 };
+    at.timer = setTimeout(function () {
+      if (!pressLine || pressLine.pointerId !== at.pointerId) return;
+      pressLine = null;
+      beginLineDrag(at.row, at.x, at.y);
+    }, LONG_LINE_MS);
+    pressLine = at;
+  }
+
+  function onPointerMoveCapture(ev) {
+    if (!touchOn()) return;
+    var seen = down[ev.pointerId];
+    if (seen) { seen.x = Number(ev.clientX); seen.y = Number(ev.clientY); }
+    if (pinchWatch) markPinchMoved();
+    if (lineDrag) {
+      if (ev.stopPropagation) ev.stopPropagation();        // 图表别跟着一起平移
+      moveLineDrag(Number(ev.clientX), Number(ev.clientY));
+      return;
+    }
+    if (pressLine) {
+      if (Math.abs(Number(ev.clientX) - pressLine.x) > TAP_SLOP
+          || Math.abs(Number(ev.clientY) - pressLine.y) > TAP_SLOP) {
+        clearTimeout(pressLine.timer);                     // 拖开了 = 平移，不是长按
+        pressLine = null;
+      }
+    }
+  }
+
+  function onPointerUpCapture(ev) {
+    if (!touchOn()) return;
+    var mine = false;
+    if (down[ev.pointerId]) delete down[ev.pointerId];
+    if (pressLine && pressLine.pointerId === ev.pointerId) {
+      clearTimeout(pressLine.timer);
+      pressLine = null;                                    // 轻点：交给 `gesture.js` 的 `tapAt`
+      mine = true;                                         // 这一下是「点/长按线」，合成 click 由我们挡
+    }
+    if (lineDrag) { endLineDrag(); mine = true; }
+    if (pinchWatch) {
+      markPinchMoved();
+      if (Object.keys(down).length < 2) {
+        if (!pinchWatch.moved) mine = true;                // 双指点一下：取消那一下不许再变成 click
+        resolvePinchWatch();
+      }
+    }
+    /* 只有「我们自己吃掉的按下」才记位置：按钮上的抬起也记的话，浮动条自己的 click
+       会被下一条 `swallowedByMe` 挡掉（点「删除」没反应）。 */
+    if (mine) lastUp = { x: Number(ev.clientX), y: Number(ev.clientY), t: Date.now() };
+  }
+
+  function onPointerCancelCapture(ev) {
+    if (down[ev.pointerId]) delete down[ev.pointerId];
+    if (pressLine) { clearTimeout(pressLine.timer); pressLine = null; }
+    if (lineDrag) abortLineDrag();
+    if (pinchWatch && Object.keys(down).length < 2) { pinchWatch = null; }
+  }
+
+  /** 长按落在线上 = 整条拖动：600ms 那一拍的右键层 / 标记理由要吞掉（`spec` 决定 22）。 */
+  function muteMenuDuringDrag() {
+    var menu = JJS.menu;
+    if (!menu || menu.__jjsDrawMute) return;
+    ["openChart", "openNote"].forEach(function (name) {
+      var orig = menu[name];
+      if (typeof orig !== "function") return;
+      menu[name] = function () {
+        if (lineDrag) return null;
+        return orig.apply(menu, arguments);
+      };
+    });
+    menu.__jjsDrawMute = true;
+  }
+
+  /** 自己吃掉的那一下触摸也会补一个合成 click：落在同一个点上、350ms 内的先忽略
+      （浮动条就在手指旁边弹出来，不挡这一下就会打到「删除」上 —— `gesture.js` 的
+      `swallow` 是同一件事，两套驱动各记各的）。 */
+  function swallowedByMe(ev) {
+    if (!lastUp) return false;
+    var within = Date.now() - lastUp.t < 350;
+    var dx = Math.abs(Number(ev.clientX) - lastUp.x);
+    var dy = Math.abs(Number(ev.clientY) - lastUp.y);
+    return within && dx <= 8 && dy <= 8;
+  }
+
+  function installPointerEdits() {
+    var host = wrap();
+    if (!host || host.__jjsDrawPointer) return;
+    host.__jjsDrawPointer = true;
+    /* 捕获阶段挂在 document 上：宿主自己的监听是冒泡，同节点的冒泡拦不住
+       （见本节开头的三条）。只认图表范围内的按下。 */
+    document.addEventListener("pointerdown", onPressDown, true);
+    document.addEventListener("pointermove", onPointerMoveCapture, true);
+    document.addEventListener("pointerup", onPointerUpCapture, true);
+    document.addEventListener("pointercancel", onPointerCancelCapture, true);
+    muteMenuDuringDrag();
+  }
+
   /* ── 误画兜底（adr/0018 决定 6）──────────────────────────────────── */
 
   function snack(text, withUndo) {
@@ -819,6 +1274,7 @@
       /* 被手势吃掉的那一下的合成 click 可能正压在这个按钮上（见 `gesture.js` 的 `swallow`）：
          只忽略「同一个点、350ms 内」的那一下，别的手指动作照常生效。 */
       if (JJS.gesture && JJS.gesture.swallow && JJS.gesture.swallow(ev)) return;
+      if (swallowedByMe(ev)) return;      // 票 11：整条拖动 / 双指取消吃掉的那一下
       fn();
     });
   }
@@ -845,16 +1301,29 @@
         return res;
       });
     });
-    on("draw.sel.delete", deleteSelected);
-    on("draw.sel.undo", function () {
-      send("draw.undo", {}).then(function (res) {
-        if (!(res && res.ok)) toastErr(res, "没有可撤销的画线操作");
-        return res;
-      });
+    /* 浮动条三个键在两种态下各有用处（`spec` 决定 21）：选中一条线时是「撤销 / 完成 / 删除」，
+       正在画连续线时是「撤销上一点 / 完成 / 删除这一条」。 */
+    on("draw.sel.delete", function () {
+      if (selected) { deleteSelected(); return; }
+      if (drafting()) cancelDraft();
     });
-    on("draw.sel.done", function () { finish(); clearSelection(); });
+    on("draw.sel.undo", function () {
+      if (selected) {
+        send("draw.undo", {}).then(function (res) {
+          if (!(res && res.ok)) toastErr(res, "没有可撤销的画线操作");
+          return res;
+        });
+        return;
+      }
+      undoVertex();
+    });
+    on("draw.sel.done", function () {
+      if (selected) { finish(); clearSelection(); return; }
+      finish();
+    });
     /* 提示条上的「取消」：退出装填（`mark.hint.cancel` 与右键层共用） */
     on("mark.hint.cancel", function () { if (armed) { disarm(); } });
+    installPointerEdits();
     if (JJS.afterRender) {
       var previous = JJS.afterRender;
       JJS.afterRender = function (snapArg) { previous(snapArg); afterRender(snapArg); };
@@ -867,7 +1336,7 @@
   function afterRender() {
     syncRail();
     /* 选中的那条线被删/被撤/换周期之后就不再存在：收起浮动条，别留一个指向空气的选中 */
-    if (selected && !selectedRow()) { selected = null; drag = null; placeSelBar(); }
+    if (selected && !selectedRow()) { selected = null; drag = null; editing(draftId); placeSelBar(); }
     paintOverlay();
     placeSelBar();
   }
@@ -892,6 +1361,11 @@
     endHandle: endHandle,
     clearSelection: clearSelection,
     selection: function () { return selected ? { id: selected.id, kind: selected.kind } : null; },
+    /* 票 11：装填中那条草稿的读数（门与旅程读「取消之后草稿也不留」） */
+    draft: function () {
+      return { armed: armed, drafting: drafting(), id: draftId,
+               points: points.length, dragging: !!lineDrag };
+    },
     snack: snack,
     hideSnack: hideSnack,
     syncRail: syncRail

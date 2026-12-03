@@ -66,6 +66,11 @@
   var geom = null;
   /* 最近一次渲染用的颜色/线宽/小数位（票 09：拖拽预览要与落笔同一套配色与精度） */
   var lastPalette = null;
+  /* 票 11：正在编辑（选中 / 绘制中）的那条线 —— 端点圆点只给它画；`editingHide` 时
+     主图层这一条整个让开（整条拖动中形状由覆盖层跟手画）。**不进 `paintKey`**：
+     它不是数据，是「谁在被编辑」，换人时由 `setEditing` 自己清 key 重画一次。 */
+  var editingId = "";
+  var editingHide = false;
 
   /* ── 票 05 · 设备像素比 ────────────────────────────────────────────────
      规则：**表面 = CSS 尺寸 × min(devicePixelRatio, 2)**，绘制坐标永远是 CSS 像素；
@@ -588,7 +593,10 @@
       if (!line) return;
       /* 切了周期就不换算下标（本轮不做持久化）：只画同一周期的那些 */
       if (line.period && o.period && String(line.period) !== String(o.period)) return;
-      var markup = drawingMarkup(line, drawGeo);
+      /* 整条拖动中：这一条由覆盖层跟手画，主图先让开（两遍都画 = 看着像两根线） */
+      if (editingHide && editingId && String(line.id) === editingId) return;
+      var markup = drawingMarkup(line, drawGeo,
+                                 { dots: !!editingId && String(line.id) === editingId });
       if (!markup) return;
       drawOut += markup;
       drawCount += 1;
@@ -879,8 +887,11 @@
       '" stroke="' + color + '" stroke-width="' + lw + '" opacity=".9"/>';
   }
 
-  /** 一条画线 → SVG 片段（不在窗口里 / 切了周期 → 空串）。 */
-  function drawingMarkup(line, geo) {
+  /** 一条画线 → SVG 片段（不在窗口里 / 切了周期 → 空串）。
+      `opts.dots`：端点圆点要不要画。**只有选中 / 绘制中**才点头（`adr/0021` 决定 9）——
+      之前每条线的每个顶点都画一个 `r=2.4` 的圆，画得越多图上越乱。落笔那一遍由
+      `editingId` 给（`setEditing`），预览那一遍恒为真（预览就是「绘制中」）。 */
+  function drawingMarkup(line, geo, opts) {
     var pts = [];
     var raw = (line && line.points) || [];
     for (var i = 0; i < raw.length; i++) {
@@ -952,11 +963,13 @@
     var out = '<g data-drawing-id="' + esc(line.id == null ? "" : line.id) +
       '" data-kind="' + esc(kind) + '">';
     segs.forEach(function (seg) { out += segmentTag(seg, ink, width.toFixed(2)); });
-    /* 端点圆点：多点工具要看得见自己点在哪 */
-    pts.forEach(function (pt) {
-      out += '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) +
-        '" r="2.4" fill="' + ink + '"/>';
-    });
+    /* 端点圆点：只在选中 / 绘制中（`adr/0021` 决定 9；未选中的线只有线本身） */
+    if (opts && opts.dots) {
+      pts.forEach(function (pt) {
+        out += '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) +
+          '" r="2.4" fill="' + ink + '"/>';
+      });
+    }
     return out + extra + "</g>";
   }
 
@@ -989,11 +1002,25 @@
     };
   }
 
-  /** 一条**还没落笔**的画线 → 与落笔完全一样的 SVG 片段（不在窗口里 / 点数不够 → 空串）。 */
+  /** 一条**还没落笔**的画线 → 与落笔完全一样的 SVG 片段（不在窗口里 / 点数不够 → 空串）。
+      预览就是「绘制中」，端点圆点照画（`adr/0021` 决定 9）。 */
   function previewSvg(line) {
     var geo = drawGeoNow();
     if (!geo || !line) return "";
-    return drawingMarkup(line, geo);
+    return drawingMarkup(line, geo, { dots: true });
+  }
+
+  /** 票 11：谁在被编辑（选中 / 绘制中的那条线）。
+      `id` 只影响端点圆点，`hide` 让主图层这一条整个不画（整条拖动时由覆盖层跟手画）。
+      换人必须自己重画一次：`paintKey` 里没有它（它是编辑态，不是数据）。 */
+  function setEditing(id, hide) {
+    var next = (id == null || id === "") ? "" : String(id);
+    var nextHide = !!hide && !!next;
+    if (next === editingId && nextHide === editingHide) return;
+    editingId = next;
+    editingHide = nextHide;
+    lastKey = "";
+    if (lastBars.length && lastOpts) render(lastBars, lastOpts);
   }
 
   function reset() {
@@ -1005,6 +1032,8 @@
     svg.removeAttribute("data-last");
     svg.removeAttribute("data-drawings");
     lastKey = "";                                 // 清空后同一份数据也要能重画
+    editingId = "";                               // 票 11：换局/换票之后没有「正在编辑的那条线」
+    editingHide = false;
     lastWindow = { from: 0, visible: 0, total: 0 };
     geom = null;    wrap.querySelectorAll(".marker").forEach(function (n) { n.remove(); });
   }
@@ -1117,6 +1146,8 @@
     barX: barX,
     /* 票 09：预览一条画线的 SVG 片段（与落笔共用 `drawingMarkup` + 同一份 geom） */
     previewSvg: previewSvg,
+    /* 票 11：正在编辑的那条线（端点圆点 + 拖动时主图层让开） */
+    setEditing: setEditing,
     geometry: function () { return geom ? Object.assign({}, geom) : null; },
     /* 从整份快照直接画（界面只有这一个调用点，别的票别自己拼 opts） */
     renderSnapshot: function (snapshot) {
