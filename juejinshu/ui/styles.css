@@ -1139,19 +1139,45 @@ label.set-row{ cursor: default; }
 .tools-grid td{ color: var(--fg); }
 .tools-grid th:first-child, .tools-grid td:first-child{ text-align: left; }
 
+/* 弹窗（`docs/02` 决定 15）：宽度按视口收、高度按视口压、内容区自己滚、避让安全区。
+   为什么要收宽度：320px 的卡片装不下三个 104px 的按钮（`confirm.dialog` 的三选一），
+   溢出那一下把「结算」顶到卡片外 —— 用户看到的就是「结算块不在框里」。
+   为什么高度要压：`.modal-card` 原来既没有 `max-height` 也没有 `overflow`，内容一高
+   整个卡片就顶出视口，卡片顶部与底部按钮一起跑到屏幕外。 */
 .modal{
   position: fixed; inset: 0; z-index: 90;
   display: flex; align-items: center; justify-content: center;
   background: rgba(4,8,16,.45);
+  /* 避让安全区（刘海 / 圆角 / 手势条）：四条都带一个固定下限，env() 为 0 的机器上
+     量到的是 12px 的四向内边距，卡片因此永远离屏幕边 12px 以上。 */
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+           max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  box-sizing: border-box;
+  /* 滚动只发生在卡片里的 `.modal-body`：遮罩自己会滚的话，手指划一下就露出桌面 */
+  overflow: hidden;
 }
 .modal[hidden]{ display: none; }
 .modal-card{
-  width: 320px;
+  width: min(92vw, 420px);
+  max-width: 100%;
+  max-height: 84vh;                       /* 老引擎没有 dvh 时的退路 */
+  max-height: 84dvh;
+  /* 卡片比可视区高时从顶部开始排：flex 居中在溢出时会连顶部一起裁掉（`margin:auto`
+     在空间够时照样居中，不够时退化成 0） */
+  margin: auto;
+  box-sizing: border-box;
+  display: flex; flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   box-shadow: var(--shadow);
   padding: 16px;
+}
+/* 内容区：多出来的部分是**这里**在滚，按钮在它外面，永远留在卡片底部 */
+.modal-body{
+  flex: 1 1 auto; min-height: 0;
+  overflow: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .modal-card h3{ margin: 0 0 10px; font-size: calc(15px * var(--fs)); }
 .modal-row{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; font-size: calc(13px * var(--fs)); }
@@ -1160,7 +1186,14 @@ label.set-row{ cursor: default; }
   border: 1px solid var(--line); border-radius: var(--r-ctl);
   background: var(--panel2); color: var(--fg);
 }
-.modal-actions{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.modal-actions{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+/* 按钮行一律**留在卡片底部**：内容区滚多少都不带动它 */
+.modal-actions{ flex: 0 0 auto; }
+/* `[hidden]` 是 UA 样式（`display:none`），作者写的 `display:flex` 会盖过它 —— 于是
+   `#confirm-generic`（yes/no）与 `#confirm-choices`（三选一）会**同时**画出来：五个按钮
+   挤一个卡片，第一个出界（2026-12-03 实测：结算块落在卡片左边外面 25px）。
+   触屏下三个 104px 的按钮本来就塞不进 320px 的卡片，五个必然更装不下。 */
+.modal-card .modal-actions[hidden]{ display: none; }
 /* 07：下单框的「最多可买卖多少」与框内错误（错误就在框里说，不另弹提示） */
 .modal-hint{
   margin: 0 0 10px; color: var(--muted);
@@ -1195,12 +1228,22 @@ label.set-row{ cursor: default; }
 
 .note-bubble{
   position: fixed; z-index: 85; width: 188px;
+  /* 15：气泡也是弹窗 —— 高度按视口压、内容区自己滚、面板上不许溢出 */
+  max-width: min(92vw, 420px);
+  max-height: 84vh;
+  max-height: 84dvh;
+  box-sizing: border-box;
+  display: flex; flex-direction: column;
+  overflow: hidden;
   padding: 8px 10px 6px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-mark);
   box-shadow: var(--shadow);
 }
+/* 编辑态要多装两个 104px 的按钮（保存 / 取消）：188px 装不下，按钮会跑到气泡外
+   （2026-12-03 实测：保存按钮整个落在气泡右边外 39px）。看的态仍是 188px。 */
+.note-bubble[data-editing="1"]{ width: min(92vw, 264px); }
 .note-bubble[hidden]{ display: none; }
 .note-bubble .note-text{
   margin: 0 0 6px; font-size: calc(12.5px * var(--fs)); line-height: 1.45;
@@ -1208,7 +1251,7 @@ label.set-row{ cursor: default; }
 }
 .note-bubble .note-text[hidden], .note-bubble .modal-actions[hidden],
 .note-bubble textarea[hidden]{ display: none; }
-.note-bubble .modal-actions{ margin-top: 4px; }
+.note-bubble .modal-actions{ margin-top: 4px; flex: 0 0 auto; }
 .note-bubble textarea{
   width: 100%; min-height: 54px; resize: vertical; font: inherit; font-size: 12.5px;
   padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
