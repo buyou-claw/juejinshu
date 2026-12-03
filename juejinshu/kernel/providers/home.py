@@ -480,8 +480,10 @@ def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
     # → 空表（照常续训，图上就是没线）；`keep_lines` 现在管的是「回看时显示画线」，
     # 默认开 —— 关了就是读回来但不显示。
     resume_block = detail.get("resume") if isinstance(detail.get("resume"), dict) else {}
-    if bool(getattr(settings, "keep_lines", True)):
-        live_provider.load_drawings(ctx, resume_block.get("drawings"))
+    # 恒读档：`keep_lines` 管的是「回看显示不显示」，不是「读不读」。读档时不装回来，
+    # 这一局一结算（`archive.save` 按 bound number 覆盖同一条档）就会拿空表把盘上的
+    # 画线覆盖掉 —— 关一次开关等于永久丢线。
+    live_provider.load_drawings(ctx, resume_block.get("drawings"))
 
     stop = (detail.get("resume") or {}).get("stop_price") \
         if isinstance(detail.get("resume"), dict) else None

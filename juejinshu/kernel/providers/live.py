@@ -117,6 +117,10 @@ MINUTE_BARS_LIMIT = 200_000
 #: 主图 / 量窗 / 副图的高度比（`docs/02` §4，界面照这个切）
 PANEL_RATIO = {"main": 60, "vol": 13, "sub": 27}
 CHART_CACHE_LIMIT = 8
+#: 整段 `chart.bars` 的行缓存（票 01 之后一分钟档两三万根，4 Hz 轮询不该每帧重建）
+BAR_ROWS_ATTR = "_jjs_bar_rows"
+#: 缓存几份（换来换去最多留两份：一份当前级别、一份上一级别）
+BAR_ROWS_LIMIT = 2
 #: `train.start` 里能覆盖设置的参数名 → `Settings` 字段名（文档 §5 的 7 项 + 其余 8 项同名）
 TRAIN_START_MAP = {
     "cash": "initial_cash",
@@ -521,9 +525,34 @@ def _copy_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _read_only(ctx: Any) -> bool:
-    """复盘态只读（`adr/0021` 决定 7；界面那半边在 `draw.js`，这里是最后一道闸）。"""
+    """复盘 / 只读（`adr/0021` 决定 7；界面那半边在 `draw.js`，这里是最后一道闸）。
+
+    判据是「这一局已经结算」而**不只是** `phase`：`archive.resume` 把已结算的档带进
+    `training` 相位（`home.py` 的 `state.start()`），只认 phase 会出现「界面像只读、
+    内核没设防」—— 实测那种状态下 `draw.delete` 与 `order.submit` 都还能成。
+    """
     state = getattr(ctx, "state", None)
-    return str(getattr(state, "phase", "") or "") == REVIEWING
+    if str(getattr(state, "phase", "") or "") == REVIEWING:
+        return True
+    try:
+        return bool(getattr(current_session(ctx), "finished", False))
+    except Exception:                    # 还没开局 / 拿不到会话：不算只读
+        return False
+
+
+def _keep_lines(ctx: Any) -> bool:
+    """「回看显示画线」开关（`spec.md` 决定 24）。关掉只是不显示，盘上照样存。
+
+    读**内核当前设置**（`ctx.settings`），不读这一局存档里那份：这是「看的人」的偏好，
+    换个开关不该被开局时快照进存档的旧值按回去。
+    """
+    settings = getattr(ctx, "settings", None)
+    if settings is not None:
+        return bool(getattr(settings, "keep_lines", True))
+    try:
+        return bool(getattr(current_session(ctx).settings, "keep_lines", True))
+    except Exception:
+        return True
 
 
 def _refuse_in_review(ctx: Any) -> None:
@@ -766,9 +795,29 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
     """
     items = _visible_rows(ctx)
     total = len(items)
+    if not items:
+        return [], 0, 0
+    if not _keep_lines(ctx):
+        # 关掉「回看显示画线」：**不显示**，但存储与写档一个字不动（`drawings_for_archive`
+        # 读的是 store，不是这里）—— 否则读档后一结算就会把盘上的线覆盖成空表。
+        return [], 0, total
+    # 周 / 月：聚合根的日期是「这一组最后一个交易日」，没走完的一周里每推一天它就变一次。
+    # 只按 stamp 查会让「周二画在当周那根上的线」到周三就 `visible=false`（实测），
+    # 所以周 / 月按**组键**匹配（ISO 周 / `YYYYMM`），组内哪天画的都落在同一根上。
+    group_key = None
+    if period == "1w":
+        group_key = periods._week_key
+    elif period == "1M":
+        group_key = periods._month_key
     by_stamp: dict[int, int] = {}
+    by_group: dict[Any, int] = {}
     for index, bar in enumerate(bars or ()):
         by_stamp.setdefault(_bar_stamp(bar, period), index)
+        if group_key is not None:
+            try:
+                by_group.setdefault(group_key(int(getattr(bar, "date", 0) or 0)), index)
+            except Exception:
+                continue
     rows: list[dict[str, Any]] = []
     missing = 0
     for row in items:
@@ -778,7 +827,13 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
         drawable = True
         for point in row.get("points") or ():
             stamp = int(point.get("date") or 0)
-            index = by_stamp.get(stamp)
+            if group_key is not None:
+                try:
+                    index = by_group.get(group_key(stamp))
+                except Exception:
+                    index = None
+            else:
+                index = by_stamp.get(stamp)
             if index is None:
                 drawable = False
             item: dict[str, Any] = {"index": index, "price": float(point["price"])}
@@ -861,6 +916,11 @@ def load_drawings(ctx: Any, rows: Any) -> int:
                 break
             points.append({"date": date, "price": round(price, 4)})
         if bad or not points:
+            continue
+        # 点数不够的行**整行跳过**：`_drawing_row` 里 `golden` 会取 `points[0]` / `points[1]`，
+        # 手改或截断过的存档会在这里抛 `IndexError`，把整次读档带崩（一局都打不开）。
+        floor = DRAW_MIN_POINTS.get(kind) or DRAW_POINT_COUNT.get(kind) or 1
+        if len(points) < floor:
             continue
         try:
             draw_id = int(raw.get("id") or 0)
@@ -1015,13 +1075,18 @@ def order_dialog(ctx: Any) -> dict[str, Any] | None:
 
 def _order_payload(ctx: Any, side: str, *, qty: Any, price: Any, max_qty: Any,
                    error: dict[str, Any] | None = None,
-                   seq: int | None = None, blocked: bool = False) -> dict[str, Any]:
+                   seq: int | None = None, blocked: bool = False,
+                   bar_time: int | None = None) -> dict[str, Any]:
     """一单的载荷（`docs/03` §7 的 `dialogs.order`）。
 
     `seq` 每开一次框 +1：界面靠它判断「要不要把默认值填回输入框」——4 Hz 轮询里
     每次都回填会把用户刚敲的数量擦掉。提交失败时 `seq` 不变、只换 `error`。
     `blocked=True` = 这一单**根本下不了**（做空关闭 / 到期 / 没有可平的仓）：
     界面据此把输入框与提交键置灰，原因用 `error.text` 当 `title`（`docs/03` §11）。
+
+    `bar_time`（票 03）：框里那一格价属于**哪一根分钟 K**，开框时定下来。
+    播放中 / 按空格推进之后才提交时，成交价与成交根必须是同一根 —— 否则会
+    「记在 B 根却用 A 根的收盘」。
     """
     if seq is None:
         seq = int(getattr(ctx, ORDER_SEQ_ATTR, 0)) + 1
@@ -1029,7 +1094,7 @@ def _order_payload(ctx: Any, side: str, *, qty: Any, price: Any, max_qty: Any,
     return {"seq": int(seq), "side": side, "label": ORDER_LABELS.get(side, ""),
             "qty": int(qty or 0), "price": float(price or 0.0),
             "max_qty": int(max_qty or 0), "error": dict(error) if error else None,
-            "blocked": bool(blocked)}
+            "blocked": bool(blocked), "bar_time": bar_time}
 
 
 def _set_order_dialog(ctx: Any, payload: dict[str, Any] | None) -> None:
@@ -1120,11 +1185,13 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
     except KernelError as exc:
         _set_order_dialog(ctx, _order_payload(
             ctx, side, qty=0, price=price, max_qty=0,
-            error={"code": exc.code, "text": exc.text}, blocked=True))
+            error={"code": exc.code, "text": exc.text}, blocked=True,
+            bar_time=_period_bar_time(ctx, session)))
         raise
     _set_order_dialog(ctx, _order_payload(ctx, side, qty=intent["qty"],
                                           price=intent["price"],
-                                          max_qty=intent["max_qty"]))
+                                          max_qty=intent["max_qty"],
+                                          bar_time=_period_bar_time(ctx, session)))
 
 
 def _cmd_order_plan(ctx: Any, args: dict[str, Any]) -> None:
@@ -1183,7 +1250,12 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
         price = dialog.get("price")
     if price in (None, ""):
         price = _period_price(ctx, session)     # 票 03：分钟档 = 游标那根的收盘
-    bar_time = _period_bar_time(ctx, session)
+    # 成交根跟着**开框那一刻**定（`dialogs.order.bar_time`）：播放中或按空格推进之后再提交，
+    # 价格与成交根必须是同一根，别出现「记在 B 根却用 A 根的收盘」。
+    if "bar_time" in dialog:
+        bar_time = dialog.get("bar_time")
+    else:
+        bar_time = _period_bar_time(ctx, session)
     fraction = args.get("fraction")
     try:
         if fraction in (None, ""):
@@ -1513,7 +1585,7 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
     period = state["period"]
     hide_date = bool(session.snapshot().get("hide_date", True))
     bars, view, trimmed_from = _chart_view(ctx, session, period)
-    rows = [_bar_row(bar, period, hide_date) for bar in bars]
+    rows = _bar_rows(ctx, bars, period, hide_date)
     total = len(rows)
     drawings, undo_depth, drawings_missing, drawings_total = _drawings_payload(
         ctx, bars, period, hide_date)
@@ -1709,6 +1781,36 @@ def _minute_note(ctx: Any, session: Any, trimmed_from: int = 0) -> str | None:
     if first <= window_first and last_day >= window_last:
         return None
     return f"该票分钟数据 {_fmt(first)} ~ {_fmt(last_day)}"
+
+
+def _bar_rows(ctx: Any, bars: Sequence[Any], period: str,
+              hide_date: bool) -> list[dict[str, Any]]:
+    """`_bar_row` 的批量版：同一串 bars 在 4 Hz 轮询里不重建几万个 dict。
+
+    票 01 之后 `chart.bars` 是整段（5 分档真库 23,617 根），每帧重算一次纯属浪费。
+    key 里带级别 / 双盲态 / 长度 / 首末日期与 `id(bars)`：换局、换级别、解开双盲都会
+    自动失效；`id()` 被复用也不会误命中（首末日期一起进 key）。
+    """
+    if not bars:
+        return []
+    first, last = bars[0], bars[-1]
+    key = (period, bool(hide_date), len(bars),
+           int(getattr(first, "date", 0) or 0),
+           int(getattr(last, "date", 0) or 0),
+           int(getattr(last, "time", 0) or 0),
+           id(bars))
+    cache = getattr(ctx, BAR_ROWS_ATTR, None)
+    if not isinstance(cache, dict):
+        cache = {}
+        setattr(ctx, BAR_ROWS_ATTR, cache)
+    hit = cache.get(key)
+    if hit is not None and len(hit) == len(bars):
+        return hit
+    rows = [_bar_row(bar, period, hide_date) for bar in bars]
+    if len(cache) >= BAR_ROWS_LIMIT:
+        cache.clear()
+    cache[key] = rows
+    return rows
 
 
 def _bar_row(bar: Any, period: str, hide_date: bool) -> dict[str, Any]:

@@ -103,7 +103,13 @@
   /* 复盘只读（票 10、`adr/0021` 决定 7）：可看，不能拖 / 加 / 删，画线入口整条移除。
      判据取**快照**里的 `phase`，与 `app.js` 的 `isReviewing` 同一个来源 —— 结算后从结算屏
      「回看 K 线」进来时界面缓存的 `state.phase` 可能还停在上一拍。 */
-  function readOnly() { return phase() === "reviewing"; }
+  function readOnly() {
+    /* 判据取**快照**（`phase` 或「这一局已结算」）：`archive.resume` 会把已结算的档带进
+       `training` 相位，只认 phase 会让复盘态的画线入口还活着（票 10 的实测坑）。 */
+    var snap = (JJS.state && JJS.state.snap) || {};
+    if (snap.phase === "reviewing") return true;
+    return !!(snap.session && snap.session.finished);
+  }
 
   function wrapBox() {
     var host = wrap();

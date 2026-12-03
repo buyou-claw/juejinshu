@@ -261,18 +261,33 @@ def test_an_old_archive_without_drawings_reads_back_empty(tmp_path):
 
 
 def test_keep_lines_off_means_do_not_show_them_when_reopening(tmp_path):
-    """`keep_lines` 的新语义：回看时显示画线（默认开）；关掉就是不显示（`spec` 决定 24）。"""
-    (tmp_path / "config.json").write_text(json.dumps({"keep_lines": False}), "utf-8")
+    """`keep_lines` 的新语义：回看时显示画线（默认开）；关掉只是**不显示**，不许丢。
+
+    这条要钉的是「关一次开关 = 永久丢线」那个坑：读档时不把线装回来，这一局一结算/存档
+    （按 bound number 覆盖同一条档）就会拿空表盖掉盘上那份。
+    """
     ctx = lab.make_ctx(tmp_path)
     lab.start_session(ctx)
     lab.advance(ctx, 5)
     three_lines(ctx)
     settle(ctx)
-    assert len(detail_of(ctx)["resume"]["drawings"]) == 3, "关掉的是「显示」，不是「不存」"
+    assert len(detail_of(ctx)["resume"]["drawings"]) == 3
 
+    # 关掉：读档不显示
+    (tmp_path / "config.json").write_text(json.dumps({"keep_lines": False}), "utf-8")
     again = lab.make_ctx(tmp_path)
     bridge.dispatch(again, "archive.resume", {"id": "B1"})
-    assert drawings(again) == []
+    assert drawings(again) == [], "关掉开关后回看还画着线"
+
+    # 关着的时候再存一次档：盘上那三条不许被空表覆盖
+    bridge.dispatch(again, "archive.save", {})
+    assert len(detail_of(again)["resume"]["drawings"]) == 3, "关显示把盘上的线冲掉了"
+
+    # 再打开：三条线原样回来
+    (tmp_path / "config.json").write_text(json.dumps({"keep_lines": True}), "utf-8")
+    third = lab.make_ctx(tmp_path)
+    bridge.dispatch(third, "archive.resume", {"id": "B1"})
+    assert len(drawings(third)) == 3, "重新打开后线没回来"
 
 
 # ---------------------------------------------------------------- 4. 新局清空
