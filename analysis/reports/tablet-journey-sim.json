@@ -1,6 +1,7 @@
 {
  "kind": "tablet-journey",
  "mode": "sim",
+ "form": "debug-loop",
  "profile": {
   "viewport": {
    "w": 1363,
@@ -20,7 +21,7 @@
      "n": 1,
      "op": "wait_screen",
      "status": "pass",
-     "detail": "屏幕 home（1 ms）",
+     "detail": "屏幕 home（0 ms）",
      "ms": 0,
      "target": "home"
     },
@@ -28,24 +29,24 @@
      "n": 2,
      "op": "click",
      "status": "pass",
-     "detail": "点 train.start → 298 ms 生效",
-     "ms": 318,
+     "detail": "点 train.start → 162 ms 生效",
+     "ms": 174,
      "target": "train.start"
     },
     {
      "n": 3,
      "op": "expect_text",
      "status": "pass",
-     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 41 ms）",
-     "ms": 41,
+     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 0 ms）",
+     "ms": 0,
      "target": "status.progress"
     },
     {
      "n": 4,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.drawings = '...'（等 66 ms）",
-     "ms": 66,
+     "detail": "快照 chart.drawings = '...'（等 44 ms）",
+     "ms": 44,
      "target": ""
     },
     {
@@ -53,7 +54,7 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 01-live.png",
-     "ms": 282,
+     "ms": 220,
      "target": "01-live"
     },
     {
@@ -61,7 +62,7 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.rail.h",
-     "ms": 8,
+     "ms": 11,
      "target": "draw.rail.h"
     },
     {
@@ -77,7 +78,7 @@
      "op": "expect_visible",
      "status": "pass",
      "detail": "mark.hint 可见",
-     "ms": 3,
+     "ms": 2,
      "target": "mark.hint"
     },
     {
@@ -85,23 +86,23 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.42, 0.30)",
-     "ms": 62,
+     "ms": 26,
      "target": ""
     },
     {
      "n": 10,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 76 ms）",
-     "ms": 76,
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 108 ms）",
+     "ms": 108,
      "target": ""
     },
     {
      "n": 11,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.drawings = '画线 1 条（撤销 1）'（等 0 ms）",
-     "ms": 0,
+     "detail": "chart.drawings = '画线 1 条（撤销 1）'（等 2 ms）",
+     "ms": 2,
      "target": "chart.drawings"
     },
     {
@@ -109,7 +110,7 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.rail.polyline",
-     "ms": 19,
+     "ms": 9,
      "target": "draw.rail.polyline"
     },
     {
@@ -125,7 +126,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.30, 0.30)",
-     "ms": 11,
+     "ms": 21,
      "target": ""
     },
     {
@@ -133,7 +134,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.45, 0.22)",
-     "ms": 19,
+     "ms": 21,
      "target": ""
     },
     {
@@ -141,7 +142,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.60, 0.34)",
-     "ms": 22,
+     "ms": 14,
      "target": ""
     },
     {
@@ -149,15 +150,15 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.60, 0.34)",
-     "ms": 30,
+     "ms": 14,
      "target": ""
     },
     {
      "n": 18,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.draw.isArmed() = 'false'（等 217 ms）",
-     "ms": 217,
+     "detail": "JJS.draw.isArmed() = 'false'（等 174 ms）",
+     "ms": 174,
      "target": ""
     },
     {
@@ -186,10 +187,10 @@
     },
     {
      "n": 22,
-     "op": "click_chart",
+     "op": "touch_drag",
      "status": "pass",
-     "detail": "点画布 (0.53, 0.28)",
-     "ms": 7,
+     "detail": "拖 (541,327)→(541,327)",
+     "ms": 59,
      "target": ""
     },
     {
@@ -221,23 +222,23 @@
      "op": "expect_eval",
      "status": "pass",
      "detail": "(() => { const bar = Array.from( = 'true'（等 1 ms）",
-     "ms": 2,
+     "ms": 1,
      "target": ""
     },
     {
      "n": 27,
      "op": "touch_drag",
      "status": "pass",
-     "detail": "拖 (640,244)→(640,262)",
-     "ms": 299,
+     "detail": "拖 (640,300)→(640,318)",
+     "ms": 276,
      "target": ""
     },
     {
      "n": 28,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.undo_depth  = 'true'（等 157 ms）",
-     "ms": 157,
+     "detail": "JJS.state.snap.chart.undo_depth  = 'true'（等 102 ms）",
+     "ms": 102,
      "target": ""
     },
     {
@@ -245,15 +246,15 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.sel.delete",
-     "ms": 53,
+     "ms": 69,
      "target": "draw.sel.delete"
     },
     {
      "n": 30,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 141 ms）",
-     "ms": 141,
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 81 ms）",
+     "ms": 81,
      "target": ""
     },
     {
@@ -261,7 +262,7 @@
      "op": "expect_visible",
      "status": "pass",
      "detail": "draw.snackbar 可见",
-     "ms": 4,
+     "ms": 3,
      "target": "draw.snackbar"
     },
     {
@@ -269,15 +270,15 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.snackbar.undo",
-     "ms": 29,
+     "ms": 18,
      "target": "draw.snackbar.undo"
     },
     {
      "n": 33,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 73 ms）",
-     "ms": 73,
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 59 ms）",
+     "ms": 59,
      "target": ""
     },
     {
@@ -293,15 +294,111 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 03-after-undo.png",
-     "ms": 227,
+     "ms": 234,
      "target": "03-after-undo"
     },
     {
      "n": 36,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 draw.rail.polyline",
+     "ms": 6,
+     "target": "draw.rail.polyline"
+    },
+    {
+     "n": 37,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.draw.armedTool() = 'polyline'（等 0 ms）",
+     "ms": 0,
+     "target": ""
+    },
+    {
+     "n": 38,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.32, 0.52)",
+     "ms": 16,
+     "target": ""
+    },
+    {
+     "n": 39,
+     "op": "click_chart",
+     "status": "pass",
+     "detail": "点画布 (0.44, 0.46)",
+     "ms": 19,
+     "target": ""
+    },
+    {
+     "n": 40,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings.le = '3'（等 77 ms）",
+     "ms": 77,
+     "target": ""
+    },
+    {
+     "n": 41,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "document.querySelectorAll('svg.c = '2'（等 1 ms）",
+     "ms": 1,
+     "target": ""
+    },
+    {
+     "n": 42,
+     "op": "pinch",
+     "status": "pass",
+     "detail": "捏合 120→120 → 1 ms 生效",
+     "ms": 52,
+     "target": ""
+    },
+    {
+     "n": 43,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings.le = '2'（等 61 ms）",
+     "ms": 61,
+     "target": ""
+    },
+    {
+     "n": 44,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "JJS.state.snap.chart.drawings[1] = '3'（等 0 ms）",
+     "ms": 0,
+     "target": ""
+    },
+    {
+     "n": 45,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "document.querySelectorAll('svg.c = '0'（等 0 ms）",
+     "ms": 0,
+     "target": ""
+    },
+    {
+     "n": 46,
+     "op": "expect_text",
+     "status": "pass",
+     "detail": "chart.drawings = '画线 2 条（撤销 6）'（等 0 ms）",
+     "ms": 0,
+     "target": "chart.drawings"
+    },
+    {
+     "n": 47,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 04-after-cancel.png",
+     "ms": 214,
+     "target": "04-after-cancel"
+    },
+    {
+     "n": 48,
      "op": "probe",
      "status": "pass",
-     "detail": "探针：量 241 次 / 跳 4 次 / 发现 0 条",
-     "ms": 5,
+     "detail": "探针：量 295 次 / 跳 5 次 / 发现 0 条",
+     "ms": 2,
      "target": "final"
     }
    ],
@@ -371,7 +468,7 @@
       "render_scale": "2",
       "touch": "true",
       "targets": {
-       "total": 40,
+       "total": 38,
        "small": [],
        "in_bar": [
         {
@@ -383,20 +480,6 @@
         },
         {
          "id": "order.sell",
-         "w": 104,
-         "h": 68,
-         "inView": true,
-         "hit": "ok"
-        },
-        {
-         "id": "order.short",
-         "w": 104,
-         "h": 68,
-         "inView": true,
-         "hit": "ok"
-        },
-        {
-         "id": "order.cover",
          "w": 104,
          "h": 68,
          "inView": true,
@@ -457,9 +540,9 @@
      "failures": []
     }
    ],
-   "clicks": 12,
-   "seconds": 4.9,
-   "steps_total": 36,
+   "clicks": 16,
+   "seconds": 4.2,
+   "steps_total": 48,
    "findings": {
     "total": 0,
     "high": []
@@ -510,31 +593,31 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 01-home.png",
-     "ms": 264,
+     "ms": 203,
      "target": "01-home"
     },
     {
      "n": 6,
      "op": "click",
      "status": "pass",
-     "detail": "点 train.start → 351 ms 生效",
-     "ms": 390,
+     "detail": "点 train.start → 139 ms 生效",
+     "ms": 156,
      "target": "train.start"
     },
     {
      "n": 7,
      "op": "expect_text",
      "status": "pass",
-     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 10 ms）",
-     "ms": 10,
+     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 0 ms）",
+     "ms": 0,
      "target": "status.progress"
     },
     {
      "n": 8,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.period_label = '日'（等 2 ms）",
-     "ms": 2,
+     "detail": "chart.period_label = '日'（等 0 ms）",
+     "ms": 0,
      "target": "chart.period_label"
     },
     {
@@ -542,31 +625,31 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 02-live.png",
-     "ms": 205,
+     "ms": 212,
      "target": "02-live"
     },
     {
      "n": 10,
      "op": "click",
      "status": "pass",
-     "detail": "点 replay.next → 84 ms 生效",
-     "ms": 89,
+     "detail": "点 replay.next → 62 ms 生效",
+     "ms": 68,
      "target": "replay.next"
     },
     {
      "n": 11,
      "op": "click",
      "status": "pass",
-     "detail": "点 replay.next → 85 ms 生效",
-     "ms": 134,
+     "detail": "点 replay.next → 64 ms 生效",
+     "ms": 89,
      "target": "replay.next"
     },
     {
      "n": 12,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.buy → 67 ms 生效",
-     "ms": 101,
+     "detail": "点 order.buy → 49 ms 生效",
+     "ms": 58,
      "target": "order.buy"
     },
     {
@@ -581,8 +664,8 @@
      "n": 14,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 account.cash = 100000.0（等 82 ms）",
-     "ms": 82,
+     "detail": "快照 account.cash = 100000.0（等 70 ms）",
+     "ms": 70,
      "target": ""
     },
     {
@@ -590,31 +673,31 @@
      "op": "fill",
      "status": "pass",
      "detail": "order.price ← '10.00'",
-     "ms": 222,
+     "ms": 214,
      "target": "order.price"
     },
     {
      "n": 16,
      "op": "press",
      "status": "pass",
-     "detail": "按 Tab → 1 ms 生效",
-     "ms": 3,
+     "detail": "按 Tab → 3 ms 生效",
+     "ms": 20,
      "target": ""
     },
     {
      "n": 17,
      "op": "press",
      "status": "pass",
-     "detail": "按 1 → 71 ms 生效",
-     "ms": 76,
+     "detail": "按 1 → 107 ms 生效",
+     "ms": 115,
      "target": ""
     },
     {
      "n": 18,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "document.querySelector('[data-id = '2400'（等 1 ms）",
-     "ms": 1,
+     "detail": "document.querySelector('[data-id = '2400'（等 5 ms）",
+     "ms": 5,
      "target": ""
     },
     {
@@ -629,24 +712,24 @@
      "n": 20,
      "op": "press",
      "status": "pass",
-     "detail": "按 4 → 118 ms 生效",
-     "ms": 129,
+     "detail": "按 4 → 69 ms 生效",
+     "ms": 75,
      "target": ""
     },
     {
      "n": 21,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "document.querySelector('[data-id = '9900'（等 3 ms）",
-     "ms": 3,
+     "detail": "document.querySelector('[data-id = '9900'（等 1 ms）",
+     "ms": 1,
      "target": ""
     },
     {
      "n": 22,
      "op": "expect_text",
      "status": "pass",
-     "detail": "order.max_qty = '全仓 · 预估 9900 股'（等 1 ms）",
-     "ms": 1,
+     "detail": "order.max_qty = '全仓 · 预估 9900 股'（等 2 ms）",
+     "ms": 2,
      "target": "order.max_qty"
     },
     {
@@ -654,23 +737,23 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 03-order-gears.png",
-     "ms": 207,
+     "ms": 191,
      "target": "03-order-gears"
     },
     {
      "n": 24,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.cancel → 66 ms 生效",
-     "ms": 74,
+     "detail": "点 order.cancel → 50 ms 生效",
+     "ms": 61,
      "target": "order.cancel"
     },
     {
      "n": 25,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.buy → 55 ms 生效",
-     "ms": 61,
+     "detail": "点 order.buy → 43 ms 生效",
+     "ms": 56,
      "target": "order.buy"
     },
     {
@@ -678,47 +761,47 @@
      "op": "fill",
      "status": "pass",
      "detail": "order.qty ← '100'",
-     "ms": 232,
+     "ms": 215,
      "target": "order.qty"
     },
     {
      "n": 27,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.submit → 80 ms 生效",
-     "ms": 85,
+     "detail": "点 order.submit → 77 ms 生效",
+     "ms": 102,
      "target": "order.submit"
     },
     {
      "n": 28,
      "op": "press",
      "status": "pass",
-     "detail": "按 4 → 64 ms 生效",
-     "ms": 74,
+     "detail": "按 4 → 89 ms 生效",
+     "ms": 99,
      "target": ""
     },
     {
      "n": 29,
      "op": "press",
      "status": "pass",
-     "detail": "按 1 → 77 ms 生效",
-     "ms": 79,
+     "detail": "按 1 → 70 ms 生效",
+     "ms": 78,
      "target": ""
     },
     {
      "n": 30,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 session.speed = 1（等 64 ms）",
-     "ms": 64,
+     "detail": "快照 session.speed = 1（等 57 ms）",
+     "ms": 57,
      "target": ""
     },
     {
      "n": 31,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 dialogs.plan = None（等 41 ms）",
-     "ms": 41,
+     "detail": "快照 dialogs.plan = None（等 60 ms）",
+     "ms": 60,
      "target": ""
     },
     {
@@ -733,8 +816,8 @@
      "n": 33,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.sell → 47 ms 生效",
-     "ms": 53,
+     "detail": "点 order.sell → 43 ms 生效",
+     "ms": 52,
      "target": "order.sell"
     },
     {
@@ -749,8 +832,8 @@
      "n": 35,
      "op": "expect_text",
      "status": "pass",
-     "detail": "order.max_qty = '算不出可下股数'（等 3 ms）",
-     "ms": 3,
+     "detail": "order.max_qty = '算不出可下股数'（等 0 ms）",
+     "ms": 0,
      "target": "order.max_qty"
     },
     {
@@ -766,7 +849,7 @@
      "op": "expect_disabled",
      "status": "pass",
      "detail": "order.frac.2 置灰",
-     "ms": 1,
+     "ms": 0,
      "target": "order.frac.2"
     },
     {
@@ -782,23 +865,23 @@
      "op": "expect_disabled",
      "status": "pass",
      "detail": "order.frac.4 置灰",
-     "ms": 0,
+     "ms": 1,
      "target": "order.frac.4"
     },
     {
      "n": 40,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.cancel → 85 ms 生效",
-     "ms": 102,
+     "detail": "点 order.cancel → 43 ms 生效",
+     "ms": 50,
      "target": "order.cancel"
     },
     {
      "n": 41,
      "op": "click",
      "status": "pass",
-     "detail": "点 status.tools → 1 ms 生效",
-     "ms": 19,
+     "detail": "点 status.tools → 0 ms 生效",
+     "ms": 28,
      "target": "status.tools"
     },
     {
@@ -822,14 +905,14 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 03b-stats.png",
-     "ms": 240,
+     "ms": 239,
      "target": "03b-stats"
     },
     {
      "n": 45,
      "op": "click",
      "status": "pass",
-     "detail": "点 status.tools → 0 ms 生效",
+     "detail": "点 status.tools → 2 ms 生效",
      "ms": 5,
      "target": "status.tools"
     },
@@ -838,31 +921,31 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 03-position.png",
-     "ms": 224,
+     "ms": 218,
      "target": "03-position"
     },
     {
      "n": 47,
      "op": "click",
      "status": "pass",
-     "detail": "点 session.finish → 127 ms 生效",
-     "ms": 136,
+     "detail": "点 session.finish → 64 ms 生效",
+     "ms": 70,
      "target": "session.finish"
     },
     {
      "n": 48,
      "op": "click",
      "status": "pass",
-     "detail": "点 confirm.settle → 112 ms 生效",
-     "ms": 128,
+     "detail": "点 confirm.settle → 95 ms 生效",
+     "ms": 103,
      "target": "confirm.settle"
     },
     {
      "n": 49,
      "op": "expect_text",
      "status": "pass",
-     "detail": "settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'（等 1 ms）",
-     "ms": 1,
+     "detail": "settle.summary = '跨度 313 天 · 持仓 1 天 · 2 笔'（等 0 ms）",
+     "ms": 0,
      "target": "settle.summary"
     },
     {
@@ -886,7 +969,7 @@
      "op": "click",
      "status": "pass",
      "detail": "点 settle.stats.toggle → 1 ms 生效",
-     "ms": 27,
+     "ms": 25,
      "target": "settle.stats.toggle"
     },
     {
@@ -901,8 +984,8 @@
      "n": 54,
      "op": "click",
      "status": "pass",
-     "detail": "点 settle.csv → 49 ms 生效",
-     "ms": 62,
+     "detail": "点 settle.csv → 65 ms 生效",
+     "ms": 82,
      "target": "settle.csv"
     },
     {
@@ -910,7 +993,7 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 04-settle.png",
-     "ms": 222,
+     "ms": 214,
      "target": "04-settle"
     },
     {
@@ -918,7 +1001,7 @@
      "op": "click",
      "status": "pass",
      "detail": "点 settle.again → 21 ms 生效",
-     "ms": 27,
+     "ms": 26,
      "target": "settle.again"
     },
     {
@@ -933,8 +1016,8 @@
      "n": 58,
      "op": "probe",
      "status": "pass",
-     "detail": "探针：量 325 次 / 跳 7 次 / 发现 1 条",
-     "ms": 9,
+     "detail": "探针：量 317 次 / 跳 7 次 / 发现 1 条",
+     "ms": 2,
      "target": "final"
     }
    ],
@@ -1004,7 +1087,7 @@
       "render_scale": "2",
       "touch": "true",
       "targets": {
-       "total": 40,
+       "total": 38,
        "small": [],
        "in_bar": [
         {
@@ -1016,20 +1099,6 @@
         },
         {
          "id": "order.sell",
-         "w": 104,
-         "h": 68,
-         "inView": true,
-         "hit": "ok"
-        },
-        {
-         "id": "order.short",
-         "w": 104,
-         "h": 68,
-         "inView": true,
-         "hit": "ok"
-        },
-        {
-         "id": "order.cover",
          "w": 104,
          "h": 68,
          "inView": true,
@@ -1163,7 +1232,7 @@
     }
    ],
    "clicks": 23,
-   "seconds": 6.5,
+   "seconds": 5.1,
    "steps_total": 58,
    "findings": {
     "total": 1,
@@ -1182,16 +1251,16 @@
      "n": 1,
      "op": "wait_screen",
      "status": "pass",
-     "detail": "屏幕 home（0 ms）",
-     "ms": 0,
+     "detail": "屏幕 home（2 ms）",
+     "ms": 1,
      "target": "home"
     },
     {
      "n": 2,
      "op": "expect_text",
      "status": "pass",
-     "detail": "data.summary = '资源库就绪 · 正在读取行情清单…'（等 0 ms）",
-     "ms": 0,
+     "detail": "data.summary = '资源库就绪 · 正在读取行情清单…'（等 4 ms）",
+     "ms": 4,
      "target": "data.summary"
     },
     {
@@ -1199,31 +1268,31 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 01-home.png",
-     "ms": 218,
+     "ms": 198,
      "target": "01-home"
     },
     {
      "n": 4,
      "op": "click",
      "status": "pass",
-     "detail": "点 train.start → 317 ms 生效",
-     "ms": 328,
+     "detail": "点 train.start → 511 ms 生效",
+     "ms": 528,
      "target": "train.start"
     },
     {
      "n": 5,
      "op": "expect_text",
      "status": "pass",
-     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 8 ms）",
-     "ms": 8,
+     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 1 ms）",
+     "ms": 1,
      "target": "status.progress"
     },
     {
      "n": 6,
      "op": "click",
      "status": "pass",
-     "detail": "点 replay.next → 196 ms 生效",
-     "ms": 213,
+     "detail": "点 replay.next → 108 ms 生效",
+     "ms": 134,
      "target": "replay.next"
     },
     {
@@ -1231,23 +1300,23 @@
      "op": "repeat_click",
      "status": "pass",
      "detail": "点 replay.next ×299 → 0.1s 到位",
-     "ms": 30568,
+     "ms": 20557,
      "target": "replay.next"
     },
     {
      "n": 8,
      "op": "expect_text",
      "status": "pass",
-     "detail": "status.progress = '第 301 / 313 个交易日 · 隐藏日期'（等 0 ms）",
-     "ms": 0,
+     "detail": "status.progress = '第 301 / 313 个交易日 · 隐藏日期'（等 1 ms）",
+     "ms": 1,
      "target": "status.progress"
     },
     {
      "n": 9,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 session.index = 300（等 97 ms）",
-     "ms": 97,
+     "detail": "快照 session.index = 300（等 50 ms）",
+     "ms": 50,
      "target": ""
     },
     {
@@ -1255,39 +1324,39 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 02-day-301.png",
-     "ms": 207,
+     "ms": 201,
      "target": "02-day-301"
     },
     {
      "n": 11,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.5m → 61 ms 生效",
-     "ms": 68,
+     "detail": "点 chart.period.5m → 3506 ms 生效",
+     "ms": 3511,
      "target": "chart.period.5m"
     },
     {
      "n": 12,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "document.querySelector('[data-id = 'true'（等 0 ms）",
-     "ms": 0,
+     "detail": "document.querySelector('[data-id = 'true'（等 5 ms）",
+     "ms": 5,
      "target": ""
     },
     {
      "n": 13,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.period = '5m'（等 34 ms）",
-     "ms": 34,
+     "detail": "快照 chart.period = '5m'（等 5397 ms）",
+     "ms": 5397,
      "target": ""
     },
     {
      "n": 14,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.bars = '...'（等 28 ms）",
-     "ms": 29,
+     "detail": "快照 chart.bars = '...'（等 7949 ms）",
+     "ms": 8139,
      "target": ""
     },
     {
@@ -1295,79 +1364,79 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 03-period-5m.png",
-     "ms": 218,
+     "ms": 199,
      "target": "03-period-5m"
     },
     {
      "n": 16,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.15m → 53 ms 生效",
-     "ms": 59,
+     "detail": "点 chart.period.15m → 3702 ms 生效",
+     "ms": 3707,
      "target": "chart.period.15m"
     },
     {
      "n": 17,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.30m → 55 ms 生效",
-     "ms": 64,
+     "detail": "点 chart.period.30m → 2325 ms 生效",
+     "ms": 2340,
      "target": "chart.period.30m"
     },
     {
      "n": 18,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.60m → 65 ms 生效",
-     "ms": 72,
+     "detail": "点 chart.period.60m → 631 ms 生效",
+     "ms": 637,
      "target": "chart.period.60m"
     },
     {
      "n": 19,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.120m → 134 ms 生效",
-     "ms": 154,
+     "detail": "点 chart.period.120m → 465 ms 生效",
+     "ms": 477,
      "target": "chart.period.120m"
     },
     {
      "n": 20,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.1d → 88 ms 生效",
-     "ms": 95,
+     "detail": "点 chart.period.1d → 87 ms 生效",
+     "ms": 92,
      "target": "chart.period.1d"
     },
     {
      "n": 21,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.1w → 45 ms 生效",
-     "ms": 53,
+     "detail": "点 chart.period.1w → 44 ms 生效",
+     "ms": 49,
      "target": "chart.period.1w"
     },
     {
      "n": 22,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.1M → 22 ms 生效",
-     "ms": 39,
+     "detail": "点 chart.period.1M → 21 ms 生效",
+     "ms": 38,
      "target": "chart.period.1M"
     },
     {
      "n": 23,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.period = '1M'（等 20 ms）",
-     "ms": 20,
+     "detail": "快照 chart.period = '1M'（等 7 ms）",
+     "ms": 7,
      "target": ""
     },
     {
      "n": 24,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.bars = '...'（等 8 ms）",
-     "ms": 9,
+     "detail": "快照 chart.bars = '...'（等 24 ms）",
+     "ms": 24,
      "target": ""
     },
     {
@@ -1375,30 +1444,30 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 04-period-1M.png",
-     "ms": 205,
+     "ms": 197,
      "target": "04-period-1M"
     },
     {
      "n": 26,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.period.1d → 81 ms 生效",
-     "ms": 85,
+     "detail": "点 chart.period.1d → 64 ms 生效",
+     "ms": 67,
      "target": "chart.period.1d"
     },
     {
      "n": 27,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.period = '1d'（等 102 ms）",
-     "ms": 102,
+     "detail": "快照 chart.period = '1d'（等 55 ms）",
+     "ms": 55,
      "target": ""
     },
     {
      "n": 28,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.bars = '...'（等 60 ms）",
+     "detail": "快照 chart.bars = '...'（等 61 ms）",
      "ms": 65,
      "target": ""
     },
@@ -1406,16 +1475,16 @@
      "n": 29,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.zoom.in → 77 ms 生效",
-     "ms": 82,
+     "detail": "点 chart.zoom.in → 67 ms 生效",
+     "ms": 71,
      "target": "chart.zoom.in"
     },
     {
      "n": 30,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.zoom.pct → 85 ms 生效",
-     "ms": 91,
+     "detail": "点 chart.zoom.pct → 69 ms 生效",
+     "ms": 76,
      "target": "chart.zoom.pct"
     },
     {
@@ -1430,24 +1499,24 @@
      "n": 32,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.indicator.menu → 4 ms 生效",
-     "ms": 84,
+     "detail": "点 chart.indicator.menu → 1 ms 生效",
+     "ms": 24,
      "target": "chart.indicator.menu"
     },
     {
      "n": 33,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.indicator.main.BOLL → 101 ms 生效",
-     "ms": 133,
+     "detail": "点 chart.indicator.main.BOLL → 72 ms 生效",
+     "ms": 85,
      "target": "chart.indicator.main.BOLL"
     },
     {
      "n": 34,
      "op": "click",
      "status": "pass",
-     "detail": "点 chart.indicator.sub.KDJ → 105 ms 生效",
-     "ms": 116,
+     "detail": "点 chart.indicator.sub.KDJ → 78 ms 生效",
+     "ms": 84,
      "target": "chart.indicator.sub.KDJ"
     },
     {
@@ -1455,7 +1524,7 @@
      "op": "click",
      "status": "pass",
      "detail": "点 chart.indicator.menu → 1 ms 生效",
-     "ms": 38,
+     "ms": 11,
      "target": "chart.indicator.menu"
     },
     {
@@ -1463,7 +1532,7 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 05-indicators.png",
-     "ms": 232,
+     "ms": 228,
      "target": "05-indicators"
     },
     {
@@ -1471,23 +1540,23 @@
      "op": "right_click_menu",
      "status": "pass",
      "detail": "右键 → 菜单（1 ms）→ menu.overlay",
-     "ms": 39,
+     "ms": 33,
      "target": ""
     },
     {
      "n": 38,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.overlay.index = 'sh000001'（等 138 ms）",
-     "ms": 138,
+     "detail": "快照 chart.overlay.index = 'sh000001'（等 125 ms）",
+     "ms": 125,
      "target": ""
     },
     {
      "n": 39,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.overlay.covered = False（等 88 ms）",
-     "ms": 88,
+     "detail": "快照 chart.overlay.covered = False（等 56 ms）",
+     "ms": 56,
      "target": ""
     },
     {
@@ -1502,8 +1571,8 @@
      "n": 41,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "document.querySelectorAll('svg.c = '0'（等 1 ms）",
-     "ms": 1,
+     "detail": "document.querySelectorAll('svg.c = '0'（等 0 ms）",
+     "ms": 0,
      "target": ""
     },
     {
@@ -1511,7 +1580,7 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 06-overlay.png",
-     "ms": 210,
+     "ms": 202,
      "target": "06-overlay"
     },
     {
@@ -1519,15 +1588,15 @@
      "op": "right_click_menu",
      "status": "pass",
      "detail": "右键 → 菜单（1 ms）→ menu.overlay",
-     "ms": 22,
+     "ms": 13,
      "target": ""
     },
     {
      "n": 44,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.overlay = None（等 115 ms）",
-     "ms": 115,
+     "detail": "快照 chart.overlay = None（等 104 ms）",
+     "ms": 104,
      "target": ""
     },
     {
@@ -1535,7 +1604,7 @@
      "op": "right_click_menu",
      "status": "pass",
      "detail": "右键 → 菜单（1 ms）→ menu.annotation",
-     "ms": 30,
+     "ms": 24,
      "target": ""
     },
     {
@@ -1559,7 +1628,7 @@
      "op": "fill",
      "status": "pass",
      "detail": "mark.editor ← '放量突破，试仓'",
-     "ms": 219,
+     "ms": 209,
      "target": "mark.editor"
     },
     {
@@ -1567,23 +1636,23 @@
      "op": "click",
      "status": "pass",
      "detail": "点 mark.save",
-     "ms": 6,
+     "ms": 8,
      "target": "mark.save"
     },
     {
      "n": 50,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.annotations = '...'（等 207 ms）",
-     "ms": 207,
+     "detail": "快照 chart.annotations = '...'（等 90 ms）",
+     "ms": 90,
      "target": ""
     },
     {
      "n": 51,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.annotations = '...'（等 96 ms）",
-     "ms": 96,
+     "detail": "快照 chart.annotations = '...'（等 59 ms）",
+     "ms": 59,
      "target": ""
     },
     {
@@ -1591,15 +1660,15 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 07-annotation.png",
-     "ms": 215,
+     "ms": 197,
      "target": "07-annotation"
     },
     {
      "n": 53,
      "op": "right_click_menu",
      "status": "pass",
-     "detail": "右键 → 菜单（1 ms）→ menu.ruler.measure",
-     "ms": 20,
+     "detail": "右键 → 菜单（0 ms）→ menu.ruler.measure",
+     "ms": 15,
      "target": ""
     },
     {
@@ -1607,7 +1676,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.35, 0.25)",
-     "ms": 18,
+     "ms": 17,
      "target": ""
     },
     {
@@ -1615,23 +1684,23 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.72, 0.45)",
-     "ms": 17,
+     "ms": 15,
      "target": ""
     },
     {
      "n": 56,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.ruler = '...'（等 163 ms）",
-     "ms": 163,
+     "detail": "快照 chart.ruler = '...'（等 87 ms）",
+     "ms": 87,
      "target": ""
     },
     {
      "n": 57,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.ruler = '起 29.38 → 终 21.52  幅度 -26.75%  763 个交易日（'（等 1 ms）",
-     "ms": 1,
+     "detail": "chart.ruler = '起 23.36 → 终 10.26  幅度 -56.08%  763 个交易日（'（等 5 ms）",
+     "ms": 5,
      "target": "chart.ruler"
     },
     {
@@ -1639,7 +1708,7 @@
      "op": "right_click_menu",
      "status": "pass",
      "detail": "右键 → 菜单（1 ms）→ menu.ruler.wave",
-     "ms": 23,
+     "ms": 22,
      "target": ""
     },
     {
@@ -1647,7 +1716,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.30, 0.35)",
-     "ms": 39,
+     "ms": 18,
      "target": ""
     },
     {
@@ -1655,23 +1724,23 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.68, 0.55)",
-     "ms": 8,
+     "ms": 15,
      "target": ""
     },
     {
      "n": 61,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.ruler = '...'（等 110 ms）",
-     "ms": 110,
+     "detail": "快照 chart.ruler = '...'（等 119 ms）",
+     "ms": 119,
      "target": ""
     },
     {
      "n": 62,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.ruler = '时间 784 个交易日（≈156.8 周）  起 25.45 → 终 17.53'（等 4 ms）",
-     "ms": 4,
+     "detail": "chart.ruler = '时间 784 个交易日（≈156.8 周）  起 16.81 → 终 3.61 '（等 9 ms）",
+     "ms": 9,
      "target": "chart.ruler"
     },
     {
@@ -1679,7 +1748,7 @@
      "op": "right_click_menu",
      "status": "pass",
      "detail": "右键 → 菜单（1 ms）→ menu.stop",
-     "ms": 26,
+     "ms": 55,
      "target": ""
     },
     {
@@ -1694,8 +1763,8 @@
      "n": 65,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 account.stop_price = 31.38（等 168 ms）",
-     "ms": 168,
+     "detail": "快照 account.stop_price = 26.68（等 92 ms）",
+     "ms": 92,
      "target": ""
     },
     {
@@ -1703,15 +1772,15 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 08-tools.png",
-     "ms": 213,
+     "ms": 227,
      "target": "08-tools"
     },
     {
      "n": 67,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.buy → 97 ms 生效",
-     "ms": 103,
+     "detail": "点 order.buy → 52 ms 生效",
+     "ms": 58,
      "target": "order.buy"
     },
     {
@@ -1719,15 +1788,15 @@
      "op": "fill",
      "status": "pass",
      "detail": "order.qty ← '100'",
-     "ms": 224,
+     "ms": 219,
      "target": "order.qty"
     },
     {
      "n": 69,
      "op": "click",
      "status": "pass",
-     "detail": "点 order.submit → 97 ms 生效",
-     "ms": 104,
+     "detail": "点 order.submit → 50 ms 生效",
+     "ms": 266,
      "target": "order.submit"
     },
     {
@@ -1735,23 +1804,23 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 09-position.png",
-     "ms": 262,
+     "ms": 255,
      "target": "09-position"
     },
     {
      "n": 71,
      "op": "click",
      "status": "pass",
-     "detail": "点 session.finish → 67 ms 生效",
-     "ms": 73,
+     "detail": "点 session.finish → 46 ms 生效",
+     "ms": 57,
      "target": "session.finish"
     },
     {
      "n": 72,
      "op": "click",
      "status": "pass",
-     "detail": "点 confirm.settle → 137 ms 生效",
-     "ms": 151,
+     "detail": "点 confirm.settle → 98 ms 生效",
+     "ms": 117,
      "target": "confirm.settle"
     },
     {
@@ -1766,8 +1835,8 @@
      "n": 74,
      "op": "click",
      "status": "pass",
-     "detail": "点 settle.csv → 64 ms 生效",
-     "ms": 105,
+     "detail": "点 settle.csv → 65 ms 生效",
+     "ms": 80,
      "target": "settle.csv"
     },
     {
@@ -1775,31 +1844,31 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 10-settle.png",
-     "ms": 226,
+     "ms": 208,
      "target": "10-settle"
     },
     {
      "n": 76,
      "op": "click",
      "status": "pass",
-     "detail": "点 settle.again → 22 ms 生效",
-     "ms": 27,
+     "detail": "点 settle.again → 21 ms 生效",
+     "ms": 25,
      "target": "settle.again"
     },
     {
      "n": 77,
      "op": "expect_text",
      "status": "pass",
-     "detail": "home.stat.sessions = '1 局'（等 1 ms）",
-     "ms": 1,
+     "detail": "home.stat.sessions = '1 局'（等 0 ms）",
+     "ms": 0,
      "target": "home.stat.sessions"
     },
     {
      "n": 78,
      "op": "probe",
      "status": "pass",
-     "detail": "探针：量 554 次 / 跳 11 次 / 发现 1 条",
-     "ms": 3,
+     "detail": "探针：量 538 次 / 跳 11 次 / 发现 6 条",
+     "ms": 2,
      "target": "final"
     }
    ],
@@ -1869,7 +1938,7 @@
       "render_scale": "2",
       "touch": "true",
       "targets": {
-       "total": 40,
+       "total": 38,
        "small": [],
        "in_bar": [
         {
@@ -1881,20 +1950,6 @@
         },
         {
          "id": "order.sell",
-         "w": 104,
-         "h": 68,
-         "inView": true,
-         "hit": "ok"
-        },
-        {
-         "id": "order.short",
-         "w": 104,
-         "h": 68,
-         "inView": true,
-         "hit": "ok"
-        },
-        {
-         "id": "order.cover",
          "w": 104,
          "h": 68,
          "inView": true,
@@ -2028,10 +2083,10 @@
     }
    ],
    "clicks": 337,
-   "seconds": 40.1,
+   "seconds": 52.5,
    "steps_total": 78,
    "findings": {
-    "total": 1,
+    "total": 6,
     "high": []
    },
    "geometry_failures": []
