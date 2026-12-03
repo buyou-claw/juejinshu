@@ -17,6 +17,13 @@
 
   var BOOL_FIELDS = ["allow_short", "allow_t0", "price_limit", "keep_lines", "set_stop_on_buy"];
   var NUM_FIELDS = ["initial_cash", "span_days", "fee_rate"];
+  /* 票 08 的「显示浮盈比例」：**界面偏好**，不是内核的 15 项训练参数
+     （`config.json` 的键集由票 12 的 `Settings` 定稿，别塞私货）。它只决定「浮动盈亏」
+     那一行要不要括号里的百分比 —— 内核照算 `account.float_pnl_pct`。
+     默认开；持久化在 localStorage（`jjs.show_pnl_pct`，与主题同一个落点）。
+     控件是这里建进「交易规则」那张卡的：`index.html` 归壳那张票，本票不动它。 */
+  var DISPLAY_FIELDS = ["show_float_pnl_pct"];
+  var DISPLAY_TOGGLE = "settings.field.show_float_pnl_pct";
   var POOL_CHOICES = [
     { value: "stock", label: "个股" },
     { value: "all", label: "全部" }
@@ -78,6 +85,8 @@
       paintBool(byId("settings.field." + name), s[name]);
     });
     paintPool(byId("settings.field.pool_filter"), s.pool_filter);
+    // 票 08：这一项的真值在界面（app.js 的 `JJS.showFloatPnlPct`），不在快照里
+    paintBool(byId(DISPLAY_TOGGLE), JJS.showFloatPnlPct ? JJS.showFloatPnlPct() : true);
 
     // 外观 2：主题与字号（真值在 theme.json，但 settings 分区已经把它们算好）
     if (JJS.state) {
@@ -139,6 +148,14 @@
     var next = POOL_CHOICES[(idx + 1) % POOL_CHOICES.length];
     paintPool(el, next.value);
     updateTraining("pool_filter", next.value);
+  }
+
+  /* 票 08：显示浮盈比例。先给反馈（4 Hz 轮询下一拍会把真值画回来），再交给 app.js
+     落 localStorage 并立刻重画「浮动盈亏」那一行 —— 不等下一次快照变化。 */
+  function onDisplayToggle(el) {
+    var next = !(JJS.showFloatPnlPct ? JJS.showFloatPnlPct() : true);
+    paintBool(el, next);
+    if (JJS.setShowFloatPnlPct) JJS.setShowFloatPnlPct(next);
   }
 
   function onNumber(name) {
@@ -244,6 +261,31 @@
 
   var installed = false;
 
+  /* 票 08：把「显示浮盈比例」那一行建进「交易规则」卡（`index.html` 归壳那张票，本票不动它）。
+     幂等：已经有一模一样的控件就直接返回（重复 mount 不会建出两行）。 */
+  function mountDisplayRow() {
+    if (byId(DISPLAY_TOGGLE)) return;
+    var anchor = byId("settings.field.set_stop_on_buy");
+    var card = anchor && anchor.closest ? anchor.closest(".set-card") : null;
+    if (!card) return;
+    var row = document.createElement("div");
+    row.className = "set-row";
+    var label = document.createElement("span");
+    label.textContent = "显示浮盈比例";
+    var btn = document.createElement("button");
+    btn.className = "seg-btn dark";
+    btn.setAttribute("data-id", DISPLAY_TOGGLE);
+    btn.setAttribute("data-test", DISPLAY_TOGGLE);
+    btn.setAttribute("aria-pressed", "true");
+    btn.setAttribute("title", "关掉只显示金额；比例仍由内核计算");
+    btn.textContent = "开";
+    row.appendChild(label);
+    row.appendChild(btn);
+    var note = card.querySelector(".set-note");
+    card.insertBefore(row, note || null);
+    JJS.on(DISPLAY_TOGGLE, onDisplayToggle);
+  }
+
   function mount() {
     if (installed || !JJS.on) return;
     installed = true;
@@ -259,6 +301,7 @@
       });
     });
     JJS.on("settings.field.pool_filter", onPool);
+    mountDisplayRow();
 
     JJS.on("theme.export", exportTheme);
     JJS.on("theme.import", pickThemeFile);
@@ -293,7 +336,8 @@
     /* 门与排障用的口子（不是产品入口） */
     _readTextFile: readTextFile,
     BOOL_FIELDS: BOOL_FIELDS,
-    NUM_FIELDS: NUM_FIELDS
+    NUM_FIELDS: NUM_FIELDS,
+    DISPLAY_FIELDS: DISPLAY_FIELDS
   };
 
   if (document.readyState === "loading") {

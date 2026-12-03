@@ -1134,16 +1134,42 @@ def _session_section(ctx: Any) -> dict[str, Any]:
     return current_session(ctx).snapshot()
 
 
+def _float_pnl_pct(account: dict[str, Any], price: float) -> float | None:
+    """浮盈比例（票 08，`spec.md` 决定 16）：浮盈 ÷ **持仓总市值**。
+
+    分母 = 多头市值 + 空头市值（都按现价算），**不是成本** —— 用户看的是「这段浮盈占我
+    现在这笔仓位几个点」，不是「占我当初投了多少钱」。空仓（两条腿都 0 股）给 `None`：
+    界面显示「—」，不把 0 当成「刚刚打平」。
+
+    单位与 `session.bar.change_pct` 同口径：**百分数**（2.35 表示 2.35%），界面只加 `%`。
+    """
+    long_leg = account.get("long") or {}
+    short_leg = account.get("short") or {}
+    long_qty = int(long_leg.get("qty") or 0)
+    short_qty = int(short_leg.get("qty") or 0)
+    long_cost = float(long_leg.get("cost") or 0.0)
+    short_cost = float(short_leg.get("cost") or 0.0)
+    long_value = long_qty * price
+    short_value = short_qty * price
+    total_value = long_value + short_value
+    if total_value <= 0:                       # 空仓 / 还没开盘价 → 没有分母
+        return None
+    pnl = long_qty * (price - long_cost) + short_qty * (short_cost - price)
+    return pnl / total_value * 100.0
+
+
 def _account_section(ctx: Any) -> dict[str, Any]:
     """账户：开局后**照会话的账本**给（票 06 的 `Session.account()`，`docs/04` §2.3）。
 
     没开局时给默认值：现金取**当前** `Settings`（设置页改的是「下一局」的默认参数，
     给它的正是这份预览）；`stop_price` 由票 13 的 `mark.stop` 管，两处都带上。
+    `float_pnl_pct` 由票 08 增补（只增不改）：浮盈 ÷ 持仓总市值，空仓为 `None`。
     """
     session = current_session(ctx)
     if session.opened:
         payload = dict(session.account())
         payload["stop_price"] = stop_price(ctx)
+        payload["float_pnl_pct"] = _float_pnl_pct(payload, session.price())
         return payload
     settings = getattr(ctx, "settings", None)
     cash = float(getattr(settings, "initial_cash", 100000.0))
@@ -1153,6 +1179,7 @@ def _account_section(ctx: Any) -> dict[str, Any]:
         "long": {"qty": 0, "cost": 0.0, "frozen": 0},
         "short": {"qty": 0, "cost": 0.0},
         "stop_price": stop_price(ctx),
+        "float_pnl_pct": None,
     }
 
 

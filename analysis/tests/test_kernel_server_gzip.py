@@ -117,8 +117,13 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 评审 R1 —— 目录模式的 `pack_path` 改成 `null`（`adr/0017` §6 第 3 条：没有包就说没有包），
 #: 这份夹具是目录模式，于是 `"C:\\\\fake\\\\resource_lib"`（JSON 里 24 B）换成 `null`（4 B），
 #: 恰好 −20 字节（270839 → 270819）。仍是那三件里的一件：**只增字段的取值更诚实了**。
-GOLDEN_RAW_BYTES = 270819
-GOLDEN_RAW_SHA256 = "463aad6ced5d844905094cfdf5ccf91ff42d60ddf45a70671a7e15227f40bff4"
+#:
+#: 票 08（`tablet-ux-2026-12-03`）—— 快照 `account` 只**增**了一个键 `float_pnl_pct`
+#: （浮盈 ÷ 持仓总市值；空仓为 `null`，`spec.md` 决定 16）。这份夹具是**空仓**，于是原文多
+#: 出 `, "float_pnl_pct": null` 这 23 字节（270819 → 270842），sha256 随内容换 —— 同一条
+#: 「只增不改」的必然结果，不是原文这条路被动了。字段集仍由 `test_kernel_api.py` 钉着。
+GOLDEN_RAW_BYTES = 270842
+GOLDEN_RAW_SHA256 = "8be986f8818333b907eea138caa9d2f8d7e9de1adb92f93808580d15dc1e940f"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
