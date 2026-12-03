@@ -736,9 +736,19 @@
     </div>
   </aside>
 
-  <!-- 下单框（07）：数量/价格的默认值由内核算（`dialogs.order`），提交/取消走 order.* -->
-  <div class="modal" id="order-dialog" data-id="order.dialog" hidden>
-    <div class="modal-card">
+</div>
+
+<!-- ── 弹窗（`docs/02` 决定 15）：挂 `body` 直下、在 `#app` 之外 ──────────────────
+     `position: fixed` 的参照是「最近的、带 transform / filter / contain 的祖先」。
+     放在 `#app` 里时，容器上任何一条这样的属性都会让遮罩不再等于视口（弹窗跟着
+     容器偏移、越出屏幕）。放在 `body` 直下就只有视口一种参照。
+     卡片结构统一成「`.modal-body`（内容，可滚）+ `.modal-actions`（按钮，不滚）」：
+     内容再长，三个按钮也留在卡片底部、留在视口里。 -->
+
+<!-- 下单框（07）：数量/价格的默认值由内核算（`dialogs.order`），提交/取消走 order.* -->
+<div class="modal" id="order-dialog" data-id="order.dialog" hidden>
+  <div class="modal-card">
+    <div class="modal-body">
       <h3 data-test="order.title">下单</h3>
       <p class="order-estimate" data-test="order.max_qty"></p>
       <!-- 票 10：四档仓位（框内按 1/2/3/4；框外 1/2/4 仍是播放速度、3 仍空闲） -->
@@ -757,42 +767,45 @@
         <span data-test="stop.hint">—</span>
         <button class="btn-quiet small" data-id="order.stop_hint.close">知道了</button>
       </div>
-      <div class="modal-actions">
-        <button class="btn-primary" data-id="order.submit">提交</button>
-        <button class="btn-quiet" data-id="order.cancel">取消</button>
-      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-primary" data-id="order.submit">提交</button>
+      <button class="btn-quiet" data-id="order.cancel">取消</button>
     </div>
   </div>
+</div>
 
-  <!-- 10 号票：买卖点理由气泡（三态：展开看 / 双击进编辑 / 保存或取消；docs/02 §7.2） -->
-  <div class="note-bubble" id="note-bubble" data-id="note.bubble" data-editing="0"
-       role="dialog" aria-label="交易理由" hidden>
+<!-- 10 号票：买卖点理由气泡（三态：展开看 / 双击进编辑 / 保存或取消；docs/02 §7.2） -->
+<div class="note-bubble" id="note-bubble" data-id="note.bubble" data-editing="0"
+     role="dialog" aria-label="交易理由" hidden>
+  <div class="modal-body">
     <p class="note-text dim" data-test="note.reason"></p>
     <textarea data-id="note.editor" placeholder="写一句为什么" maxlength="120"
               aria-label="写一句为什么" hidden></textarea>
-    <div class="modal-actions" hidden>
-      <button class="btn-primary" data-id="note.save">保存</button>
-      <button class="btn-quiet" data-id="note.cancel">取消</button>
-    </div>
   </div>
+  <div class="modal-actions" hidden>
+    <button class="btn-primary" data-id="note.save">保存</button>
+    <button class="btn-quiet" data-id="note.cancel">取消</button>
+  </div>
+</div>
 
-  <div class="modal" id="confirm-dialog" data-id="confirm.dialog" hidden>
-    <div class="modal-card">
+<div class="modal" id="confirm-dialog" data-id="confirm.dialog" hidden>
+  <div class="modal-card">
+    <div class="modal-body">
       <h3 id="confirm-title">确认</h3>
       <p class="dim" id="confirm-text">—</p>
-      <div class="modal-actions" id="confirm-generic">
-        <button class="btn-primary" data-id="confirm.yes">继续</button>
-        <button class="btn-quiet" data-id="confirm.no">取消</button>
-      </div>
-      <!-- 训练中返回的三选一（docs/03 §5 的 settle / abandon / continue） -->
-      <div class="modal-actions" id="confirm-choices" hidden>
-        <button class="btn-primary" data-id="confirm.settle">结算</button>
-        <button class="btn-quiet" data-id="confirm.abandon">放弃</button>
-        <button class="btn-quiet" data-id="confirm.continue">继续训练</button>
-      </div>
+    </div>
+    <div class="modal-actions" id="confirm-generic">
+      <button class="btn-primary" data-id="confirm.yes">继续</button>
+      <button class="btn-quiet" data-id="confirm.no">取消</button>
+    </div>
+    <!-- 训练中返回的三选一（docs/03 §5 的 settle / abandon / continue） -->
+    <div class="modal-actions" id="confirm-choices" hidden>
+      <button class="btn-primary" data-id="confirm.settle">结算</button>
+      <button class="btn-quiet" data-id="confirm.abandon">放弃</button>
+      <button class="btn-quiet" data-id="confirm.continue">继续训练</button>
     </div>
   </div>
-
 </div>
 
 <script src="ui/app.js" defer></script>
