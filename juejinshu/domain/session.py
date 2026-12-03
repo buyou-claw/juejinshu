@@ -415,7 +415,8 @@ class Session:
 
     def _record_trade(self, side: str, qty: int, price: float, order: dict[str, Any],
                       fill: dict[str, Any], reason: str,
-                      *, basis: float = 0.0) -> dict[str, Any]:
+                      *, basis: float = 0.0,
+                      bar_time: int | None = None) -> dict[str, Any]:
         bar = self.bar()
         date = int(bar.date) if bar is not None else 0
         trade = {
@@ -424,6 +425,10 @@ class Session:
             "index": max(0, self.revealed_count() - 1),
             "date": date,
             "time": _fmt_date(date) if date else "",
+            # 「记在哪一根」（票 03，只增）：分钟档 = 视图游标那根分钟 K 的 `HHMM`；
+            # 日 / 周 / 月档没有「哪一分钟」可言 → `None`。**不进 CSV**（15 列是硬门），
+            # 跟着快照与存档的 `trades[]` 走（`live.TRADE_KEYS`）。
+            "bar_time": None if bar_time is None else int(bar_time),
             "action": order["action"],
             "side": side,
             "code": self.code or "",
@@ -683,12 +688,17 @@ class Session:
 
     # -- 下单（票 06：撮合与持仓；下单框的渲染归票 07）------------------
     def submit_order(self, side: str, qty: Any, price: Any = None, *,
-                     force: bool = False, reason: str = "") -> dict[str, Any]:
+                     force: bool = False, reason: str = "",
+                     bar_time: int | None = None) -> dict[str, Any]:
         """四向下单：校验 → 记账 → 写成交记录，返回这一笔（`docs/03` §7 的键）。
 
         `price` 缺省 = 当前根收盘。校验（整手/T+1/涨跌停/资金/做空/到期）全在
         `trading.validate_order`，记账全在 `trading.apply_fill` —— 本方法只做胶水。
         `force=True`（票 09 强平）绕过 T+1；到期状态只拦开仓（`buy`/`short`）。
+
+        `bar_time`（票 03，只增）= 这一笔「记在哪一根分钟 K 上」的 `HHMM`。哪根由**调用方**
+        决定（内核的 `chart.period` / 视图游标都在 provider 那一层，域层不认识周期），
+        日 / 周 / 月档传 `None`。它只进快照与存档，不进 CSV。
         """
         self._require_open()
         name = str(side or "")
@@ -715,7 +725,8 @@ class Session:
             self.realized += float(fill["pnl"])
         # 成本价：开仓取成交后的腿成本（含费用摊薄），平仓取平仓前的腿成本（v1 同口径）
         basis = float(leg.cost) if name in trading.OPENING_SIDES else basis_before
-        trade = self._record_trade(name, shares, unit, order, fill, reason, basis=basis)
+        trade = self._record_trade(name, shares, unit, order, fill, reason, basis=basis,
+                                   bar_time=bar_time)
         self._snapshot_equity()
         return trade
 
@@ -770,12 +781,15 @@ class Session:
             plan["reason"] = blocked
         return plan
 
-    def order_intent(self, side: str) -> dict[str, Any]:
+    def order_intent(self, side: str, price: Any = None) -> dict[str, Any]:
         """下单框要的初值（`dialogs.order`，`docs/03` §7）：默认数量 = 最大可买/可卖。
 
         这里也做「这一单根本下不了」的拦截（做空关闭 / 到期 / 没有可平的仓），
         因为界面置灰只是提示，内核才是判据（`docs/03` §11 的 disabled + `KernelError`）。
         数量走 `position_plan(全)`：算量只有一个入口，别在这里写第二套。
+
+        `price` 缺省 = 当前根收盘；分钟档由 provider 递「视图游标那根分钟 K 的收盘」
+        （票 03：填进框里的价、算出来的量、提交时的成交价必须是同一份口径）。
         """
         self._require_open()
         name = str(side or "")
@@ -786,7 +800,7 @@ class Session:
         if name in trading.OPENING_SIDES and self.expired:
             raise KernelError("EXPIRED",
                               "训练跨度已走完，只能平仓；点「结束并结算」出结果")
-        price = self.price()
+        price = self.price() if price is None else _as_price(price)
         most = int(self.position_plan(name, 1.0, price)["qty"])
         if name == "sell" and self.long.qty <= 0:
             raise KernelError("ORDER_REJECTED", "当前没有多头持仓")
@@ -800,9 +814,13 @@ class Session:
         return {"side": name, "qty": int(most), "price": float(price),
                 "max_qty": int(most), "reason": ""}
 
-    def submit_dialog(self, side: str, qty: Any, price: Any = None) -> dict[str, Any]:
-        """`order.submit` 的域层入口：与 `submit_order` 同义（缺省价 = 当前收盘）。"""
-        return self.submit_order(side, qty, price)
+    def submit_dialog(self, side: str, qty: Any, price: Any = None, *,
+                      bar_time: int | None = None) -> dict[str, Any]:
+        """`order.submit` 的域层入口：与 `submit_order` 同义（缺省价 = 当前收盘）。
+
+        `bar_time` 由 provider 按「当前周期 + 视图游标」算好递进来（票 03）。
+        """
+        return self.submit_order(side, qty, price, bar_time=bar_time)
 
     def hold(self) -> dict[str, Any]:
         """观望（H）：只记一次决策，不产生成交、不动资金（`docs/03` §5）。"""

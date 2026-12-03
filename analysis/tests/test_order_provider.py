@@ -229,7 +229,10 @@ def test_cancel_is_idempotent(tmp_path):
 # ---------------------------------------------------------------- 判据 5：`trades` 是投影
 
 def test_trades_rows_match_the_contract_keys(tmp_path):
-    """行只给 `docs/03` §7 的 12 个键；`fees` 五个子键齐全（界面/存档按名字取值）。"""
+    """行只给 `docs/03` §7 的键；`fees` 五个子键齐全（界面/存档按名字取值）。
+
+    12 个键 + 票 03 只增的 `bar_time`（分钟档记在哪一根；这一局是日线，所以是 `None`）。
+    """
     ctx = make_ctx(tmp_path)
     start(ctx)
     run(ctx, "order.submit", side="buy", qty=1000, price=10.0)
@@ -237,7 +240,8 @@ def test_trades_rows_match_the_contract_keys(tmp_path):
     row = api.snapshot(ctx)["trades"][0]
 
     assert set(row) == {"seq", "index", "time", "action", "price", "qty", "amount",
-                        "fees", "fee_total", "cash_after", "pnl", "reason"}
+                        "fees", "fee_total", "cash_after", "pnl", "reason", "bar_time"}
+    assert row["bar_time"] is None, "日线档没有「哪一分钟」可言（票 03）"
     assert set(row["fees"]) == {"rate", "commission", "stamp", "transfer", "total"}
     assert row["fees"]["total"] == row["fee_total"] == 30.0
     assert row["time"] != "", "交易记录页要能读出时间（票面判据 4）"

@@ -788,7 +788,10 @@ def _cmd_chart_overlay(ctx: Any, args: dict[str, Any]) -> None:
 ORDER_LABELS = {"buy": "买入", "sell": "卖出", "short": "开空", "cover": "平空"}
 #: `trades[]` 行的键（`docs/03` §7；真日期/真代码不进快照 —— `docs/03` §10）
 TRADE_KEYS = ("seq", "index", "time", "action", "price", "qty", "amount",
-              "fees", "fee_total", "cash_after", "pnl", "reason")
+              "fees", "fee_total", "cash_after", "pnl", "reason",
+              # 票 03 只增：分钟档成交记在哪一根（`HHMM`），日/周/月为 `null`。
+              # 契约口径：只进快照与存档，**不进 CSV**（15 列是硬门）。
+              "bar_time")
 
 
 def order_dialog(ctx: Any) -> dict[str, Any] | None:
@@ -841,23 +844,69 @@ def _current_price(session: Any) -> float:
         return 0.0
 
 
+def _view_bar(ctx: Any, session: Any) -> Any | None:
+    """**视图游标**那一根分钟 K（票 03）；日 / 周 / 月档返回 `None`。
+
+    分钟档缺省价、缺省量与 `bar_time` 都读这一个入口 —— 三处必须是同一根，否则
+    「框里显示的价」「算出来的量」「成交记录里的那一根」会各说一套。
+    当日一根分钟 K 都没有（缺口票）也给 `None`：那时退回日线口径，不编一个时间。
+    """
+    if not getattr(session, "opened", False):
+        return None
+    period = chart_state(ctx)["period"]
+    if not periods.is_minute(period):
+        return None
+    bars, _ = _chart_view(ctx, session, period)
+    return bars[-1] if bars else None
+
+
+def _period_price(ctx: Any, session: Any) -> float:
+    """当前周期的**参考成交价**（票 03，`spec.md` 决定 7）。
+
+    * 分钟档 = 视图游标那根分钟 K 的收盘；
+    * 日 / 周 / 月 = 当前根收盘（`docs/04` §2.1 的老口径，一厘米不动）。
+
+    只在**用户没填价**时用（`order.open` 的初值、`order.plan` / `order.submit` 的缺省价）：
+    框里那个数、算出来的量、成交价全是同一份。
+    """
+    bar = _view_bar(ctx, session)
+    if bar is not None:
+        return float(bar.close)
+    return _current_price(session)
+
+
+def _period_bar_time(ctx: Any, session: Any) -> int | None:
+    """这一笔「记在哪一根」的 `HHMM`（票 03）：分钟档 = 视图游标那根的 `time`，否则 `None`。"""
+    bar = _view_bar(ctx, session)
+    if bar is None:
+        return None
+    try:
+        return int(bar.time)
+    except (TypeError, ValueError):
+        return None
+
+
 def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
-    """开下单框：默认量 = 内核算的最大可买/可卖，默认价 = 当前 close。
+    """开下单框：默认量 = 内核算的最大可买/可卖，默认价 = 当前周期的参考价。
 
     这一单**根本下不了**（做空关闭 / 到期 / 没有可平的仓）时，框照样弹出来，原因写在
     框里（`dialogs.order.error` = 错误码 + 中文文案，`docs/03` §11），命令本身仍失败 ——
     界面按 `error.text` 说话，账与成交一动不动。
+
+    票 03：分钟档的默认价 = **视图游标那根分钟 K 的收盘**（`_period_price`），算量也用
+    同一个价 —— 框里的数与提交后成交的数因此不会差一格。
     """
     session = _require_training(ctx)
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
         raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
     _set_plan(ctx, None)          # 新开一单：上一次的预估作废，别让界面拿旧数
+    price = _period_price(ctx, session)
     try:
-        intent = session.order_intent(side)
+        intent = session.order_intent(side, price)
     except KernelError as exc:
         _set_order_dialog(ctx, _order_payload(
-            ctx, side, qty=0, price=_current_price(session), max_qty=0,
+            ctx, side, qty=0, price=price, max_qty=0,
             error={"code": exc.code, "text": exc.text}, blocked=True))
         raise
     _set_order_dialog(ctx, _order_payload(ctx, side, qty=intent["qty"],
@@ -869,24 +918,27 @@ def _cmd_order_plan(ctx: Any, args: dict[str, Any]) -> None:
     """按档位算可下股数（票 09）：**只算不改** —— 不动账、不成交、不改框里的数。
 
     结果进快照 `dialogs.plan`（`docs/03` §7）。算不出来也是 `ok`（`qty=0` + 人话
-    `reason`）；只有入参不合法（方向 / 档位）才失败。`price` 可选，缺省 = 当前 close。
+    `reason`）；只有入参不合法（方向 / 档位）才失败。`price` 可选，缺省 = 当前周期的
+    参考价（分钟档 = 视图游标那根的收盘，票 03）。
     """
     session = _require_training(ctx)
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
         raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
     price = args.get("price")
-    _set_plan(ctx, session.position_plan(side, args.get("fraction"),
-                                         None if price in (None, "") else price))
+    unit = _period_price(ctx, session) if price in (None, "") else price
+    _set_plan(ctx, session.position_plan(side, args.get("fraction"), unit))
 
 
 def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     """提交一单（框里的数量/价格）：成交后框关掉，被拒时框**留着**并把原因写进去。
 
     参数缺省取框里的值（`order.submit {}` 等于「照框里填的提交」）；`price` 缺省 =
-    当前 close（`docs/04` §2.1）。给了 `fraction` 就**不再看 `qty`**：股数由
-    `Session.position_plan` 算（与 `order.plan` 同一份口径），算出来 0 就拒单并把那句
-    人话当原因（不静默改成别的数量）。
+    当前周期的参考价（日 / 周 / 月 = 当前根收盘；分钟档 = 视图游标那根分钟 K 的收盘，
+    票 03）。给了 `fraction` 就**不再看 `qty`**：股数由 `Session.position_plan` 算
+    （与 `order.plan` 同一份口径），算出来 0 就拒单并把那句人话当原因（不静默改成别的数量）。
+
+    成交记录的 `bar_time` 也在这里定：分钟档 = 视图游标那根的 `HHMM`，日 / 周 / 月 `null`。
     """
     session = _require_training(ctx)
     dialog = getattr(ctx, ORDER_ATTR, None) or {}
@@ -894,6 +946,9 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     price = args.get("price", dialog.get("price"))
     if price in (None, ""):
         price = dialog.get("price")
+    if price in (None, ""):
+        price = _period_price(ctx, session)     # 票 03：分钟档 = 游标那根的收盘
+    bar_time = _period_bar_time(ctx, session)
     fraction = args.get("fraction")
     try:
         if fraction in (None, ""):
@@ -905,7 +960,7 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
                     "ORDER_REJECTED",
                     f"算不出可下数量：{plan['reason'] or '这一档不到一手'}")
             qty = int(plan["qty"])
-        session.submit_dialog(side, qty, price)
+        session.submit_dialog(side, qty, price, bar_time=bar_time)
     except KernelError as exc:
         if dialog:
             payload = dict(dialog)
@@ -1074,16 +1129,48 @@ def _cmd_csv_export(ctx: Any, args: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------- 票 10：图上的买卖点
+def _minute_index_of(trade: dict[str, Any], bars: list[Any]) -> int | None:
+    """分钟档按（日期, 时间）定位成交那一根（票 03，`spec.md` 决定 8）。
+
+    聚合根的 `time` 是**组内末根的 time**（`periods.aggregate_minutes`），所以「同日第一根
+    `time >= 成交那根的 time`」同时满足两种读法：
+
+    * 同一档：找到的就是成交那一根本身（`time` 相等）；
+    * 5 分成交切到 15 分：落到包含它的那个桶（桶的 `time` 是桶内最后一根的 time）；
+    * 15 分成交切到 5 分：落到该桶的最后一根 5 分钟根（这一笔属于的那根 K 的右端）。
+
+    当天一根都对不上（跨档换到更粗的级别、桶表缺这一根）就给当天最后一根；连这一天都
+    不在图上（还没揭示 / 滚出窗口）给 `None` —— 图不画，气泡仍可开。
+    """
+    date = int(trade.get("date") or 0)
+    stamp = trade.get("bar_time")
+    if not date or stamp is None:
+        return None
+    try:
+        hhmm = int(stamp)
+    except (TypeError, ValueError):
+        return None
+    last: int | None = None
+    for position, bar in enumerate(bars):
+        if int(getattr(bar, "date", 0)) != date:
+            continue
+        last = position
+        if int(getattr(bar, "time", 0)) >= hhmm:
+            return position
+    return last
+
+
 def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int | None:
     """这一笔成交在**当前周期**的 `chart.bars` 数组里是第几根（画标记用）。
 
     * 日线：`chart.bars` 就是已揭示的日线（从绝对 0 起、含左侧 warmup），所以数组下标
       = `trades[].index`（与标注 `chart.annotations[].index`、尺子同一套）；
     * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`；
-    * 分钟：一条日线级决策没有「哪一分钟」可言，**返回 None**（图上不摆，气泡照旧可开）。
+    * 分钟：按（日期, 时间）定位（票 03 起不再恒 `None`）——
+      `trades[].bar_time` 是下单时视图游标那根的 `HHMM`，见 `_minute_index_of`。
     """
     if periods.is_minute(period):
-        return None
+        return _minute_index_of(trade, bars)
     if period == "1d":
         position = int(trade.get("index") or 0)
         return position if 0 <= position < len(bars) else None
@@ -1103,6 +1190,7 @@ def _markers(ctx: Any, session: Any, bars: list[Any], period: str) -> list[dict[
       `settlement.markers[].index`、`settle.jump` 同一套；`note.open`/门都用它）；
     * `chart_index` = 这一根在 `chart.bars` 数组里的位置（`chart.js` 只按
       `chart_index − windowInfo().from` 落笔）；算不出来给 `null`（图不画、气泡仍可开）。
+      分钟档按（日期, 时间）定位（票 03），所以它不再恒为 `null`。
     """
     if not getattr(session, "opened", False):
         return []

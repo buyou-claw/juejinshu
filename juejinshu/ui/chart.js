@@ -383,7 +383,9 @@
     var xAt = function (i) { return xC(i).toFixed(1); };
     /* 命中用的几何：`indexAt/priceAt/yOf/barX` 都读这一份（不重新算一遍布局）。
        `priceH` = **主图**那一格的高度：价格轴只管这一格，命中与画线都按它换算
-       （票 09：此前 `priceAt/yOf` 用的是 `innerH`，把价压扁 0.6 倍，预览与落笔各偏一处）。 */
+       （票 09：此前 `priceAt/yOf` 用的是 `innerH`，把价压扁 0.6 倍，预览与落笔各偏一处）。
+       票 03：买卖点标记的纵向位置与出窗贴边也读它（`paintMarkers`）——
+       同一把尺子只有这一份。 */
     geom = { w: w, h: h, padL: padL, padR: padR, padT: padT, padB: padB,
              innerW: innerW, innerH: innerH, priceH: priceH, step: step, n: data.length,
              from: from, minP: minP, maxP: maxP };
@@ -659,8 +661,15 @@
        price       成交价（纵向位置）
        reason/has_reason/collapsed  圆点与展开态
      落笔：`x = padL + step*(chart_index - windowInfo().from) + step/2`；
-     `chart_index` 为 null（还没揭示/滚出窗口/分钟周期算不出来）就不画 —— 气泡仍可开。 */
-  function paintMarkers(list, visiblePrices) {
+     `chart_index` 为 null（还没揭示/滚出窗口）就不画 —— 气泡仍可开。
+
+     票 03 的纵向两条：
+     * 单价→y 走**主图**的高度（`geom.priceH`），与蜡烛、指标线同一把尺子 —— 原来按
+       `innerH`（主图 + 量窗 + 副图）算，标记会整体落到价格下方半个图；
+     * 成交价落在可见价格区间（`minP … maxP`）外时**贴边**：中心钳在
+       `[padT + half, padT + priceH − half]`，盒子因此整个待在主图区内；再用
+       `data-clip="above"/"below"` 给一个小箭头示意「这一笔在窗口外」。 */
+  function paintMarkers(list) {
     var wrap = host();
     if (!wrap) return 0;
     Array.prototype.slice.call(wrap.querySelectorAll(".marker"))
@@ -673,6 +682,10 @@
       wrap.setAttribute("data-markers", "0");
       return 0;
     }
+    /* 主图上下沿（票 03）：`priceH` 是价格轴真正用的高度，`innerH` 是三段之和 */
+    var mainTop = g.padT;
+    var mainBottom = g.padT + (g.priceH || g.innerH);
+    var span = g.maxP - g.minP;
     rows.forEach(function (m) {
       if (!m || m.chart_index == null) return;
       var i = Number(m.chart_index) - g.from;
@@ -687,19 +700,43 @@
         node.setAttribute("data-id", "chart.marker");
         node.innerHTML = '<span class="marker-dot"></span>';
       }
+      /* P2-07：触摸下标记盒子是 48×48（命中垫），三角仍在正中；桌面仍是 24×24。
+         盒子和偏移必须同一处算，否则标记会从落点上偏 12px。 */
+      var half = document.body.dataset.touch === "true" ? 24 : 12;
       var x = g.padL + g.step * i + g.step / 2;
-      var y = g.padT + g.innerH * (1 - (price - g.minP) / (g.maxP - g.minP));
+      var y = span > 0
+        ? mainTop + (mainBottom - mainTop) * (1 - (price - g.minP) / span)
+        : (mainTop + mainBottom) / 2;
+      var clip = "";
+      if (price > g.maxP) clip = "above";
+      else if (price < g.minP) clip = "below";
+      /* 贴边：中心再让出半个盒子，盒子才整个留在主图区内（高不够时不硬挤，居中） */
+      var lo = mainTop + half, hi = mainBottom - half;
+      y = hi > lo ? Math.min(Math.max(y, lo), hi) : (mainTop + mainBottom) / 2;
       node.setAttribute("data-side", String(m.side || ""));
       node.setAttribute("data-seq", String(m.seq == null ? "" : m.seq));
       node.setAttribute("data-index", String(m.index == null ? "" : m.index));
       node.setAttribute("data-has-reason", m.has_reason ? "1" : "0");
       node.setAttribute("data-collapsed", m.collapsed ? "1" : "0");
+      /* `""` = 价格在可见区间里；`above`/`below` = 贴到上/下沿（小箭头指着窗口外） */
+      node.setAttribute("data-clip", clip);
+      node.classList.toggle("clipped", !!clip);
       node.classList.toggle("has-reason", !!m.has_reason);
       node.classList.toggle("expanded", !m.collapsed);
       node.title = m.has_reason ? String(m.reason || "") : "添加理由";
-      /* P2-07：触摸下标记盒子是 48×48（命中垫），三角仍在正中；桌面仍是 24×24。
-         盒子和偏移必须同一处算，否则标记会从落点上偏 12px。 */
-      var half = document.body.dataset.touch === "true" ? 24 : 12;
+      /* 出窗的小箭头画在标记盒子的上/下沿（样式写在这里，不新增 `styles.css` 的规则：
+         本票的改动面只有 `chart.js`）。`data-test="marker.clip"` 是留给门与用例的读数。 */
+      if (clip) {
+        var tip = document.createElement("span");
+        tip.className = "marker-clip";
+        tip.setAttribute("data-test", "marker.clip");
+        tip.textContent = clip === "above" ? "▲" : "▼";
+        tip.setAttribute("style",
+          "position:absolute;left:50%;margin-left:-4px;width:8px;font-size:8px;"
+          + "line-height:1;text-align:center;color:currentColor;pointer-events:none;"
+          + (clip === "above" ? "top:0;" : "bottom:0;"));
+        node.appendChild(tip);
+      }
       node.style.left = (x - half) + "px";
       node.style.top = (y - half) + "px";
       wrap.appendChild(node);
