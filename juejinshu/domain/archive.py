@@ -497,8 +497,52 @@ def list_records(records_dir: Path | str, calendar: Sequence[int] | None = None
 # ---------------------------------------------------------------- 会话 ↔ 明细
 
 #: v2 在明细里的自己的分区（`docs/04` §7：可以多存 v2 字段，但不许删 v1 的键）
+#: 票 10（`adr/0021` 决定 6）在这里增补 `drawings`：画线的坐标是「级别 + 日期 + 价」，
+#: 一条线 `{id, kind, period, points:[{date, price}], levels}`。**只增**：老档没有这个键
+#: 就读成空表（`session_to_dict` 写的时候恒给列表，读的人不必先判存在）。
 RESUME_KEYS = ("cursor", "start_index", "days", "stop_price", "status", "saved_at",
-               "period", "label_hidden")
+               "period", "label_hidden", "drawings")
+
+
+def _drawing_rows(rows: Any) -> list[dict[str, Any]]:
+    """画线 → 落档形状（`adr/0021` 决定 6）；坏行整条跳过，不让一条烂数据挡住整份存档。"""
+    out: list[dict[str, Any]] = []
+    for raw in rows if isinstance(rows, (list, tuple)) else ():
+        if not isinstance(raw, dict):
+            continue
+        kind = str(raw.get("kind") or "")
+        if not kind:
+            continue
+        points: list[dict[str, Any]] = []
+        for point in raw.get("points") or ():
+            if not isinstance(point, dict):
+                points = []
+                break
+            try:
+                date = int(point.get("date"))
+                price = round(float(point.get("price")), 4)
+            except (TypeError, ValueError):
+                points = []
+                break
+            if date <= 0:
+                points = []
+                break
+            points.append({"date": date, "price": price})
+        if not points:
+            continue
+        levels: list[dict[str, Any]] = []
+        for level in raw.get("levels") or ():
+            if not isinstance(level, dict):
+                continue
+            try:
+                levels.append({"ratio": float(level.get("ratio")),
+                               "price": round(float(level.get("price")), 4)})
+            except (TypeError, ValueError):
+                continue
+        out.append({"id": _as_int(raw.get("id")), "kind": kind,
+                    "period": str(raw.get("period") or ""), "points": points,
+                    "levels": levels})
+    return out
 
 
 def _leg(value: Any) -> trading.Leg:
@@ -513,11 +557,13 @@ def session_to_dict(session: Any, *, record: Record, name: str = "", market: str
                     period: str = "1d", stop_price: float | None = None,
                     status: str = STATUS_DONE, saved_at: str | None = None,
                     summary: dict[str, Any] | None = None,
-                    journal: Sequence[Any] | None = None) -> dict[str, Any]:
+                    journal: Sequence[Any] | None = None,
+                    drawings: Sequence[Any] | None = None) -> dict[str, Any]:
     """把一局会话写成明细的字典（v1 `engine.to_dict()` 的 18 键逐字 + v2 三块）。
 
     **假名不进这里**（`docs/04` §7 末尾「双盲假名不落档」）：真代码要落（续训要重新取
     bars），假名每次开局现生成，落档就等于给了一条关联信道。
+    `drawings` 是票 10 的画线（`adr/0021` 决定 6）：各周期各存、坐标是日期不是下标。
     """
     settings = getattr(session, "settings", None)
     bar = session.bar() if hasattr(session, "bar") else None
@@ -564,6 +610,7 @@ def session_to_dict(session: Any, *, record: Record, name: str = "", market: str
             "saved_at": saved_at or _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "period": period,
             "label_hidden": bool(getattr(settings, "hide_name", True)),
+            "drawings": _drawing_rows(drawings),
         },
     }
     rows = [dict(row) for row in (journal or ()) if isinstance(row, dict)]
@@ -582,7 +629,8 @@ def save_record(records_dir: Path | str, session: Any, *, number: int | None = N
                 name: str = "", market: str = "", period: str = "1d",
                 stop_price: float | None = None, status: str = STATUS_DONE,
                 summary: dict[str, Any] | None = None,
-                journal: Sequence[Any] | None = None) -> Record:
+                journal: Sequence[Any] | None = None,
+                drawings: Sequence[Any] | None = None) -> Record:
     """把一局写成存档：明细 JSON + 索引行。返回落盘后的 `Record`。
 
     写盘失败抛 `OSError`（上层包 `ARCHIVE_FAILED`）；**失败前不动任何会话状态**。
@@ -622,7 +670,7 @@ def save_record(records_dir: Path | str, session: Any, *, number: int | None = N
 
     detail = session_to_dict(session, record=record, name=name, market=market,
                              period=period, stop_price=stop_price, status=status,
-                             summary=summary, journal=journal)
+                             summary=summary, journal=journal, drawings=drawings)
     detail["stop_index"] = stop
     payload = json.dumps(detail, ensure_ascii=False, indent=1)
     _write_bytes(detail_path(records_dir, record), payload.encode("utf-8"))

@@ -26,7 +26,9 @@
      ruler        {bar1,bar2,price1,price2,label}  票 13：`chart.ruler`（两点量度）
      stop         number|null         票 13：`account.stop_price`（止损线）
      overlay      {covered,ratios,pct,label}       票 13：`chart.overlay`（归一化比值）
-     drawings     [{id,kind,period,points,levels?}] 票 11：`chart.drawings`（画线八项）
+     drawings     [{id,kind,period,points:{index,price,date?},levels?,visible}] 票 11/10：
+                  `chart.drawings`（画线八项）。`index` 是内核按**当前级别**反查出来的下标
+                  （存的是日期，`adr/0021` 决定 4）；`visible=false` = 日期不在图上，整条不画
      lineWidth    线宽系数（图表设置，缺省 1）
 
    命中：`indexAt(clientX)` / `priceAt(clientY)` / `barX(index)` / `yOf(price)` ——
@@ -591,8 +593,11 @@
     var drawOut = "";
     (o.drawings || []).forEach(function (line) {
       if (!line) return;
-      /* 切了周期就不换算下标（本轮不做持久化）：只画同一周期的那些 */
+      /* 切了周期就不换算下标：只画同一周期的那些（`adr/0021` 决定 5） */
       if (line.period && o.period && String(line.period) !== String(o.period)) return;
+      /* 日期不在当前图上（内核 `chart.drawings_missing` 数过）：这一条不画（决定 4）。
+         画半条比不画更容易让人读错，所以整条跳过。 */
+      if (line.visible === false) return;
       /* 整条拖动中：这一条由覆盖层跟手画，主图先让开（两遍都画 = 看着像两根线） */
       if (editingHide && editingId && String(line.id) === editingId) return;
       var markup = drawingMarkup(line, drawGeo,
@@ -890,14 +895,18 @@
   /** 一条画线 → SVG 片段（不在窗口里 / 切了周期 → 空串）。
       `opts.dots`：端点圆点要不要画。**只有选中 / 绘制中**才点头（`adr/0021` 决定 9）——
       之前每条线的每个顶点都画一个 `r=2.4` 的圆，画得越多图上越乱。落笔那一遍由
-      `editingId` 给（`setEditing`），预览那一遍恒为真（预览就是「绘制中」）。 */
+      `editingId` 给（`setEditing`），预览那一遍恒为真（预览就是「绘制中」）。
+      顶点的下标是内核按**当前级别**反查出来的（票 10、`adr/0021` 决定 4）：`null`
+      表示那天不在图上 —— 那一条整条不画（`visible=false` 在调用处已经挡过一次）。 */
   function drawingMarkup(line, geo, opts) {
     var pts = [];
     var raw = (line && line.points) || [];
     for (var i = 0; i < raw.length; i++) {
-      var index = Number(raw[i] && raw[i].index) - geo.from;
+      var rawIndex = raw[i] ? raw[i].index : null;
       var price = Number(raw[i] && raw[i].price);
-      if (!isFinite(index) || index < 0 || index >= geo.n || !isFinite(price)) return "";
+      if (rawIndex == null || !isFinite(Number(rawIndex)) || !isFinite(price)) return "";
+      var index = Number(rawIndex) - geo.from;
+      if (index < 0 || index >= geo.n) return "";
       pts.push({ x: geo.xC(index), y: geo.yP(price) });
     }
     if (!pts.length) return "";

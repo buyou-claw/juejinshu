@@ -166,7 +166,11 @@ def test_status_numbers_come_from_the_last_chart_bar(ctx):
 
 
 def test_all_fifteen_settings_apply_to_this_session_only(ctx, lib):
-    """判据 1：15 项从 `settings` + `args` 来；开局面板只改这一局，不写回设置。"""
+    """判据 1：15 项从 `settings` + `args` 来；开局面板只改这一局，不写回设置。
+
+    `keep_lines` 是唯一例外（票 10、`adr/0021` 决定 8）：它已经不是开局参数了，语义改成
+    「回看时显示画线」，开局送上来也当没看见 —— 这一局显示不显示，看存档里那份设置。
+    """
     before = dict(ctx.settings.to_dict())
     args = {"cash": 500000, "span_days": 400, "allow_short": True,
             "hide_date": False, "hide_name": False, "random_pick": False,
@@ -188,6 +192,7 @@ def test_all_fifteen_settings_apply_to_this_session_only(ctx, lib):
     assert settings.forbid_back is True
     assert settings.price_limit is False
     assert settings.pool_filter == "all"
+    assert settings.keep_lines is True, "开局参数里的 keep_lines 不再生效（adr/0021 决定 8）"
     assert session.code == "sh600000", "指定股票时必须用它"
     assert got["session"]["total"] == 400
     assert got["session"]["symbol"] == "sh600000"

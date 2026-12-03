@@ -34,6 +34,9 @@ class Settings:
     span_days: int = 313
     random_stock: bool = True
     clear_watchlist: bool = False
+    #: 票 10（`adr/0021` 决定 8）：语义是「回看时显示画线」，默认开。
+    #: 它**不是开局参数**（`live._clean_args` 会把开局送来的同名参数丢掉）：一局显示不显示
+    #: 画线，由存档里这份设置说了算 —— 关掉只是不显示，盘上照样存（复盘想看再打开）。
     keep_lines: bool = True
     set_stop_on_buy: bool = False
     price_limit: bool = True
@@ -109,7 +112,8 @@ FIELD_META: dict[str, dict[str, Any]] = {
                   "note": "<=0 表示不限（回放整条历史）"},
     "random_stock": {"label": "随机选股", "kind": "bool", "section": "training"},
     "clear_watchlist": {"label": "清空自选", "kind": "bool", "section": "training"},
-    "keep_lines": {"label": "保留画线", "kind": "bool", "section": "training"},
+    "keep_lines": {"label": "回看显示画线", "kind": "bool", "section": "training",
+                   "note": "回看 / 读档时把画线读回来显示（默认开）；不是开局参数（adr/0021 决定 8）"},
     "set_stop_on_buy": {"label": "买入时设止损", "kind": "bool", "section": "training"},
     "price_limit": {"label": "涨跌停限制", "kind": "bool", "section": "training"},
     "pool_filter": {"label": "随机选股池", "kind": "enum", "section": "training",

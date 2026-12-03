@@ -16,6 +16,10 @@
  *   - **落点 = 手指按下的那一点**（`adr/0021` 决定 1）：准星只把读数显示在落点上，不再把
  *     落点搬到指尖上方。拖拽类工具「按下即起点 → 拖动预览 → 松手固定」，一次手势成形。
  *   - 落笔的结果全在快照里（`chart.drawings` / `chart.undo_depth`），`chart.js` 只管画。
+ *     票 10 起快照里的点是内核按**当前级别反查过下标**的（存的是日期，`adr/0021` 决定 4），
+ *     所以这里照旧只用 `index`；`visible=false` 的那几条不画、也点不中。
+ *   - **复盘只读**（票 10、`adr/0021` 决定 7）：`phase=reviewing` 时装填、拖动、选中、
+ *     浮动条、右键层里那一整列画线入口全部不出现 —— 复盘就是复盘，不是偷偷改作业。
  *   - 覆盖层（准星十字/预览/选中手柄）画在 `svg.chart-overlay` 上：它不在 `chart.js` 的
  *     重绘路径里，所以 4 Hz 重绘不会把拖拽中的节点换掉（`cdp.click_at` 记的 40/40 丢事件）。
  *     **预览的图形由 `JJS.chart.previewSvg()` 生成** —— 与落笔同一个 `drawingMarkup`、
@@ -96,6 +100,11 @@
   function round2(v) { return Math.round(Number(v) * 100) / 100; }
   function send(cmd, args, opts) { return JJS.send(cmd, args, opts || { quiet: true }); }
 
+  /* 复盘只读（票 10、`adr/0021` 决定 7）：可看，不能拖 / 加 / 删，画线入口整条移除。
+     判据取**快照**里的 `phase`，与 `app.js` 的 `isReviewing` 同一个来源 —— 结算后从结算屏
+     「回看 K 线」进来时界面缓存的 `state.phase` 可能还停在上一拍。 */
+  function readOnly() { return phase() === "reviewing"; }
+
   function wrapBox() {
     var host = wrap();
     return host ? host.getBoundingClientRect() : null;
@@ -143,6 +152,7 @@
   function arm(kind) {
     var tool = String(kind || "");
     if (!NEED[tool]) return;
+    if (readOnly()) { disarm(); return; }        // 复盘只读：入口会被整条移除，这里再兜一层
     if (armed === tool) { disarm(); return; }
     if (JJS.menu && JJS.menu.closeAll) JJS.menu.closeAll();
     armed = tool;
@@ -705,7 +715,11 @@
   function drawingsOf() {
     var list = chartOf().drawings || [];
     var period = chartOf().period;
-    return list.filter(function (row) { return !row.period || !period || String(row.period) === String(period); });
+    return list.filter(function (row) {
+      /* 日期不在当前图上（内核 `visible=false`）：不画、也点不中（`adr/0021` 决定 4） */
+      if (row.visible === false) return false;
+      return !row.period || !period || String(row.period) === String(period);
+    });
   }
 
   function selectedRow() {
@@ -870,6 +884,7 @@
     var bar = byId("draw.sel.bar");
     var box = wrapBox();
     if (!bar) return;
+    if (readOnly()) { bar.hidden = true; return; }   // 复盘只读：浮动条（删除 / 撤销）整条不出现
     var anchor = barPoints();
     if (!anchor.length || !box) { bar.hidden = true; return; }
     var pts = anchor.map(function (p) { return toLocal(p.index, p.price); }).filter(Boolean);
@@ -889,9 +904,10 @@
     bar.dataset.dock = slot.dock;
   }
 
-  /** 单指轻点（非装填）：选中线 / 取消选中 / 交给别的层（标记气泡）。 */
+  /** 单指轻点（非装填）：选中线 / 取消选中 / 交给别的层（标记气泡）。
+      复盘只读：连选中都不给 —— 选中会带出「删除 / 撤销」那两个键（`adr/0021` 决定 7）。 */
   function tapAt(clientX, clientY) {
-    if (armed) return false;
+    if (armed || readOnly()) return false;
     var row = hitDrawing(clientX, clientY);
     if (row) { select(row); return true; }
     if (selected) { clearSelection(); return true; }
@@ -1137,6 +1153,12 @@
     if (!touchOn() || !insideChart(ev)) return;
     /* 落在按钮上的按下不归手势层（浮动条 / 工具轨要原生 click） */
     if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+    /* 复盘只读：拖动、双指取消都不该在这里发生（`adr/0021` 决定 7）。
+       仍然记下手指，好让别的层（平移 / 缩放 / 右键层）照常工作。 */
+    if (readOnly()) {
+      down[ev.pointerId] = { x: Number(ev.clientX), y: Number(ev.clientY) };
+      return;
+    }
     down[ev.pointerId] = { x: Number(ev.clientX), y: Number(ev.clientY) };
     if (Object.keys(down).length >= 2) { onSecondFinger(); return; }
     if (String(ev.pointerType || "") === "mouse") return;  // 鼠标那条路：点线选中 + 右键层
@@ -1335,10 +1357,42 @@
 
   function afterRender() {
     syncRail();
+    syncDrawMenu();          // 复盘：右键层里「画线」那一整列移除（`adr/0021` 决定 7）
+    markLegend();            // 日期不在图上的那几条，在图例计数后面说一句（决定 4）
     /* 选中的那条线被删/被撤/换周期之后就不再存在：收起浮动条，别留一个指向空气的选中 */
     if (selected && !selectedRow()) { selected = null; drag = null; editing(draftId); placeSelBar(); }
     paintOverlay();
     placeSelBar();
+  }
+
+  /** 复盘只读：右键层里「画线」那一整列（八项 + 删除 + 撤销）整条移除。
+      为什么不是置灰：`docs/02` §9 的规矩 —— 不存在的动作整条移除，别留一个坏了似的灰键。
+      `hidden` 之外还要 `display:none`：`.ctx-col` 是 flex，`hidden` 会被它盖掉（不改 styles.css）。 */
+  function syncDrawMenu() {
+    var first = byId("menu.draw.horizontal");
+    var col = first && first.closest ? first.closest(".ctx-col") : null;
+    if (!col) return;
+    var hide = readOnly();
+    if (col.hidden !== hide) col.hidden = hide;
+    var want = hide ? "none" : "";
+    if (col.style.display !== want) col.style.display = want;
+  }
+
+  /* 图例计数里标出「日期不在图上」的条数（`adr/0021` 决定 4）。
+     图例的那一句由 `menu.js` 的 `renderLegend` 写（它算 `chart.drawings.length`）；
+     本文件在它之后跑（`afterRender` 的链尾），所以在它那句后面补一段。补之前先把自己
+     上一帧补的那段剥掉 —— 两帧文字一样时快照短路，别让后缀越叠越长。 */
+  var LEGEND_SPLIT = "｜";
+
+  function markLegend() {
+    var el = document.querySelector('[data-test="chart.drawings"]');
+    if (!el) return;
+    var base = String(el.textContent || "");
+    var at = base.indexOf(LEGEND_SPLIT);
+    if (at >= 0) base = base.slice(0, at);
+    var missing = Number(chartOf().drawings_missing || 0);
+    var want = !base ? base : (missing ? base + LEGEND_SPLIT + missing + " 条日期不在图上" : base);
+    if (el.textContent !== want) el.textContent = want;
   }
 
   JJS.draw = {
@@ -1368,7 +1422,9 @@
     },
     snack: snack,
     hideSnack: hideSnack,
-    syncRail: syncRail
+    syncRail: syncRail,
+    /* 票 10：复盘只读的当前值（门与旅程读「复盘态装填 / 拖动都进不去」） */
+    readOnly: readOnly
   };
 
   if (document.readyState === "loading") {

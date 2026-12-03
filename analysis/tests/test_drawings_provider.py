@@ -5,7 +5,8 @@
 
 * 八种画线的种类名与右键菜单一一对应，快照能数出「画了几条、都是什么种类」；
 * 黄金分割能读出五档价位（0.236 / 0.382 / 0.5 / 0.618 / 1，按起→终方向在两点之间）；
-* 撤销栈最多 20 步，**结算 / 换局 / 切票时清空**；
+* 撤销栈最多 20 步；**结算之后线上还在（复盘只读），换局 / 读档换票时清空**（票 10 按
+  `adr/0021` 决定 7/8 改了 `adr/0014` 的「结算清空」）；
 * 删除删的是最近一条，且删除本身可撤销（`adr/0014`：删除不做二次确认）。
 
 真值是 `adr/0014` 的交互表与 `docs/03` §7 的 `chart` 分区形状，不读实现里的常量。
@@ -184,8 +185,9 @@ def test_delete_by_id_and_empty_rejection(opened):
 
 # ---------------------------------------------------------------- 清空：结算 / 换局 / 切票
 
-def test_drawings_clear_on_settle(tmp_path):
-    """结算：画线跟着这一局一起收掉（`adr/0014` 的 Consequences）。"""
+def test_settle_keeps_the_lines_for_review_and_clears_the_undo_stack(tmp_path):
+    """结算：线留在图上给复盘看，撤销栈清空（票 10 按 `adr/0021` 决定 7 改了 `adr/0014`
+    的「结算清空」：复盘只读，但**要看得见**）。"""
     ctx = lab.make_ctx(tmp_path)
     lab.start_session(ctx)
     add(ctx, "trend", [(10, 10.0), (30, 20.0)])
@@ -193,7 +195,7 @@ def test_drawings_clear_on_settle(tmp_path):
 
     bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
     assert lab.snapshot(ctx)["phase"] == "reviewing"
-    assert drawings(ctx) == []
+    assert [row["kind"] for row in drawings(ctx)] == ["trend"], "复盘里还看得见这一条"
     assert undo_depth(ctx) == 0
 
 
@@ -209,20 +211,26 @@ def test_drawings_clear_when_a_new_round_starts(tmp_path):
     assert undo_depth(ctx) == 0
 
 
-def test_drawings_clear_when_the_symbol_is_switched_by_resuming_an_archive(tmp_path):
-    """切票：读档续训到那只票（`archive.resume`）→ 上一只票的线一条不留。"""
+def test_resuming_an_archive_shows_that_games_lines_not_the_current_ones(tmp_path):
+    """切票：读档续训到那只票 → 图上是**那一局**的线，当前这一局的一条不留。"""
     ctx = lab.make_ctx(tmp_path)
     lab.start_session(ctx)
     lab.advance(ctx, 3)
     add(ctx, "channel", [(10, 10.0), (30, 20.0), (20, 15.0)])
     bridge.dispatch(ctx, "archive.save", {})
     bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
-    assert len(drawings(ctx)) == 1, "放弃这一局不清（只有结算/换局/切票清）"
+    assert len(drawings(ctx)) == 1, "放弃这一局不清（票 10：下一局开局才清）"
+
+    lab.start_session(ctx)                       # 另一局：图上换成它自己的线
+    add(ctx, "horizontal", [(12, 10.4)])
+    assert [row["kind"] for row in drawings(ctx)] == ["horizontal"]
+    bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})     # 要读档得先回 idle
 
     bridge.dispatch(ctx, "archive.resume", {"id": "B1"})
     assert lab.snapshot(ctx)["phase"] == "training"
-    assert drawings(ctx) == []
-    assert undo_depth(ctx) == 0
+    rows = drawings(ctx)
+    assert [row["kind"] for row in rows] == ["channel"], "读档读回的是那一局的线"
+    assert [point["price"] for point in rows[0]["points"]] == [10.0, 20.0, 15.0]
 
 
 if __name__ == "__main__":  # pragma: no cover

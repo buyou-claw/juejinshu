@@ -412,7 +412,10 @@ def _cmd_archive_save(ctx: Any, args: dict[str, Any]) -> None:
             directory, session, number=number, name=name, market=market,
             period=session_mod.TRAIN_PERIOD,
             stop_price=live_provider.stop_price(ctx), status=status,
-            summary=_settlement_summary(ctx, args), journal=_journal_of(session))
+            summary=_settlement_summary(ctx, args), journal=_journal_of(session),
+            # 票 10（`adr/0021` 决定 6）：画线跟着这一局一起进档。结算那一下本局已经
+            # 收进「上一局」，`drawings_for_archive` 两处读的是同一批线。
+            drawings=live_provider.drawings_for_archive(ctx))
     except OSError as exc:
         append_log(f"[ERROR] archive.save 失败：{exc}")
         raise _failed("写不了存档目录，这一局还在；检查目录权限后重试", exc) from None
@@ -473,6 +476,12 @@ def _cmd_archive_resume(ctx: Any, args: dict[str, Any]) -> None:
     archive.restore_session(session, detail, bars, settings=settings, name=name)
     session.pack = pack
     live_provider.reset_drawings(ctx)        # 票 11：切票（读档到那只票）不带走上一只票的线
+    # 票 10（`adr/0021` 决定 6/8）：把这一局的画线读回来。老档没有 `resume.drawings`
+    # → 空表（照常续训，图上就是没线）；`keep_lines` 现在管的是「回看时显示画线」，
+    # 默认开 —— 关了就是读回来但不显示。
+    resume_block = detail.get("resume") if isinstance(detail.get("resume"), dict) else {}
+    if bool(getattr(settings, "keep_lines", True)):
+        live_provider.load_drawings(ctx, resume_block.get("drawings"))
 
     stop = (detail.get("resume") or {}).get("stop_price") \
         if isinstance(detail.get("resume"), dict) else None

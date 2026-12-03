@@ -59,7 +59,7 @@ from pathlib import Path
 from typing import Any, Sequence
 from ...core import config, paths, store
 from ...core.errors import KernelError
-from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT
+from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT, REVIEWING
 from ...core.store import append_log, read_json, write_json_atomic
 from ...domain import blind, csvio, indicators, periods, session as session_mod, trading
 from .. import bridge
@@ -470,53 +470,126 @@ def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------- 票 11：画线八项
-# `adr/0014`：八项 + 删除 + 撤销（栈 20）。状态只在内存（`ctx`），结算/换局/切票清空；
-# 本轮不做按票按周期的持久化、不做隐藏与画笔属性。下标按**当前周期**的 `chart.bars`，
-# 切周期不换算（`period` 跟着每条线存，渲染层只画同周期的那些）。
+# `adr/0014`：八项 + 删除 + 撤销（栈 20）。状态只在内存（`ctx`），结算/换局/切票清空。
+#
+# 票 10（`adr/0021` 决定 4–8）把坐标改了：**存「级别 + 日期 + 价」，不存数组下标**。
+#   落笔时按当前级别把 `index` 反查成那根 K 线的 `date`；渲染时再按当前级别反查回来。
+#   换跨度 / 换级别 / 续看都不会错位，代价是每帧一次 `date → index` 的字典查找（几十条线
+#   是毫秒级）。**不做跨级别换算**：换算是猜，会把线画歪 —— 所以每条线记着自己画在哪个
+#   级别，切走了就不画，切回来原样还原（各周期各存）。
+#   日期在当前图上找不到（坏档 / 换了窗口 / 手工改过的档）→ 那一条不画，但要在
+#   `chart.drawings_missing` 里数出来，图例据此说一句「N 条日期不在图上」。
 
 
 def _draw_store(ctx: Any) -> dict[str, Any]:
-    """画线的容器：`{"items": [...], "undo": [...], "seq": n}`（一个内核一份）。"""
+    """画线的容器：`{"items": [...], "undo": [...], "seq": n, "last": [...]}`。
+
+    `last` 是「上一局的线」：结算那一下 `reset_drawings` 把 `items` 收进这里，于是
+    复盘态（`reviewing`）还看得见这一局画过什么，而下一局开局时它会被一起扔掉。
+    """
     got = getattr(ctx, DRAWINGS_ATTR, None)
     if not isinstance(got, dict):
-        got = {"items": [], "undo": [], "seq": 0}
+        got = {"items": [], "undo": [], "seq": 0, "last": []}
         setattr(ctx, DRAWINGS_ATTR, got)
     got.setdefault("items", [])
     got.setdefault("undo", [])
     got.setdefault("seq", 0)
+    got.setdefault("last", [])
     return got
 
 
-def reset_drawings(ctx: Any) -> None:
-    """清空画线与撤销栈（结算 / 换局 / 切票都调这一条，`adr/0014`）。"""
-    setattr(ctx, DRAWINGS_ATTR, {"items": [], "undo": [], "seq": 0})
+def reset_drawings(ctx: Any, *, keep_last: bool = True) -> None:
+    """清空画线与撤销栈（结算 / 换局 / 切票都调这一条）。
+
+    `keep_last=True`（结算、切票）：把这一局的线收进 `last` —— 结算之后复盘还要看得见，
+    写档时也还要读得到；`keep_last=False`（开新局）：连上一局的线一起扔掉（`spec` 决定 24）。
+    """
+    store = _draw_store(ctx)
+    kept = [_copy_row(row) for row in store.get("items") or ()] if keep_last else []
+    setattr(ctx, DRAWINGS_ATTR, {"items": [], "undo": [], "seq": 0, "last": kept})
 
 
-def _draw_point(raw: Any) -> dict[str, Any]:
-    """`{index, price}` → 校验过的点（下标不许为负，价格要有限）。"""
+def _copy_row(row: dict[str, Any]) -> dict[str, Any]:
+    """一条线的深拷贝（`points` / `prices` / `levels` 都是列表，别让两处共用同一个 dict）。"""
+    out = {key: row[key] for key in ("id", "kind", "period") if key in row}
+    out["points"] = [dict(point) for point in row.get("points") or ()]
+    if row.get("prices"):
+        out["prices"] = list(row["prices"])
+    if row.get("levels"):
+        out["levels"] = [dict(level) for level in row["levels"]]
+    return out
+
+
+def _read_only(ctx: Any) -> bool:
+    """复盘态只读（`adr/0021` 决定 7；界面那半边在 `draw.js`，这里是最后一道闸）。"""
+    state = getattr(ctx, "state", None)
+    return str(getattr(state, "phase", "") or "") == REVIEWING
+
+
+def _refuse_in_review(ctx: Any) -> None:
+    if _read_only(ctx):
+        raise KernelError("BAD_PHASE", "复盘只读：画线只能看，不能加 / 拖 / 删（adr/0021）")
+
+
+def _bar_stamp(bar: Any, period: str) -> int:
+    """一根 K 线的「日期」键：日 / 周 / 月 = `YYYYMMDD`；分钟档 = `YYYYMMDDHHMM`。
+
+    分钟档必须把 `HHMM` 拼进去：同一天的每根分钟线 `date` 都是同一天，只用 `YYYYMMDD`
+    会让一整天的点挤到同一根上（`adr/0021` 决定 4 的「日期」在分钟级别上是「那一分钟」）。
+    """
+    date = int(getattr(bar, "date", 0) or 0)
+    if periods.is_minute(period):
+        return date * 10000 + int(getattr(bar, "time", 0) or 0)
+    return date
+
+
+def _draw_point(raw: Any, bars: Sequence[Any], period: str) -> dict[str, Any]:
+    """`{index, price}` → 校验过的点 `{date, price}`（落笔时就把下标换成日期）。
+
+    `index` 必须是**当前级别图上真有的一根**：反查不出日期就没法存（存下标正是这一票
+    要拿掉的东西）。已经有 `date` 的（读档回填、测试夹具）原样收下，不再反查。
+    """
     if not isinstance(raw, dict):
         raise KernelError("BAD_REQUEST", "画线的点要是 {index, price}")
     try:
-        index = int(raw.get("index"))
         price = float(raw.get("price"))
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", "画线的点要带数字 price") from None
+    if price != price or price in (float("inf"), float("-inf")):
+        raise KernelError("BAD_REQUEST", "画线的价格要是有限数字")
+    raw_date = raw.get("date")
+    if raw_date not in (None, ""):
+        try:
+            date = int(raw_date)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", "画线的 date 要是整数（YYYYMMDD）") from None
+        if date <= 0:
+            raise KernelError("BAD_REQUEST", f"画线的日期不合法：{date}")
+        return {"date": date, "price": round(price, 4)}
+    try:
+        index = int(raw.get("index"))
     except (TypeError, ValueError):
         raise KernelError("BAD_REQUEST", "画线的点要带整数 index 与数字 price") from None
     if index < 0:
         raise KernelError("BAD_REQUEST", f"画线的下标不能是负数：{index}")
-    if price != price or price in (float("inf"), float("-inf")):
-        raise KernelError("BAD_REQUEST", "画线的价格要是有限数字")
-    return {"index": index, "price": round(price, 4)}
+    if index >= len(bars or ()):
+        raise KernelError("BAD_REQUEST",
+                          f"画线的下标 {index} 不在当前图上（共 {len(bars or ())} 根）")
+    return {"date": _bar_stamp(bars[index], period), "price": round(price, 4)}
 
 
 def _drawing_row(draw_id: int, kind: str, points: list[dict[str, Any]],
                  period: str) -> dict[str, Any]:
-    """一条画线的快照形状（`docs/03` §7：`kind` + `points` / `prices`，黄金另有 `levels`）。"""
+    """一条画线的存储形状：`kind` + `points:[{date, price}]`（黄金另有 `levels`）。
+
+    `prices` 是给快照/界面读的派生值（横线一个价、竖线没有价、其余按顶点顺序）。
+    """
     row: dict[str, Any] = {"id": int(draw_id), "kind": kind, "period": period,
                            "points": [dict(point) for point in points]}
     if kind == "horizontal":
         row["prices"] = [points[0]["price"]]
     elif kind == "vertical":
-        row["prices"] = []                       # 竖线只有下标，没有价位
+        row["prices"] = []                       # 竖线只有日期，没有价位
     elif kind == "golden":
         start, end = points[0]["price"], points[1]["price"]
         row["levels"] = [{"ratio": ratio,
@@ -528,6 +601,12 @@ def _drawing_row(draw_id: int, kind: str, points: list[dict[str, Any]],
     return row
 
 
+def _current_bars(ctx: Any) -> tuple[list[Any], str]:
+    """当前级别图上那串 bars + 级别键（落笔时把 `index` 反查成日期用）。"""
+    period = str(chart_state(ctx)["period"])
+    return _chart_bars(ctx, current_session(ctx), period), period
+
+
 def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
     """记一步可撤销的动作；栈最多 `DRAW_UNDO_LIMIT` 步（超了丢最老的）。"""
     store["undo"].append(action)
@@ -536,7 +615,11 @@ def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
 
 
 def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
-    """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定；`polyline` 只查下限），记进撤销栈。"""
+    """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定；`polyline` 只查下限），记进撤销栈。
+
+    点给的是**当前级别图上的下标**，落笔那一刻就换成日期（`adr/0021` 决定 4）。
+    """
+    _refuse_in_review(ctx)
     kind = str(args.get("kind") or "").strip()
     if kind not in DRAW_POINT_COUNT and kind not in DRAW_MIN_POINTS:
         raise KernelError("BAD_REQUEST",
@@ -554,16 +637,18 @@ def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
         want = DRAW_POINT_COUNT[kind]
         if len(raw) != want:
             raise KernelError("BAD_REQUEST", f"{kind} 要 {want} 个点，收到 {len(raw)} 个")
-    points = [_draw_point(item) for item in raw]
+    bars, period = _current_bars(ctx)
+    points = [_draw_point(item, bars, period) for item in raw]
     store = _draw_store(ctx)
     store["seq"] = int(store.get("seq") or 0) + 1
-    row = _drawing_row(store["seq"], kind, points, chart_state(ctx)["period"])
+    row = _drawing_row(store["seq"], kind, points, period)
     store["items"].append(row)
     _push_undo(store, {"op": "add", "id": row["id"]})
 
 
 def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
     """删一条：不给 `id` 就删**最近一条**（菜单那条路）；删掉的也能撤回来。"""
+    _refuse_in_review(ctx)
     store = _draw_store(ctx)
     items = store["items"]
     if not items:
@@ -586,6 +671,7 @@ def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
     """撤销上一步（加一条 / 删一条 / 加顶点 / 改顶点）；空栈报 `BAD_REQUEST`，不静默。"""
+    _refuse_in_review(ctx)
     store = _draw_store(ctx)
     if not store["undo"]:
         raise KernelError("BAD_REQUEST", "没有可撤销的画线操作")
@@ -618,8 +704,9 @@ def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
     `op="add"` 追加一个顶点；`op="move"` 改第 `at` 个顶点。两步都压进撤销栈，
     `draw.undo` 反向执行 —— 于是「撤销」按用户画它的顺序回退：先退最后一个顶点，
     顶点退到 2 个之后再撤一步就整条消失（栈里那条 `add` 负责），与决定 4 逐字一致。
-    只对 `kind=="polyline"` 有效：别的七项形状是定的，改点等于换一种线。
+    只对 `kind=="polyline"` 有效：别的八项形状是定的，改点等于换一种线。
     """
+    _refuse_in_review(ctx)
     store = _draw_store(ctx)
     items = store["items"]
     try:
@@ -635,7 +722,8 @@ def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
     raw = args.get("point")
     if raw is None:
         raise KernelError("BAD_REQUEST", "draw.vertex 要 point={index, price}")
-    point = _draw_point(raw)
+    bars, period = _current_bars(ctx)
+    point = _draw_point(raw, bars, period)
     points = row.setdefault("points", [])
     if op == "add":
         points.append(point)
@@ -657,10 +745,133 @@ def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
     raise KernelError("BAD_REQUEST", f"draw.vertex 的 op 只有 add / move，收到 {op or '（空）'}")
 
 
-def _drawings_payload(ctx: Any) -> tuple[list[dict[str, Any]], int]:
-    """`(drawings, undo_depth)`：快照 `chart.drawings` 与撤销栈深度。"""
+def _visible_rows(ctx: Any) -> list[dict[str, Any]]:
+    """这一刻「该显示的线」：本局的 `items`；复盘态本局已收走，就看 `last`（`adr/0021` 决定 7）。"""
     store = _draw_store(ctx)
-    return ([dict(row) for row in store["items"]], len(store["undo"]))
+    items = store.get("items") or ()
+    if items:
+        return list(items)
+    return list(store.get("last") or ()) if _read_only(ctx) else []
+
+
+def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
+                      hide_date: bool) -> tuple[list[dict[str, Any]], int, int]:
+    """把存着的线解析成「当前级别画得出来的形状」：`(rows, missing, total)`。
+
+    * 只出**当前级别**的线（各周期各存，不做跨级别换算 —— `adr/0021` 决定 5）；
+    * 每个顶点按当前级别的 bars 反查下标；查不到（日期不在图上）就 `index=None`、
+      整条 `visible=false`，并计入 `missing`（渲染层跳过，图例标出）；
+    * 训练中（`hide_date`）不把真日期发给界面：双盲漏日期等于直接告诉受训者今天是哪天
+      （`docs/04` §10 的遮罩名单同一条规矩）。
+    """
+    items = _visible_rows(ctx)
+    total = len(items)
+    by_stamp: dict[int, int] = {}
+    for index, bar in enumerate(bars or ()):
+        by_stamp.setdefault(_bar_stamp(bar, period), index)
+    rows: list[dict[str, Any]] = []
+    missing = 0
+    for row in items:
+        if row.get("period") and period and str(row["period"]) != str(period):
+            continue
+        points: list[dict[str, Any]] = []
+        drawable = True
+        for point in row.get("points") or ():
+            stamp = int(point.get("date") or 0)
+            index = by_stamp.get(stamp)
+            if index is None:
+                drawable = False
+            item: dict[str, Any] = {"index": index, "price": float(point["price"])}
+            if not hide_date:
+                item["date"] = stamp
+            points.append(item)
+        if not points:
+            continue
+        if not drawable:
+            missing += 1
+        out = {"id": int(row.get("id") or 0), "kind": str(row.get("kind") or ""),
+               "period": str(row.get("period") or period), "points": points,
+               # `prices` 恒在：横线一个价、竖线空表（`docs/03` §7 的老读者还在读它）
+               "prices": list(row.get("prices") or ()),
+               "visible": drawable}
+        if row.get("levels"):
+            out["levels"] = [dict(level) for level in row["levels"]]
+        rows.append(out)
+    return rows, missing, total
+
+
+def _drawings_payload(ctx: Any, bars: Sequence[Any], period: str,
+                      hide_date: bool) -> tuple[list[dict[str, Any]], int, int, int]:
+    """`(drawings, undo_depth, missing, total)`：快照 `chart` 的那四个键。"""
+    rows, missing, total = _resolve_drawings(ctx, bars, period, hide_date)
+    return rows, len(_draw_store(ctx)["undo"]), missing, total
+
+
+def drawings_for_archive(ctx: Any) -> list[dict[str, Any]]:
+    """写档要的那一份（`adr/0021` 决定 6 的形状：`{id, kind, period, points, levels}`）。
+
+    结算那一下已经把这一局的线收进 `last`（`reset_drawings`），所以「本局没有就是上一局」——
+    这正是写档时想要的：结算 → 写档 → 复盘，读的都是同一批线。
+    """
+    out: list[dict[str, Any]] = []
+    for row in _visible_rows(ctx):
+        item = {"id": int(row.get("id") or 0), "kind": str(row.get("kind") or ""),
+                "period": str(row.get("period") or ""),
+                "points": [{"date": int(point.get("date") or 0),
+                            "price": round(float(point.get("price") or 0.0), 4)}
+                           for point in row.get("points") or ()],
+                "levels": [{"ratio": float(level.get("ratio") or 0.0),
+                            "price": round(float(level.get("price") or 0.0), 4)}
+                           for level in row.get("levels") or ()]}
+        if not item["points"]:
+            continue
+        out.append(item)
+    return out
+
+
+def load_drawings(ctx: Any, rows: Any) -> int:
+    """读档把线装回来：坏行逐条跳过（不抛），返回装上了几条。
+
+    坐标照**盘上的日期**装（不反查下标）：装回来那一刻的窗口可能和存档时不同，
+    反查在下一次渲染时做 —— 查不到就不画（`_resolve_drawings`）。`levels` 不信盘上的
+    （黄金五档由两个价现算，盘上那份只是给人看的）。
+    """
+    items: list[dict[str, Any]] = []
+    top = 0
+    for raw in rows if isinstance(rows, (list, tuple)) else ():
+        if not isinstance(raw, dict):
+            continue
+        kind = str(raw.get("kind") or "")
+        if kind not in DRAW_KINDS:
+            continue
+        points: list[dict[str, Any]] = []
+        bad = False
+        for point in raw.get("points") or ():
+            if not isinstance(point, dict):
+                bad = True
+                break
+            try:
+                date = int(point.get("date"))
+                price = float(point.get("price"))
+            except (TypeError, ValueError):
+                bad = True
+                break
+            if date <= 0 or price != price:
+                bad = True
+                break
+            points.append({"date": date, "price": round(price, 4)})
+        if bad or not points:
+            continue
+        try:
+            draw_id = int(raw.get("id") or 0)
+        except (TypeError, ValueError):
+            draw_id = 0
+        if draw_id <= 0:
+            draw_id = top + 1
+        top = max(top, draw_id)
+        items.append(_drawing_row(draw_id, kind, points, str(raw.get("period") or "")))
+    setattr(ctx, DRAWINGS_ATTR, {"items": items, "undo": [], "seq": top, "last": []})
+    return len(items)
 
 
 # ---------------------------------------------------------------- 票 13：大盘对照
@@ -1304,7 +1515,8 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
     bars, view, trimmed_from = _chart_view(ctx, session, period)
     rows = [_bar_row(bar, period, hide_date) for bar in bars]
     total = len(rows)
-    drawings, undo_depth = _drawings_payload(ctx)
+    drawings, undo_depth, drawings_missing, drawings_total = _drawings_payload(
+        ctx, bars, period, hide_date)
     return {
         "period": period,
         # 可见窗口归票 05：`bars` 永远是**全量已揭示**（渲染层按 `visible` 截取），
@@ -1323,9 +1535,14 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "markers": _markers(ctx, session, bars, period),
         "annotations": _annotations_for(ctx),
         "ruler": _ruler_payload(ctx),
-        # 票 11：画线八项 + 撤销栈深度（内存态；结算/换局/切票清空，`adr/0014`）
+        # 票 11：画线八项 + 撤销栈深度（`adr/0014`）
+        # 票 10：坐标存日期（`adr/0021` 决定 4）—— 这里给的是**按当前级别反查过下标**的那一份；
+        # `drawings_missing` 是「日期不在图上、这一帧画不出来」的条数（图例据此标出），
+        # `drawings_total` 是各周期加起来的条数（当前级别之外的也在，只是不画）。
         "drawings": drawings,
         "undo_depth": undo_depth,
+        "drawings_missing": drawings_missing,
+        "drawings_total": drawings_total,
     }
 
 
@@ -1581,11 +1798,17 @@ def trades_section(ctx: Any) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- train.start
 
 def _clean_args(args: dict[str, Any]) -> dict[str, Any]:
-    """`args` → `Settings` 字段；只认 15 项里的名字，未知键忽略（界面别塞私货）。"""
+    """`args` → `Settings` 字段；只认 15 项里的名字，未知键忽略（界面别塞私货）。
+
+    `keep_lines` 例外：它已经不是开局参数了（`adr/0021` 决定 8：语义改成「回看时显示画线」，
+    默认开），开局面板送它上来也当没看见 —— 这一局显示不显示画线，由存档里那份设置说了算。
+    """
     fixed = dict(TRAIN_START_MAP)
     out: dict[str, Any] = {}
     for name, value in args.items():
         field = fixed.get(name, name)
+        if field == "keep_lines":
+            continue
         if field in config.FIELD_META:
             out[field] = value
     return out
@@ -1612,7 +1835,7 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
     session = current_session(ctx)
     session.open(settings, pack, seed=getattr(ctx, "seed", None),
                  symbol=str(symbol) if symbol else None)      # 失败 → DATA_NOT_READY，phase 不变
-    reset_drawings(ctx)                              # 票 11：换局（含换票）从零开始画
+    reset_drawings(ctx, keep_last=False)             # 票 11/10：换局（含换票）从零开始画，上一局的也不留
     _reset_chart_cache(ctx)                          # 票 01：上一局的分钟 bars 不跟过来
     _set_confirm(ctx, None)
     _set_order_dialog(ctx, None)                     # 新一局：上一局没做完的下单框作废
