@@ -18,8 +18,8 @@
 | 数据包 | `JJSPACK1` 单文件格式（`docs/adr/0017`）+ 打包器 `tools/pack_build.py` |
 | 开源文件 | `LICENSE` / `NOTICE` / `docs/adr/0026` + 公开面扫描 `analysis/tools_scan_public.py` |
 
-**当前阶段**：1.0.0 发布批次。数据回填（票 02）与本票并行，回填后的包约 7.5 GB；
-数据冻结点 **2026-02-27**（沪深一致）。
+**当前阶段**：1.0.0 发布批次。数据回填（票 02）与本票并行，回填后的包**实测 7.41 GB**
+（7,406,493,766 B，`adr/0022`）；数据冻结点 **2026-02-27**（沪深一致）。
 
 ## 快速开始
 
@@ -77,7 +77,8 @@ A 股（约 3,800 只，以 `stocks.json` 为准）。它们不是从网上抓�
 
 ## 为什么不进仓库
 
-- **体积**：资源库约 7.1 GB，全量包回填后约 7.5 GB；GitHub 单文件上限 2 GiB，git 历史会被
+- **体积**：资源库 6.76 GiB（7,259,621,527 B），全量包**实测 7.41 GB**（7,406,493,766 B，
+  `adr/0022`）；GitHub 单文件上限 2 GiB，git 历史会被
   永久撑大。数据包走 GitHub Releases 分卷（5 卷 + `sha256` 清单 + 合并说明，`adr/0022`）。
 - **权利**：源数据是**商业行情包**，它的许可不随代码走。Apache-2.0 只覆盖本仓库的代码与文档，
   不覆盖行情数据；把数据塞进仓库等于替第三方再分发。
@@ -140,7 +141,11 @@ python tools\pack_build.py --lib <资源库> --out <输出>.jjspack          # �
 python tools\pack_build.py --lib <资源库> --codes sh600000,sz000001 --out .tmp_pack\one.jjspack
 python tools\pack_build.py --lib <资源库> --since 2020-01-01 --out .tmp_pack\since.jjspack
 python tools\pack_build.py --out <输出>.jjspack --resume                # 中断接着写
-python tools\pack_build.py --out <输出>.jjspack --check                 # 只校验不写
+python tools\pack_build.py --out <输出>.jjspack --check                 # 只校验不写（含逐块 CRC）
+python tools\pack_split.py --pack <输出>.jjspack --parts 5              # 发版分卷 + sha256 清单 + 合并说明
+python tools\pack_split.py --pack <输出>.jjspack --verify               # 真合并一遍，比整包 sha256
+python tools\pack_probe.py --pack <输出>.jjspack --sample 200 --scan    # 包内即复权价 + 21% 断言
+python tools\pack_resume_check.py --codes 20                            # 断点续跑幂等（真杀进程）
 ```
 
 - `--codes smoke` 打小规模池的 10 只冒烟包；
@@ -150,9 +155,9 @@ python tools\pack_build.py --out <输出>.jjspack --check                 # 只�
   逐字节一致；
 - 生成物不进 git：缺省落 `.tmp_pack\`（`.gitignore` 的 `.tmp*` 覆盖）。
 
-发版：GitHub Releases 单文件上限 2 GiB，约 7.5 GB 的包分 **5 卷**（每卷约 1.5 GiB）+
-`sha256` 清单 + 合并说明；首装需约 **15 GB** 空闲（`adr/0022`）。装机三步：装 APK →
-下载分卷并合并 → 系统文件选择器选包。
+发版：GitHub Releases 单文件上限 2 GiB，**7.41 GB 的包分 5 卷**（实测每卷 1.38 GiB）+
+`sha256` 清单 + 合并说明（`tools/pack_split.py`；按说明合并后的 sha256 与清单一致）；首装需约
+**15 GB** 空闲（`adr/0022`）。装机三步：装 APK → 下载分卷并合并 → 系统文件选择器选包。
 
 ## 版本口径
 

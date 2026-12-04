@@ -260,8 +260,11 @@ def scan_pack(pack: filepack.FilePack, table: Any) -> dict[str, Any]:
     worst = 0.0
     rows: list[dict[str, Any]] = []
     broken: list[str] = []
-    no_events = 0
+    no_events = no_minute = 0
     for code, _name in universe:
+        if not pack.entries[code].minute_rows:
+            no_minute += 1                     # 只有日线的票（退市早于 2000）：不是坏块
+            continue
         try:
             block, stats = _block_bytes(pack, code, "minute")
             blocks += stats["blocks"]
@@ -313,6 +316,7 @@ def scan_pack(pack: filepack.FilePack, table: Any) -> dict[str, Any]:
         "calendar_days": len(calendar),
         "universe": {"codes": len(universe), "days_counted": days_counted,
                      "broken": len(broken), "no_events": no_events,
+                     "no_minute": no_minute,
                      "blocks_read": blocks, "block_bytes": block_bytes},
         "packed": {"hits": hits_total, "codes": codes_with_hits, "max_abs": worst},
         "residual": {"total": len(rows), **counts,
