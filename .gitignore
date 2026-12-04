@@ -20,6 +20,10 @@ analysis/reports/journey/
 # 界面审核图库的中间件（design/ui-audit/shots/*.png 是成品，raw 可重跑）
 design/ui-audit/shots/raw/
 design/ui-audit/shots/
+# 抖动排查现场（.scratch 里只留结论文档，如 gate/design.md）：run*/ 是每次重跑的应用日志、
+# soak-*.log / tenx-*.log 是连跑读数、probe_*.py 是一次性探针 —— 全都能重跑，入库只是噪声。
+# （来自 v0.1-base 的 f374ac1；与 v0.9-tablet 的 android 那几块取并集，见票 01）
+.scratch/flake/
 
 # 调试壳（P3a）：Gradle 的产物与本机 SDK 路径不入库
 android/.gradle/
