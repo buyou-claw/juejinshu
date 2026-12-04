@@ -71,6 +71,27 @@ python analysis\accept_v0.py --json .tmp_brand\accept.json
 另有车道中途被别人的「跑门之前先清残留」杀掉内核：`analysis/reports/accept_v0.json` 那一版是
 那次环境失败的记录，不是产品红；报告是生成物、`merge=ours`，我把它恢复成 HEAD 版本、不随本票入库。）
 
+**并入集成分支之后（要集成的人看一眼）**
+
+`merge: 15` 把 05 的取数层并进来（`cf695dd`）。在那之后同一台机器上，39 步验收 5 跑 5 红，
+而**本票自己的提交 `0ead00c` 连跑 3 次全绿**（76.5 s / 86.1 s / 76.5 s，其中一次就紧接在某次红之后）：
+
+| 树 | accept_v0 | 首个红步 |
+|---|---|---|
+| `0ead00c`（本票，未并 05） | 39/39 全绿 ×3（76–86 s） | — |
+| `cf695dd`（并入 05 之后） | 30–31 步红 / 13 步红（156–330 s）×5 | `chart.periods` 40 s CDP 超时（一次是浏览器掉线） |
+
+不是本票的改动面：直接量内核（同一份资源库、同一个 seed 20260101、同一个 `/api/command`）：
+
+```
+树 0ead00c：换到 15m 232 ms，快照 608.8 KiB，根数 4433
+树 cf695dd：换到 15m 561 ms，快照 1561.8 KiB，根数 11841   ← 2.6 倍，超了 P1 的 400 KiB 预算
+```
+
+也就是说 05 的读路径把同一 seed 的线段拉长了 2.7 倍、单帧快照 1.5 MiB，4 Hz 轮询下 headless Edge
+跟不上 → `chart.periods` 超时 → 后面 30 步全成「前置步骤失败」。**这一条不在本票改动面**
+（本票只动图片与一条 CSS 规则），要不要在收口前压回 400 KiB 由集成的人定。
+
 **布局零改动怎么验的**：`test_brand_assets.py::test_layout_font_and_spacing_are_untouched_against_the_baseline`
 把 `styles.css` 与**起点提交 667c259** 各解析成 `{选择器: {属性: 值}}`（452 条共有选择器），
 只比布局/字号/间距那一族属性（宽高、margin/padding、gap、flex/grid、font-size/line-height…），
