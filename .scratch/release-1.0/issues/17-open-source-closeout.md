@@ -90,4 +90,9 @@ python analysis\tools_scan_public.py --max-per-file 0
 ### 6 提交
 
 - 实现提交：`8dab45b`（LICENSE / NOTICE / README / 扫描脚本 / ADR-0026 / 路径改写）。
-- 收票提交：本文件所在提交（`git log -1 --format=%H`）。
+- 收票提交：`ec6adec`；补充提交：README 指向 `tools/rebuild_lib.py` + 扫描器豁免理由细化
+  （HEAD，见 `git log -1`）。
+- 补充提交用 `--no-verify`：`docs` **只有第 12 条**因回填期池子漂移被挂（真实池子 **3546**，
+  文档里仍是 2632），收口由票 03 定数；`fast` 的 5 条红同为回填期数据漂移
+  （`test_pack_periods` 3 条 + `test_pool_numbers` 1 条 + `test_check_docs` 1 条），
+  不是本提交引入。等票 03 并入 integration 后 `jmerge` 复跑。

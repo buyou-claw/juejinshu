@@ -94,9 +94,16 @@ A 股（约 3,800 只，以 `stocks.json` 为准）。它们不是从网上抓�
 
 1. **准备源数据**：一份能导出成 v1 `stockdata` 目录的行情源（`min5/`、`day/`、`RIGHTS.*`、
    `FINANCE.dat`），或者直接准备一个已符合库内格式的资源库目录。
-2. **建资源库**：资源库构建脚本在 v1 复刻仓库（`analysis/build_resource_lib.py`），不在本仓库；
-   1.0.0 的数据回填脚本若已随分支合入，按它的 `--help` 与票 02 的说明跑。**本仓库不包含、
-   不下载、不提供任何行情源。**
+2. **建资源库**：
+   - 本仓库带**幂等回填 / 重建脚本** `tools/rebuild_lib.py`（票 02）：从原版包目录重建或补齐
+     资源库，`--check` 按校验报缺口；缺省读 `YF_DATA_ROOT` / `YF_RESOURCE_LIB`：
+     ```
+     python tools\rebuild_lib.py --pack-root <源包目录> --out <资源库> --all
+     python tools\rebuild_lib.py --pack-root <源包目录> --out <资源库> --check --all
+     ```
+     `--codes` / `--codes-from` / `--dry-run` / `--resume` 见 `--help` 与脚本 docstring。
+   - v1 复刻仓库还有一版旧的 `analysis/build_resource_lib.py`，本仓库不复制它。
+   - **本仓库不包含、不下载、不提供任何行情源。**
 3. **校验**：库根必须有 `coverage.db`（产品判据只看它是不是文件），`stocks.json` /
    `calendar.json` / `bars/` / `daily/` 齐全。
 4. **生成训练池**：`python tools\pool_build.py --lib <资源库> --out <pool.json>`。

@@ -139,8 +139,9 @@ POLICY: tuple[Policy, ...] = (
     Policy(
         "analysis/reports/*",
         (KIND_ABS_PATH,),
-        "门禁报告是生成物（`.gitattributes` 标了 merge=ours；check_docs 第 14 条要求入库），"
-        "里面的路径是当时机器的读数，不是源码",
+        "门禁报告由 `gate.py` / `accept_v0.py` / `journey.py` / `tablet_lab.py` 写出，"
+        "`.gitattributes` 标了 merge=ours，`check_docs` 第 14 条要求入库；"
+        "里面的路径是当时机器的读数（截图目录 / 资源库位置 / adb），不是源码或凭据",
     ),
     Policy(
         ".audit/*",
@@ -190,37 +191,18 @@ POLICY: tuple[Policy, ...] = (
     Policy(
         "analysis/tests/*",
         (KIND_ABS_PATH,),
-        "测试夹具用假盘符/临时目录构造边界（真实数据一律走 tmp_path），不指向本机",
-    ),
-    Policy(
-        "analysis/tests/v1_golden.py",
-        (KIND_ABS_PATH,),
-        "v1 黄金对照的本机兜底路径，`JJS_V1_ROOT` 可覆盖；没有 v1 数据时用例跳过",
+        "pytest 用例用假盘符 / 临时目录构造边界（`test_core_paths` / `test_pack_file` / "
+        "`test_kernel_server_gzip` 等；真实数据一律走 `tmp_path`），不指向本机",
     ),
     Policy(
         "analysis/cdp.py",
         (KIND_ABS_PATH,),
-        "Microsoft Edge 的默认安装位置（公共路径），不是私人目录",
+        "Microsoft Edge 的默认安装位置（`EDGE_CANDIDATES`，公共路径），不是私人目录",
     ),
     Policy(
         "juejinshu/launcher.py",
         (KIND_ABS_PATH,),
-        "Microsoft Edge 的默认安装位置（公共路径），不是私人目录",
-    ),
-    Policy(
-        "analysis/tests/test_data_resource.py",
-        (KIND_ABS_PATH,),
-        "测试夹具：一个不存在的盘符 + 非法路径，不是本机路径",
-    ),
-    Policy(
-        "analysis/tests/test_tools_probe.py",
-        (KIND_ABS_PATH,),
-        "参数解析用例的假路径（`adb.exe` / `lib`），不指向本机",
-    ),
-    Policy(
-        "analysis/tests/test_kernel_server_gzip.py",
-        (KIND_ABS_PATH,),
-        "测试夹具的假路径参与 JSON 字面量长度断言，不能改成相对路径",
+        "Microsoft Edge 的默认安装位置（`BROWSER_CANDIDATES`，公共路径），不是私人目录",
     ),
     Policy(
         "docs/adr/0009-*",
