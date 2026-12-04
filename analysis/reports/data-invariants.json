@@ -1,12 +1,12 @@
 {
  "name": "data-invariants",
  "version": 1,
- "generated_at": "2026-12-05T04:49:40",
+ "generated_at": "2026-12-05T05:02:57",
  "lib": {
   "label": "<resource_lib>",
-  "built_at": "2026-12-05T04:32:14",
+  "built_at": "2026-12-05T05:02:19",
   "codes": 3808,
-  "total_bars": 701552637,
+  "total_bars": 701552622,
   "trade_days": 6331
  },
  "pack_root": {
@@ -61,7 +61,7 @@
     "bars": 14627092
    },
    "meta": {
-    "total_bars": 701552637,
+    "total_bars": 701552622,
     "daily_total_bars": 14627092
    },
    "source_total": 701558428,
@@ -19716,6 +19716,6 @@
  "verdict": {
   "green": true,
   "reds": [],
-  "spent_s": 266.9
+  "spent_s": 233.7
  }
 }
