@@ -1865,9 +1865,10 @@ def step_trade_exrights(g: Gate) -> str:
     root = g.root.parent / (g.root.name + "-exrights-run")
     with uiapp.App(root=root, resource_lib=lib, seed=g.seed, window_size=(1440, 900),
                    timeout=120.0, keep=g.app.keep) as app:
-        expect(_home_ready(app, 120), "除权日夹具：120s 内首页没就绪（data.summary=%r，日志尾：%r）"
-               % (txt(app, "data.summary") if app.exists("data.summary") else "",
-                  app._kernel_log_tail(400)))                          # noqa: SLF001 — 起不来时要点名
+        if not _home_ready(app, 120):                     # 起不来时才读现场（不提前读 DOM）
+            raise StepFail("除权日夹具：120s 内首页没就绪（data.summary=%r，日志尾：%r）"
+                           % (txt(app, "data.summary") if app.exists("data.summary") else "",
+                              app._kernel_log_tail(400)))     # noqa: SLF001 — 起不来时要点名
         _pin_start_params(app)
 
         # ---- 第一局：多头跨过除权日（权益到分）--------------------------
