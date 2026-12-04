@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+import juejinshu
 from analysis import accept_v0
 
 from v1_golden import requires_lib
@@ -124,7 +125,7 @@ def test_report_shape_is_read_from_a_run_the_test_itself_made(tmp_path):
     assert report["partial"] is True and report["only_until"] == "chart.daily", (
         "读到的不是这一趟（分段跑）写的报告：partial=%r only_until=%r"
         % (report.get("partial"), report.get("only_until")))
-    assert report["seed"] == 20260101 and report["version"] == "2.0.0"
+    assert report["seed"] == 20260101 and report["version"] == juejinshu.__version__
 
     steps = report["steps"]
     assert steps, "报告里一步都没有"

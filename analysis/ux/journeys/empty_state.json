@@ -13,7 +13,7 @@
     {"op": "shot", "name": "01-empty"},
     {"op": "click", "id": "nav.settings", "until": {"screen": "settings"}, "ms": 8000},
     {"op": "expect_eval", "js": "document.body.dataset.screen", "equals": "settings", "ms": 3000},
-    {"op": "expect_text", "test": "settings.field.version", "contains": "2.0.0"},
+    {"op": "expect_text", "test": "settings.field.version", "contains": "1.0.0"},
     {"op": "probe", "name": "final"}
   ]
 }

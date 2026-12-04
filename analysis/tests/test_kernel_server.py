@@ -7,6 +7,7 @@ import urllib.request
 
 import pytest
 
+import juejinshu
 from juejinshu.kernel import api, server
 
 pytestmark = pytest.mark.kernel
@@ -51,7 +52,7 @@ def live_server(tmp_path, ui_dir, monkeypatch):
 def test_health(live_server):
     status, headers, body = _get(live_server.port, "/api/health")
     assert status == 200
-    assert json.loads(body) == {"ok": True, "version": "2.0.0"}
+    assert json.loads(body) == {"ok": True, "version": juejinshu.__version__}
     assert "application/json" in headers["Content-Type"]
 
 
@@ -60,7 +61,7 @@ def test_snapshot_is_not_cached(live_server):
     assert status == 200
     assert headers["Cache-Control"] == "no-store"
     snap = json.loads(body)
-    assert snap["version"] == "2.0.0"
+    assert snap["version"] == juejinshu.__version__
     assert snap["phase"] == "idle"
     assert "session" in snap and "chart" in snap
 
@@ -71,7 +72,7 @@ def test_unknown_command_error_envelope(live_server):
     assert body["ok"] is False
     assert body["error"]["code"] == "UNKNOWN_CMD"
     assert body["error"]["text"]
-    assert body["snapshot"]["version"] == "2.0.0"
+    assert body["snapshot"]["version"] == juejinshu.__version__
 
 
 def test_known_unimplemented_command(live_server):

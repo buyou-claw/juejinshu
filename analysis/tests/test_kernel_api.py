@@ -5,6 +5,7 @@ import pathlib
 
 import pytest
 
+import juejinshu
 from juejinshu.core import paths
 from juejinshu.kernel import api
 from juejinshu.kernel.providers import home
@@ -30,7 +31,7 @@ def ctx(tmp_path):
 def test_top_level_keys(ctx):
     snap = api.snapshot(ctx)
     _assert_keys(snap, TOP_KEYS, "snapshot")
-    assert snap["version"] == "2.0.0"
+    assert snap["version"] == juejinshu.__version__
     assert snap["phase"] == "idle"
 
 

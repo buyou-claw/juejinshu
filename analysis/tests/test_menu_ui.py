@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 13 · 右键层门（真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1-5、7）：
@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+import juejinshu
 from analysis import uiapp
 
 from v1_golden import LIB_PATH, requires_lib
@@ -533,7 +534,7 @@ def test_export_csv_writes_the_file_and_reports_the_path(app):
     assert path.is_file() and path.suffix == ".csv", path
     assert path.read_bytes().startswith(b"\xef\xbb\xbf"), "utf-8-sig"
     # 页面没崩：快照还拿得到、菜单还能再开
-    assert app.snapshot()["version"] == "2.0.0"
+    assert app.snapshot()["version"] == juejinshu.__version__
     right_click_chart(app)
     assert menu_visible(app)
 
