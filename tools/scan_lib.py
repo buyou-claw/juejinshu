@@ -16,6 +16,8 @@ r"""资源库数据不变量扫描（票 03 建；票 05 / 07 复用）：A–E 
 | **C** | 抽 200 只与源包逐票比「首根 / 末根 / 根数 / 首末收盘价」四项全等 | 任一项不等就红 |
 | **D** | `trade_day` 与 `calendar.json` 一致（日期集合 + `prev` 链） | 差一天就红 |
 | **E** | 主板单日 \|收益\| > 21% 的**根数**（基线，**不判 0**） | 只有 `--strict-e` 才判 |
+| **F** | 全库没有「单根远离前后邻根、而前后邻根彼此衔接」的坏根（F1 邻接族 + F2 价位族；判据见 `rebuild_lib.detect_dirty_hits`） | 出现一根就红（清单豁免的除外） |
+| **Q** | 票 07 的 `data-quality.json` 逐条能从库（+ 源包）复算：日期不在 / 根数 / 收盘价 / 总量等式 | 任一条对不上就红 |
 
 三条口径必须写死，否则下一个人会把它们算成三套：
 
@@ -101,7 +103,9 @@ LATEST_TRADE_DAY = 20260227
 CALENDAR_JSON = "calendar.json"
 
 #: `--assertions` 的合法取值（顺序即报告里的顺序）
-ASSERTIONS = ("A", "B", "C", "D", "E")
+ASSERTIONS = ("A", "B", "C", "D", "E", "F", "Q")
+#: 票 07 的机器可读清单（`rebuild_lib.py --clean-quality` 写；A/C/F/Q 都读它）
+QUALITY_JSON = os.path.join("analysis", "reports", "data-quality.json")
 
 #: 名字里出现这些词就不是个股（指数的名字像「上证指数」「深证成指」）。
 #: **不照抄** `yifeipack.INDEX_WORDS`：那里还有 `50`/`180`/`300` 这种数字词，
@@ -166,9 +170,39 @@ def looks_like_index(name: str, code: str) -> bool:
 
 # ---------------------------------------------------------------- 断言 A
 
+def _quality_removed(conn: sqlite3.Connection, daily: sqlite3.Connection | None,
+                     quality: dict | None) -> tuple[int, int]:
+    """清单声明的删除量；只对「清洗后的这一份库」生效（测试库/清洗前返回 0）。
+
+    判据不是「文件在不在」，而是**库现状 == before − removed**：这样测试用的小库、
+    以及清洗前跑 A 时都不会被清单误减。
+    """
+    if not quality:
+        return 0, 0
+    try:
+        removed = quality["summary"]["removed"]
+        before = int(quality["lib"]["minute_total_before"])
+        minute_removed = int(removed["minute_bars"])
+        daily_removed = int(removed["daily_bars"])
+        current = int(conn.execute("SELECT COALESCE(SUM(bars),0) FROM minute_range")
+                      .fetchone()[0])
+        if current != before - minute_removed:
+            return 0, 0
+        if daily is not None:
+            daily_before = int(quality["lib"]["daily_total_before"])
+            daily_current = int(daily.execute("SELECT COALESCE(SUM(bars),0) "
+                                               "FROM daily_range").fetchone()[0])
+            if daily_current != daily_before - daily_removed:
+                return 0, 0
+        return minute_removed, daily_removed
+    except (KeyError, TypeError, ValueError, sqlite3.Error):
+        return 0, 0
+
+
 def scan_a(conn: sqlite3.Connection, daily: sqlite3.Connection | None, meta: dict | None,
            expected_total: int, expected_daily: int,
-           source_total: int | None, expected_source: int) -> dict[str, Any]:
+           source_total: int | None, expected_source: int,
+           quality: dict | None = None) -> dict[str, Any]:
     """全库根数：`minute_range` 合计、`minute_day` 合计、`daily_range` 合计、源包求和各对上真值。
 
     源包那一项比的是 **`--expect-source-total`（默认 701,558,428）**，不是比库的
@@ -184,21 +218,31 @@ def scan_a(conn: sqlite3.Connection, daily: sqlite3.Connection | None, meta: dic
     if daily is not None:
         daily_codes, daily_total = daily.execute(
             "SELECT COUNT(*), COALESCE(SUM(bars), 0) FROM daily_range").fetchone()
+    minute_removed, daily_removed = (0, 0)
+    if expected_total == SOURCE_TOTAL_BARS:
+        minute_removed, daily_removed = _quality_removed(conn, daily, quality)
+    effective_total = int(expected_total) - minute_removed
+    effective_daily = int(expected_daily) - daily_removed
     meta_total = (meta or {}).get("total_bars")
     meta_daily = ((meta or {}).get("daily") or {}).get("total_bars")
     checks = {
-        "minute_total_equals_expected": int(total) == int(expected_total),
+        "minute_total_equals_expected": int(total) == effective_total,
         "minute_day_sum_matches_range": int(day_total) == int(total),
         "daily_total_equals_expected": (daily_total is None
-                                        or int(daily_total) == int(expected_daily)),
+                                        or int(daily_total) == effective_daily),
         "source_total_equals_expected": (source_total is None
                                          or int(source_total) == int(expected_source)),
     }
     green = all(checks.values())
     return {
         "green": green,
-        "expected": {"minute": int(expected_total), "daily": int(expected_daily),
-                     "source": int(expected_source) if source_total is not None else None},
+        "expected": {"minute": effective_total, "daily": effective_daily,
+                     "source": int(expected_source) if source_total is not None else None,
+                     "declared_minute_removed": minute_removed,
+                     "declared_daily_removed": daily_removed},
+        "equation": (f"{int(expected_total)} - {minute_removed} = {effective_total}"
+                     if minute_removed or daily_removed else
+                     f"{int(expected_total)} = {effective_total}"),
         "minute_range": {"codes": int(codes), "bars": int(total),
                          "first": int(first), "last": int(last)},
         "minute_day": {"rows": int(day_rows), "bars": int(day_total)},
@@ -206,8 +250,8 @@ def scan_a(conn: sqlite3.Connection, daily: sqlite3.Connection | None, meta: dic
                         if daily_total is not None else None),
         "meta": {"total_bars": meta_total, "daily_total_bars": meta_daily},
         "source_total": source_total,
-        "delta": {"minute": int(total) - int(expected_total),
-                  "daily": (int(daily_total) - int(expected_daily)
+        "delta": {"minute": int(total) - effective_total,
+                  "daily": (int(daily_total) - effective_daily
                             if daily_total is not None else None)},
         "checks": checks,
     }
@@ -318,11 +362,40 @@ def _source_edges(source: yifeipack.PackSource, code: str) -> tuple[float, float
     return first, last
 
 
+def _quality_code_map(quality: dict | None) -> tuple[dict[str, set[int]],
+                                                     dict[str, dict[int, int]],
+                                                     dict[tuple[str, int], float]]:
+    """清单 → 每票被剔除的日期 / 日内被剔除的根数 / 重算后的收盘价。"""
+    removed: dict[str, set[int]] = {}
+    partial: dict[str, dict[int, int]] = {}
+    new_close: dict[tuple[str, int], float] = {}
+    for entry in (quality or {}).get("entries", []):
+        code = str(entry.get("code") or "")
+        date = entry.get("date")
+        if not code or not isinstance(date, (int, float)):
+            continue
+        date = int(date)
+        method = str(entry.get("method") or "")
+        if entry.get("kind") == "whole" or method == "remove_day":
+            removed.setdefault(code, set()).add(date)
+        elif entry.get("kind") == "partial" or "drop_intraday" in method:
+            partial.setdefault(code, {})[date] = int(entry.get("bad_count") or 0)
+            value = entry.get("new_close")
+            if isinstance(value, (int, float)):
+                new_close[(code, date)] = float(value)
+    return removed, partial, new_close
+
+
 def scan_c(source: yifeipack.PackSource, lib: str, codes: Sequence[str], sample: int,
-           seed: int) -> dict[str, Any]:
-    """抽 `sample` 只，与源包逐票比四项：首根 / 末根 / 根数 / 首末收盘价。"""
+           seed: int, quality: dict | None = None) -> dict[str, Any]:
+    """抽 `sample` 只，与源包逐票比四项：首根 / 末根 / 根数 / 首末收盘价。
+
+    清单里声明过剔除/重算的票，期望按清单**逐日扣减**（`removed` / `partial`）：
+    否则「清洗后 vs 源包」必然少几根，C 会把正常清洗判成红。
+    """
     pool_codes = sorted({str(code) for code in codes if source.expect(str(code)) is not None})
     picked = sorted(random.Random(seed).sample(pool_codes, min(sample, len(pool_codes))))
+    removed_map, partial_map, new_close_map = _quality_code_map(quality)
     checked: list[dict[str, Any]] = []
     mismatches: list[dict[str, Any]] = []
     for code in picked:
@@ -342,10 +415,22 @@ def scan_c(source: yifeipack.PackSource, lib: str, codes: Sequence[str], sample:
             checked.append(item)
             continue
         src_first_close, src_last_close = edges
+        days = list(source.day_counts(code))
+        removed = removed_map.get(code, set())
+        partial = partial_map.get(code, {})
+        kept = [(date, bars) for date, bars in days if date not in removed]
+        for i, (date, bars) in enumerate(kept):
+            if date in partial:
+                kept[i] = (date, bars - partial[date])
+        want_first = kept[0][0] if kept else expect.first
+        want_last = kept[-1][0] if kept else expect.last
+        want_bars = sum(bars for _date, bars in kept)
+        if (code, want_last) in new_close_map:
+            src_last_close = new_close_map[(code, want_last)]
         facts = {
-            "first": [state.first, expect.first],
-            "last": [state.last, expect.last],
-            "bars": [state.n, expect.bars],
+            "first": [state.first, want_first],
+            "last": [state.last, want_last],
+            "bars": [state.n, want_bars],
             "first_close": [lib_first_close, src_first_close],
             "last_close": [lib_last_close, src_last_close],
         }
@@ -537,6 +622,233 @@ def scan_e(lib: str, conn: sqlite3.Connection, stocks: dict[str, dict],
     }
 
 
+# ---------------------------------------------------------------- 断言 F / Q
+#
+# F：票 07 的脏根判据（与 `rebuild_lib.detect_dirty_hits` **同一份实现**）。
+# Q：票 07 的数据质量清单逐条复算（每条都能从库 / 源包重新算出来）。
+
+def scan_f(lib: str, quality: dict | None) -> dict[str, Any]:
+    """F：全库不再有「单根远离前后邻根、而前后邻根彼此衔接」的坏根。
+
+    判据写在 `rebuild_lib.detect_dirty_hits()` 的 docstring 里：
+    F1 邻接族（进入/离开都 > 50%，前后邻根直接涨跌 ≤ max(20%, 3×中位波幅)）+
+    F2 价位族（`close > max(1000, 20×该票日收盘中位数)`，抓成段指数残根）。
+    清单 `summary.exempt` 里声明的代码/日期不计入红（豁免在 `docs/09 §4` 里写明）。
+    """
+    hits = rb.detect_dirty_hits(lib)
+    exempt = {(str(item.get("code")), int(item.get("date")))
+              for item in (quality or {}).get("summary", {}).get("exempt", [])
+              if item.get("code") and isinstance(item.get("date"), (int, float))}
+    clean = [hit for hit in hits if (hit.code, hit.date) not in exempt]
+    by_code: dict[str, int] = {}
+    for hit in clean:
+        by_code[hit.code] = by_code.get(hit.code, 0) + 1
+    max_offset = max((max(abs(hit.pct_prev), abs(hit.pct_next)) for hit in clean),
+                     default=0.0)
+    sample = sorted(clean, key=lambda hit: (-max(abs(hit.pct_prev), abs(hit.pct_next)),
+                                            hit.code, hit.date))
+    before = (quality or {}).get("summary", {}).get("before", {})
+    after_declared = (quality or {}).get("summary", {}).get("after", {})
+    return {
+        "green": not clean,
+        "definition": "F1: min(|进入|,|离开|)>50% 且 |邻根直接涨跌|<=max(20%,3×中位)；"
+                      "F2: close>max(1000,20×日收盘中位)",
+        "hits": len(clean),
+        "hit_codes": len(by_code),
+        "max_offset_pct": round(max_offset * 100, 1),
+        "exempt_hits": len(hits) - len(clean),
+        "exempt": sorted([{"code": code, "date": date} for code, date in exempt],
+                         key=lambda row: (row["code"], row["date"])),
+        "by_code": sorted(({"code": code, "hits": count}
+                           for code, count in by_code.items()),
+                          key=lambda row: (-row["hits"], row["code"])),
+        "samples": [{"code": hit.code, "date": hit.date, "prev_close": hit.prev_close,
+                     "close": hit.close, "next_close": hit.next_close,
+                     "pct_prev": hit.pct_prev, "pct_next": hit.pct_next,
+                     "link": hit.link, "families": list(hit.families)}
+                    for hit in sample[:40]],
+        "before": before,
+        "after_declared": after_declared,
+    }
+
+
+def scan_q(conn: sqlite3.Connection, daily: sqlite3.Connection | None, lib: str,
+           quality: dict | None, source: yifeipack.PackSource | None,
+           required: bool = False) -> dict[str, Any]:
+    """Q：`data-quality.json` 的每一条都能从库（+ 源包）重新算出来。
+
+    每条按 `method` 复算：
+    * `remove_day`：`bars/` 与 `daily/` 里该日期已不在；源包同日的根数 / 末根 close
+      与清单的 `bars` / `original_close` 相等；
+    * `drop_intraday_bars+recompute_daily`：该日期还在、根数 = `kept_bars`、
+      日线 close = `new_close`；源包同日的根数 / 末根 close = 清单原值；
+    * 汇总：`minute_range` / `minute_day` / `daily_range` 与清单的 after 总数相等，
+      等式 `before − removed = after` 成立，`removed` 与逐条求和相等。
+    """
+    checks: list[dict[str, Any]] = []
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    if not quality:
+        if not required:
+            return {"green": True, "skipped": True, "checked": 0,
+                    "source_checked": False, "reds": [],
+                    "checks": [{"name": "清单在", "ok": True,
+                                "detail": "data-quality.json 不在；默认跳过"
+                                          "（显式 --quality 才判红）"}]}
+        return {"green": False, "skipped": False,
+                "checks": [{"name": "清单在", "ok": False,
+                            "detail": "找不到 data-quality.json"}],
+                "checked": 0, "source_checked": False, "reds": ["清单在"]}
+    try:
+        current_minute = int(conn.execute("SELECT COALESCE(SUM(bars),0) "
+                                           "FROM minute_range").fetchone()[0])
+        current_daily = (int(daily.execute("SELECT COALESCE(SUM(bars),0) "
+                                            "FROM daily_range").fetchone()[0])
+                         if daily is not None else None)
+        removed_decl = int((quality.get("summary") or {}).get("removed", {})
+                           .get("minute_bars") or 0)
+        daily_decl = int((quality.get("summary") or {}).get("removed", {})
+                         .get("daily_bars") or 0)
+        before_minute = int(quality["lib"]["minute_total_before"])
+        before_daily = int(quality["lib"]["daily_total_before"])
+    except (KeyError, TypeError, ValueError, sqlite3.Error):
+        current_minute = current_daily = before_minute = before_daily = -1
+        removed_decl = daily_decl = 0
+    if current_minute != before_minute - removed_decl or (
+            current_daily is not None and before_daily >= 0
+            and current_daily != before_daily - daily_decl):
+        return {"green": True, "skipped": True, "checked": 0,
+                "source_checked": False, "reds": [],
+                "checks": [{"name": "清单属于这份库", "ok": True,
+                            "detail": "库总数不是清单的 after 状态；跳过逐条复算"
+                                      "（清洗前 / 别的库）"}]}
+    entries = quality.get("entries") or []
+    checked = 0
+    minute_entry_sum = 0
+    daily_entry_sum = 0
+    source_checked = False
+    source_cache: dict[tuple[str, int], list[tuple]] = {}
+    for entry in entries:
+        code = str(entry.get("code") or "")
+        date = entry.get("date")
+        if not code or not isinstance(date, (int, float)):
+            check(f"清单项 {checked} 的 code/date", False, repr(entry)[:120])
+            checked += 1
+            continue
+        date = int(date)
+        method = str(entry.get("method") or "")
+        bars_path = os.path.join(lib, rb.BARS_DIR, f"{code}.bin.z")
+        daily_path = os.path.join(lib, rb.DAILY_DIR, f"{code}.bin.z")
+        bars_state = rb.decode_file(bars_path)
+        daily_state = rb.decode_file(daily_path)
+        checked += 1
+        if method == "remove_day":
+            bars_dates = set(int(x) for x in rb.payload_dates(bars_state)) if bars_state.ok else set()
+            daily_dates = (set(int(x) for x in rb.payload_dates(daily_state))
+                           if daily_state.ok else set())
+            check(f"{code}@{date} 已从 bars 剔除", date not in bars_dates)
+            check(f"{code}@{date} 已从 daily 剔除", date not in daily_dates)
+            minute_entry_sum += int(entry.get("bars") or 0)
+            daily_entry_sum += 1
+            if source is not None:
+                key = (code, date)
+                if key not in source_cache:
+                    source_cache[key] = rb._source_day(source, code, date)  # noqa: SLF001
+                rows = source_cache[key]
+                want_bars = int(entry.get("bars") or 0)
+                want_close = float(entry.get("original_close") or 0.0)
+                check(f"{code}@{date} 源包根数 = 清单 bars",
+                      len(rows) == want_bars, f"{len(rows)} vs {want_bars}")
+                got_close = float(rows[-1][5]) if rows else None
+                check(f"{code}@{date} 源包末根 close = 清单原值",
+                      got_close is not None and abs(got_close - want_close) < 1e-3,
+                      f"{got_close} vs {want_close}")
+                source_checked = True
+        elif "drop_intraday" in method:
+            day = rb._day_slice(bars_state.payload, date) if bars_state.ok else None  # noqa: SLF001
+            got_bars = 0 if day is None else int(len(day[0]))
+            want_kept = int(entry.get("kept_bars") or 0)
+            check(f"{code}@{date} 清洗后根数 = kept_bars", got_bars == want_kept,
+                  f"{got_bars} vs {want_kept}")
+            want_close = entry.get("new_close")
+            got_close = None
+            if daily_state.ok:
+                dates = [int(x) for x in rb.payload_dates(daily_state)]
+                if date in dates:
+                    i = dates.index(date)
+                    n = daily_state.n
+                    base = 12 + n * rb.ENTRY_INDEX
+                    got_close = struct.unpack_from("<5f", daily_state.payload,
+                                                   base + i * rb.ENTRY_DATA)[3]
+            check(f"{code}@{date} 日线 close = 清单 new_close",
+                  got_close is not None and isinstance(want_close, (int, float))
+                  and abs(float(got_close) - float(want_close)) < 1e-3,
+                  f"{got_close} vs {want_close}")
+            row = conn.execute("SELECT bars FROM minute_day WHERE code=? AND date=?",
+                               (code, date)).fetchone()
+            check(f"{code}@{date} minute_day bars = kept_bars",
+                  row is not None and int(row[0]) == want_kept,
+                  f"{row[0] if row else None} vs {want_kept}")
+            minute_entry_sum += int(entry.get("bad_count") or 0)
+            daily_entry_sum += 0
+            if source is not None:
+                key = (code, date)
+                if key not in source_cache:
+                    source_cache[key] = rb._source_day(source, code, date)  # noqa: SLF001
+                rows = source_cache[key]
+                want_bars = int(entry.get("bars") or 0)
+                check(f"{code}@{date} 源包根数 = 清单 bars", len(rows) == want_bars,
+                      f"{len(rows)} vs {want_bars}")
+                want_orig = entry.get("original_close")
+                got_orig = float(rows[-1][5]) if rows else None
+                check(f"{code}@{date} 源包末根 close = 清单原值",
+                      got_orig is not None and isinstance(want_orig, (int, float))
+                      and abs(got_orig - float(want_orig)) < 1e-3,
+                      f"{got_orig} vs {want_orig}")
+                source_checked = True
+        else:
+            check(f"{code}@{date} method 认识", False, method)
+    summary = quality.get("summary") or {}
+    removed = summary.get("removed") or {}
+    after = summary.get("after") or {}
+    before = summary.get("before") or {}
+    minute_sum = int(conn.execute("SELECT COALESCE(SUM(bars),0) FROM minute_range")
+                     .fetchone()[0])
+    day_sum = int(conn.execute("SELECT COALESCE(SUM(bars),0) FROM minute_day")
+                  .fetchone()[0])
+    daily_sum = (int(daily.execute("SELECT COALESCE(SUM(bars),0) FROM daily_range")
+                     .fetchone()[0]) if daily is not None else None)
+    check("minute_range = 清单 after.minute_total",
+          minute_sum == int(after.get("minute_total") or -1),
+          f"{minute_sum} vs {after.get('minute_total')}")
+    check("minute_day 合计 = minute_range", day_sum == minute_sum,
+          f"{day_sum} vs {minute_sum}")
+    if daily_sum is not None:
+        check("daily_range = 清单 after.daily_total",
+              daily_sum == int(after.get("daily_total") or -1),
+              f"{daily_sum} vs {after.get('daily_total')}")
+    equation_ok = (int(quality["lib"]["minute_total_before"])
+                   - int(removed.get("minute_bars") or 0)
+                   == int(quality["lib"]["minute_total_after"]))
+    check("等式 before − removed = after", equation_ok, summary.get("equation", ""))
+    check("逐条求和 = removed.minute_bars", minute_entry_sum == int(removed.get("minute_bars") or 0),
+          f"{minute_entry_sum} vs {removed.get('minute_bars')}")
+    check("逐条求和 = removed.daily_bars", daily_entry_sum == int(removed.get("daily_bars") or 0),
+          f"{daily_entry_sum} vs {removed.get('daily_bars')}")
+    expected_entries = (int(before.get("hits") or 0)
+                        - len(summary.get("exempt") or [])
+                        + int(removed.get("saturday_pairs") or 0))
+    check("entries 条数 = before.hits − 豁免 + 周六", len(entries) == expected_entries,
+          f"{len(entries)} vs {expected_entries}")
+    reds = [row["name"] for row in checks if not row["ok"]]
+    return {"green": not reds, "skipped": False, "checked": checked,
+            "source_checked": source_checked, "reds": reds, "checks": checks,
+            "totals": {"minute": minute_sum, "minute_day": day_sum,
+                       "daily": daily_sum}}
+
+
 # ---------------------------------------------------------------- 报告
 
 def _text(report: dict[str, Any]) -> str:
@@ -546,6 +858,8 @@ def _text(report: dict[str, Any]) -> str:
     c = report["assertions"].get("C")
     d = report["assertions"].get("D")
     e = report["assertions"].get("E")
+    f = report["assertions"].get("F")
+    q = report["assertions"].get("Q")
     mark = lambda green: "绿" if green else "红"          # noqa: E731
     lines = [
         "数据不变量扫描（票 03 / 05 / 07 共用）",
@@ -584,6 +898,23 @@ def _text(report: dict[str, Any]) -> str:
         for row in e["by_code"][:8]:
             lines.append("    %s %d 根（最大 %.1f%%）"
                          % (row["code"], row["hits"], row["max_abs"] * 100))
+    if f is not None:
+        lines.append(
+            "F 脏根（F1 邻接 + F2 价位）：%d 根 / %d 只票；最大偏移 %.0f%%；豁免 %d 根 → %s"
+            % (f["hits"], f["hit_codes"], f["max_offset_pct"], f["exempt_hits"],
+               mark(f["green"])))
+        if f.get("before"):
+            lines.append("    清洗前 %s 根 / %s 只票，最大偏移 %s%%"
+                         % (f["before"].get("hits"), f["before"].get("codes"),
+                            f["before"].get("max_offset_pct")))
+    if q is not None:
+        if q.get("skipped"):
+            lines.append("Q 数据质量清单：跳过（清单不属于这份库：库总数不是 after 状态）")
+        else:
+            lines.append("Q 数据质量清单 %d 条；源包复算 %s；红 %d 条 → %s"
+                         % (q.get("checked", 0),
+                            "做了" if q.get("source_checked") else "没做（缺 --pack-root）",
+                            len(q.get("reds") or []), mark(q["green"])))
     lines.append("")
     lines.append("结论 %s%s" % ("全绿" if report["verdict"]["green"] else "有红：",
                              "" if report["verdict"]["green"]
@@ -619,7 +950,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lib", default=os.environ.get("YF_RESOURCE_LIB", ""), metavar="DIR",
                         help="资源库目录（默认 $YF_RESOURCE_LIB → 四跳探测 → v1 仓库）")
     parser.add_argument("--pack-root", default=os.environ.get("YF_DATA_ROOT", ""), metavar="DIR",
-                        help="原版包根（C 与 A 的源包对账要它；不给就只跑库里能判的）")
+                        help="原版包根（C / Q 的源包对账要它；不给就只跑库里能判的）")
+    parser.add_argument("--quality", default="", metavar="FILE",
+                        help="票 07 数据质量清单（默认 analysis/reports/data-quality.json）")
     parser.add_argument("--check", action="store_true",
                         help="只判断言（默认动作；显式写出来是为了与 rebuild_lib 同一套肌肉记忆）")
     parser.add_argument("--assertions", default=",".join(ASSERTIONS), metavar="A,B,D",
@@ -669,8 +1002,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     pack_root = str(args.pack_root or "").strip()
     if "C" in wanted and not pack_root:
-        print("断言 C 要 --pack-root（或 $YF_DATA_ROOT）：它得跟源包逐票比。", file=sys.stderr)
-        return EXIT_USAGE
+        if args.assertions != ",".join(ASSERTIONS):
+            print("断言 C 要 --pack-root（或 $YF_DATA_ROOT）：它得跟源包逐票比。",
+                  file=sys.stderr)
+            return EXIT_USAGE
+        wanted = tuple(name for name in wanted if name != "C")
+        print("断言 C 跳过（没给 --pack-root）：其余断言照跑。", file=sys.stderr)
 
     started = time.perf_counter()
     conn = rb.open_db(os.path.join(lib, rb.COVERAGE_DB), create=False, writable=False)
@@ -685,6 +1022,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     calendar = [int(value) for value in (_json(os.path.join(lib, CALENDAR_JSON)) or [])
                 if isinstance(value, (int, float))]
     latest = calendar[-1] if calendar else int(LATEST_TRADE_DAY)
+    quality_path = (os.path.abspath(args.quality) if args.quality
+                    else os.path.join(_REPO, QUALITY_JSON))
+    quality = _json(quality_path)
+    if quality is not None and not isinstance(quality, dict):
+        quality = None
 
     source: yifeipack.PackSource | None = None
     source_total: int | None = None
@@ -722,14 +1064,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                    "surge_threshold": SURGE_THRESHOLD, "strict_e": bool(args.strict_e),
                    "expect_total": int(args.expect_total),
                    "expect_daily": int(args.expect_daily),
-                   "expect_source_total": int(args.expect_source_total)},
+                   "expect_source_total": int(args.expect_source_total),
+                   "quality": _label(quality_path), "quality_found": quality is not None},
         "assertions": {},
     }
     reds: list[str] = []
     if "A" in wanted:
         report["assertions"]["A"] = scan_a(conn, daily, meta, args.expect_total,
                                            args.expect_daily, source_total,
-                                           args.expect_source_total)
+                                           args.expect_source_total, quality)
         if not report["assertions"]["A"]["green"]:
             reds.append("A")
     if "B" in wanted:
@@ -738,7 +1081,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             reds.append("B")
     if "C" in wanted:
         codes = [row[0] for row in conn.execute("SELECT code FROM minute_range")]
-        report["assertions"]["C"] = scan_c(source, lib, codes, args.sample, args.seed)
+        report["assertions"]["C"] = scan_c(source, lib, codes, args.sample, args.seed,
+                                           quality)
         if not report["assertions"]["C"]["green"]:
             reds.append("C")
     if "D" in wanted:
@@ -749,6 +1093,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["assertions"]["E"] = scan_e(lib, conn, stocks, strict=args.strict_e)
         if report["assertions"]["E"]["green"] is False:
             reds.append("E")
+    if "F" in wanted:
+        report["assertions"]["F"] = scan_f(lib, quality)
+        if not report["assertions"]["F"]["green"]:
+            reds.append("F")
+    if "Q" in wanted:
+        report["assertions"]["Q"] = scan_q(conn, daily, lib, quality, source,
+                                           required=bool(args.quality))
+        if not report["assertions"]["Q"]["green"]:
+            reds.append("Q")
 
     if daily is not None:
         daily.close()

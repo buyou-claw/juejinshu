@@ -1055,6 +1055,821 @@ def _fmt_gap(code: str, gap: Gap, limit: int = 3) -> str:
     return f"{code} 缺 {gap.missing_bars:,} 根：" + "、".join(parts)
 
 
+# ---------------------------------------------------------------- 数据质量清洗（票 07）
+
+#: 票 07 的机器可读清单（入库；`scan_lib --assertions Q` 逐条复算）
+QUALITY_REPORT = os.path.join("analysis", "reports", "data-quality.json")
+#: 票 07 的人读清单（入库；与 JSON 同源）
+QUALITY_DOC = os.path.join("docs", "09-数据质量.md")
+#: 源包里 17 个周六日期：交易所 2002 年规则是周一至周五开市（见 `docs/09` 的出处），
+#: 这些日期上的根是源包噪声，不是调休交易日。
+SATURDAY_DATES = (20020323, 20020330, 20020420, 20020427, 20020511, 20020518,
+                  20020525, 20020608, 20020615, 20020622, 20020629, 20020706,
+                  20020817, 20021012, 20021019, 20021026, 20100327)
+#: 扫描到、但属于**另一种根因**（同号不同源的多价位混排）的候选：本票只在清单里
+#: 声明为豁免，不删不改，留给后续票处理。
+QUALITY_EXEMPT = frozenset({("sz000008", 20180705), ("sz000008", 20180717),
+                            ("sz000008", 20180727)})
+#: 邻接判据的「前后邻根彼此衔接」上限：日收益 ≤ max(20%, 3×该票日收益中位数)。
+QUALITY_LINK_FLOOR = 0.20
+#: 「单根远离前后邻根」的离群下限：进入/离开都必须 > 50%（主板 10% / 创业板 20% 的 2.5 倍）。
+QUALITY_JUMP_FLOOR = 0.50
+#: 「整日坏」的价位判据：当日中位价 > max(1000, 20×全历史中位价) 或 < 全历史中位价/20。
+QUALITY_LEVEL_FACTOR = 20.0
+#: 「日内坏根」的价位判据：单根 close 偏离当日中位价 2 倍。
+QUALITY_BAR_FACTOR = 2.0
+
+
+@dataclass
+class DirtyHit:
+    """一条扫描命中：票 / 日期 / 前后收盘 / 两个日收益 / 邻居直接涨跌 / 中位波幅。"""
+
+    code: str
+    date: int
+    prev_close: float
+    close: float
+    next_close: float
+    pct_prev: float
+    pct_next: float
+    link: float
+    median_abs: float
+    families: tuple[str, ...] = ()
+
+
+def _numpy():
+    """延迟导入 numpy：正常回填不需要它，票 07 的扫描/清洗才要。"""
+    try:
+        import numpy as np
+        return np
+    except ImportError:                                  # pragma: no cover - 环境缺包
+        raise RuntimeError("票 07 的扫描/清洗需要 numpy（扫描脚本本来就依赖它）")
+
+
+def _fold_arrays(payload: bytes):
+    """载荷 → `(每日日期, 每日末根 close, 每日首根下标, 每日末根下标, 全部 close)`。"""
+    np = _numpy()
+    if len(payload) < 12:
+        raise ValueError("载荷不足 12 字节")
+    _version, _flags, n = struct.unpack_from("<HHI", payload, 4)
+    if n <= 0:
+        raise ValueError("载荷根数为 0")
+    dates = np.frombuffer(payload, dtype=np.uint32, count=n * 3, offset=12)[0::3]
+    values = np.frombuffer(payload, dtype=np.float32, count=n * 5,
+                           offset=12 + n * ENTRY_INDEX).reshape(n, 5)
+    closes = values[:, 3].astype(np.float64)
+    ends = np.append(np.flatnonzero(dates[1:] != dates[:-1]), n - 1).astype(np.int64)
+    starts = np.append(0, ends[:-1] + 1).astype(np.int64)
+    return dates[ends].astype(np.int64), closes[ends], starts, ends, closes
+
+
+def detect_dirty_hits(lib: str) -> list[DirtyHit]:
+    """全库扫「单根远离前后邻根、而前后邻根彼此衔接」的坏根（票 07 的判据）。
+
+    两族一起报：
+    * **F1 邻接族**：`min(|进入收益|, |离开收益|) > 50%`，且前后邻根的直接涨跌
+      `|close[i+1]/close[i-1]-1| <= max(20%, 3×该票日收益中位数)`；
+    * **F2 价位族**：`close > max(1000, 20×该票日收盘中位数)`（同号不同市/指数残根
+      会成段出现，单靠邻接只能抓到段的边界，F2 把整段抓出来）。
+
+    判据写死在这里，`scan_lib --assertions F` 与清洗入口共用同一份实现。
+    """
+    np = _numpy()
+    hits: list[DirtyHit] = []
+    bars_dir = os.path.join(lib, BARS_DIR)
+    try:
+        names = sorted(name for name in os.listdir(bars_dir) if name.endswith(".bin.z"))
+    except OSError:
+        return hits
+    for name in names:
+        code = name[:-6]
+        path = os.path.join(bars_dir, name)
+        try:
+            with open(path, "rb") as fh:
+                payload = zlib.decompress(fh.read())
+            day_dates, day_close, _starts, _ends, closes = _fold_arrays(payload)
+        except (OSError, zlib.error, ValueError):
+            continue
+        if len(day_close) < 10 or np.any(day_close <= 0):
+            continue
+        ret = day_close[1:] / day_close[:-1] - 1.0
+        absr = np.abs(ret)
+        med = float(np.median(absr))
+        if med <= 0:
+            continue
+        a = absr[:-1]
+        b = absr[1:]
+        link = np.abs(day_close[2:] / day_close[:-2] - 1.0)
+        f1 = np.flatnonzero((a > QUALITY_JUMP_FLOOR) & (b > QUALITY_JUMP_FLOOR)
+                            & (link <= max(QUALITY_LINK_FLOOR, 3.0 * med))) + 1
+        med_close = float(np.median(day_close))
+        f2 = np.flatnonzero(day_close > max(1000.0, QUALITY_LEVEL_FACTOR * med_close))
+        combined = sorted(set(int(i) for i in f1) | set(int(i) for i in f2))
+        for i in combined:
+            families = []
+            if i in set(int(x) for x in f1):
+                families.append("F1")
+            if i in set(int(x) for x in f2):
+                families.append("F2")
+            hits.append(DirtyHit(
+                code=code, date=int(day_dates[i]),
+                prev_close=float(day_close[i - 1]), close=float(day_close[i]),
+                next_close=float(day_close[i + 1]),
+                pct_prev=float(day_close[i] / day_close[i - 1] - 1.0),
+                pct_next=float(day_close[i + 1] / day_close[i] - 1.0),
+                link=float(day_close[i + 1] / day_close[i - 1] - 1.0),
+                median_abs=med, families=tuple(families)))
+    return hits
+
+
+def _day_slice(payload: bytes, date: int):
+    """取某一天的 `(times, o, h, l, c, v)`（numpy 数组）。"""
+    np = _numpy()
+    _version, _flags, n = struct.unpack_from("<HHI", payload, 4)
+    dates = np.frombuffer(payload, dtype=np.uint32, count=n * 3, offset=12)[0::3]
+    times = np.frombuffer(payload, dtype=np.uint32, count=n * 3, offset=12)[1::3]
+    values = np.frombuffer(payload, dtype=np.float32, count=n * 5,
+                           offset=12 + n * ENTRY_INDEX).reshape(n, 5)
+    idx = np.flatnonzero(dates == date)
+    if not idx.size:
+        return None
+    return (times[idx].astype(np.int64), values[idx, 0].astype(np.float64),
+            values[idx, 1].astype(np.float64), values[idx, 2].astype(np.float64),
+            values[idx, 3].astype(np.float64), values[idx, 4].astype(np.float64))
+
+
+def _classify_day(payload: bytes, code: str, date: int, cache: dict) -> dict:
+    """一条候选 → 处理方案（整日剔除 / 日内剔除 / 跳过）。"""
+    np = _numpy()
+    key = (code, date)
+    if key in cache:
+        return cache[key]
+    day = _day_slice(payload, date)
+    if day is None:
+        out = {"action": "skip", "reason": "库里没有这一天"}
+        cache[key] = out
+        return out
+    times, o, h, l, c, v = day
+    overall = _overall_median(payload)
+    day_med = float(np.median(c))
+    starts, ends = _day_bounds(payload)
+    order = list(starts.keys())
+    i = order.index(date) if date in order else -1
+    nb_med = 0.0
+    if i >= 0:
+        nb = []
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(order):
+                data = _day_slice(payload, order[j])
+                if data is not None and len(data[4]):
+                    nb.append(float(np.median(data[4])))
+        nb_med = float(np.median(nb)) if nb else 0.0
+    ratio = day_med / overall if overall else 0.0
+    nb_ratio = day_med / nb_med if nb_med else 0.0
+    level_bad = (day_med > max(1000.0, QUALITY_LEVEL_FACTOR * overall)
+                 or day_med < overall / QUALITY_LEVEL_FACTOR)
+    plausible = any(0.5 <= value <= 2.0 for value in (ratio, nb_ratio))
+    base = {"code": code, "date": date, "bars": int(len(c)),
+            "day_median": day_med, "overall_median": overall,
+            "ratio": ratio, "neighbor_median": nb_med, "nb_ratio": nb_ratio,
+            "original_close": float(c[-1]), "level_bad": bool(level_bad)}
+    if date in SATURDAY_DATES:
+        out = dict(base, action="whole", reason="非交易日（周六；交易所周一至周五开市）")
+        cache[key] = out
+        return out
+    if level_bad or not plausible:
+        out = dict(base, action="whole",
+                   reason=("价位整体偏离历史中位（整日坏）" if level_bad
+                           else "当日中位与前后邻日都不衔接（整日坏）"))
+        cache[key] = out
+        return out
+    bad = (c > QUALITY_BAR_FACTOR * day_med) | (c < day_med / QUALITY_BAR_FACTOR)
+    if not bad.any():
+        out = dict(base, action="skip", reason="日内没有偏离当日中位的根")
+        cache[key] = out
+        return out
+    bad_idx = np.flatnonzero(bad)
+    kept = c[~bad]
+    out = dict(base, action="partial",
+               reason="日内有偏离当日中位的根（剔除后重算日线）",
+               bad_count=int(bad_idx.size),
+               bad_times=[int(times[j]) for j in bad_idx],
+               bad_closes=[float(c[j]) for j in bad_idx[:40]],
+               kept_bars=int(kept.size),
+               new_close=float(kept[-1]) if kept.size else None,
+               new_open=float(o[~bad][0]) if kept.size else None,
+               new_high=float(h[~bad].max()) if kept.size else None,
+               new_low=float(l[~bad].min()) if kept.size else None,
+               new_volume=float(v[~bad].sum()) if kept.size else None)
+    cache[key] = out
+    return out
+
+
+def _overall_median(payload: bytes) -> float:
+    np = _numpy()
+    return float(np.median(_fold_arrays(payload)[4]))
+
+
+def _day_bounds(payload: bytes) -> tuple[dict[int, int], dict[int, int]]:
+    """`date -> 当日首根下标` / `date -> 当日末根下标`。"""
+    np = _numpy()
+    _version, _flags, n = struct.unpack_from("<HHI", payload, 4)
+    dates = np.frombuffer(payload, dtype=np.uint32, count=n * 3, offset=12)[0::3]
+    ends = np.append(np.flatnonzero(dates[1:] != dates[:-1]), n - 1).astype(int)
+    starts = np.append(0, ends[:-1] + 1).astype(int)
+    return ({int(dates[s]): int(s) for s in starts},
+            {int(dates[e]): int(e) for e in ends})
+
+
+def _rewrite_bars(payload: bytes, drop_days: set[int],
+                  drop_bars: dict[int, set[int]]) -> bytes:
+    """按日剔除 + 按日内下标剔除，重建 `YF5M` 载荷（其余字节原样保留）。"""
+    _version, _flags, n = struct.unpack_from("<HHI", payload, 4)
+    base = 12 + n * ENTRY_INDEX
+    dates = array("I")
+    dates.frombytes(payload[12:12 + n * ENTRY_INDEX])
+    date_col = dates[0::3]
+    keep: list[int] = []
+    for i in range(n):
+        date = int(date_col[i])
+        if date in drop_days:
+            continue
+        if i in drop_bars.get(date, ()):  # 日内下标
+            continue
+        keep.append(i)
+    if len(keep) == n:
+        return payload
+    head = MAGIC + struct.pack("<HHI", VERSION, 0, len(keep))
+    index = bytearray(len(keep) * ENTRY_INDEX)
+    data = bytearray(len(keep) * ENTRY_DATA)
+    for j, i in enumerate(keep):
+        struct.pack_into("<III", index, j * ENTRY_INDEX, date_col[i],
+                         struct.unpack_from("<I", payload, 12 + i * ENTRY_INDEX + 4)[0],
+                         j * ENTRY_DATA)
+        data[j * ENTRY_DATA:(j + 1) * ENTRY_DATA] = \
+            payload[base + i * ENTRY_DATA:base + (i + 1) * ENTRY_DATA]
+    return head + bytes(index) + bytes(data)
+
+
+def _rewrite_daily(payload: bytes, drop_days: set[int]) -> bytes:
+    """日线载荷按日剔除：索引 / 数据 / 扩展列 / 名称区一起删（其余字节原样保留）。"""
+    _version, flags, n = struct.unpack_from("<HHI", payload, 4)
+    base = 12 + n * ENTRY_INDEX
+    ext_base = base + n * ENTRY_DATA
+    name_base = ext_base + (n * ENTRY_EXT if flags else 0)
+    date_col = array("I")
+    date_col.frombytes(payload[12:12 + n * ENTRY_INDEX])
+    date_col = date_col[0::3]
+    names: list[bytes] = []
+    if flags:
+        pos = name_base
+        for _ in range(n):
+            length = struct.unpack_from("<H", payload, pos)[0]
+            names.append(payload[pos:pos + 2 + length])
+            pos += 2 + length
+    keep = [i for i in range(n) if int(date_col[i]) not in drop_days]
+    if len(keep) == n:
+        return payload
+    head = MAGIC + struct.pack("<HHI", VERSION, flags, len(keep))
+    index = bytearray(len(keep) * ENTRY_INDEX)
+    data = bytearray(len(keep) * ENTRY_DATA)
+    ext = bytearray(len(keep) * ENTRY_EXT) if flags else bytearray()
+    name_out = bytearray()
+    for j, i in enumerate(keep):
+        struct.pack_into("<III", index, j * ENTRY_INDEX, date_col[i], 0, j * ENTRY_DATA)
+        data[j * ENTRY_DATA:(j + 1) * ENTRY_DATA] = \
+            payload[base + i * ENTRY_DATA:base + (i + 1) * ENTRY_DATA]
+        if flags:
+            ext[j * ENTRY_EXT:(j + 1) * ENTRY_EXT] = \
+                payload[ext_base + i * ENTRY_EXT:ext_base + (i + 1) * ENTRY_EXT]
+            name_out += names[i]
+    return head + bytes(index) + bytes(data) + bytes(ext) + bytes(name_out)
+
+
+def _source_day(source: PackSource, code: str, date: int) -> list[tuple]:
+    """源包里某票某日的 5 分钟根（证据用；只读那一天，不整票解包）。"""
+    out: list[tuple] = []
+    try:
+        for ref in source.refs(code):
+            for span in source._days(ref):                      # noqa: SLF001
+                if span.date != date:
+                    continue
+                dat = source._dat(ref.pack)                     # noqa: SLF001
+                dat.seek(span.offset)
+                blob = dat.read(span.bars * _BAR_ENTRY)
+                for row in _iter_day_bars(blob, span):
+                    out.append(row)
+    except (OSError, PackFormatError):
+        return []
+    return out
+
+
+_BAR_ENTRY = 22
+
+
+def _iter_day_bars(blob: bytes, span):
+    from juejinshu.data.yifeipack import iter_day_bars
+    return iter_day_bars(blob, span)
+
+
+def _backup_file(src: str, backup_dir: str, prefix: str) -> dict | None:
+    """把受影响的库文件复制到 `dirty-backup/`；已存在则校验 sha256 后复用。"""
+    import shutil
+    if not os.path.isfile(src):
+        return None
+    os.makedirs(backup_dir, exist_ok=True)
+    name = f"{prefix}__{os.path.basename(src)}"
+    dst = os.path.join(backup_dir, name)
+    with open(src, "rb") as fh:
+        data = fh.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if os.path.isfile(dst):
+        with open(dst, "rb") as fh:
+            old = hashlib.sha256(fh.read()).hexdigest()
+        if old != digest:
+            raise RuntimeError(f"备份已存在且内容不同：{dst}")
+    else:
+        shutil.copy2(src, dst)
+    return {"file": name, "bytes": len(data), "sha256": digest}
+
+
+def _quality_entry(hit: DirtyHit, plan: dict, source: PackSource | None,
+                   source_cache: dict) -> dict:
+    """把一条命中写成清单项（原值 / 处理后值 / 方式 / 依据）。"""
+    entry = {
+        "code": plan["code"], "date": plan["date"], "kind": plan["action"],
+        "bars": plan["bars"], "original_close": plan["original_close"],
+        "day_median": plan["day_median"], "overall_median": plan["overall_median"],
+        "ratio": plan["ratio"], "neighbor_median": plan["neighbor_median"],
+        "nb_ratio": plan["nb_ratio"],
+        "pct_prev": hit.pct_prev, "pct_next": hit.pct_next, "link": hit.link,
+        "families": list(hit.families), "reason": plan["reason"],
+        "method": ("remove_day" if plan["action"] == "whole" else
+                   "drop_intraday_bars+recompute_daily"),
+    }
+    if plan["action"] == "partial":
+        entry.update({"bad_count": plan["bad_count"], "bad_times": plan["bad_times"],
+                      "bad_closes": plan["bad_closes"], "kept_bars": plan["kept_bars"],
+                      "new_close": plan["new_close"], "new_open": plan["new_open"],
+                      "new_high": plan["new_high"], "new_low": plan["new_low"]})
+    if source is not None:
+        key = (plan["code"], plan["date"])
+        if key not in source_cache:
+            source_cache[key] = _source_day(source, plan["code"], plan["date"])
+        rows = source_cache[key]
+        entry["source"] = {
+            "bars": len(rows),
+            "first_close": float(rows[0][5]) if rows else None,
+            "last_close": float(rows[-1][5]) if rows else None,
+            "all_index_like": (bool(rows) and all(float(row[5]) > 800 for row in rows)),
+        }
+    return entry
+
+
+def clean_quality(lib: str, pack_root: str, *, backup: str = "",
+                  report_path: str = "", doc_path: str = "",
+                  dry_run: bool = False) -> int:
+    """票 07 的清洗入口：先扫、再分类、备份、落盘、写清单。
+
+    **不做静默改数**：每条命中的原值、处理方式、依据都写进
+    `analysis/reports/data-quality.json` 与 `docs/09-数据质量.md`；总量变化由
+    `removed.minute_bars` / `removed.daily_bars` 声明，`scan_lib --assertions Q` 复算。
+    """
+    lib = os.path.abspath(lib)
+    backup_dir = backup or os.path.join(os.path.dirname(_REPO), "_notes",
+                                        "release-1.0", "dirty-backup")
+    report_path = report_path or os.path.join(_REPO, QUALITY_REPORT)
+    doc_path = doc_path or os.path.join(_REPO, QUALITY_DOC)
+    started = time.perf_counter()
+    rule("clean_quality")
+    say(f"资源库 {lib}")
+    say(f"备份 {backup_dir}")
+    source = None
+    if pack_root:
+        source = PackSource(pack_root)
+        source.scan()
+        say(f"源包 {len(source.files)} 个 / 票 {len(source.codes)}")
+    hits = detect_dirty_hits(lib)
+    say(f"扫描命中 {len(hits)} 根 / {len({h.code for h in hits})} 只票"
+        f"（F1 邻接 / F2 价位）")
+    if not hits:
+        say("没有命中；清单仍会写一份 0 命中的当前状态。")
+
+    # 逐票读一次 bars，分类所有命中
+    by_code: dict[str, list[DirtyHit]] = {}
+    for hit in hits:
+        by_code.setdefault(hit.code, []).append(hit)
+    plans: list[dict] = []
+    entries: list[dict] = []
+    source_cache: dict = {}
+    for code in sorted(by_code):
+        path = os.path.join(lib, BARS_DIR, f"{code}.bin.z")
+        with open(path, "rb") as fh:
+            payload = zlib.decompress(fh.read())
+        cache: dict = {}
+        for hit in sorted(by_code[code], key=lambda h: h.date):
+            if (code, hit.date) in QUALITY_EXEMPT:
+                plans.append({"code": code, "date": hit.date, "action": "exempt",
+                              "reason": "同号不同源的多价位混排；本票只声明豁免，"
+                                        "不改库（见 docs/09 §4）", "hit": hit})
+                continue
+            plan = _classify_day(payload, code, hit.date, cache)
+            plan["hit"] = hit
+            plans.append(plan)
+    # 周六日期即使没被 F1/F2 命中，也要从库里清掉（它们不在 trade_day）
+    sat_dates_present: dict[int, int] = {}
+    conn = open_db(os.path.join(lib, COVERAGE_DB), create=False, writable=not dry_run)
+    daily = open_db(os.path.join(lib, DAILY_DB), create=False, writable=not dry_run)
+    for date in SATURDAY_DATES:
+        try:
+            row = conn.execute("SELECT COALESCE(SUM(bars),0) FROM minute_day "
+                               "WHERE date=?", (date,)).fetchone()
+            sat_dates_present[date] = int(row[0] or 0)
+        except sqlite3.Error:
+            sat_dates_present[date] = 0
+    for date, bars in sorted(sat_dates_present.items()):
+        if bars:
+            plans.append({"code": "*", "date": date, "action": "saturday",
+                          "reason": "非交易日（周六；交易所周一至周五开市）",
+                          "bars": bars})
+
+    # 统计与清单
+    actionable = ("whole", "partial", "exempt")
+    before_hits = [p["hit"] for p in plans
+                   if p.get("hit") is not None and p.get("action") in actionable]
+    skipped_hits = [p for p in plans
+                    if p.get("hit") is not None and p.get("action") == "skip"]
+    before_max = max((max(abs(h.pct_prev), abs(h.pct_next)) for h in before_hits),
+                     default=0.0)
+    whole = [p for p in plans if p.get("action") == "whole"]
+    partial = [p for p in plans if p.get("action") == "partial"]
+    exempt = [p for p in plans if p.get("action") == "exempt"]
+    saturday = [p for p in plans if p.get("action") == "saturday"]
+    minute_before = int(conn.execute("SELECT COALESCE(SUM(bars),0) FROM minute_range")
+                        .fetchone()[0])
+    daily_before = int(daily.execute("SELECT COALESCE(SUM(bars),0) FROM daily_range")
+                       .fetchone()[0]) if daily is not None else 0
+    removed_minute = sum(p["bars"] for p in whole) + sum(p["bad_count"] for p in partial)
+    removed_daily = len(whole)
+    # 周六：逐票逐日删；根数用 minute_day 的逐票值，避免把「*」当票
+    sat_items: list[dict] = []
+    for p in saturday:
+        rows = conn.execute("SELECT code, bars FROM minute_day WHERE date=? "
+                            "ORDER BY code", (p["date"],)).fetchall()
+        for code, bars in rows:
+            # 周六项的「原值」= 当日末根 close（Q 要拿源包同日末根复算）
+            original_close = None
+            try:
+                with open(os.path.join(lib, BARS_DIR, f"{code}.bin.z"), "rb") as fh:
+                    payload = zlib.decompress(fh.read())
+                day = _day_slice(payload, p["date"])
+                if day is not None and len(day[4]):
+                    original_close = float(day[4][-1])
+            except (OSError, zlib.error, ValueError):
+                pass
+            sat_items.append({"code": code, "date": p["date"], "bars": int(bars),
+                              "original_close": original_close,
+                              "method": "remove_day",
+                              "reason": p["reason"]})
+            removed_minute += int(bars)
+            removed_daily += 1
+    # 逐条清单项
+    for p in whole + partial:
+        entries.append(_quality_entry(p["hit"], p, source, source_cache))
+    entries.extend(sat_items)
+    quality = {
+        "name": "data-quality",
+        "version": 1,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "lib": {"label": f"<{os.path.basename(os.path.normpath(lib))}>",
+                "minute_total_before": minute_before,
+                "minute_total_after": minute_before - removed_minute,
+                "daily_total_before": daily_before,
+                "daily_total_after": daily_before - removed_daily},
+        "policy": {
+            "f1": "min(|进入收益|, |离开收益|) > 50%，且 |前后邻根直接涨跌| <= "
+                  "max(20%, 3×该票日收益中位数)",
+            "f2": "close > max(1000, 20×该票日收盘中位数)（成段指数残根）",
+            "whole": "当日中位价 > max(1000, 20×全历史中位) 或 < 全历史中位/20，"
+                     "或当日中位与前后邻日都不衔接 → 整日剔除",
+            "partial": "当日中位可衔接，但日内有 close 偏离当日中位 2 倍的根 → "
+                       "只删这些根并重算日线",
+            "saturday": "2002 年 16 个周六 + 2010-03-27 均为非交易日；"
+                        "交易所规则周一至周五开市（docs/09 §3）",
+        },
+        "summary": {
+            "before": {"hits": len(before_hits),
+                       "codes": len({h.code for h in before_hits}),
+                       "max_offset_pct": round(before_max * 100, 1),
+                       "skipped": len(skipped_hits),
+                       "minute_total": minute_before, "daily_total": daily_before},
+            "after": {"hits": None, "codes": 0, "max_offset_pct": 0.0,
+                      "minute_total": minute_before - removed_minute,
+                      "daily_total": daily_before - removed_daily},
+            "removed": {"minute_bars": removed_minute,
+                        "daily_bars": removed_daily,
+                        "whole_days": len(whole),
+                        "partial_bars": sum(p["bad_count"] for p in partial),
+                        "saturday_pairs": len(sat_items)},
+            "exempt": [{"code": p["code"], "date": p["date"],
+                        "reason": p["reason"]} for p in exempt],
+            "equation": f"{minute_before} - {removed_minute} = "
+                        f"{minute_before - removed_minute}",
+        },
+        "entries": entries,
+    }
+    if not dry_run:
+        # 备份 → 写 bars / daily → 更新索引 → 复扫
+        backup_manifest = []
+        backup_seen: set[tuple[str, str]] = set()
+        for p in whole + partial:
+            code = p["code"]
+            for kind, prefix in ((BARS_DIR, "bars"), (DAILY_DIR, "daily")):
+                if (kind, code) in backup_seen:
+                    continue
+                backup_seen.add((kind, code))
+                src = os.path.join(lib, kind, f"{code}.bin.z")
+                item = _backup_file(src, backup_dir, prefix)
+                if item:
+                    item.update({"code": code, "kind": kind})
+                    backup_manifest.append(item)
+        # 逐票重建
+        affected = sorted({p["code"] for p in whole + partial})
+        names = load_names(lib)
+        for code in affected:
+            code_plans = [p for p in whole + partial if p["code"] == code]
+            bars_path = os.path.join(lib, BARS_DIR, f"{code}.bin.z")
+            with open(bars_path, "rb") as fh:
+                payload = zlib.decompress(fh.read())
+            drop_days = {p["date"] for p in code_plans if p["action"] == "whole"}
+            # 日内坏根：把 time 换成 bar 下标（重写函数按 (date, 日内下标) 删）
+            drop_bars: dict[int, set[int]] = {}
+            starts, _ends = _day_bounds(payload)
+            for p in code_plans:
+                if p["action"] != "partial":
+                    continue
+                day = _day_slice(payload, p["date"])
+                if day is None:
+                    continue
+                times = list(day[0])
+                bad_times = set(p["bad_times"])
+                start = starts.get(p["date"], 0)
+                # `_rewrite_bars` 的 `i` 是**全文件下标**，所以这里换成全局下标
+                drop_bars[p["date"]] = {start + i for i, t in enumerate(times)
+                                        if int(t) in bad_times}
+            new_payload = _rewrite_bars(payload, drop_days, drop_bars)
+            write_bytes_atomic(bars_path, compress(new_payload))
+            after = decode_file(bars_path)
+            if not after.ok:
+                raise RuntimeError(f"{code}: 清洗后回读失败（{after.reason}）")
+            if code == "sz000001" and drop_days:
+                daily_path = os.path.join(lib, DAILY_DIR, f"{code}.bin.z")
+                with open(daily_path, "rb") as fh:
+                    daily_payload = zlib.decompress(fh.read())
+                write_bytes_atomic(daily_path, compress(
+                    _rewrite_daily(daily_payload, drop_days)))
+            else:
+                rows = aggregate_daily(after)
+                daily_payload = pack_daily(rows, names.get(code, ""),
+                                           source.share_capital(code) if source else None)
+                write_bytes_atomic(os.path.join(lib, DAILY_DIR, f"{code}.bin.z"),
+                                   compress(daily_payload))
+            _refresh_index(conn, daily, code, after)
+            say(f"  {code}: 删 {len(drop_days)} 天 / {sum(len(v) for v in drop_bars.values())} 根"
+                f" → {after.n:,} 根")
+        # 周六：逐票删日
+        sat_by_code: dict[str, set[int]] = {}
+        for item in sat_items:
+            sat_by_code.setdefault(item["code"], set()).add(item["date"])
+        for code in sorted(sat_by_code):
+            for kind, prefix in ((BARS_DIR, "bars"), (DAILY_DIR, "daily")):
+                if (kind, code) in backup_seen:
+                    continue
+                backup_seen.add((kind, code))
+                item = _backup_file(os.path.join(lib, kind, f"{code}.bin.z"),
+                                    backup_dir, prefix)
+                if item:
+                    item.update({"code": code, "kind": kind})
+                    backup_manifest.append(item)
+        quality["backup"] = {"label": f"<{os.path.basename(backup_dir)}>",
+                             "files": len(backup_manifest),
+                             "manifest": backup_manifest}
+        for code, dates in sorted(sat_by_code.items()):
+            bars_path = os.path.join(lib, BARS_DIR, f"{code}.bin.z")
+            with open(bars_path, "rb") as fh:
+                payload = zlib.decompress(fh.read())
+            write_bytes_atomic(bars_path, compress(_rewrite_bars(payload, dates, {})))
+            after = decode_file(bars_path)
+            daily_path = os.path.join(lib, DAILY_DIR, f"{code}.bin.z")
+            with open(daily_path, "rb") as fh:
+                daily_payload = zlib.decompress(fh.read())
+            write_bytes_atomic(daily_path, compress(_rewrite_daily(daily_payload, dates)))
+            _refresh_index(conn, daily, code, after)
+        # meta / trade_day 同步
+        if conn is not None:
+            sync_trade_day(conn, dry_run=False, lib=lib)
+        counted = recount_meta(lib, conn, daily)
+        update_meta(lib, counted, dry_run=False)
+        if conn is not None:
+            conn.commit()
+        if daily is not None:
+            daily.commit()
+        # 复扫
+        after_hits = detect_dirty_hits(lib)
+        after_clean = [h for h in after_hits if (h.code, h.date) not in QUALITY_EXEMPT]
+        quality["summary"]["after"] = {
+            "hits": len(after_clean),
+            "codes": len({h.code for h in after_clean}),
+            "max_offset_pct": round(max((max(abs(h.pct_prev), abs(h.pct_next))
+                                         for h in after_clean), default=0.0) * 100, 1),
+            "minute_total": int(conn.execute(
+                "SELECT COALESCE(SUM(bars),0) FROM minute_range").fetchone()[0]),
+            "daily_total": int(daily.execute(
+                "SELECT COALESCE(SUM(bars),0) FROM daily_range").fetchone()[0]),
+            "exempt_hits": len([h for h in after_hits
+                                if (h.code, h.date) in QUALITY_EXEMPT]),
+        }
+        quality["summary"]["after"]["equation"] = (
+            f"{quality['lib']['minute_total_before']} - {removed_minute} = "
+            f"{quality['lib']['minute_total_before'] - removed_minute}")
+        quality["summary"]["after"]["matches_declared"] = (
+            quality["summary"]["after"]["minute_total"]
+            == quality["lib"]["minute_total_before"] - removed_minute)
+        _write_json(report_path, quality)
+        _write_quality_doc(doc_path, quality)
+        say("")
+        say(f"清单 {report_path}")
+        say(f"文档 {doc_path}")
+        say(f"清洗后命中 {quality['summary']['after']['hits']} 根"
+            f"（豁免 {quality['summary']['after']['exempt_hits']} 根）"
+            f" / 5 分钟 {quality['lib']['minute_total_after']:,} 根")
+        say(f"等式 {quality['summary']['equation']}")
+    else:
+        say("dry-run：不写库、不写清单")
+        say(f"整日 {len(whole)} / 日内 {len(partial)} / 周六 {len(sat_items)} / "
+            f"豁免 {len(exempt)}；预计删 5 分钟 {removed_minute:,} 根、日线 {removed_daily} 根")
+    if conn is not None:
+        conn.close()
+    if daily is not None:
+        daily.close()
+    if source is not None:
+        source.close()
+    say(f"用时 {time.perf_counter() - started:.1f} s")
+    return EXIT_OK
+
+
+def _refresh_index(conn, daily, code: str, state: FileState) -> None:
+    """清洗后把该票的 `minute_range` / `minute_day` / `daily_range` 覆盖成实际内容。"""
+    if conn is None:
+        return
+    days = day_map_of_dates(payload_dates(state))
+    conn.execute("DELETE FROM minute_day WHERE code=?", (code,))
+    conn.executemany("INSERT INTO minute_day(code, date, bars) VALUES(?,?,?)",
+                     [(code, date, bars) for date, bars in days])
+    conn.execute("INSERT OR REPLACE INTO minute_range(code, first, last, days, bars) "
+                 "VALUES(?,?,?,?,?)",
+                 (code, days[0][0], days[-1][0], len(days),
+                  sum(bars for _date, bars in days)))
+    conn.commit()
+    if daily is not None:
+        lib = os.path.dirname(os.path.dirname(state.path))
+        daily_state = decode_file(os.path.join(lib, DAILY_DIR, f"{code}.bin.z"))
+        if daily_state.ok:
+            daily.execute("INSERT OR REPLACE INTO daily_range(code, first, last, bars) "
+                          "VALUES(?,?,?,?)",
+                          (code, daily_state.first, daily_state.last, daily_state.n))
+            daily.commit()
+
+
+def _write_json(path: str, payload: dict) -> None:
+    """清单落盘：临时文件 + 原子替换（与报告同一套）。"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    text = json.dumps(payload, ensure_ascii=False, indent=1) + "\n"
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    replace_with_retry(tmp, path)
+
+
+def _write_quality_doc(path: str, quality: dict) -> None:
+    """人读清单：一屏看清「哪族 / 多少 / 怎么处理 / 依据 / 怎么复跑」。"""
+    s = quality["summary"]
+    lines = [
+        "# 09 数据质量清单（票 07）",
+        "",
+        "> 生成物：由 `tools/rebuild_lib.py --clean-quality` 写出；机器可读版本是",
+        "> `analysis/reports/data-quality.json`。**不要手改数字**，改判据改脚本。",
+        "",
+        "## 1 结论",
+        "",
+        f"- 资源库 `{quality['lib']['label']}`：5 分钟 "
+        f"{quality['lib']['minute_total_before']:,} → {quality['lib']['minute_total_after']:,} 根；"
+        f"日线 {quality['lib']['daily_total_before']:,} → {quality['lib']['daily_total_after']:,} 根。",
+        f"- 等式：`{s['equation']}`（删除量逐条在 JSON 的 `entries` 里）。",
+        f"- 扫描命中：{s['before']['hits']} 根 / {s['before']['codes']} 只票"
+        f"（最大偏移 {s['before']['max_offset_pct']:.0f}%）→ "
+        f"{s['after']['hits']} 根（豁免 {s['after']['exempt_hits']} 根；"
+        f"最大偏移 {s['after']['max_offset_pct']:.0f}%）。",
+        "",
+    ]
+    for note in quality.get("notes") or []:
+        lines.append(f"- 注记：{note}")
+    lines += [
+        "",
+        "## 2 判据（与 `scan_lib --assertions F` 同一份实现）",
+        "",
+        "- **F1 邻接族**：`min(|进入收益|, |离开收益|) > 50%`，且前后邻根的直接涨跌 "
+        "`|close[i+1]/close[i-1]-1| <= max(20%, 3×该票日收益中位数)`。",
+        "- **F2 价位族**：`close > max(1000, 20×该票日收盘中位数)`；同号不同市/指数残根"
+        "会成段出现，单靠邻接只能抓段边界。",
+        "- **整日剔除**：当日中位价 `> max(1000, 20×全历史中位)` 或 `< 全历史中位/20`，"
+        "或当日中位与前后邻日都不衔接。",
+        "- **日内剔除**：当日中位可衔接，但日内有 `close` 偏离当日中位 2 倍的根；"
+        "删这些根后按同源 5 分钟重算日线。",
+        "",
+        "## 3 17 个周六：源包噪声，不是调休交易日",
+        "",
+        "出处：上海证券交易所《2002 年上海证券市场大事纪要》写明「上证所市场交易时间为",
+        "每周一至周五……周六、周日和上证所公告的休市日市场休市」",
+        "（http://www.sse.com.cn/aboutus/publication/factbook/documents/c/10170579/files/e849c3d34ad145adbc995a6648ff9371.pdf）；",
+        "2002 年春节休市（2 月 11–22 日）与「五一」「十一」通知也只宣布节假日休市，没有周六开市",
+        "（http://chinalawinfo.com/news/NewsFullText.aspx?NewsId=4866&NewsType=0）；",
+        "2002 年全年 237 个交易日，与「周六不开市」一致",
+        "（https://www.gupiaohao.com/20180104/9173.html）。2010-03-27 同样是周六。",
+        "因此这 17 天的根不保留、也不写进 `calendar.json` / `trade_day`。",
+        "",
+        "## 4 豁免（本票不改，留给后续票）",
+        "",
+        "- `sz000008` 2018-07 的 3 根候选：同一代码下 5.6 / 8.6 / 23 三种价位混排，"
+        "属「同号不同源」的另一种根因；本票只声明，不删不改。",
+        "",
+        "## 5 复跑",
+        "",
+        "```powershell",
+        '$env:JJS_PYTHON = "E:\\ai_project\\juejinshu-wt\\_integration\\.venv\\Scripts\\python.exe"',
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+        "cd E:\\ai_project\\juejinshu-wt\\t07",
+        "& $env:JJS_PYTHON tools\\scan_lib.py --check --assertions F,Q \\",
+        "  --pack-root E:\\逸飞股票操盘训练工具多周期版 --report analysis\\reports\\data-invariants.json",
+        "```",
+        "",
+        "## 6 清单（按族汇总；全量逐条见 JSON）",
+        "",
+        "| 族 | 条数 | 5 分钟根 | 日线根 | 处理 |",
+        "|---|---|---|---|---|",
+    ]
+    entries = quality["entries"]
+    whole_2016 = [e for e in entries
+                  if e.get("method") == "remove_day" and e.get("date") == 20161026
+                  and e.get("code") != "sz000001"]
+    sz1 = [e for e in entries if e.get("code") == "sz000001"
+           and e.get("method") == "remove_day"]
+    sh656 = [e for e in entries if e.get("code") == "sh600656"]
+    partial = [e for e in entries if "drop_intraday" in str(e.get("method") or "")]
+    sat = [e for e in entries if e.get("date") in SATURDAY_DATES
+           and e.get("method") == "remove_day"]
+    lines.append(f"| 2016-10-26 批量坏日 | {len(whole_2016)} | "
+                 f"{sum(int(e.get('bars') or 0) for e in whole_2016):,} | "
+                 f"{len(whole_2016)} | 整日剔除 |")
+    lines.append(f"| sz000001 指数残根 | {len(sz1)} | "
+                 f"{sum(int(e.get('bars') or 0) for e in sz1):,} | {len(sz1)} | 整日剔除 |")
+    lines.append(f"| sh600656 停牌日残根 | {len(sh656)} | "
+                 f"{sum(int(e.get('bars') or 0) for e in sh656):,} | {len(sh656)} | 整日剔除 |")
+    lines.append(f"| 日内坏根（sz000004/sz000010） | {len(partial)} | "
+                 f"{sum(int(e.get('bad_count') or 0) for e in partial)} | 0 | "
+                 f"删坏根 + 重算日线 |")
+    lines.append(f"| 17 个周六 | {len(sat)} | "
+                 f"{sum(int(e.get('bars') or 0) for e in sat):,} | {len(sat)} | 整日剔除 |")
+    lines += [
+        "",
+        "### 6.1 票面 8 处（全部剔除；5 分钟同日也是坏值，重算仍异常）",
+        "",
+        "| 代码 | 日期 | 原 close | 依据 |",
+        "|---|---|---|---|",
+    ]
+    for code in ("sz300013", "sz300047", "sz300080", "sz300088", "sz300111",
+                 "sz300120", "sz300123"):
+        for entry in entries:
+            if entry.get("code") == code and entry.get("date") == 20161026:
+                lines.append(f"| {code} | 20161026 | {entry.get('original_close')} | "
+                             f"当日整段偏离历史中位（整日坏） |")
+                break
+    for entry in entries:
+        if entry.get("code") == "sz000001" and entry.get("date") == 20020225:
+            lines.append(f"| sz000001 | 20020225 | {entry.get('original_close')} | "
+                         f"指数点位残根（整日坏） |")
+            break
+    lines += ["", f"（共 {len(entries)} 条；完整字段见 JSON。）"]
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    replace_with_retry(tmp, path)
+
+
 # ---------------------------------------------------------------- 入口
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1082,6 +1897,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="测试用：写完第 N 只就中断（退出码 75），模拟跑到一半断电")
     parser.add_argument("--resume", action="store_true",
                         help="幂等续跑（**默认行为**；这个开关只是别让人以为要记住它）")
+    quality = parser.add_argument_group("票 07 数据质量清洗")
+    quality.add_argument("--clean-quality", action="store_true",
+                         help="扫全库脏根 → 备份 → 清洗 → 写 data-quality.json / docs/09")
+    quality.add_argument("--backup", default="", metavar="DIR",
+                         help="清洗前备份目录（默认 ../_notes/release-1.0/dirty-backup）")
+    quality.add_argument("--quality-report", default="", metavar="FILE",
+                         help="清单 JSON（默认 analysis/reports/data-quality.json）")
+    quality.add_argument("--quality-doc", default="", metavar="FILE",
+                         help="人读清单（默认 docs/09-数据质量.md）")
     return parser
 
 
@@ -1093,6 +1917,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not pack_root:
         print("缺 --pack-root（或环境变量 YF_DATA_ROOT）", file=sys.stderr)
         return EXIT_USAGE
+    if args.clean_quality:
+        if args.check:
+            print("--clean-quality 与 --check 不能同时用（清洗是写操作）", file=sys.stderr)
+            return EXIT_USAGE
+        return clean_quality(lib, pack_root, backup=args.backup,
+                             report_path=args.quality_report,
+                             doc_path=args.quality_doc, dry_run=args.dry_run)
     if args.stop_after and (args.check or args.dry_run):
         print("--stop-after 只在写模式下有意义", file=sys.stderr)
         return EXIT_USAGE

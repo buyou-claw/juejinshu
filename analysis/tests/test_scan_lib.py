@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 03 的主证据：`tools/scan_lib.py` 的五条断言**会红**，报告**入户但不带绝对路径**。
 
 为什么要在合成库上验：真库 7 GB、回填要 40 分钟，而这张票的判据是「断言能不能变红」——
@@ -99,6 +99,20 @@ def patch_last_close(lib: Path, code: str, value: float) -> None:
     n = struct.unpack_from("<I", payload, 8)[0]
     base = 12 + n * rb.ENTRY_INDEX
     struct.pack_into("<f", payload, base + (n - 1) * rb.ENTRY_DATA + 12, float(value))
+    path.write_bytes(zlib.compress(bytes(payload), 6))
+
+
+def patch_day_close(lib: Path, code: str, day_pos: int, value: float) -> None:
+    """把某票**第 day_pos 个交易日**的末根 close 改掉（F 的邻接族要中间日）。"""
+    path = lib_file(lib, "bars", code)
+    payload = bytearray(decompress(path))
+    n = struct.unpack_from("<I", payload, 8)[0]
+    dates = [struct.unpack_from("<I", payload, 12 + i * rb.ENTRY_INDEX)[0]
+             for i in range(n)]
+    day = sorted(set(dates))[day_pos]
+    last = max(i for i, value_ in enumerate(dates) if value_ == day)
+    base = 12 + n * rb.ENTRY_INDEX
+    struct.pack_into("<f", payload, base + last * rb.ENTRY_DATA + 12, float(value))
     path.write_bytes(zlib.compress(bytes(payload), 6))
 
 
@@ -251,7 +265,7 @@ def test_report_and_text_are_written_without_absolute_paths(tmp_path):
     payload = json.loads(report.read_text(encoding="utf-8"))
     assert payload["name"] == "data-invariants"
     assert payload["verdict"]["green"] is True
-    assert set(payload["assertions"]) == {"A", "B", "C", "D", "E"}
+    assert set(payload["assertions"]) == {"A", "B", "C", "D", "E", "F", "Q"}
     text = report.with_suffix(".txt").read_text(encoding="utf-8")
     assert "结论 全绿" in text
     for path in (report, report.with_suffix(".txt")):
@@ -301,3 +315,77 @@ def test_scan_writes_nothing_into_the_lib(tmp_path):
                "--expect-daily", str(TOTAL_DAILY_BARS)) == 0
     after = {name: (lib / name).stat().st_size for name in before}
     assert before == after
+
+
+# ---------------------------------------------------------------- F / Q（票 07）
+
+def test_f_is_green_on_a_clean_lib(tmp_path):
+    _packs, lib = build(tmp_path)
+    assert run(lib, "--assertions", "F") == 0
+
+
+def test_f_turns_red_on_a_single_day_spike(tmp_path):
+    """中间日末根飞到 9999（前后邻根 ~10 元、彼此衔接）→ F1 必须红。"""
+    _packs, lib = build(tmp_path)
+    patch_day_close(lib, "sh600000", 2, 9999.0)
+    assert run(lib, "--assertions", "F") == 1
+
+
+def test_f_ignores_the_declared_exemption(tmp_path):
+    """清单里声明的豁免不计红：造一个 sz000008@20180705 的命中，带清单跑 F 应绿。"""
+    _packs, lib = build(tmp_path)
+    patch_day_close(lib, "sz000001", 2, 9999.0)
+    quality = tmp_path / "quality.json"
+    quality.write_text(json.dumps({
+        "summary": {"exempt": [{"code": "sz000001", "date": 20000106}],
+                    "before": {}, "after": {}},
+        "entries": []}, ensure_ascii=False), encoding="utf-8")
+    assert run(lib, "--assertions", "F", "--quality", str(quality)) == 0
+    assert run(lib, "--assertions", "F") == 1
+
+
+def test_q_without_a_quality_file_is_red(tmp_path):
+    _packs, lib = build(tmp_path)
+    assert run(lib, "--assertions", "Q", "--quality", str(tmp_path / "nope.json")) == 1
+
+
+def test_q_skips_when_the_quality_belongs_to_another_lib(tmp_path):
+    _packs, lib = build(tmp_path)
+    quality = tmp_path / "quality.json"
+    quality.write_text(json.dumps({
+        "lib": {"minute_total_before": 1, "minute_total_after": 0,
+                "daily_total_before": 1, "daily_total_after": 0},
+        "summary": {"removed": {"minute_bars": 1, "daily_bars": 1},
+                    "entries": [], "exempt": []},
+        "entries": []}, ensure_ascii=False), encoding="utf-8")
+    report = tmp_path / "q.json"
+    assert run(lib, "--assertions", "Q", "--quality", str(quality),
+               "--report", str(report)) == 0
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["assertions"]["Q"]["skipped"] is True
+
+
+def test_clean_quality_drops_one_bad_bar_and_rebuilds_the_daily(tmp_path):
+    """票 07 的清洗入口：日内坏根删 1 根（不是整日），日线按同源 5 分钟重算。"""
+    packs, lib = build(tmp_path)
+    before = rb.decode_file(lib_file(lib, "bars", "sh600000"))
+    patch_day_close(lib, "sh600000", 2, 9999.0)
+    report = tmp_path / "quality.json"
+    doc = tmp_path / "quality.md"
+    code = rb.clean_quality(str(lib), str(packs), backup=str(tmp_path / "backup"),
+                            report_path=str(report), doc_path=str(doc))
+    assert code == rb.EXIT_OK
+    after = rb.decode_file(lib_file(lib, "bars", "sh600000"))
+    assert after.n == before.n - 1
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["summary"]["removed"]["minute_bars"] == 1
+    assert payload["summary"]["removed"]["partial_bars"] == 1
+    assert payload["summary"]["after"]["hits"] == 0
+    assert doc.exists()
+    # 当天日线的 close 不再是 9999（重算后回到日内正常价位）
+    daily = rb.decode_file(lib_file(lib, "daily", "sh600000"))
+    dates = [int(value) for value in rb.payload_dates(daily)]
+    index = dates.index(20000106)
+    base = 12 + daily.n * rb.ENTRY_INDEX
+    close = struct.unpack_from("<5f", daily.payload, base + index * rb.ENTRY_DATA)[3]
+    assert close < 100
