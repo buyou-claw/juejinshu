@@ -4,3 +4,7 @@
 # 一律 `merge=ours`。别再把 gate.json / accept_v0.json 单列 —— 只列两份时，新报告（如
 # `tablet-device-*.json`）会漏进来，并行树的合并冲突就落在它们身上（评审 R1 第 9 条）。
 analysis/reports/*.json merge=ours
+# 行尾一律 LF：Windows 上 `core.autocrlf` 或编辑工具写回 CRLF 时由 git 归一化。
+# 没有这一条时，「改两行」会被写成整文件重写（2026-12-04：一份测试文件 1087 行假 diff，
+# 靠手工转 LF + amend 才没进历史）。
+* text=auto eol=lf

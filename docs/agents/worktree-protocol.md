@@ -13,6 +13,16 @@ E:\ai_project\juejinshu-wt\tNN     一张票一棵树，分支名同目录名
 开树：`git worktree add E:\ai_project\juejinshu-wt\t07 -b ticket/07-<slug> v0.2-integration`。
 目录名用 `t<NN>` 图短，分支名照 `issue-tracker.md` 的 `ticket/<NN>-<slug>`；两者靠这条约定对上。
 
+**新树没有 `.venv`，钩子会拒跑**。开工第一件事把解释器指到主克隆那份（`_python.sh` 的第三跳）：
+
+```
+$env:JJS_PYTHON = "E:\ai_project\juejinshu\.venv\Scripts\python.exe"
+```
+
+**先提交，再继续**。每完成一个检查点（改完一处、跑过一轮用例）就提交一次，别攒到最后：
+子代理崩掉时，仓库状态是唯一还能救回来的东西（2026-12-04：一张票的 agent 中途失败，
+改动还在树里所以能接手；另一张已经提交，报告没发出来，靠 `git log` 捞回）。
+
 开工前先对齐基线，别在落后两天的树上写代码：
 
 ```
@@ -47,6 +57,13 @@ git apply .tmp_x\before.patch                             # 贴回来
 连带两条同样是「别人的半成品」事故的源头：`git add` 一律按路径点（`git add -A` 会把
 别人的改动与 `analysis/reports/*.json` 扫进你的提交）；`git checkout --` / `git restore`
 只对自己这张票的文件用。
+
+## 多棵树并行：两个上限
+
+- **同一台机器同时最多 2 条 UI 车道**（`ui` / `e2e` / `journey` / `full`）。实现者只跑**定向**用例，
+  车道由集成的人在合并后串行跑。2026-12-04 实测：5 个子代理同时跑，`--lane ui` 与 `--lane journey`
+  各红一条「单跑即绿」的用例，白等两趟十几分钟。
+- **同一文件不许两张票同时改**（见 `issue-tracker.md` 的 `**Touches:**`）。撞了就串行，或先把共用那段抽出来。
 
 ## 生成物：`merge=ours`
 
@@ -87,6 +104,8 @@ python tools\jmerge.py -m "merge: <NN> <标题>" v0.x-integration [--keep-dirty]
 恒跑 `--lane docs`，改了 `juejinshu/ui/**` 就补 `--lane e2e`（39 步），改 `juejinshu/{kernel,core,data}/**`
 或 `analysis/**` 就补 `--lane fast`。红了就修，**不要 `--no-verify`**（那是人的显式决定，写进交付说明）。
 快进合并不造提交，不经过它——那种情况本来也没有合并结果要验。
+**但要记住它的后果**：快进那几张票，门只剩提交前那次 `docs,fast`，`e2e` 一次都没跑过。
+一批票里只要有一张走快进，收口那趟就该补一条 `--lane full`；想让合并门当场跑，就 `git merge --no-ff`。
 
 为什么这条不再是「记得手补」：2026-11-28 之前 `.githooks` 只有 `commit-msg` 与 `pre-commit`，
 **任何 merge 都不跑门**，而 `fast` 是 `-m "not ui and not slow"`，**39 步验收不在里面**。

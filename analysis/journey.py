@@ -663,7 +663,15 @@ def run_journey(spec: dict[str, Any], args: argparse.Namespace, stamp: str) -> d
                                         # 「等」与「这一步花了多久」分开记，才看得出是哪一头慢）
                                         "waited_ms": waited,
                                         "target": step.get("id") or step.get("test")
-                                        or step.get("name") or step.get("screen") or ""})
+                                        or step.get("path") or step.get("name")
+                                        or step.get("screen") or "",
+                                        # 失败时把这条步骤的判据原样带上（path / equals / until / js…）：
+                                        # 报告里只剩一句 `TimeoutError` 时，定位只能回去数 JSON 步序。
+                                        "spec": ({key: step[key] for key in
+                                                  ("id", "test", "path", "equals", "contains",
+                                                   "until", "js", "len_gt", "screen")
+                                                  if key in step}
+                                                 if status != "pass" else {})})
                 print("  %s %2d %-12s %5d ms  %s" % (
                     "✓" if status == "pass" else "✗", index, op, spent, message[:100]))
                 if status != "pass":
@@ -821,11 +829,23 @@ def run_all(args: argparse.Namespace) -> int:
              "环境红：" + "、".join(row["name"] for row in report["journeys"] if not row["ok"])
              if report["verdict"] == "env" else
              "红：" + "、".join(row["name"] for row in report["journeys"] if not row["ok"])))
-    print("[journey] %s｜%d/%d 条｜%d 步｜点 %d 次｜%.1fs｜high %d medium %d low %d｜报告 %s"
+    # 红的时候把「首红那一步」直接印在尾行：报告里翻 step 编号才能定位到 JSON 第几步，
+    # 是每次红都要付一遍的成本（2026-12-04 的 `full_cycle` 就为这一句读了两遍报告）。
+    first_bad = ""
+    for row in report["journeys"]:
+        if row["ok"]:
+            continue
+        bad = next((item for item in row["steps"] if item["status"] != "pass"), None)
+        if bad:
+            first_bad = "｜首红 %s#%d %s %s — %s" % (
+                row["name"], bad["n"], bad["op"], bad.get("target") or "",
+                str(bad.get("detail") or "")[:80])
+            break
+    print("[journey] %s｜%d/%d 条｜%d 步｜点 %d 次｜%.1fs｜high %d medium %d low %d｜报告 %s%s"
           % (head,
              summary["passed"], summary["journeys"], summary["steps"], summary["clicks"],
              report["duration_ms"] / 1000.0, summary["high"], summary["medium"],
-             summary["low"], target))
+             summary["low"], target, first_bad))
     if args.keep:
         print("[journey] 截图留在 %s" % (SHOT_DIR / stamp))
     if report["verdict"] == "env":

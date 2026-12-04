@@ -16,7 +16,7 @@
   `<NN>: ` 提交一起进分支，别留未跟踪（做法见 [`worktree-protocol.md`](worktree-protocol.md)「收票」）。
 - **批次/阶段结项**：**结项那一提交里删除**整个 `.scratch/<批次>/`（`spec.md` 与 `issues/` 一起走），
   **不保留历史需求文档**；证据留在提交信息与门的报告里。别只删一半。
-- **跨批次仍未完成的条目**：移到 `docs/BACKLOG.md`（M1 建），每条给代码落点。
+- **跨批次仍未完成的条目**：移到 `docs/BACKLOG.md`（没有就**新建**，一条一行：做什么 / 为什么 / 代码落点）。
 - **规格与计划**：只在进行中写（`.scratch/<批次>/spec.md` / `plan.md`），与票据同进同出、同删；
   决策与依据落 `docs/adr/`，不把需求文档当历史档案。
 - **明确不做**：票据里写一句理由并标 `wontfix`；需要跨批次记住的进 `docs/BACKLOG.md`。
@@ -26,7 +26,10 @@
 
 ## Ticket format
 
-- 头部三个字段：`**What to build:**` / `**Blocked by:**` / `**Status:**`，正文一组勾选项。
+- 头部四个字段：`**What to build:**` / `**Touches:**` / `**Blocked by:**` / `**Status:**`，正文一组勾选项。
+  `**Touches:**` 写这张票会动的文件或模块（逗号分隔）。派单前靠它算「票 × 文件」矩阵：
+  同一文件被两张票同时改，就串行，或者先把共用那一段抽出来（2026-12-04：`live.py` 被 5 张票同时改、
+  `app.js` 真冲突过一次）。
 - `**Status:**` 取值：`ready-for-agent`（可开工）、`ready-for-human`（需要人做）、
   `resolved`（已交付且门禁转绿，唯一终态；`done` 已废——两套写法会让票在两种扫描里同时消失）。
   角色对照见 [`triage-labels.md`](triage-labels.md)；wayfinder 的 `claimed` 另算。

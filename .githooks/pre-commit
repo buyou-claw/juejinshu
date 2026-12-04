@@ -24,4 +24,11 @@ if git diff --cached --name-only | grep -qxE '\.tmp/.*|cache/.*'; then
     exit 1
 fi
 
-"$JJS_PY" analysis/gate.py --lane docs,fast
+# 只动了文档 / 票据 / 术语时，跑 `docs` 就够（1.6 s）；真代码进提交才跑 `fast`（≈95 s）。
+# 判据是「暂存区里有没有非文档路径」——不猜、不用 `--changed`（那条对 `.scratch/` 没有映射，
+# 会推出空车道并退 2，把只改票的提交挡在门外）。
+if git diff --cached --name-only | grep -qvE '^(docs/|\.scratch/|\.audit/|skills/|tools/.*\.md$|[^/]+\.md$|AGENTS\.md$|GLOSSARY\.md$)'; then
+    "$JJS_PY" analysis/gate.py --lane docs,fast
+else
+    "$JJS_PY" analysis/gate.py --lane docs
+fi
