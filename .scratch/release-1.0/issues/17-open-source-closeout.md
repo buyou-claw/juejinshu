@@ -78,6 +78,9 @@ python analysis\tools_scan_public.py --max-per-file 0
   - 启动器 stdout 与 kernel log 均无 `Traceback`；探针 9/9，**退出码 0**。
   - 应用进程由探针 `taskkill /T` 收摊，进程退出码 **1**（终止，不是崩溃）。
 - 结论：干净 clone 起得来，缺数据时是可读的产品空态 + 可操作的下一步，不白屏、不抛栈。
+- **合并后复测**（`clone-test-final`，HEAD `4c98cff`，同一探针）：9/9，端口 6805，
+  `data.error.title="还没有行情数据"` / `hint="装好行情数据后就能开始训练"`，无 `Traceback`，
+  探针退出 **0**（应用进程同样由 `taskkill /T` 收摊，退出码 1）。
 
 ### 5 合并后复跑（integration `00dcbbe` → merge `9f85892`）
 
