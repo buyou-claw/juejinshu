@@ -135,9 +135,37 @@
 
 - `93eac52` `06: 除权日夹具 + 12 条口径用例（涨跌真值/开空/跨除权日权益/结算与复盘）`
 - `279edda` `06: accept_v0 新增「除权日交易」一步（39→40 步）+ docs/01 §1 与 docs/03 §14 对应`
-- 本条提交（`HEAD`）`06: 收票（accept_v0 40/40 @seed43 + 票面勾选 + 交付证据）`
+- `65038d8` `06: 收票（accept_v0 40/40 @seed43 + 票面勾选 + 交付证据）`
+- `ea4e467` `merge: 06 集成分支进展并入`（并入 15 品牌落位；`19-snapshot-budget` 票随集成分支一同进来）
 
-### 8 没动的两处（写清楚，免得被当成漏改）
+### 8 合并门环境红（集成侧已裁决：记环境红，不算本票）
+
+- **现象**：`tools\jmerge.py -m "merge: 06 集成分支进展并入" v1.0-integration` 的第一次
+  `pre-merge-commit` 里，`--lane e2e` 用**随机 seed** 跑 `accept_v0`，撞上 `chart.periods`
+  40 s CDP 超时（整跑 300 s 上限、`exit=2` env），钩子拒绝提交：
+  `lane=e2e 红了（exit=2）：修完再合并，不要 --no-verify`。
+- **归因**：**票 19 的正题**（库补全 + 复权后单帧快照 1,562 KiB，超 raw ≤400 KiB 硬指标），
+  不是本票改动：本票没碰 `juejinshu/**` 与快照组装，第 40 步在四种 seed 下每次都绿。
+- **本票自证**：`accept_v0 --seed 43` **40/40，exit 0（74.0 s）**、`--lane fast` 1808 passed、
+  `--lane docs` 434 条、`--lane teeth` 绿（`selfcheck` exit=0，`chart.daily` 改坏仍红）。
+- **收口承诺**：票 19 并入后由集成侧在集成分支上重跑 `--lane e2e` / `full` 做最终确认。
+- 第二次 `git commit` 走的钩子只选了 `docs,fast` 两条车道（`analysis/reports/gate.json`
+  记录：`git.head=65038d8`、两条 lane 全 exit 0），合并提交 `ea4e467` 落地；没有再出现 e2e 红。
+
+### 9 合并后读数（合并提交 `ea4e467` 之后的树）
+
+| 门 | 读数 |
+|---|---|
+| `gate.py --lane docs,fast` | exit 0，**1836 passed / 0 failed / 3 skipped**（159.1 s） |
+| `gate.py --lane teeth` | exit 0，`selfcheck` exit=0 + 302 passed（15.3 s） |
+| `analysis/accept_v0.py --seed 43` | **40/40，exit 0**（77.2 s；第 40 步 5262 ms） |
+
+> 合并树上第一次 `accept_v0 --seed 43` 红在 `archive.pack`（「删完之后期望 0 条存档，实际 1」，
+> 30 s 等待超时，随后 `confirm.dialog` 留屏把 `settings.four` / `theme.daynight` 一起带红）——
+> **与本票无关的一条既有 flake**（该步在 65038d8 与合并树第二次跑都是 642/628 ms 绿）；
+> 清掉残留 Edge/孤儿内核后同一条命令重跑 **40/40 全绿**。这条记在这里，免得下次有人以为是本票引入的。
+
+### 10 没动的两处（写清楚，免得被当成漏改）
 
 - **`juejinshu/domain/**`、`kernel/providers/{settle,live}.py` 零改动**：算术本来就是比值口径，
   复权价喂进来天然成立（见 §0）；也没有给快照加字段 —— 票 19 正在改那里。
