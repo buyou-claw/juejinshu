@@ -58,6 +58,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 from ...core import config, paths, store
+from ...core import format as fmt
 from ...core.errors import KernelError
 from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT, REVIEWING
 from ...core.store import append_log, read_json, write_json_atomic
@@ -410,7 +411,10 @@ def measure(index1: Any, price1: Any, index2: Any, price2: Any,
     pct = (p2 - p1) / p1 * 100.0
     weeks = days / TRADING_DAYS_PER_WEEK
     time_text = f"{days} 个{RULER_UNIT}（≈{weeks:.1f} 周）"
-    price_text = f"起 {p1:.2f} → 终 {p2:.2f}  幅度 {pct:+.2f}%"
+    # 票 05：价格显示按量级取位（`core/format.py`：≥1 元两位、<1 元三位）——
+    # 复权后的一元以下老票用 `.2f` 会把 0.078 写成「0.08」，量度就量不出东西了
+    price_text = (f"起 {fmt.price_text(p1)} → 终 {fmt.price_text(p2)}"
+                  f"  幅度 {pct:+.2f}%")
     primary, secondary = ((f"时间 {time_text}", f"幅度 {pct:+.2f}%")
                           if kind == "time" else
                           (f"幅度 {pct:+.2f}%", time_text))
@@ -1225,7 +1229,9 @@ def _fill_text(trade: dict[str, Any]) -> str:
     price = float(trade.get("price") or 0.0)
     fee = float(trade.get("fee_total") or 0.0)
     amount = float(trade.get("amount") or 0.0)
-    return f"已{verb} {qty} 股 @ {price:.2f}（费用 {fee:.2f}，成交额 {amount:,.2f}）"
+    # 价格按量级取位（`core/format.py`，票 05）；费用与成交额是**钱**，仍两位
+    return (f"已{verb} {qty} 股 @ {fmt.price_text(price)}"
+            f"（费用 {fee:.2f}，成交额 {amount:,.2f}）")
 
 
 def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
@@ -1526,8 +1532,41 @@ def _markers(ctx: Any, session: Any, bars: list[Any], period: str) -> list[dict[
 
 # ---------------------------------------------------------------- 分区
 
+#: 票 05：价格口径自述（只增不改，`docs/03` §7）。没库 / 包模式 → `raw`
+ADJUST_KEYS = ("basis", "schema", "base_date", "codes")
+
+
+def _adjust_section(ctx: Any) -> dict[str, Any]:
+    """这一局读到的价格是什么口径（**只增**的一条快照字段：`session.adjust`）。
+
+    为什么要有：界面的关于页要照实告诉用户「你看到的是前复权价，基准日 2026-02-27，
+    不是当时的盘口成交价」（`docs/00` D1 用户故事 9）。口径只有数据层知道（读没读到因子表、
+    表里的基准日是哪天），所以在**取数的那一侧**问它，界面上不写第二份判断。
+
+    * 资源库目录模式：`ResourceLibrary.adjust()` → `{"basis": "qfq", "base_date": …}`；
+    * 数据包模式（`ctx.pack` 是 `FilePack`）/ 没有库：`{"basis": "raw", …}` —— 包里的价格
+      已经是复权价（票 11 打包时折的），但**包自己不带基准日**，所以这里不冒充 qfq：
+      宁可说「不是目录库」，也不编一个基准日（`adr/0023` 决定 11 的同一口径：不编数据）。
+    * 老字段一个都不动：这是**新增的键**，`session` 其余键与语义照旧（`adr/0015` 只增不改）。
+    """
+    default = {"basis": "raw", "schema": "", "base_date": None, "codes": 0}
+    lib = getattr(ctx, "resource", None)
+    getter = getattr(lib, "adjust", None)
+    if not callable(getter):
+        return default
+    try:
+        got = getter()
+    except Exception:                                  # noqa: BLE001 — 口径说不清不该打断快照
+        return default
+    if not isinstance(got, dict):
+        return default
+    return {key: got.get(key, default[key]) for key in ADJUST_KEYS}
+
+
 def _session_section(ctx: Any) -> dict[str, Any]:
-    return current_session(ctx).snapshot()
+    payload = current_session(ctx).snapshot()
+    payload["adjust"] = _adjust_section(ctx)       # 票 05：只增一个键
+    return payload
 
 
 def _float_pnl_pct(account: dict[str, Any], price: float) -> float | None:

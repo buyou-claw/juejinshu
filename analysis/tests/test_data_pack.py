@@ -28,7 +28,9 @@ pytestmark = pytest.mark.domain
 def lib():
     if LIB_PATH is None:  # pragma: no cover - 无资源的机器
         pytest.skip("本机没有资源库")
-    return resource.ResourceLibrary(LIB_PATH)
+    # v1 黄金对照比的是**库里的原始字节**（`adjust=False`）：复权是读时折算、字节不动
+    # （`adr/0023` 决定 3），折算本身由 `test_adjust_read_path.py` 管
+    return resource.ResourceLibrary(LIB_PATH, adjust=False)
 
 
 @pytest.fixture()

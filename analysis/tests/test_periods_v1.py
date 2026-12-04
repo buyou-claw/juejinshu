@@ -50,7 +50,9 @@ def ctx(tmp_path_factory):
     if LIB_PATH is None:  # pragma: no cover - 无资源的机器
         pytest.skip("本机没有资源库")
     saved = dict(bridge._HANDLERS)
-    lib = pytest.importorskip("juejinshu.data.resource").ResourceLibrary(LIB_PATH)
+    # v1 黄金对照：内核读的是**库里的原始字节**（`adjust=False`）。复权是读时折算、字节不动
+    # （`adr/0023` 决定 3），折算后的 8 个周期由 `test_adjust_read_path.py` 管
+    lib = pytest.importorskip("juejinshu.data.resource").ResourceLibrary(LIB_PATH, adjust=False)
     symbol = samples.minute_day(lib).code
     context = api.KernelContext(root=tmp_path_factory.mktemp("t08-v1") / "run",
                                 resource_lib=lib, seed=20260101)

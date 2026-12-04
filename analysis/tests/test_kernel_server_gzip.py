@@ -139,8 +139,14 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 票 14（release-1.0）—— 快照 `version` 从内部代号留下的旧号改成产品版本 `1.0.0`：同为 5 字节，
 #: 总长**不变**（270991），sha256 随内容换。这是「改值不改形状」：字段集、精度与字节数都还由
 #: `test_kernel_api.py` 的键集断言与下面这条长度判据钉着，不是 `slim()` 这条路被动了。
-GOLDEN_RAW_BYTES = 270991
-GOLDEN_RAW_SHA256 = "c60e06e3de174f1990aa56d4e2446e26bb1bf2736af187a3527c17da6bf50316"
+#:
+#: 票 05（release-1.0）—— `session` 分区**增**了一个键 `adjust`（价格口径自述：`basis` /
+#: `schema` / `base_date` / `codes`，`adr/0023` 决定 10 的「关于页要说清价格是什么口径」）。
+#: 这份夹具是**目录模式 + 没有因子表**，于是原文多出
+#: `"adjust": {"basis": "raw", "schema": "", "base_date": null, "codes": 0}` 这 73 字节
+#: （270991 → 271064），sha256 随内容换。同一条「只增不改」：`session` 其余键与语义一个没动。
+GOLDEN_RAW_BYTES = 271064
+GOLDEN_RAW_SHA256 = "a04a238b189a4d4fb2f7f461701c999211c9551609c174cdeb4f6f6912be95f1"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度

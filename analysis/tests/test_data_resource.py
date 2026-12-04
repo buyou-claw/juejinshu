@@ -36,6 +36,16 @@ def _make_lib(path, *, coverage=True, stocks=None):
     return path
 
 
+def RAW_LIB() -> "resource.ResourceLibrary":
+    """取数走**库里的原始字节**（`adjust=False`）：v1 黄金对照比的就是那批字节。
+
+    复权是**读时**折算、库内一个字节都不改（`adr/0023` 决定 3），所以「库对不对」这条判据
+    仍然只能拿原始序列与 v1 比；折算本身由 `test_adjust_read_path.py` 与
+    `tools/scan_lib.py` 的断言 F 管。
+    """
+    return resource.ResourceLibrary(LIB_PATH, adjust=False)
+
+
 # ---------------------------------------------------------------- 真值（不经被测代码）
 
 def _measured_symbols() -> int:
@@ -178,7 +188,7 @@ def test_stocks_and_calendar_accessors(tmp_path):
 @requires_v1
 def test_daily_bars_first_and_last_match_v1_golden():
     """首末 bar 的日期与 OHLC 必须与 v1 `_unpack_lib_bars` 现算的一致。"""
-    got = resource.ResourceLibrary(LIB_PATH).daily_bars("sh600000")
+    got = RAW_LIB().daily_bars("sh600000")
     golden = v1_daily("sh600000")
     assert len(got) == len(golden) == 6215
     for mine, theirs in ((got[0], golden[0]), (got[-1], golden[-1])):
@@ -200,7 +210,7 @@ def test_daily_bars_read_pre_close_from_extension_columns():
     的独立解码口径（同一份字节、另一套代码），逐根对得上才算读对了。
     """
     code = samples.code_with_pre_close()
-    got = resource.ResourceLibrary(LIB_PATH).daily_bars(code)
+    got = RAW_LIB().daily_bars(code)
     assert got, code
     assert sum(1 for bar in got if bar.pre_close) > 0, f"{code} 的 pre_close 全是 0"
     golden = v1_daily(code)
@@ -215,7 +225,7 @@ def test_daily_bars_read_pre_close_from_extension_columns():
 @requires_v1
 def test_daily_bars_whole_series_matches_v1_golden():
     """整段对齐（不只是首末）：v1 是这一列的唯一真值。"""
-    got = resource.ResourceLibrary(LIB_PATH).daily_bars("sh600000")
+    got = RAW_LIB().daily_bars("sh600000")
     golden = v1_daily("sh600000")
     assert [(b.date, b.open, b.close) for b in got] == \
         [(b.date, b.open, b.close) for b in golden]
@@ -255,7 +265,7 @@ def test_minute_bars_one_day_is_48_bars_and_lazy():
 @requires_v1
 def test_minute_bars_range_equals_slice_of_v1_golden():
     """区间解码必须与「v1 整段解码 + 折算后切片」逐根相同（offset/索引区算对了没有）。"""
-    lib = resource.ResourceLibrary(LIB_PATH)
+    lib = RAW_LIB()
     sample = samples.minute_day(lib)
     lo, hi = samples.minute_days(lib, sample.code, count=2)   # 两个真有数据的交易日
     got = lib.minute_bars(sample.code, start=samples.dashed(lo), end=samples.dashed(hi))
@@ -347,20 +357,23 @@ def _write_pack(tmp_path, code, *, daily_rows, minute_rows):
     return lib
 
 
-def test_minute_bars_scale_when_daily_and_minute_disagree(tmp_path):
-    """日线 10.0、分钟末根 12.5 → 系数 0.8，四价一起乘（前复权对齐）。"""
+def test_minute_bars_are_not_forced_onto_the_daily_close(tmp_path):
+    """票 05：临时的「分钟按当日收盘比折算」已删 —— 复权落地后它是**第二套口径**。
+
+    老口径会把「日线 10.0 / 分钟末根 12.5」硬折成 10.0；现在分钟就是分钟（库里的字节），
+    要复权只认 `adjust/factors.json` 那一份（`adr/0023` 决定 10）。
+    """
     lib = _write_pack(
         tmp_path, "sh600000",
         daily_rows=[(20250102, (10.0, 10.0, 10.0, 10.0, 100.0), 10.0)],
         minute_rows=[(20250102, 935, 12.0, 12.6, 11.9, 12.5, 40.0),
                      (20250102, 940, 12.5, 12.8, 12.4, 12.5, 60.0)],
     )
-    scaled = resource.ResourceLibrary(lib).minute_bars("sh600000", day=20250102)
-    assert [round(b.close, 6) for b in scaled] == [10.0, 10.0]
-    assert round(scaled[0].open, 6) == 9.6
-    assert round(scaled[0].high, 6) == 10.08
-    assert round(scaled[0].low, 6) == 9.52
-    assert [b.volume for b in scaled] == [40.0, 60.0]      # 量不参与折算
+    got = resource.ResourceLibrary(lib).minute_bars("sh600000", day=20250102)
+    assert [round(b.close, 6) for b in got] == [12.5, 12.5], "分钟不该再被强行对齐到日线"
+    assert round(got[0].open, 6) == 12.0
+    assert [b.volume for b in got] == [40.0, 60.0]
+    assert not hasattr(resource.ResourceLibrary, "_scale_minutes"), "临时对齐必须已删"
 
 
 def test_minute_bars_not_rebuilt_when_ratio_is_one(tmp_path):

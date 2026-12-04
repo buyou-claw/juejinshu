@@ -27,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ..core import format as fmt
 from ..core.errors import KernelError
 
 FEE_RATE_DEFAULT = 0.003
@@ -404,10 +405,12 @@ def validate_order(
             up, down = limit_prices(prev_close, limit_pct)
             if side == "buy" and float(price) >= up - 1e-6:
                 raise KernelError("ORDER_REJECTED",
-                                  f"价格 {float(price):.2f} 已达涨停价 {up:.2f}，无法买入")
+                                  f"价格 {fmt.price_text(price)} 已达涨停价 "
+                                  f"{fmt.price_text(up)}，无法买入")
             if side == "short" and float(price) <= down + 1e-6:
                 raise KernelError("ORDER_REJECTED",
-                                  f"价格 {float(price):.2f} 已至跌停价 {down:.2f}，无法卖出")
+                                  f"价格 {fmt.price_text(price)} 已至跌停价 "
+                                  f"{fmt.price_text(down)}，无法卖出")
         if side == "buy":
             amount = shares * float(price)
             fee = amount * float(rate)

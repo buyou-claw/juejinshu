@@ -1,4 +1,4 @@
-"""资源库（PC 目录实现）：探测 → 摘要 → 按票取数（票 03）。
+"""资源库（PC 目录实现）：探测 → 摘要 → 按票取数（票 03）+ **读时前复权**（票 05）。
 
 ## 探测（`docs/03` §3 的四跳，顺序即优先级）
 
@@ -12,6 +12,25 @@
 一份 `stocks.json`，实测 **< 100 ms**（票面预算 2 s）。
 `daily_bars()` / `minute_bars()` **懒**：只有真取某只票才读那一个文件；
 单日 5 分钟走「索引二分 + 只解该日记录」，不解全历史。
+
+## 复权：**读时**折算，库里的原始字节一个都不动（票 05 / `adr/0023`）
+
+- 因子来自旁路表 `<库>/adjust/factors.json`（`data/rights.py::load_factor_table`），
+  **不改写** `bars/**` 与 `daily/**`：v1 与 v2 共用同一份库，就地改会让 v1 跟着变。
+- 应用点**只有这里**：`daily_bars()` 与 `minute_bars()` 出口各折一次，二者用**同一个按日因子**
+  （`FactorRow.factor(date)`）。15/30/60/120 分由已复权的 5 分钟聚合、周/月由已复权的日线聚合
+  （`domain/periods.py` 那一层不认识复权，天然不会引入第二套口径）。
+- `open/high/low/close` 与 `pre_close` **同因子**；涨跌停判据是比值（`trading.limit_prices`），
+  复权后仍成立，公式一个字不用改。`volume` 不动：不提供量能因子（分红摊薄后股数变多）。
+- **精度**：库内价格是 f32，因子是 float64 —— 折算按 float64 算，只在**显示**时按量级取小数位
+  （`kernel/api.py::_chart_number`）。基准日（表里的 `base_date`）因子恒 1.0，所以基准日的价格
+  与原始价逐位相同。
+- **缺表就按 1.0**（`adr/0023` 决定 11）：没有 `adjust/factors.json` 的库照样能开，不崩、也不
+  静默换成另一套口径 —— 日志里喊一次（`_log_adjust_once`），快照 `session.adjust.basis` 变成
+  `"raw"`，界面照实说。
+- **数据包（`.jjspack`）那条路不要再折一次**：包里的价格**已经是复权价**（票 11 在打包时折算），
+  读包走 `data/filepack.py`，**不经过本文件**。谁要是把因子接进 `filepack`，包里就变成 f(价格×f)
+  —— 这是本边界唯一会被重复折算的地方，注释就写在这里。
 
 ## 格式（`docs/04` §10 / `RESOURCE_LIB.md`）
 
@@ -33,14 +52,14 @@ import struct
 import threading
 import zlib
 from array import array
-from collections import OrderedDict, deque
+from collections import OrderedDict
 from functools import partial
-from itertools import groupby
-from operator import itemgetter
 from pathlib import Path
 from typing import Any, Sequence
 
 from ..core import paths
+from ..core.store import append_log
+from . import rights as rights_mod
 from .calendar import TradingCalendar, fmt_date, to_date
 from .pack import Bar
 
@@ -52,6 +71,8 @@ CALENDAR_JSON = "calendar.json"
 META_JSON = "meta.json"
 BARS_DIR = "bars"
 DAILY_DIR = "daily"
+ADJUST_DIR = rights_mod.ADJUST_DIR
+ADJUST_TABLE = rights_mod.TABLE_NAME
 
 _VERSION = 1
 _INDEX_REC = 12
@@ -63,7 +84,14 @@ _MINUTE_CACHE_CODES = 2      # 整段 5 分钟（单票 ~30 万根）
 _DAILY_CACHE_CODES = 8
 _DAY_CACHE_KEYS = 64         # 单日 5 分钟（随机开局/切周期会来回取）
 
-_FIELD_CLOSE = 5             # `Bar` 的字段序：date,time,open,high,low,close,volume,pre_close,...
+#: `Bar` 的字段序（`date,time,open,high,low,close,volume,pre_close,trading_days`）：
+#: 折算时直接按下标取，不走属性（整段 30 万根上属性访问是它的 3 倍）
+_BAR_CLOSE = 5
+_BAR_PRE_CLOSE = 7
+
+#: 已经为哪几个库喊过「没有因子表」（进程级：一局里每次取数都喊一遍等于没喊）
+_MISSING_LOGGED: set[str] = set()
+_MISSING_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------- 解码
@@ -72,6 +100,22 @@ _FIELD_CLOSE = 5             # `Bar` 的字段序：date,time,open,high,low,clos
 # 造 `Bar` 用 `tuple.__new__`（= `NamedTuple._make` 的内核，省掉长度自检）。
 _ARRAYS_OK = array("I").itemsize == 4 and array("f").itemsize == 4
 _BAR_NEW = partial(tuple.__new__, Bar)
+
+
+def _log_adjust_once(key: str, text: str) -> None:
+    """同一个库只喊一次（日志不是业务，失败也不许影响取数）。
+
+    为什么按「库路径 + 缺/坏」去重而不是按对象：一局训练里 `ResourceLibrary` 会被构造
+    好几遍（内核、门、工具各一份），按对象去重等于每遍都喊，用户看到的是刷屏。
+    """
+    with _MISSING_LOCK:
+        if key in _MISSING_LOGGED:
+            return
+        _MISSING_LOGGED.add(key)
+    try:
+        append_log(text)
+    except Exception:                                  # noqa: BLE001 — 日志失败不是业务失败
+        pass
 
 
 def _ints(payload: bytes, offset: int, count: int) -> array:
@@ -190,8 +234,15 @@ class _LruCache:
 class ResourceLibrary:
     """一个资源库目录。`find()` 找不到就返回 None，别在调用点各写一套探测。"""
 
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, adjust: bool = True) -> None:
+        """`adjust=True`（默认）= 取数是**前复权**价（产品路径，票 05）。
+
+        `adjust=False` 只给三类场合：与 v1 / 源包比**库里原始字节**的黄金用例、`tools/` 里
+        要看未复权量的工具、以及排查「是折算错了还是数据本来就这样」。产品取数**不要**用它 ——
+        8 个周期的入口只有一个（`DataPack.bars`），那里恒走复权。
+        """
         self.path = Path(path)
+        self.adjusting = bool(adjust)
         self._lock = threading.RLock()
         self._stocks: list[dict[str, str]] | None = None
         self._calendar: list[int] | None = None
@@ -204,6 +255,8 @@ class ResourceLibrary:
         self._daily_ranges: dict[str, tuple[int, int]] | None = None
         self._trade_day_last: int | None = None
         self._trade_day_loaded = False
+        self._factors: rights_mod.FactorTable | None = None
+        self._factors_loaded = False
         self._daily: _LruCache = _LruCache(_DAILY_CACHE_CODES)
         self._minute: _LruCache = _LruCache(_MINUTE_CACHE_CODES)
         self._days: _LruCache = _LruCache(_DAY_CACHE_KEYS)
@@ -253,6 +306,11 @@ class ResourceLibrary:
     @property
     def daily_dir(self) -> Path:
         return self.path / DAILY_DIR
+
+    @property
+    def adjust_table_path(self) -> Path:
+        """旁路因子表的位置（`<库>/adjust/factors.json`）；在不在都只拼路径。"""
+        return self.path / ADJUST_DIR / ADJUST_TABLE
 
     @classmethod
     def find(cls, path: Path | str | None = None,
@@ -489,59 +547,126 @@ class ResourceLibrary:
             return []
         return unpack_lib_bars(payload, lo, hi)
 
-    def daily_bars(self, code: str) -> list[Bar]:
-        """整段日线（含 `pre_close`）。库外/坏文件的票 → `[]`。"""
-        cached = self._daily.get(code)
-        if cached is not None:
-            return list(cached)
-        bars = self._decode_file(self.daily_dir / f"{code}.bin.z")
-        self._daily.put(code, bars)
-        return list(bars)
+    # -- 复权（票 05：读时折算，`adr/0023` 决定 10）---------------------
+    def factors(self) -> "rights_mod.FactorTable | None":
+        """旁路因子表（懒加载，一份库一次）；**没有表 → `None`**（= 全 1.0，不复权）。
 
-    def _daily_closes(self, code: str, lo: int | None, hi: int | None) -> dict[int, float]:
-        return {bar.date: bar.close for bar in self._decode_file(
-            self.daily_dir / f"{code}.bin.z", lo, hi) if bar.close}
+        缺表是正常降级（`adr/0023` 决定 11）：库可能是别人按旧流程建的，也可能刚删掉等重算。
+        喊一次日志（`_log_adjust_once`）是因为「静默变成不复权」才是最坏的那种错 ——
+        用户会拿复权价的形态去判断一套没复权的跳空。
+        表在但读不动（JSON 坏 / schema 不对）同样降级成 `None`：半张表折算等于第三套口径。
+        """
+        with self._lock:
+            if self._factors_loaded:
+                return self._factors
+            self._factors_loaded = True
+            if not self.adjusting:
+                # 显式关掉折算：**不读表、不喊日志**（这是调用方的选择，不是缺表）
+                self._factors = None
+                return None
+            table_path = self.adjust_table_path
+            broken = False
+            try:
+                self._factors = rights_mod.load_factor_table(table_path)
+            except rights_mod.RightsFormatError as exc:
+                self._factors = None
+                broken = True
+                _log_adjust_once(f"{self.path}|bad",
+                                 f"[WARN] 复权因子表读不动，价格按不复权处理（factor=1.0）：{exc}")
+            if self._factors is None and not broken:
+                _log_adjust_once(
+                    f"{self.path}|missing",
+                    f"[WARN] 库 {self.path} 没有可用的复权因子表"
+                    f"（{ADJUST_DIR}/{ADJUST_TABLE}），价格按 factor=1.0 处理"
+                    f"（不复权，`adr/0023` 决定 11）；要复权请跑 tools/factor_build.py")
+            return self._factors
 
-    def _scale_minutes(self, code: str, bars: list[Bar]) -> list[Bar]:
-        """把分钟价折算到与日线同一基准：`分钟 × 日收盘/当日末根收盘`（`docs/04` §10）。
+    def adjust(self) -> dict[str, Any]:
+        """价格口径自述（快照 `session.adjust` / 关于页用）：有表报基准日，没表报 `raw`。"""
+        table = self.factors()
+        if table is None:
+            return {"basis": "raw", "schema": "", "base_date": None, "codes": 0}
+        return {"basis": "qfq", "schema": table.schema,
+                "base_date": int(table.base_date), "codes": len(table.rows)}
 
-        库里分钟多半是从 5 分钟聚合出来的日线，比例恒为 1.0（实测 sh600000 全部
-        6215 天都是 1.0）—— **比例全是 1 就不重建任何 bar**，不为折算多付一遍拷贝；
-        少数（qfq 缓存的 30 只）才真折算。取不到因子的日子保持原值，不编因子。
+    def _adjust_bars(self, code: str, bars: list[Bar]) -> list[Bar]:
+        """把一段**未复权** bars 折算成前复权价（本层唯一的折算点）。
 
-        「当日末根」用 `groupby`+`deque(maxlen=1)` 取（C 级消费分组）：整段 298,172
-        根上逐根 `for b in bars` 要 111 ms，这个写法 ~15 ms。
+        三条口径（`adr/0023` 决定 1/9/10）：
+
+        * 因子是**按日**的：同一交易日恒定，所以只在「日期变了」时查一次（O(断点) 而不是
+          O(根)），整段 29.8 万根 5 分钟实测 ~0.35 s；
+        * `open/high/low/close` 与 `pre_close` 走**同一个按日因子序列**（`volume` 不动 ——
+          不提供量能因子）。`pre_close` 取的是**它自己那一天**（= 上一根）的因子：昨收属于
+          上一交易日，除权日那天的昨收必须跟着上一交易日折，否则「昨收 20.00 / 今收 10.00」
+          会在除权日造出一个假的 −50% 跌停。涨跌停判据用的正是这两根的比值
+          （`domain/trading.py::limit_prices`），所以公式一个字不用改；
+        * 因子全 1.0（没表 / 表里没这只票 / 这只票没除权）→ **原样返回**，一根都不重建：
+          没有除权的票走这条，等于没接复权（同一份对象、缓存命中不变）。
+
+        **数据包那条路不调这个**（`data/filepack.py`）：包里已经是复权价（票 11 打包时折的），
+        再折一次就是 f(价) 两次方，历史段被多乘一倍。这里只服务资源库目录这一侧。
         """
         if not bars:
             return bars
-        closes = self._daily_closes(code, bars[0].date, bars[-1].date)
-        last_close: dict[int, float] = {}
-        for day, group in groupby(bars, key=itemgetter(0)):
-            last = deque(group, maxlen=1)[0]        # 升序遍历，留下的就是末根
-            if last[_FIELD_CLOSE]:
-                last_close[day] = last[_FIELD_CLOSE]
-        ratios: dict[int, float] = {}
-        changed = False
-        for day, minute_close in last_close.items():
-            daily_close = closes.get(day)
-            if daily_close and minute_close:
-                ratio = daily_close / minute_close
-                ratios[day] = ratio
-                if abs(ratio - 1.0) > 1e-9:
-                    changed = True
-        if not changed:
+        table = self.factors()
+        if table is None:
             return bars
-        out: list[Bar] = []
+        row = table.row(code)
+        if row is None or row.events == 0:
+            return bars
+        # 1) 铺出「每根一个因子」：日期变了才查表（同一交易日恒定），全 1 就原样返回
+        per_bar: list[float] = []
+        push = per_bar.append
+        day = -1
+        face = 1.0
+        scaled = False
         for bar in bars:
-            ratio = ratios.get(bar.date, 1.0)
-            out.append(bar if ratio == 1.0 else bar._replace(
-                open=bar.open * ratio, high=bar.high * ratio,
-                low=bar.low * ratio, close=bar.close * ratio))
+            if bar[0] != day:
+                day = bar[0]
+                face = row.factor(day)
+                if face != 1.0:
+                    scaled = True
+            push(face)
+        if not scaled:
+            return bars
+        # 2) 逐根乘（`tuple.__new__` 直接造 `Bar`：30 万根上比 `_replace` 快一倍）。
+        #    `pre_close` 用的是**它自己那一天**的因子（= 上一根的因子），不是这一根的：
+        #    昨收属于上一交易日，除权日那天的昨收必须跟着上一交易日一起折，否则
+        #    「昨收 20.00 / 今收 10.00」会在除权日造出一个假的 −50% 跌停（涨跌停判据正是
+        #    用这一对数的比值，`trading.limit_prices`）。序列首根没有上一根，`pre_close` 原样。
+        out: list[Bar] = []
+        append = out.append
+        pre_face = 1.0
+        for bar, face in zip(bars, per_bar):
+            pre_close = bar[_BAR_PRE_CLOSE]
+            if pre_close and pre_face != 1.0:
+                pre_close *= pre_face
+            if face == 1.0 and pre_face == 1.0:
+                append(bar)
+            else:
+                append(_BAR_NEW((bar[0], bar[1], bar[2] * face, bar[3] * face,
+                                 bar[4] * face, bar[_BAR_CLOSE] * face, bar[6],
+                                 pre_close, bar[8])))
+            pre_face = face
         return out
+
+    def daily_bars(self, code: str) -> list[Bar]:
+        """整段**前复权**日线（`pre_close` 同因子）。库外/坏文件的票 → `[]`。"""
+        cached = self._daily.get(code)
+        if cached is not None:
+            return list(cached)
+        bars = self._adjust_bars(code, self._decode_file(self.daily_dir / f"{code}.bin.z"))
+        self._daily.put(code, bars)
+        return list(bars)
+
 
     def minute_bars(self, code: str, day: Any = None,
                     start: Any = None, end: Any = None) -> list[Bar]:
-        """5 分钟 K。`day` 给一天 → 只解那一天；`start`/`end` 给区间 → 只解那一段。"""
+        """5 分钟 K（**前复权**，与日线同一个按日因子）。
+
+        `day` 给一天 → 只解那一天；`start`/`end` 给区间 → 只解那一段。
+        """
         if day is not None:
             lo = hi = to_date(day)
         else:
@@ -550,7 +675,7 @@ class ResourceLibrary:
             cached = self._minute.get(code)
             if cached is not None:
                 return list(cached)
-            bars = self._scale_minutes(
+            bars = self._adjust_bars(
                 code, self._decode_file(self.bars_dir / f"{code}.bin.z"))
             self._minute.put(code, bars)
             return list(bars)
@@ -558,7 +683,7 @@ class ResourceLibrary:
         cached = self._days.get(key)
         if cached is not None:
             return list(cached)
-        bars = self._scale_minutes(
+        bars = self._adjust_bars(
             code, self._decode_file(self.bars_dir / f"{code}.bin.z", lo, hi))
         self._days.put(key, bars)
         return list(bars)
@@ -595,6 +720,9 @@ class ResourceLibrary:
             self._daily_ranges = None
             self._trade_day_last = None
             self._trade_day_loaded = False
+            # 因子表也一起放掉：重算过表（`tools/factor_build.py`）之后 close() 再取就是新口径
+            self._factors = None
+            self._factors_loaded = False
 
 
 def find_resource_lib(path: Path | str | None = None,
