@@ -770,76 +770,88 @@
   function paintMarkers(list) {
     var wrap = host();
     if (!wrap) return 0;
-    Array.prototype.slice.call(wrap.querySelectorAll(".marker"))
-      .forEach(function (node) { node.remove(); });
     var g = geom;
     var rows = Array.isArray(list) ? list : [];
     var tpl = document.getElementById("tpl-marker");
     var drawn = 0;
-    if (!g || !g.n || !rows.length) {
-      wrap.setAttribute("data-markers", "0");
-      return 0;
+    /* 按 `seq` 复用已有节点，不再每帧删掉重建：4 Hz 重绘会在手指按下与抬起之间把按钮
+       换成新节点，`click` 于是不触发 —— 真机上就是「第一下点标记没反应，第二下才开」
+       （2026-12-04 平板实测：首点 `dialogs.note` 仍为 null，次点才开）。 */
+    var have = {};
+    Array.prototype.slice.call(wrap.querySelectorAll(".marker"))
+      .forEach(function (node) { have[String(node.getAttribute("data-seq") || "")] = node; });
+    if (g && g.n) {
+      /* 主图上下沿（票 03）：`priceH` 是价格轴真正用的高度，`innerH` 是三段之和 */
+      var mainTop = g.padT;
+      var mainBottom = g.padT + (g.priceH || g.innerH);
+      var span = g.maxP - g.minP;
+      rows.forEach(function (m) {
+        if (!m || m.chart_index == null) return;
+        var i = Number(m.chart_index) - g.from;
+        var price = Number(m.price);
+        if (!isFinite(i) || i < 0 || i >= g.n || !isFinite(price)) return;
+        var key = String(m.seq == null ? "" : m.seq);
+        var node = have[key];
+        if (node) {
+          delete have[key];
+        } else if (tpl && tpl.content && tpl.content.firstElementChild) {
+          node = tpl.content.firstElementChild.cloneNode(true);
+          wrap.appendChild(node);
+        } else {
+          node = document.createElement("button");
+          node.className = "marker";
+          node.setAttribute("data-id", "chart.marker");
+          node.innerHTML = '<span class="marker-dot"></span>';
+          wrap.appendChild(node);
+        }
+        /* P2-07：触摸下标记盒子是 48×48（命中垫），三角仍在正中；桌面仍是 24×24。
+           盒子和偏移必须同一处算，否则标记会从落点上偏 12px。 */
+        var half = document.body.dataset.touch === "true" ? 24 : 12;
+        var x = g.padL + g.step * i + g.step / 2;
+        var y = span > 0
+          ? mainTop + (mainBottom - mainTop) * (1 - (price - g.minP) / span)
+          : (mainTop + mainBottom) / 2;
+        var clip = "";
+        if (price > g.maxP) clip = "above";
+        else if (price < g.minP) clip = "below";
+        /* 贴边：中心再让出半个盒子，盒子才整个留在主图区内（高不够时不硬挤，居中） */
+        var lo = mainTop + half, hi = mainBottom - half;
+        y = hi > lo ? Math.min(Math.max(y, lo), hi) : (mainTop + mainBottom) / 2;
+        node.setAttribute("data-side", String(m.side || ""));
+        node.setAttribute("data-seq", String(m.seq == null ? "" : m.seq));
+        node.setAttribute("data-index", String(m.index == null ? "" : m.index));
+        node.setAttribute("data-has-reason", m.has_reason ? "1" : "0");
+        node.setAttribute("data-collapsed", m.collapsed ? "1" : "0");
+        /* `""` = 价格在可见区间里；`above`/`below` = 贴到上/下沿（小箭头指着窗口外） */
+        node.setAttribute("data-clip", clip);
+        node.classList.toggle("clipped", !!clip);
+        node.classList.toggle("has-reason", !!m.has_reason);
+        node.classList.toggle("expanded", !m.collapsed);
+        node.title = m.has_reason ? String(m.reason || "") : "添加理由";
+        /* 出窗的小箭头画在标记盒子的上/下沿（样式写在这里，不新增 `styles.css` 的规则：
+           本票的改动面只有 `chart.js`）。`data-test="marker.clip"` 是留给门与用例的读数。 */
+        var tip = node.querySelector('[data-test="marker.clip"]');
+        if (clip) {
+          if (!tip) {
+            tip = document.createElement("span");
+            tip.className = "marker-clip";
+            tip.setAttribute("data-test", "marker.clip");
+            node.appendChild(tip);
+          }
+          tip.textContent = clip === "above" ? "\u25b2" : "\u25bc";
+          tip.setAttribute("style",
+            "position:absolute;left:50%;margin-left:-4px;width:8px;font-size:8px;"
+            + "line-height:1;text-align:center;color:currentColor;pointer-events:none;"
+            + (clip === "above" ? "top:0;" : "bottom:0;"));
+        } else if (tip) {
+          tip.remove();
+        }
+        node.style.left = (x - half) + "px";
+        node.style.top = (y - half) + "px";
+        drawn += 1;
+      });
     }
-    /* 主图上下沿（票 03）：`priceH` 是价格轴真正用的高度，`innerH` 是三段之和 */
-    var mainTop = g.padT;
-    var mainBottom = g.padT + (g.priceH || g.innerH);
-    var span = g.maxP - g.minP;
-    rows.forEach(function (m) {
-      if (!m || m.chart_index == null) return;
-      var i = Number(m.chart_index) - g.from;
-      var price = Number(m.price);
-      if (!isFinite(i) || i < 0 || i >= g.n || !isFinite(price)) return;
-      var node;
-      if (tpl && tpl.content && tpl.content.firstElementChild) {
-        node = tpl.content.firstElementChild.cloneNode(true);
-      } else {
-        node = document.createElement("button");
-        node.className = "marker";
-        node.setAttribute("data-id", "chart.marker");
-        node.innerHTML = '<span class="marker-dot"></span>';
-      }
-      /* P2-07：触摸下标记盒子是 48×48（命中垫），三角仍在正中；桌面仍是 24×24。
-         盒子和偏移必须同一处算，否则标记会从落点上偏 12px。 */
-      var half = document.body.dataset.touch === "true" ? 24 : 12;
-      var x = g.padL + g.step * i + g.step / 2;
-      var y = span > 0
-        ? mainTop + (mainBottom - mainTop) * (1 - (price - g.minP) / span)
-        : (mainTop + mainBottom) / 2;
-      var clip = "";
-      if (price > g.maxP) clip = "above";
-      else if (price < g.minP) clip = "below";
-      /* 贴边：中心再让出半个盒子，盒子才整个留在主图区内（高不够时不硬挤，居中） */
-      var lo = mainTop + half, hi = mainBottom - half;
-      y = hi > lo ? Math.min(Math.max(y, lo), hi) : (mainTop + mainBottom) / 2;
-      node.setAttribute("data-side", String(m.side || ""));
-      node.setAttribute("data-seq", String(m.seq == null ? "" : m.seq));
-      node.setAttribute("data-index", String(m.index == null ? "" : m.index));
-      node.setAttribute("data-has-reason", m.has_reason ? "1" : "0");
-      node.setAttribute("data-collapsed", m.collapsed ? "1" : "0");
-      /* `""` = 价格在可见区间里；`above`/`below` = 贴到上/下沿（小箭头指着窗口外） */
-      node.setAttribute("data-clip", clip);
-      node.classList.toggle("clipped", !!clip);
-      node.classList.toggle("has-reason", !!m.has_reason);
-      node.classList.toggle("expanded", !m.collapsed);
-      node.title = m.has_reason ? String(m.reason || "") : "添加理由";
-      /* 出窗的小箭头画在标记盒子的上/下沿（样式写在这里，不新增 `styles.css` 的规则：
-         本票的改动面只有 `chart.js`）。`data-test="marker.clip"` 是留给门与用例的读数。 */
-      if (clip) {
-        var tip = document.createElement("span");
-        tip.className = "marker-clip";
-        tip.setAttribute("data-test", "marker.clip");
-        tip.textContent = clip === "above" ? "▲" : "▼";
-        tip.setAttribute("style",
-          "position:absolute;left:50%;margin-left:-4px;width:8px;font-size:8px;"
-          + "line-height:1;text-align:center;color:currentColor;pointer-events:none;"
-          + (clip === "above" ? "top:0;" : "bottom:0;"));
-        node.appendChild(tip);
-      }
-      node.style.left = (x - half) + "px";
-      node.style.top = (y - half) + "px";
-      wrap.appendChild(node);
-      drawn += 1;
-    });
+    Object.keys(have).forEach(function (key) { have[key].remove(); });
     wrap.setAttribute("data-markers", String(drawn));
     return drawn;
   }

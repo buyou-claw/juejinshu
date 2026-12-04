@@ -749,6 +749,15 @@
     if (!node || reducedMotion()) return;
     node.classList.add("marker-enter");
     node.setAttribute("data-enter", "1");
+    /* 播完把类摘掉：节点现在**跨帧复用**（`paintMarkers` 按 `seq` 复用，不再删了重建），
+       留着类虽然不会重播，但读数是「动画还在」——摘掉之后 DOM 回到静止态，
+       `animation-name` 也就是 `none`。`once` 由 CSS 的 iteration-count 保证。 */
+    node.addEventListener("animationend", function done(ev) {
+      if (ev && ev.animationName && ev.animationName !== "marker-enter") return;
+      node.classList.remove("marker-enter");
+      node.removeAttribute("data-enter");
+      node.removeEventListener("animationend", done);
+    });
   }
 
   /* 持仓数量闪一下：颜色变一下再回来（不是把整块面板点亮）。 */

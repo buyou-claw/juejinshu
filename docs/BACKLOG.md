@@ -39,3 +39,11 @@
 - **`test_settle_ui::test_csv_button_exports_and_reports_the_path` 满载 flake**：
   满车道连发 `train.finish` 12 条全 `ok` 却没开出三选一；单跑 3.62 s 绿，基线同样红。
   不是本批引入，值得单独一张票找出等待条件。
+
+## 平板设备环（2026-12-04 上平板时记的）
+
+- **`settings.four` 在真机上红**：`settings.tab.training` 等 `aria-selected=true` 要 40 s 仍未到
+  （PC 环绿）。设备环历史上一直是「38/39，`settings.four` 待收」，本批 37/39 里也有它。
+  落点：`juejinshu/ui/screens.settings.js` 的 tab 切换；或先查设备环下切页签是否被慢帧吞掉。
+- **`theme.persist` 偶发**：设备环报 `cache/theme.json` 没落盘（同一晚另一次跑是绿的，7.8 s）。
+  先查写盘时机是不是写在了「切主题那一帧」之前。落点：`juejinshu/kernel/providers/settings.py`。
