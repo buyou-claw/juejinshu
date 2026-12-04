@@ -16,8 +16,10 @@ python analysis\\accept_v0.py --selfcheck      # 证明门有牙齿：故意改�
 4. 存档保存 → 退出（关内核重起）→ 续训；导出 CSV；
 5. 存档包导出 → 导入 → 统计一致；
 6. 日夜切换、调色改一项后重启仍生效、平板尺寸下 12 个按钮 ≥64dp；
-7. **覆盖判据**：`docs/03` §14 的 31 个行键 + 7 个流程键（+ `docs/01` §4「画线」的正向判据
-   `menu.draw` = 39）每一条都要有实测结果，缺键即红。
+7. **除权日交易**（票 06）：复权价下涨跌是真涨跌、除权日开空不被判跌停、持仓跨除权日权益到分不变形
+   （自带夹具库 + 自己的宿主：随机开局的窗口里不会正好有除权日）；
+8. **覆盖判据**：`docs/03` §14 的 32 个行键 + 7 个流程键（+ `docs/01` §4「画线」的正向判据
+   `menu.draw` = 40）每一条都要有实测结果，缺键即红。
 
 规矩：全程**真实输入**驱动真窗口（`app.click` / CDP 键盘 / 真滚轮 / 真右键 / 真文件选择），
 断言走 `data-test` 文本 + 快照状态 + DOM 几何，**不靠坐标猜元素**。
@@ -46,11 +48,12 @@ if str(ROOT) not in sys.path:
 
 import juejinshu
 from analysis import cdp, uiapp  # noqa: E402
+from analysis import exrights_lib  # noqa: E402
 from juejinshu.domain import archive as archive_mod  # noqa: E402
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
 #: 报告落点的环境变量（票 05）：**没给 `--json` 时**才生效。为什么要有这一层：
-#: 39 步门会从两条路被起 —— `gate.py --lane e2e` 要写默认那份（报告入库、`docs/05` §12.8
+#: 40 步门会从两条路被起 —— `gate.py --lane e2e` 要写默认那份（报告入库、`docs/05` §12.8
 #: 都指着它），而 `analysis/tests/test_accept_run.py` 从用例里再起一遍门时不该踩同一个文件
 #: （谁后跑谁盖掉，还得每次 `git checkout -- analysis/reports` 清脏）。`e2e` 步会把这个变量
 #: 从子进程环境里摘掉，所以它只影响「显式设了它的那一次」。
@@ -64,13 +67,14 @@ PERIOD_LABELS = {"5m": "5分", "15m": "15分", "30m": "30分", "60m": "60分",
 FLOW_KEYS = ("flow.random_start", "settle.full_stats", "settle.jump",
              "archive.pack", "theme.daynight", "theme.persist", "ui.tablet_buttons")
 
-#: `docs/03` §14 的 31 个行键（逐字，顺序即文档顺序）
+#: `docs/03` §14 的 32 个行键（逐字，顺序即文档顺序）
 COVERAGE_KEYS = (
     "start.entry", "start.params", "start.span", "start.blind",
     "chart.daily", "chart.periods", "chart.indicators",
     "trade.four_way", "live.position", "replay.play", "chart.zoom",
     "session.expiry", "session.finish", "nav.back", "note.reason",
-    "menu.annotation", "menu.rulers", "menu.stop", "menu.indicator_params",
+    "trade.exrights", "menu.annotation", "menu.rulers", "menu.stop",
+    "menu.indicator_params",
     "menu.overlay", "menu.chart_settings", "csv.export",
     "tools.trade_history", "settle.summary", "tools.journal", "archive.list",
     "tools.orig_detail", "archive.resume", "archive.delete", "settings.four",
@@ -1773,6 +1777,198 @@ def step_ui_tablet_buttons(g: Gate) -> str:
         return detail
 
 
+def _order_on(app: uiapp.App, side_id: str, qty: int) -> None:
+    """在**任意一条** UI 车道上下一单（票 06 的除权日那一步有自己的夹具库与宿主）。"""
+    app.click(side_id)
+    expect(app.wait_until(lambda: app.visible("order.dialog"), timeout=30),
+           "%s：期望 order.dialog 弹出" % side_id)
+    app.fill("order.qty", str(qty))
+    app.click("order.submit")
+    if not app.wait_until(lambda: not app.visible("order.dialog"), timeout=30):
+        raise StepFail("%s：提交后 order.dialog 没关（多半被内核拒了：%r）"
+                       % (side_id, txt(app, "order.error") if app.exists("order.error") else ""))
+
+
+def _home_ready(app: uiapp.App, timeout: float = 120.0) -> bool:
+    """首页就绪：`train.start` 可点、数据条说「资源库就绪」（与 `start.entry` 同一条判据）。"""
+    return app.wait_until(
+        lambda: app.eval_js(
+            "(() => { const b = document.querySelector('[data-id=\"train.start\"]');"
+            " const d = document.querySelector('[data-test=\"data.summary\"]');"
+            " if (!b || !d) return false;"
+            " return b.disabled === false"
+            " && (d.textContent || '').indexOf('资源库就绪') >= 0; })()"), timeout=timeout)
+
+
+def _pin_start_params(app: uiapp.App) -> None:
+    """把开局参数钉成「本金 10 万 / 跨度 313 / 开做空」（票 06 的期望值就按这三个写死）。"""
+    app.click("train.chip.cash")
+    expect(app.wait_for("train.cash.100000", 30), "点 train.chip.cash 后资金面板没展开")
+    app.click("train.cash.100000")
+    expect(app.wait_until(lambda: "100,000" in txt(app, "start.cash"), timeout=30),
+           "start.cash：期望含「100,000」，实际 %r" % txt(app, "start.cash"))
+    app.click("train.chip.cash")
+    app.click("train.chip.span")
+    expect(app.wait_for("train.span.313", 30), "点 train.chip.span 后跨度面板没展开")
+    app.click("train.span.313")
+    expect(app.wait_until(lambda: "313 个交易日" in txt(app, "start.span"), timeout=30),
+           "start.span：期望「313 个交易日」，实际 %r" % txt(app, "start.span"))
+    app.click("train.chip.span")
+    app.click("train.chip.short")
+    expect(app.wait_for("train.toggle.short", 30), "点 train.chip.short 后做空面板没展开")
+    app.settle()          # 面板刚展开，开关状态要一拍才写进 DOM（docs/05 §6）
+    if app.attr("train.toggle.short", "aria-pressed") != "true":
+        app.click("train.toggle.short")
+        expect(app.wait_until(
+            lambda: app.attr("train.toggle.short", "aria-pressed") == "true", timeout=30),
+            "train.toggle.short：期望 aria-pressed=true（除权日四向要开空）")
+    app.click("train.chip.short")
+    expect(app.wait_until(lambda: "开启" in txt(app, "start.short"), timeout=30),
+           "start.short：期望「开启」，实际 %r" % txt(app, "start.short"))
+
+
+def _start_fixture(app: uiapp.App, where: str) -> dict[str, Any]:
+    """在夹具库上开一局，返回那一局的快照（窗口与除权日都是定死的）。"""
+    app.click("train.start")
+    expect(app.wait_until(lambda: app.snapshot().get("phase") == "training", 60),
+           "%s：train.start 后 60s 没进 training（phase=%r）"
+           % (where, app.snapshot().get("phase")))
+    expect(wait_screen(app, "live", 30), "%s：开局后没到实战屏（screen=%r）" % (where, screen(app)))
+    return app.snapshot()
+
+
+def _abandon(app: uiapp.App) -> None:
+    """回主界面 → 确认框选「放弃」（第二局要用同一个夹具重新开）。"""
+    app.click("nav.back")
+    expect(app.wait_until(lambda: app.visible("confirm.dialog"), timeout=30),
+           "nav.back：期望弹 confirm.dialog")
+    app.click("confirm.abandon")
+    expect(app.wait_until(lambda: app.snapshot().get("phase") == "idle", timeout=30),
+           "confirm.abandon 后 phase 期望 idle，实际 %r" % app.snapshot().get("phase"))
+
+
+def step_trade_exrights(g: Gate) -> str:
+    """§1 除权日交易（票 06）：复权价下「涨跌是真涨跌、开空不被判跌停、权益到分不变形」。
+
+    为什么这一步自带夹具库与宿主：随机开局的窗口里不会正好有除权日，而这一步要判的正是
+    **除权日那一天**的行为。夹具（`analysis/exrights_lib.py`）把三件事定死：
+
+    * 跨度 313 + 400 根 → `blind.pick` 的起点恒为 122、窗口 278 根、除权日恒是窗口第 2 根；
+    * 未复权 20.00 → 10.25（**−48.75%**，票面那个「假跌」的形状），因子 0.5 → 复权后
+      10.00 → 10.25（**+2.50%**）；
+    * 本金 10 万、100 股：跨除权日权益 **100022.00**；多空各 100 股的对冲仓 **99994.00**。
+
+    判据（票面三条 + `docs/04` §2）：状态条的 `change_pct` 是 +2.50% 而不是 −48.75%；
+    除权日四向各下一笔都成交（开空不再被判跌停）；持仓跨过除权日的权益与真实收益率一致。
+    """
+    lib = exrights_lib.build(g.root.parent / (g.root.name + "-exrights-lib"))
+    root = g.root.parent / (g.root.name + "-exrights-run")
+    with uiapp.App(root=root, resource_lib=lib, seed=g.seed, window_size=(1440, 900),
+                   timeout=120.0, keep=g.app.keep) as app:
+        expect(_home_ready(app, 120), "除权日夹具：120s 内首页没就绪（data.summary=%r，日志尾：%r）"
+               % (txt(app, "data.summary") if app.exists("data.summary") else "",
+                  app._kernel_log_tail(400)))                          # noqa: SLF001 — 起不来时要点名
+        _pin_start_params(app)
+
+        # ---- 第一局：多头跨过除权日（权益到分）--------------------------
+        snap = _start_fixture(app, "除权日夹具·第一局")
+        expect(snap["session"]["total"] == exrights_lib.WINDOW_TOTAL,
+               "session.total：期望 %d（跨度 313 + 400 根的确定性窗口），实际 %r"
+               % (exrights_lib.WINDOW_TOTAL, snap["session"]["total"]))
+        expect((snap["session"].get("adjust") or {}).get("basis") == "qfq",
+               "session.adjust.basis：期望 qfq（读到了因子表），实际 %r"
+               % (snap["session"].get("adjust"),))
+        expect(snap["session"]["symbol"] is None
+               and str(snap["session"]["symbol_label"]).startswith("GP"),
+               "双盲：期望 symbol=null、假名 GP 开头，实际 %r / %r"
+               % (snap["session"]["symbol"], snap["session"]["symbol_label"]))
+        expect(snap["session"]["bar"]["close"] == exrights_lib.ADJ_BEFORE,
+               "第 1 根收盘：期望 %r（除权前的复权价），实际 %r"
+               % (exrights_lib.ADJ_BEFORE, snap["session"]["bar"]["close"]))
+
+        _order_on(app, "order.buy", exrights_lib.LOT)
+        expect(app.wait_until(
+            lambda: abs(float(app.snapshot()["account"]["cash"]) - exrights_lib.CASH_AFTER_BUY)
+            < 1e-9, timeout=30),
+            "买开 100 股后 account.cash：期望 %r，实际 %r"
+            % (exrights_lib.CASH_AFTER_BUY, app.snapshot()["account"]["cash"]))
+        snap = app.snapshot()
+        expect(abs(float(snap["account"]["equity"]) - exrights_lib.EQUITY_AFTER_BUY) < 1e-9,
+               "除权日前夜 equity：期望 %r，实际 %r"
+               % (exrights_lib.EQUITY_AFTER_BUY, snap["account"]["equity"]))
+        expect(wait_text(app, "account.cash", lambda text: text == "¥98,997.00",
+                         timeout=30),
+               "account.cash 文本：期望 ¥98,997.00，实际 %r" % txt(app, "account.cash"))
+
+        app.click("replay.next")
+        expect(app.wait_until(lambda: int(app.snapshot()["session"]["index"]) == 1, timeout=30),
+               "replay.next：期望走到窗口第 2 根（除权日），实际 %r"
+               % (app.snapshot()["session"].get("index"),))
+        expect(wait_text(app, "status.change_pct",
+                         lambda text: text == "+2.50%", timeout=30),
+               "status.change_pct：期望「+2.50%%」（复权后的真涨跌），实际 %r"
+               % txt(app, "status.change_pct"))
+        snap = app.snapshot()
+        bar = snap["session"]["bar"]
+        expect(bar["close"] == exrights_lib.ADJ_ON_EVENT
+               and bar["prev_close"] == exrights_lib.ADJ_BEFORE,
+               "除权日那根：期望 前收 %r / 收盘 %r，实际 %r / %r"
+               % (exrights_lib.ADJ_BEFORE, exrights_lib.ADJ_ON_EVENT,
+                  bar["prev_close"], bar["close"]))
+        expect(bar["change_pct"] == exrights_lib.EVENT_CHANGE_PCT,
+               "session.bar.change_pct：期望 %r（复权口径），实际 %r"
+               % (exrights_lib.EVENT_CHANGE_PCT, bar["change_pct"]))
+        expect(abs(float(snap["account"]["equity"]) - exrights_lib.EQUITY_ON_EVENT) < 1e-9,
+               "跨除权日 equity：期望 %r（本金 10 万 + 100 股），实际 %r"
+               % (exrights_lib.EQUITY_ON_EVENT, snap["account"]["equity"]))
+        expect(wait_text(app, "stats.float_pnl",
+                         lambda text: text.startswith("+¥22.00"), timeout=30),
+               "stats.float_pnl：期望 «+¥22.00 …»（100 × (10.25 − 10.03)），实际 %r"
+               % txt(app, "stats.float_pnl"))
+        app.settle()
+        expect(not any("-48.75" in line for line in body_text(app).splitlines()),
+               "状态条/正文里还出现了未复权的 −48.75%（复权口径没生效）")
+        first_equity = snap["account"]["equity"]
+
+        # ---- 第二局：多空各 100 股跨过除权日 + 四向各下一笔 -------------
+        _abandon(app)
+        snap = _start_fixture(app, "除权日夹具·第二局")
+        expect(snap["session"]["total"] == exrights_lib.WINDOW_TOTAL,
+               "第二局 session.total：期望 %d，实际 %r"
+               % (exrights_lib.WINDOW_TOTAL, snap["session"]["total"]))
+        _order_on(app, "order.buy", exrights_lib.LOT)
+        _order_on(app, "order.short", exrights_lib.LOT)
+        expect(app.wait_until(
+            lambda: abs(float(app.snapshot()["account"]["cash"]) - exrights_lib.CASH_AFTER_HEDGE)
+            < 1e-9, timeout=30),
+            "多空各 100 股后 account.cash：期望 %r，实际 %r"
+            % (exrights_lib.CASH_AFTER_HEDGE, app.snapshot()["account"]["cash"]))
+        app.click("replay.next")
+        expect(app.wait_until(lambda: int(app.snapshot()["session"]["index"]) == 1, timeout=30),
+               "第二局 replay.next：期望走到除权日，实际 %r"
+               % (app.snapshot()["session"].get("index"),))
+        expect(app.wait_until(
+            lambda: abs(float(app.snapshot()["account"]["equity"])
+                        - exrights_lib.EQUITY_ON_EVENT_HEDGE) < 1e-9, timeout=30),
+            "对冲仓跨除权日 equity：期望 %r（两腿同因子，一分不动），实际 %r"
+            % (exrights_lib.EQUITY_ON_EVENT_HEDGE, app.snapshot()["account"]["equity"]))
+        actions = []
+        for side_id in ("order.sell", "order.cover", "order.buy", "order.short"):
+            before = len(app.snapshot()["trades"])
+            _order_on(app, side_id, exrights_lib.LOT)
+            expect(app.wait_until(
+                lambda: len(app.snapshot()["trades"]) == before + 1, timeout=30),
+                "%s：除权日这一单没成交（order.error=%r）"
+                % (side_id, txt(app, "order.error") if app.exists("order.error") else ""))
+            actions.append(str(app.snapshot()["trades"][-1]["action"]))
+        expect(actions == ["卖平仓", "买平仓", "买开仓", "卖开仓"],
+               "除权日四向动作：期望 卖平仓/买平仓/买开仓/卖开仓，实际 %r" % (actions,))
+        return ("除权日：change_pct +2.50%%（未复权 −48.75%%）｜开空通过｜四向 %s｜"
+                "跨除权日 equity %.2f（对冲 %.2f）"
+                % ("→".join(actions), float(first_equity),
+                   exrights_lib.EQUITY_ON_EVENT_HEDGE))
+
+
 #: 执行顺序：先首页（开局前的四步），再一局，再结算/存档，最后外壳与主题
 SEQUENCE: tuple[tuple[str, Callable[[Gate], str], tuple[str, ...]], ...] = (
     ("start.entry", step_start_entry, ()),
@@ -1815,6 +2011,8 @@ SEQUENCE: tuple[tuple[str, Callable[[Gate], str], tuple[str, ...]], ...] = (
     ("theme.daynight", step_theme_daynight, ("shell.route",)),
     ("theme.persist", step_theme_persist, ("theme.daynight",)),
     ("ui.tablet_buttons", step_ui_tablet_buttons, ("flow.random_start",)),
+    # 票 06：除权日交易（自带夹具库 + 自己的宿主，与上面那一局互不干扰）
+    ("trade.exrights", step_trade_exrights, ()),
 )
 
 
@@ -1928,7 +2126,7 @@ def build_driver(*, root: str | Path, resource_lib: str | Path | None, seed: int
                  keep: bool, device: dict[str, Any] | None = None) -> Any:
     """这一趟由谁跑页面：PC（默认）还是平板的调试壳（`--device`，内嵌内核）。
 
-    两条路的面**一模一样**（`uiapp.App` 的那个面）：39 步一行不改，只换宿主。
+    两条路的面**一模一样**（`uiapp.App` 的那个面）：40 步一行不改，只换宿主。
     设备驱动是 `analysis/device_app.py` 的 `DeviceApp` —— 同接口、惰性构造（`__enter__` 才起壳）。
     """
     if device is not None:
@@ -1966,11 +2164,11 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
              ) -> tuple[int, dict[str, Any]]:
     """跑一遍门。`only_until` / `mutate` 只给 `--selfcheck` 用。
 
-    真门永远跑全部 39 步、不改任何断言（`only_until=None, mutate=None`）。
+    真门永远跑全部 40 步、不改任何断言（`only_until=None, mutate=None`）。
     selfcheck 用 `mutate` 把一条断言故意改坏、用 `only_until` 跑到那里就收工 ——
     机制一模一样（同一条 `run_gate`、同一份报告、同一个退出码），只是省两分钟。
 
-    `device` 给了就在平板的调试壳里跑（P3b 票 07）：同一条 39 步、同一份断言，
+    `device` 给了就在平板的调试壳里跑（P3b 票 07）：同一条 40 步、同一份断言，
     只是宿主换成了「WebView + 内嵌 CPython」（`device_app.DeviceApp`）。
     """
     resolved_seed = int(seed) if seed is not None else random.SystemRandom().randint(1, 2 ** 31 - 1)
@@ -1988,7 +2186,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     }
     print("[%s] seed=%d 资源库=%s 临时根=%s%s" % (
         title, resolved_seed, lib, root,
-        "（设备：调试壳 + 内嵌内核，39 步不改）" if device is not None else ""))
+        "（设备：调试壳 + 内嵌内核，40 步不改）" if device is not None else ""))
     try:
         with build_driver(root=root, resource_lib=lib, seed=resolved_seed,
                           keep=keep, device=device) as app:
@@ -2059,7 +2257,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     early = report.get("early_reads") or []
     if env_keys and not report["steps"]:
         # **一步都没跑**且是环境问题（设备没连 / APK 没装）：退出 2。
-        # 不能交给 `decide`：那 39 行全是「缺项」，会被读成产品红（本轮新增的 `--device` 路径）。
+        # 不能交给 `decide`：那 40 行全是「缺项」，会被读成产品红（本轮新增的 `--device` 路径）。
         report["ok"], report["verdict"] = False, "env"
     else:
         report["ok"], report["verdict"] = decide(product_missing=product_missing,
@@ -2113,7 +2311,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--selfcheck", action="store_true",
                         help="证明门有牙齿：故意改坏一条断言，必须变红")
     parser.add_argument("--device", action="store_true",
-                        help="在真平板的调试壳里跑这 39 步（P3b 票 07：**内嵌内核**，"
+                        help="在真平板的调试壳里跑这 40 步（P3b 票 07：**内嵌内核**，"
                              "`am start` 不带 `-e url`；同一条门、同一份断言，只换宿主）。"
                              "配 --adb / --serial；报告默认落 accept_v0-embedded.json")
     parser.add_argument("--adb", default=None, help="（--device）adb 可执行文件")
