@@ -1,0 +1,4132 @@
+{
+ "name": "data-quality",
+ "version": 1,
+ "generated_at": "2026-12-05T04:31:22",
+ "lib": {
+  "label": "<resource_lib>",
+  "minute_total_before": 701558428,
+  "minute_total_after": 701552622,
+  "daily_total_before": 14627236,
+  "daily_total_after": 14627092
+ },
+ "policy": {
+  "f1": "min(|进入收益|, |离开收益|) > 50%，且 |前后邻根直接涨跌| <= max(20%, 3×该票日收益中位数)",
+  "f2": "close > max(1000, 20×该票日收盘中位数)（成段指数残根）",
+  "whole": "当日中位价 > max(1000, 20×全历史中位) 或 < 全历史中位/20，或当日中位与前后邻日都不衔接 → 整日剔除",
+  "partial": "当日中位可衔接，但日内有 close 偏离当日中位 2 倍的根 → 只删这些根并重算日线",
+  "saturday": "2002 年 16 个周六 + 2010-03-27 均为非交易日；交易所规则周一至周五开市（docs/09 §3）"
+ },
+ "summary": {
+  "before": {
+   "hits": 120,
+   "codes": 45,
+   "max_offset_pct": 63607.4,
+   "skipped": 1,
+   "minute_total": 701558428,
+   "daily_total": 14627236
+  },
+  "after": {
+   "hits": 0,
+   "codes": 0,
+   "max_offset_pct": 0.0,
+   "minute_total": 701552622,
+   "daily_total": 14627092,
+   "exempt_hits": 3,
+   "equation": "701558428 - 5806 = 701552622",
+   "matches_declared": true
+  },
+  "removed": {
+   "minute_bars": 5806,
+   "daily_bars": 144,
+   "whole_days": 115,
+   "partial_bars": 15,
+   "saturday_pairs": 29
+  },
+  "exempt": [
+   {
+    "code": "sz000008",
+    "date": 20180705,
+    "reason": "同号不同源的多价位混排；本票只声明豁免，不改库（见 docs/09 §4）"
+   },
+   {
+    "code": "sz000008",
+    "date": 20180717,
+    "reason": "同号不同源的多价位混排；本票只声明豁免，不改库（见 docs/09 §4）"
+   },
+   {
+    "code": "sz000008",
+    "date": 20180727,
+    "reason": "同号不同源的多价位混排；本票只声明豁免，不改库（见 docs/09 §4）"
+   }
+  ],
+  "equation": "701558428 - 5806 = 701552622"
+ },
+ "entries": [
+  {
+   "code": "sh600656",
+   "date": 20070704,
+   "kind": "whole",
+   "bars": 16,
+   "original_close": 1.6699999570846558,
+   "day_median": 1.6699999570846558,
+   "overall_median": 7.159999847412109,
+   "ratio": 0.2332402224405432,
+   "neighbor_median": 6.372499942779541,
+   "nb_ratio": 0.26206354995371556,
+   "pct_prev": -0.7344992103000465,
+   "pct_next": 2.257485147914105,
+   "link": -0.13513512079293544,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 16,
+    "first_close": 1.6699999570846558,
+    "last_close": 1.6699999570846558,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20020225,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1530.8399658203125,
+   "day_median": 1529.8200073242188,
+   "overall_median": 13.25,
+   "ratio": 115.4581137603184,
+   "neighbor_median": 10.452499866485596,
+   "nb_ratio": 146.3592467701781,
+   "pct_prev": 142.60600260158063,
+   "pct_next": -0.9933435239424763,
+   "link": -0.044090081965893146,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1537.93994140625,
+    "last_close": 1530.8399658203125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20020227,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1538.3199462890625,
+   "day_median": 1536.2449951171875,
+   "overall_median": 13.25,
+   "ratio": 115.94301849941037,
+   "neighbor_median": 10.202499866485596,
+   "nb_ratio": 150.57535067102825,
+   "pct_prev": 149.9636908376789,
+   "pct_next": -0.9933953922446879,
+   "link": -0.002944036722920318,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1531.3499755859375,
+    "last_close": 1538.3199462890625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20091124,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 3224.013916015625,
+   "day_median": 3347.5350341796875,
+   "overall_median": 13.25,
+   "ratio": 252.64415352299528,
+   "neighbor_median": 1629.6329860687256,
+   "nb_ratio": 2.0541649946931755,
+   "pct_prev": 125.18450145936437,
+   "pct_next": 0.020643575838996897,
+   "link": 127.78940078494676,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 3350.597900390625,
+    "last_close": 3224.013916015625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20091125,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 3290.569091796875,
+   "day_median": 3233.7459716796875,
+   "overall_median": 13.25,
+   "ratio": 244.05629974941039,
+   "neighbor_median": 1686.0500168800354,
+   "nb_ratio": 1.9179418992940662,
+   "pct_prev": 0.020643575838996897,
+   "pct_next": -0.9927884816029564,
+   "link": -0.9926396100760126,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 3241.6201171875,
+    "last_close": 3290.569091796875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100301,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 3087.842041015625,
+   "day_median": 3079.864013671875,
+   "overall_median": 13.25,
+   "ratio": 232.44256706957546,
+   "neighbor_median": 22.855000495910645,
+   "nb_ratio": 134.75668111330572,
+   "pct_prev": 136.54307064938038,
+   "pct_next": -0.9925158086769392,
+   "link": 0.02939865590123447,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 3058.7490234375,
+    "last_close": 3087.842041015625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100617,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2560.2451171875,
+   "day_median": 2575.1259765625,
+   "overall_median": 13.25,
+   "ratio": 194.34913030660377,
+   "neighbor_median": 17.399999618530273,
+   "nb_ratio": 147.99574902404586,
+   "pct_prev": 148.28543289419085,
+   "pct_next": -0.9932350228583384,
+   "link": 0.009912541112261142,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2586.218994140625,
+    "last_close": 2560.2451171875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100630,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2398.3701171875,
+   "day_median": 2398.35205078125,
+   "overall_median": 13.25,
+   "ratio": 181.00770194575472,
+   "neighbor_median": 1205.495964050293,
+   "nb_ratio": 1.9895147908443693,
+   "pct_prev": 135.97144979081799,
+   "pct_next": -0.01024784491095232,
+   "link": 134.56778761613342,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2409.7060546875,
+    "last_close": 2398.3701171875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100701,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2373.7919921875,
+   "day_median": 2393.1019287109375,
+   "overall_median": 13.25,
+   "ratio": 180.61146631780662,
+   "neighbor_median": 2382.13525390625,
+   "nb_ratio": 1.0046037162611587,
+   "pct_prev": -0.01024784491095232,
+   "pct_next": 0.0038372724942743464,
+   "link": -0.006449896190080295,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2403.9150390625,
+    "last_close": 2373.7919921875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100702,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2382.90087890625,
+   "day_median": 2365.91845703125,
+   "overall_median": 13.25,
+   "ratio": 178.5598835495283,
+   "neighbor_median": 2375.9134521484375,
+   "nb_ratio": 0.9957931989870467,
+   "pct_prev": 0.0038372724942743464,
+   "pct_next": -0.007954110718434437,
+   "link": -0.004147360314436299,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2374.445068359375,
+    "last_close": 2382.90087890625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100705,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2363.947021484375,
+   "day_median": 2358.7249755859375,
+   "overall_median": 13.25,
+   "ratio": 178.01697928950472,
+   "neighbor_median": 2378.678955078125,
+   "nb_ratio": 0.9916113187744026,
+   "pct_prev": -0.007954110718434437,
+   "pct_next": 0.019237762254373125,
+   "link": 0.011130632244992444,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2344.60009765625,
+    "last_close": 2363.947021484375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100706,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2409.424072265625,
+   "day_median": 2391.439453125,
+   "overall_median": 13.25,
+   "ratio": 180.48599646226415,
+   "neighbor_median": 2382.8710327148438,
+   "nb_ratio": 1.0035958389239363,
+   "pct_prev": 0.019237762254373125,
+   "pct_next": 0.004852973467121879,
+   "link": 0.024184096071282468,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2362.381103515625,
+    "last_close": 2409.424072265625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100707,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2421.116943359375,
+   "day_median": 2407.01708984375,
+   "overall_median": 13.25,
+   "ratio": 181.66166715801887,
+   "neighbor_median": 2404.574951171875,
+   "nb_ratio": 1.0010156217716086,
+   "pct_prev": 0.004852973467121879,
+   "pct_next": -0.002464581907945962,
+   "link": 0.002376431008569213,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2402.35888671875,
+    "last_close": 2421.116943359375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100708,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2415.14990234375,
+   "day_median": 2417.71044921875,
+   "overall_median": 13.25,
+   "ratio": 182.4687131485849,
+   "neighbor_median": 2426.53955078125,
+   "nb_ratio": 0.9963614433732773,
+   "pct_prev": -0.002464581907945962,
+   "pct_next": 0.023093056586363625,
+   "link": 0.020571559948955764,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2424.533935546875,
+    "last_close": 2415.14990234375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100709,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2470.923095703125,
+   "day_median": 2446.06201171875,
+   "overall_median": 13.25,
+   "ratio": 184.60845371462264,
+   "neighbor_median": 2452.8937377929688,
+   "nb_ratio": 0.997214829990815,
+   "pct_prev": 0.023093056586363625,
+   "pct_next": 0.008011144462335862,
+   "link": 0.031289202861089827,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2410.47412109375,
+    "last_close": 2470.923095703125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100712,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2490.718017578125,
+   "day_median": 2488.0770263671875,
+   "overall_median": 13.25,
+   "ratio": 187.7793982163915,
+   "neighbor_median": 2448.4120483398438,
+   "nb_ratio": 1.016200287061256,
+   "pct_prev": 0.008011144462335862,
+   "pct_next": -0.01623312178291647,
+   "link": -0.008352023204258208,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2459.653076171875,
+    "last_close": 2490.718017578125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100713,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2450.285888671875,
+   "day_median": 2450.7620849609375,
+   "overall_median": 13.25,
+   "ratio": 184.96317622346697,
+   "neighbor_median": 2481.9077758789062,
+   "nb_ratio": 0.9874509072332717,
+   "pct_prev": -0.01623312178291647,
+   "pct_next": 0.008225184182609535,
+   "link": -0.008141458016830305,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2460.60205078125,
+    "last_close": 2450.285888671875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100714,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2470.43994140625,
+   "day_median": 2475.738525390625,
+   "overall_median": 13.25,
+   "ratio": 186.84819059551887,
+   "neighbor_median": 2455.6497802734375,
+   "nb_ratio": 1.0081806230182182,
+   "pct_prev": 0.008225184182609535,
+   "pct_next": -0.018675210659791608,
+   "link": -0.010603633524507994,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2464.66796875,
+    "last_close": 2470.43994140625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100715,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2424.303955078125,
+   "day_median": 2460.5374755859375,
+   "overall_median": 13.25,
+   "ratio": 185.70094155365567,
+   "neighbor_median": 2440.0607299804688,
+   "nb_ratio": 1.0083918999858796,
+   "pct_prev": -0.018675210659791608,
+   "pct_next": -1.3595235987651222e-05,
+   "link": -0.01868855200188324,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2463.242919921875,
+    "last_close": 2424.303955078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100716,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2424.27099609375,
+   "day_median": 2404.3829345703125,
+   "overall_median": 13.25,
+   "ratio": 181.46286298643867,
+   "neighbor_median": 2452.676025390625,
+   "nb_ratio": 0.9803100408205682,
+   "pct_prev": -1.3595235987651222e-05,
+   "pct_next": 0.02109908604531774,
+   "link": 0.0210852039622762,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2415.22412109375,
+    "last_close": 2424.27099609375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100719,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2475.4208984375,
+   "day_median": 2444.8145751953125,
+   "overall_median": 13.25,
+   "ratio": 184.51430756191039,
+   "neighbor_median": 2460.553955078125,
+   "nb_ratio": 0.9936033185330769,
+   "pct_prev": 0.02109908604531774,
+   "pct_next": 0.02153536074002571,
+   "link": 0.04308882321461405,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2402.06396484375,
+    "last_close": 2475.4208984375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100720,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2528.72998046875,
+   "day_median": 2516.7249755859375,
+   "overall_median": 13.25,
+   "ratio": 189.9415075913915,
+   "neighbor_median": 2489.6558227539062,
+   "nb_ratio": 1.0108726485744077,
+   "pct_prev": 0.02153536074002571,
+   "pct_next": 0.002635339696793082,
+   "link": 0.0242274534278617,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2485.757080078125,
+    "last_close": 2528.72998046875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100721,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2535.39404296875,
+   "day_median": 2534.4970703125,
+   "overall_median": 13.25,
+   "ratio": 191.28279775943398,
+   "neighbor_median": 2531.5545043945312,
+   "nb_ratio": 1.0011623553484077,
+   "pct_prev": 0.002635339696793082,
+   "pct_next": 0.010653950602091067,
+   "link": 0.013317367077833486,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2521.85693359375,
+    "last_close": 2535.39404296875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100722,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2562.406005859375,
+   "day_median": 2546.384033203125,
+   "overall_median": 13.25,
+   "ratio": 192.1799270341981,
+   "neighbor_median": 2549.663330078125,
+   "nb_ratio": 0.9987138314159699,
+   "pct_prev": 0.010653950602091067,
+   "pct_next": 0.0037550920074715943,
+   "link": 0.014449049174316553,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2531.344970703125,
+    "last_close": 2562.406005859375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100723,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2572.028076171875,
+   "day_median": 2564.82958984375,
+   "overall_median": 13.25,
+   "ratio": 193.57204451650944,
+   "neighbor_median": 2561.4517211914062,
+   "nb_ratio": 1.0013187321175714,
+   "pct_prev": 0.0037550920074715943,
+   "pct_next": 0.006475446147409025,
+   "link": 0.010254854050953721,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2562.298095703125,
+    "last_close": 2572.028076171875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100726,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2588.68310546875,
+   "day_median": 2576.5194091796875,
+   "overall_median": 13.25,
+   "ratio": 194.45429503242926,
+   "neighbor_median": 2571.7305908203125,
+   "nb_ratio": 1.0018620995435792,
+   "pct_prev": 0.006475446147409025,
+   "pct_next": -0.005143613568901473,
+   "link": 0.0012985253858390777,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2575.4130859375,
+    "last_close": 2588.68310546875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100727,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2575.367919921875,
+   "day_median": 2578.631591796875,
+   "overall_median": 13.25,
+   "ratio": 194.6137050412736,
+   "neighbor_median": 2589.084716796875,
+   "nb_ratio": 0.99596261762615,
+   "pct_prev": -0.005143613568901473,
+   "pct_next": 0.022635665205223754,
+   "link": 0.017375622521631495,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2574.822998046875,
+    "last_close": 2575.367919921875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100728,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2633.6630859375,
+   "day_median": 2601.6500244140625,
+   "overall_median": 13.25,
+   "ratio": 196.35094523879718,
+   "neighbor_median": 2611.2130737304688,
+   "nb_ratio": 0.9963376985920401,
+   "pct_prev": 0.022635665205223754,
+   "pct_next": 0.005487748579742879,
+   "link": 0.028247632624548213,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2576.322021484375,
+    "last_close": 2633.6630859375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100729,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2648.115966796875,
+   "day_median": 2643.7945556640625,
+   "overall_median": 13.25,
+   "ratio": 199.53166457841982,
+   "neighbor_median": 2616.5390625,
+   "nb_ratio": 1.0104166200133167,
+   "pct_prev": 0.005487748579742879,
+   "pct_next": -0.004007769011042384,
+   "link": 0.0014579859400023487,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2644.22705078125,
+    "last_close": 2648.115966796875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100730,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2637.5029296875,
+   "day_median": 2631.4281005859375,
+   "overall_median": 13.25,
+   "ratio": 198.59834721403303,
+   "neighbor_median": 2651.657470703125,
+   "nb_ratio": 0.9923710470372995,
+   "pct_prev": -0.004007769011042384,
+   "pct_next": 0.013275125953281286,
+   "link": 0.00921415330382569,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2634.9208984375,
+    "last_close": 2637.5029296875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100802,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2672.51611328125,
+   "day_median": 2659.5203857421875,
+   "overall_median": 13.25,
+   "ratio": 200.71851967865567,
+   "neighbor_median": 2648.7432861328125,
+   "nb_ratio": 1.0040687595758326,
+   "pct_prev": 0.013275125953281286,
+   "pct_next": -0.01703045303639683,
+   "link": -0.003981408492215066,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2639.10498046875,
+    "last_close": 2672.51611328125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100803,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2627.001953125,
+   "day_median": 2666.0584716796875,
+   "overall_median": 13.25,
+   "ratio": 201.21196012676887,
+   "neighbor_median": 2638.115966796875,
+   "nb_ratio": 1.0105918410086951,
+   "pct_prev": -0.01703045303639683,
+   "pct_next": 0.004385234475195565,
+   "link": -0.012719901090984531,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2673.8359375,
+    "last_close": 2627.001953125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100804,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2638.52197265625,
+   "day_median": 2616.7115478515625,
+   "overall_median": 13.25,
+   "ratio": 197.48766398879718,
+   "neighbor_median": 2646.1237182617188,
+   "nb_ratio": 0.9888848090483549,
+   "pct_prev": 0.004385234475195565,
+   "pct_next": -0.006732895447613352,
+   "link": -0.0023771862976524893,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2632.034912109375,
+    "last_close": 2638.52197265625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100805,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2620.757080078125,
+   "day_median": 2626.18896484375,
+   "overall_median": 13.25,
+   "ratio": 198.20294074292454,
+   "neighbor_median": 2622.300537109375,
+   "nb_ratio": 1.0014828306974537,
+   "pct_prev": -0.006732895447613352,
+   "pct_next": 0.014360357948361768,
+   "link": 0.0075307757120917085,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2635.908935546875,
+    "last_close": 2620.757080078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100806,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2658.39208984375,
+   "day_median": 2627.8895263671875,
+   "overall_median": 13.25,
+   "ratio": 198.33128500884433,
+   "neighbor_median": 2643.6442260742188,
+   "nb_ratio": 0.9940405370920781,
+   "pct_prev": 0.014360357948361768,
+   "pct_next": 0.0053193316345807595,
+   "link": 0.01975607708926108,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2617.676025390625,
+    "last_close": 2658.39208984375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100809,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2672.532958984375,
+   "day_median": 2661.0994873046875,
+   "overall_median": 13.25,
+   "ratio": 200.83769715507074,
+   "neighbor_median": 2630.227783203125,
+   "nb_ratio": 1.01173727397251,
+   "pct_prev": 0.0053193316345807595,
+   "pct_next": -0.028908542715404106,
+   "link": -0.02374298520659901,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2656.883056640625,
+    "last_close": 2672.532958984375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100810,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2595.27392578125,
+   "day_median": 2632.5660400390625,
+   "overall_median": 13.25,
+   "ratio": 198.68422943691039,
+   "neighbor_median": 2629.7160034179688,
+   "nb_ratio": 1.0010837811449562,
+   "pct_prev": -0.028908542715404106,
+   "pct_next": 0.0047097704831178255,
+   "link": -0.0243349248334771,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2670.346923828125,
+    "last_close": 2595.27392578125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100811,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2607.4970703125,
+   "day_median": 2598.33251953125,
+   "overall_median": 13.25,
+   "ratio": 196.10056751179246,
+   "neighbor_median": 2611.5455322265625,
+   "nb_ratio": 0.9949405390286084,
+   "pct_prev": 0.0047097704831178255,
+   "pct_next": -0.012280731978890458,
+   "link": -0.007628800924757928,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2600.841064453125,
+    "last_close": 2607.4970703125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100812,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2575.47509765625,
+   "day_median": 2590.5250244140625,
+   "overall_median": 13.25,
+   "ratio": 195.51132259728774,
+   "neighbor_median": 2591.791748046875,
+   "nb_ratio": 0.9995112556270128,
+   "pct_prev": -0.012280731978890458,
+   "pct_next": 0.012188759165907781,
+   "link": -0.0002416596974543772,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2583.321044921875,
+    "last_close": 2575.47509765625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100813,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2606.866943359375,
+   "day_median": 2585.2509765625,
+   "overall_median": 13.25,
+   "ratio": 195.11328125,
+   "neighbor_median": 2616.3492431640625,
+   "nb_ratio": 0.9881138702400625,
+   "pct_prev": 0.012188759165907781,
+   "pct_next": 0.021037155192298984,
+   "link": 0.03348233117638144,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2581.7109375,
+    "last_close": 2606.866943359375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100816,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2661.7080078125,
+   "day_median": 2642.1734619140625,
+   "overall_median": 13.25,
+   "ratio": 199.40931788030662,
+   "neighbor_median": 2625.8314819335938,
+   "nb_ratio": 1.0062235448439498,
+   "pct_prev": 0.021037155192298984,
+   "pct_next": 0.0038265123611813667,
+   "link": 0.02494416648786779,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2598.576904296875,
+    "last_close": 2661.7080078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100817,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2671.89306640625,
+   "day_median": 2666.4119873046875,
+   "overall_median": 13.25,
+   "ratio": 201.23864055129718,
+   "neighbor_median": 2654.6934814453125,
+   "nb_ratio": 1.0044142594771412,
+   "pct_prev": 0.0038265123611813667,
+   "pct_next": -0.002092913479934455,
+   "link": 0.0017255903219450808,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2666.3759765625,
+    "last_close": 2671.89306640625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100818,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2666.301025390625,
+   "day_median": 2667.2135009765625,
+   "overall_median": 13.25,
+   "ratio": 201.29913214917454,
+   "neighbor_median": 2673.2547607421875,
+   "nb_ratio": 0.9977401107240719,
+   "pct_prev": -0.002092913479934455,
+   "pct_next": 0.008130356741114397,
+   "link": 0.006020427127959804,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2676.574951171875,
+    "last_close": 2666.301025390625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100819,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2687.97900390625,
+   "day_median": 2680.0975341796875,
+   "overall_median": 13.25,
+   "ratio": 202.27151201356133,
+   "neighbor_median": 2661.9974975585938,
+   "nb_ratio": 1.0067994190970104,
+   "pct_prev": 0.008130356741114397,
+   "pct_next": -0.016991248471157294,
+   "link": -0.008999036641590297,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2673.778076171875,
+    "last_close": 2687.97900390625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100820,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2642.306884765625,
+   "day_median": 2656.781494140625,
+   "overall_median": 13.25,
+   "ratio": 200.51181087853774,
+   "neighbor_median": 2662.0452270507812,
+   "nb_ratio": 0.9980226733728383,
+   "pct_prev": -0.016991248471157294,
+   "pct_next": -0.0011130115073710867,
+   "link": -0.018085348523455447,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2679.639892578125,
+    "last_close": 2642.306884765625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100823,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2639.365966796875,
+   "day_median": 2643.992919921875,
+   "overall_median": 13.25,
+   "ratio": 199.5466354658019,
+   "neighbor_median": 2652.6594848632812,
+   "nb_ratio": 0.9967328769520326,
+   "pct_prev": -0.0011130115073710867,
+   "pct_next": 0.004145282657420868,
+   "link": 0.003027657402750794,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2646.537109375,
+    "last_close": 2639.365966796875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100824,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2650.306884765625,
+   "day_median": 2648.5374755859375,
+   "overall_median": 13.25,
+   "ratio": 199.88962079893867,
+   "neighbor_median": 2631.4874267578125,
+   "nb_ratio": 1.006479243888743,
+   "pct_prev": 0.004145282657420868,
+   "pct_next": -0.02027191905565917,
+   "link": -0.0162106692327324,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2630.093994140625,
+    "last_close": 2650.306884765625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100825,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2596.580078125,
+   "day_median": 2618.98193359375,
+   "overall_median": 13.25,
+   "ratio": 197.65901385613208,
+   "neighbor_median": 2625.7009887695312,
+   "nb_ratio": 0.9974410432853856,
+   "pct_prev": -0.02027191905565917,
+   "pct_next": 0.0026576799862199074,
+   "link": -0.017668115342995838,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2636.197021484375,
+    "last_close": 2596.580078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100826,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2603.48095703125,
+   "day_median": 2602.864501953125,
+   "overall_median": 13.25,
+   "ratio": 196.44260392099056,
+   "neighbor_median": 2609.1034545898438,
+   "nb_ratio": 0.9976087752956889,
+   "pct_prev": 0.0026576799862199074,
+   "pct_next": 0.0029265205894526414,
+   "link": 0.005591978330872438,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2613.013916015625,
+    "last_close": 2603.48095703125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100827,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2611.10009765625,
+   "day_median": 2599.2249755859375,
+   "overall_median": 13.25,
+   "ratio": 196.16792268573113,
+   "neighbor_median": 2625.031005859375,
+   "nb_ratio": 0.9901692474428548,
+   "pct_prev": 0.0029265205894526414,
+   "pct_next": 0.015918181337076343,
+   "link": 0.01889128681195862,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2599.389892578125,
+    "last_close": 2611.10009765625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100830,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2652.6640625,
+   "day_median": 2647.197509765625,
+   "overall_median": 13.25,
+   "ratio": 199.78849130306602,
+   "neighbor_median": 2618.51953125,
+   "nb_ratio": 1.0109519819017485,
+   "pct_prev": 0.015918181337076343,
+   "pct_next": -0.005227185376729171,
+   "link": 0.010607788675637941,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2625.760009765625,
+    "last_close": 2652.6640625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100831,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2638.798095703125,
+   "day_median": 2637.8140869140625,
+   "overall_median": 13.25,
+   "ratio": 199.08030844634433,
+   "neighbor_median": 2641.73828125,
+   "nb_ratio": 0.9985145408370731,
+   "pct_prev": -0.005227185376729171,
+   "pct_next": -0.006031539757026749,
+   "link": -0.011227197157338886,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2643.7548828125,
+    "last_close": 2638.798095703125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100901,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2622.882080078125,
+   "day_median": 2636.279052734375,
+   "overall_median": 13.25,
+   "ratio": 198.9644568101415,
+   "neighbor_median": 1327.962043762207,
+   "nb_ratio": 1.9852066292991453,
+   "pct_prev": -0.006031539757026749,
+   "pct_next": -0.9930648805479216,
+   "link": -0.9931067099966165,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2646.64208984375,
+    "last_close": 2622.882080078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20100930,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2655.657958984375,
+   "day_median": 2647.655029296875,
+   "overall_median": 13.25,
+   "ratio": 199.82302107900944,
+   "neighbor_median": 16.732499599456787,
+   "nb_ratio": 158.2342801539843,
+   "pct_prev": 162.7273780152308,
+   "pct_next": -0.9935157314762252,
+   "link": 0.06165228374434428,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2617.56298828125,
+    "last_close": 2655.657958984375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20101223,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2855.219970703125,
+   "day_median": 2870.681884765625,
+   "overall_median": 13.25,
+   "ratio": 216.6552365860849,
+   "neighbor_median": 16.40749979019165,
+   "nb_ratio": 174.9615676656421,
+   "pct_prev": 174.92236914565586,
+   "pct_next": -0.9942421247039649,
+   "link": 0.012939063323741395,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2876.3369140625,
+    "last_close": 2855.219970703125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110509,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2872.4599609375,
+   "day_median": 2875.634033203125,
+   "overall_median": 13.25,
+   "ratio": 217.0289836379717,
+   "neighbor_median": 1448.397780418396,
+   "nb_ratio": 1.9853896989350852,
+   "pct_prev": 162.7662377996027,
+   "pct_next": 0.00632700629870353,
+   "link": 163.80238781767574,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2871.989013671875,
+    "last_close": 2872.4599609375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110510,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2890.634033203125,
+   "day_median": 2879.0755615234375,
+   "overall_median": 13.25,
+   "ratio": 217.28872162441039,
+   "neighbor_median": 2881.0672607421875,
+   "nb_ratio": 0.9993086939531439,
+   "pct_prev": 0.00632700629870353,
+   "pct_next": -0.002495684768552664,
+   "link": 0.0038155313169006,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2874.626953125,
+    "last_close": 2890.634033203125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110511,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2883.419921875,
+   "day_median": 2886.50048828125,
+   "overall_median": 13.25,
+   "ratio": 217.84909345518867,
+   "neighbor_median": 2872.871826171875,
+   "nb_ratio": 1.0047439158215197,
+   "pct_prev": -0.002495684768552664,
+   "pct_next": -0.013642450676043194,
+   "link": -0.01610408818823794,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2885.011962890625,
+    "last_close": 2883.419921875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110512,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2844.0830078125,
+   "day_median": 2866.6680908203125,
+   "overall_median": 13.25,
+   "ratio": 216.35230874115567,
+   "neighbor_median": 1451.9352440834045,
+   "nb_ratio": 1.9743773715128858,
+   "pct_prev": -0.013642450676043194,
+   "pct_next": -0.9937871011402425,
+   "link": -0.993871860306492,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2860.698974609375,
+    "last_close": 2844.0830078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110525,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2741.740966796875,
+   "day_median": 2755.5465087890625,
+   "overall_median": 13.25,
+   "ratio": 207.96577424823113,
+   "neighbor_median": 17.987499713897705,
+   "nb_ratio": 153.19230313371685,
+   "pct_prev": 149.9769267529805,
+   "pct_next": -0.993511421709429,
+   "link": -0.020374390693483013,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2754.81396484375,
+    "last_close": 2741.740966796875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110817,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2601.260986328125,
+   "day_median": 2606.5584716796875,
+   "overall_median": 13.25,
+   "ratio": 196.72139408903303,
+   "neighbor_median": 16.979999542236328,
+   "nb_ratio": 153.50757019728366,
+   "pct_prev": 151.56663359103982,
+   "pct_next": -0.993568504033172,
+   "link": -0.018768311386704095,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2604.47998046875,
+    "last_close": 2601.260986328125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20110902,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2528.280029296875,
+   "day_median": 2529.4990234375,
+   "overall_median": 13.25,
+   "ratio": 190.9055866745283,
+   "neighbor_median": 16.684999465942383,
+   "nb_ratio": 151.60318276310065,
+   "pct_prev": 148.33727015491772,
+   "pct_next": -0.9934936001659934,
+   "link": -0.028352010253040794,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2546.866943359375,
+    "last_close": 2528.280029296875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20111206,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2325.905029296875,
+   "day_median": 2323.427001953125,
+   "overall_median": 13.25,
+   "ratio": 175.35298127948113,
+   "neighbor_median": 15.982500076293945,
+   "nb_ratio": 145.3731888541862,
+   "pct_prev": 144.82476847089293,
+   "pct_next": -0.9930994606250486,
+   "link": 0.006269556676566257,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2326.93603515625,
+    "last_close": 2325.905029296875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120110,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2285.743896484375,
+   "day_median": 2260.7440185546875,
+   "overall_median": 13.25,
+   "ratio": 170.62219007959905,
+   "neighbor_median": 1147.7300148010254,
+   "nb_ratio": 1.9697524586795947,
+   "pct_prev": 143.8506929761523,
+   "pct_next": -0.0042410034086319826,
+   "link": 143.23638069349772,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2230.4208984375,
+    "last_close": 2285.743896484375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120111,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2276.050048828125,
+   "day_median": 2279.780029296875,
+   "overall_median": 13.25,
+   "ratio": 172.0588701356132,
+   "neighbor_median": 2268.5269775390625,
+   "nb_ratio": 1.0049605104410175,
+   "pct_prev": -0.0042410034086319826,
+   "pct_next": -0.00045694911807214744,
+   "link": -0.00469601460393676,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2287.760009765625,
+    "last_close": 2276.050048828125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120112,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2275.010009765625,
+   "day_median": 2276.3099365234375,
+   "overall_median": 13.25,
+   "ratio": 171.7969763413915,
+   "neighbor_median": 2264.3450317382812,
+   "nb_ratio": 1.0052840466525417,
+   "pct_prev": -0.00045694911807214744,
+   "pct_next": -0.013375735275890088,
+   "link": -0.013826572363524248,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2267.860107421875,
+    "last_close": 2275.010009765625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120113,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2244.580078125,
+   "day_median": 2248.9100341796875,
+   "overall_median": 13.25,
+   "ratio": 169.72905918337264,
+   "neighbor_median": 2251.8999633789062,
+   "nb_ratio": 0.9986722637560096,
+   "pct_prev": -0.013375735275890088,
+   "pct_next": -0.01710348278187479,
+   "link": -0.030250446399778697,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2273.800048828125,
+    "last_close": 2244.580078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120116,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2206.18994140625,
+   "day_median": 2227.489990234375,
+   "overall_median": 13.25,
+   "ratio": 168.11245209316039,
+   "neighbor_median": 2238.8125610351562,
+   "nb_ratio": 0.9949425999309446,
+   "pct_prev": -0.01710348278187479,
+   "pct_next": 0.04178694666130478,
+   "link": 0.023968761556701246,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2225.719970703125,
+    "last_close": 2206.18994140625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120117,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2298.3798828125,
+   "day_median": 2228.715087890625,
+   "overall_median": 13.25,
+   "ratio": 168.20491229363208,
+   "neighbor_median": 2258.16748046875,
+   "nb_ratio": 0.9869573922958047,
+   "pct_prev": 0.04178694666130478,
+   "pct_next": -0.013922850717280943,
+   "link": 0.02728230252372743,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2212.919921875,
+    "last_close": 2298.3798828125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120118,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2266.3798828125,
+   "day_median": 2288.844970703125,
+   "overall_median": 13.25,
+   "ratio": 172.74301665683961,
+   "neighbor_median": 2258.1749877929688,
+   "nb_ratio": 1.0135817565405467,
+   "pct_prev": -0.013922850717280943,
+   "pct_next": 0.013100268746663257,
+   "link": -0.0010049750567336924,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2297.050048828125,
+    "last_close": 2266.3798828125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120119,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2296.070068359375,
+   "day_median": 2287.6348876953125,
+   "overall_median": 13.25,
+   "ratio": 172.65168963738208,
+   "neighbor_median": 1152.719985485077,
+   "nb_ratio": 1.9845538521939057,
+   "pct_prev": 0.013100268746663257,
+   "pct_next": -0.9926918603583228,
+   "link": -0.9925961217649787,
+   "families": [
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2271.1298828125,
+    "last_close": 2296.070068359375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120209,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2349.590087890625,
+   "day_median": 2349.489990234375,
+   "overall_median": 13.25,
+   "ratio": 177.3199992629717,
+   "neighbor_median": 16.822499752044678,
+   "nb_ratio": 139.66354732439856,
+   "pct_prev": 138.02900242165566,
+   "pct_next": -0.9928030000064423,
+   "link": 0.0005917295329918026,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2341.3798828125,
+    "last_close": 2349.590087890625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20120523,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2363.43994140625,
+   "day_median": 2364.9449462890625,
+   "overall_median": 13.25,
+   "ratio": 178.48641104068398,
+   "neighbor_median": 15.827499866485596,
+   "nb_ratio": 149.4199947078682,
+   "pct_prev": 146.99247976756382,
+   "pct_next": -0.993352909137687,
+   "link": -0.01628054004599011,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2365.389892578125,
+    "last_close": 2363.43994140625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20130906,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2139.992919921875,
+   "day_median": 2130.7755126953125,
+   "overall_median": 13.25,
+   "ratio": 160.81324624115567,
+   "neighbor_median": 11.55750036239624,
+   "nb_ratio": 184.36300634937072,
+   "pct_prev": 193.01568193378526,
+   "pct_next": -0.9943317568943715,
+   "link": 0.09972805150498543,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2123.39306640625,
+    "last_close": 2139.992919921875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000001",
+   "date": 20140715,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2070.35693359375,
+   "day_median": 2066.5074462890625,
+   "overall_median": 13.25,
+   "ratio": 155.9628261350236,
+   "neighbor_median": 9.610000133514404,
+   "nb_ratio": 215.03719225582725,
+   "pct_prev": 211.99967867455757,
+   "pct_next": -0.9953582884667157,
+   "link": -0.011316934910454157,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2067.076904296875,
+    "last_close": 2070.35693359375,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000831",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 3.380000114440918,
+   "day_median": 3.359999895095825,
+   "overall_median": 19.40999984741211,
+   "ratio": 0.1731066420149306,
+   "neighbor_median": 11.864999771118164,
+   "nb_ratio": 0.28318583732928104,
+   "pct_prev": -0.7142857027692993,
+   "pct_next": 2.571005705963032,
+   "link": 0.020287385686049708,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 3.359999895095825,
+    "last_close": 3.380000114440918,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz000916",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 15.300000190734863,
+   "day_median": 15.204999923706055,
+   "overall_median": 4.78000020980835,
+   "ratio": 3.180962187513311,
+   "neighbor_median": 5.170000076293945,
+   "nb_ratio": 2.941005744550314,
+   "pct_prev": 2.005893856988578,
+   "pct_next": -0.6509803865347921,
+   "link": 0.04911591208359667,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 15.369999885559082,
+    "last_close": 15.300000190734863,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz000987",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 101.1500015258789,
+   "day_median": 101.5,
+   "overall_median": 10.420000076293945,
+   "ratio": 9.740882846144876,
+   "neighbor_median": 15.277499675750732,
+   "nb_ratio": 6.643757300228011,
+   "pct_prev": 5.980676544073773,
+   "pct_next": -0.8424122655469748,
+   "link": 0.10006900152995946,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 101.5,
+    "last_close": 101.1500015258789,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300013",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 122.0260009765625,
+   "day_median": 120.00299835205078,
+   "overall_median": 9.619999885559082,
+   "ratio": 12.474324301416207,
+   "neighbor_median": 16.699999809265137,
+   "nb_ratio": 7.185808366624848,
+   "pct_prev": 6.237603591878994,
+   "pct_next": -0.8628980757514978,
+   "link": -0.007710620605518637,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 120.00299835205078,
+    "last_close": 122.0260009765625,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300014",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 5.400000095367432,
+   "day_median": 5.4750001430511475,
+   "overall_median": 33.04999923706055,
+   "ratio": 0.16565810194972008,
+   "neighbor_median": 34.864999771118164,
+   "nb_ratio": 0.1570342801948499,
+   "pct_prev": -0.8449612457225669,
+   "pct_next": 5.442592648354413,
+   "link": -0.0011484614821833938,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 5.0,
+    "last_close": 5.400000095367432,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300015",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0720000267028809,
+   "day_median": 1.0795000195503235,
+   "overall_median": 30.700000762939453,
+   "ratio": 0.03516286621248162,
+   "neighbor_median": 34.02499961853027,
+   "nb_ratio": 0.03172667249531488,
+   "pct_prev": -0.9688281463876514,
+   "pct_next": 30.669776042224996,
+   "link": -0.012794377275895719,
+   "families": [
+    "F1"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.0859999656677246,
+    "last_close": 1.0720000267028809,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300017",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.11899995803833,
+   "day_median": 1.121999979019165,
+   "overall_median": 12.149999618530273,
+   "ratio": 0.09234568018487625,
+   "neighbor_median": 62.322500228881836,
+   "nb_ratio": 0.018003128483269702,
+   "pct_prev": -0.9819893780975227,
+   "pct_next": 55.04110941559534,
+   "link": 0.009335232679644534,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1230000257492065,
+    "last_close": 1.11899995803833,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300018",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.093999981880188,
+   "day_median": 1.0989999771118164,
+   "overall_median": 7.630000114440918,
+   "ratio": 0.14403669208756556,
+   "neighbor_median": 14.559999942779541,
+   "nb_ratio": 0.07548076795541625,
+   "pct_prev": -0.9225212471142402,
+   "pct_next": 13.140768302794216,
+   "link": 0.09560909294697728,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1030000448226929,
+    "last_close": 1.093999981880188,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300019",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.3339999914169312,
+   "day_median": 1.3329999446868896,
+   "overall_median": 14.850000381469727,
+   "ratio": 0.08976430373363807,
+   "neighbor_median": 14.979999780654907,
+   "nb_ratio": 0.08898531136217497,
+   "pct_prev": -0.9128104591642584,
+   "pct_next": 10.154422946161992,
+   "link": -0.02745098503647614,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.3259999752044678,
+    "last_close": 1.3339999914169312,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300020",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0859999656677246,
+   "day_median": 1.0889999866485596,
+   "overall_median": 10.720000267028809,
+   "ratio": 0.10158581711961007,
+   "neighbor_median": 19.032500743865967,
+   "nb_ratio": 0.05721791378358601,
+   "pct_prev": -0.9433785219818446,
+   "pct_next": 16.394106801867128,
+   "link": -0.01511996407263283,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.0870000123977661,
+    "last_close": 1.0859999656677246,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300021",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0729999542236328,
+   "day_median": 1.0740000009536743,
+   "overall_median": 6.949999809265137,
+   "ratio": 0.15453237847890453,
+   "neighbor_median": 19.09500026702881,
+   "nb_ratio": 0.056245089601184343,
+   "pct_prev": -0.9442597426377334,
+   "pct_next": 16.604846407767337,
+   "link": -0.018701330407873362,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.0779999494552612,
+    "last_close": 1.0729999542236328,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300022",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.305999994277954,
+   "day_median": 1.3050000071525574,
+   "overall_median": 6.320000171661377,
+   "ratio": 0.20648733729535707,
+   "neighbor_median": 9.014999866485596,
+   "nb_ratio": 0.14475873837825115,
+   "pct_prev": -0.8545656947825728,
+   "pct_next": 6.021439599135486,
+   "link": 0.02115818972639949,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.3109999895095825,
+    "last_close": 1.305999994277954,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300023",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.1619999408721924,
+   "day_median": 1.1629999876022339,
+   "overall_median": 11.6899995803833,
+   "ratio": 0.09948674331467346,
+   "neighbor_median": 21.434999465942383,
+   "nb_ratio": 0.05425705698990569,
+   "pct_prev": -0.9464269288952935,
+   "pct_next": 17.25301218909918,
+   "link": -0.022130080118313633,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1649999618530273,
+    "last_close": 1.1619999408721924,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300024",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.4699999988079071,
+   "day_median": 0.47200000286102295,
+   "overall_median": 19.639999389648438,
+   "ratio": 0.024032587450577916,
+   "neighbor_median": 23.987500190734863,
+   "nb_ratio": 0.019676915022738894,
+   "pct_prev": -0.9804979256693587,
+   "pct_next": 49.765958874190005,
+   "link": -0.009958496569265507,
+   "families": [
+    "F1"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.47600001096725464,
+    "last_close": 0.4699999988079071,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300025",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.621999979019165,
+   "day_median": 0.6230000257492065,
+   "overall_median": 7.400000095367432,
+   "ratio": 0.08418919158382426,
+   "neighbor_median": 12.1875,
+   "nb_ratio": 0.051117950830704126,
+   "pct_prev": -0.9493072570648844,
+   "pct_next": 18.45337747526982,
+   "link": -0.013854936426378028,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.6269999742507935,
+    "last_close": 0.621999979019165,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300027",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.1579999923706055,
+   "day_median": 1.159999966621399,
+   "overall_median": 8.010000228881836,
+   "ratio": 0.14481896797440294,
+   "neighbor_median": 12.5,
+   "nb_ratio": 0.09279999732971192,
+   "pct_prev": -0.9064620370221297,
+   "pct_next": 9.967184708927562,
+   "link": 0.025848117275132143,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1649999618530273,
+    "last_close": 1.1579999923706055,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300028",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0700000524520874,
+   "day_median": 1.0740000009536743,
+   "overall_median": 9.0,
+   "ratio": 0.11933333343929714,
+   "neighbor_median": 13.482500076293945,
+   "nb_ratio": 0.07965881660494634,
+   "pct_prev": -0.922238369574574,
+   "pct_next": 11.439252118833608,
+   "link": -0.032703473966562924,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.0859999656677246,
+    "last_close": 1.0700000524520874,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300029",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0089999437332153,
+   "day_median": 1.0110000371932983,
+   "overall_median": 7.394999980926514,
+   "ratio": 0.13671400132534292,
+   "neighbor_median": 13.849999904632568,
+   "nb_ratio": 0.07299639307976728,
+   "pct_prev": -0.9269898722131593,
+   "pct_next": 12.736373071931409,
+   "link": 0.0028943533094294427,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.0119999647140503,
+    "last_close": 1.0089999437332153,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300030",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.8840000033378601,
+   "day_median": 0.8859999775886536,
+   "overall_median": 9.779999732971191,
+   "ratio": 0.09059304721672874,
+   "neighbor_median": 17.58750009536743,
+   "nb_ratio": 0.050376686441185974,
+   "pct_prev": -0.9496296272497206,
+   "pct_next": 19.10181039668172,
+   "link": 0.012535682636301448,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.8859999775886536,
+    "last_close": 0.8840000033378601,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300031",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.128999948501587,
+   "day_median": 1.1339999437332153,
+   "overall_median": 16.709999084472656,
+   "ratio": 0.06786355510856706,
+   "neighbor_median": 24.59250020980835,
+   "nb_ratio": 0.046111616714795696,
+   "pct_prev": -0.9540309457226502,
+   "pct_next": 20.842339213691687,
+   "link": 0.004071676858478757,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1380000114440918,
+    "last_close": 1.128999948501587,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300032",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.1469999551773071,
+   "day_median": 1.1495000123977661,
+   "overall_median": 6.840000152587891,
+   "ratio": 0.16805555361908242,
+   "neighbor_median": 17.460000038146973,
+   "nb_ratio": 0.06583619758799052,
+   "pct_prev": -0.9342693464166878,
+   "pct_next": 14.24847467706701,
+   "link": 0.0022922066722004253,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1519999504089355,
+    "last_close": 1.1469999551773071,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300033",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 3.2690000534057617,
+   "day_median": 3.25,
+   "overall_median": 75.10499954223633,
+   "ratio": 0.04327275174500624,
+   "neighbor_median": 69.25,
+   "nb_ratio": 0.04693140794223827,
+   "pct_prev": -0.9522634361396424,
+   "pct_next": 20.379626261197068,
+   "link": 0.020589894328211678,
+   "families": [
+    "F1"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 3.260999917984009,
+    "last_close": 3.2690000534057617,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300034",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.027999997138977,
+   "day_median": 1.031999945640564,
+   "overall_median": 19.290000915527344,
+   "ratio": 0.05349921703787288,
+   "neighbor_median": 21.59999942779541,
+   "nb_ratio": 0.047777776526816064,
+   "pct_prev": -0.9525173203116775,
+   "pct_next": 19.83657600769248,
+   "link": -0.010623535625352676,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.031999945640564,
+    "last_close": 1.027999997138977,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300035",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.3040000200271606,
+   "day_median": 1.3040000200271606,
+   "overall_median": 11.489999771118164,
+   "ratio": 0.11348999530051863,
+   "neighbor_median": 16.765000343322754,
+   "nb_ratio": 0.07778109116153548,
+   "pct_prev": -0.9245370388766865,
+   "pct_next": 11.799079967583118,
+   "link": -0.03414352599209447,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.3049999475479126,
+    "last_close": 1.3040000200271606,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300036",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.6700000166893005,
+   "day_median": 0.6714999973773956,
+   "overall_median": 19.059999465942383,
+   "ratio": 0.03523085079709863,
+   "neighbor_median": 20.0600004196167,
+   "nb_ratio": 0.033474575440224565,
+   "pct_prev": -0.9670923380842801,
+   "pct_next": 28.74626837124085,
+   "link": -0.021119857184933366,
+   "families": [
+    "F1"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.6740000247955322,
+    "last_close": 0.6700000166893005,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300039",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.9049999713897705,
+   "day_median": 0.9025000035762787,
+   "overall_median": 7.369999885559082,
+   "ratio": 0.12245590469338465,
+   "neighbor_median": 11.099999904632568,
+   "nb_ratio": 0.08130630732704977,
+   "pct_prev": -0.9187612258977872,
+   "pct_next": 11.287293079670008,
+   "link": -0.0017953731730053768,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.906000018119812,
+    "last_close": 0.9049999713897705,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300041",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.9179999828338623,
+   "day_median": 0.9100000262260437,
+   "overall_median": 13.859999656677246,
+   "ratio": 0.06565656917513982,
+   "neighbor_median": 13.007499933242798,
+   "nb_ratio": 0.06995964104527032,
+   "pct_prev": -0.9296551747573447,
+   "pct_next": 12.976035036623744,
+   "link": -0.01685825776347516,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.9100000262260437,
+    "last_close": 0.9179999828338623,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300042",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0989999771118164,
+   "day_median": 1.093999981880188,
+   "overall_median": 21.149999618530273,
+   "ratio": 0.051725768397730625,
+   "neighbor_median": 36.1299991607666,
+   "nb_ratio": 0.030279546285408097,
+   "pct_prev": -0.9692243067687537,
+   "pct_next": 31.147409069017733,
+   "link": -0.010641200312525356,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.093999981880188,
+    "last_close": 1.0989999771118164,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300043",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 0.4860000014305115,
+   "day_median": 0.49000000953674316,
+   "overall_median": 5.599999904632568,
+   "ratio": 0.08750000319310602,
+   "neighbor_median": 11.949999809265137,
+   "nb_ratio": 0.04100418555294317,
+   "pct_prev": -0.959701493820847,
+   "pct_next": 23.42386800539189,
+   "link": -0.015754604265897365,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 0.4909999966621399,
+    "last_close": 0.4860000014305115,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300044",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.0820000171661377,
+   "day_median": 1.0839999914169312,
+   "overall_median": 8.180000305175781,
+   "ratio": 0.1325183314151034,
+   "neighbor_median": 13.695000171661377,
+   "nb_ratio": 0.07915297391963656,
+   "pct_prev": -0.9165767158913094,
+   "pct_next": 12.188539955053031,
+   "link": 0.10023131564920695,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.093000054359436,
+    "last_close": 1.0820000171661377,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300046",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1.1039999723434448,
+   "day_median": 1.1039999723434448,
+   "overall_median": 18.280000686645508,
+   "ratio": 0.06039386930384386,
+   "neighbor_median": 24.902499675750732,
+   "nb_ratio": 0.04433289777003732,
+   "pct_prev": -0.9559281434743472,
+   "pct_next": 21.40036246535615,
+   "link": -0.012774439304205298,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1.1050000190734863,
+    "last_close": 1.1039999723434448,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300047",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 113.18399810791016,
+   "day_median": 113.11499786376953,
+   "overall_median": 12.170000076293945,
+   "ratio": 9.294576594465868,
+   "neighbor_median": 18.93000030517578,
+   "nb_ratio": 5.975435606984221,
+   "pct_prev": 4.687638204903113,
+   "pct_next": -0.8417620852168817,
+   "link": -0.09999999041533336,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 113.12200164794922,
+    "last_close": 113.18399810791016,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300048",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 27.920000076293945,
+   "day_median": 27.605000495910645,
+   "overall_median": 6.489999771118164,
+   "ratio": 4.253467098528814,
+   "neighbor_median": 9.739999771118164,
+   "nb_ratio": 2.834189029220229,
+   "pct_prev": 1.8577276118863932,
+   "pct_next": -0.6525788043424425,
+   "link": -0.007164856214813109,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 27.290000915527344,
+    "last_close": 27.920000076293945,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300049",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 6.320000171661377,
+   "day_median": 6.320000171661377,
+   "overall_median": 19.459999084472656,
+   "ratio": 0.3247687805239505,
+   "neighbor_median": 23.922500133514404,
+   "nb_ratio": 0.26418644106546896,
+   "pct_prev": -0.738302266190843,
+   "pct_next": 2.737341803429772,
+   "link": -0.02194611957220105,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 6.349999904632568,
+    "last_close": 6.320000171661377,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300076",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 36.36000061035156,
+   "day_median": 36.5049991607666,
+   "overall_median": 6.900000095367432,
+   "ratio": 5.290579515393858,
+   "neighbor_median": 14.514999866485596,
+   "nb_ratio": 2.514984464109766,
+   "pct_prev": 1.382699873197565,
+   "pct_next": -0.6223872576523708,
+   "link": -0.1002621666905189,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 36.79999923706055,
+    "last_close": 36.36000061035156,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300080",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 26.0,
+   "day_median": 25.899999618530273,
+   "overall_median": 6.210000038146973,
+   "ratio": 4.170692344513847,
+   "neighbor_median": 8.210000038146973,
+   "nb_ratio": 3.1546893420448754,
+   "pct_prev": 2.3505153650938007,
+   "pct_next": -0.6715384630056528,
+   "link": 0.10051542654188617,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 26.100000381469727,
+    "last_close": 26.0,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300088",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 56.869998931884766,
+   "day_median": 57.14999961853027,
+   "overall_median": 9.100000381469727,
+   "ratio": 6.280219475034799,
+   "neighbor_median": 15.464999914169312,
+   "nb_ratio": 3.695441314950698,
+   "pct_prev": 2.59936697755443,
+   "pct_next": -0.7460875707474761,
+   "link": -0.08607598695783991,
+   "families": [
+    "F1"
+   ],
+   "reason": "当日中位与前后邻日都不衔接（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 57.900001525878906,
+    "last_close": 56.869998931884766,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz300111",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 1730.510009765625,
+   "day_median": 1730.405029296875,
+   "overall_median": 3.680000066757202,
+   "ratio": 470.2187494310834,
+   "neighbor_median": 5.207499980926514,
+   "nb_ratio": 332.29093339122835,
+   "pct_prev": 352.1653012418688,
+   "pct_next": -0.9968853113613508,
+   "link": 0.09999995134314799,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 1739.780029296875,
+    "last_close": 1730.510009765625,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz300120",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 2169.6201171875,
+   "day_median": 2169.4400634765625,
+   "overall_median": 8.430000305175781,
+   "ratio": 257.347566422339,
+   "neighbor_median": 14.985000133514404,
+   "nb_ratio": 144.77411038686242,
+   "pct_prev": 151.0406480440655,
+   "pct_next": -0.9927637102528266,
+   "link": 0.10021018259487624,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 2185.159912109375,
+    "last_close": 2169.6201171875,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz300123",
+   "date": 20161026,
+   "kind": "whole",
+   "bars": 48,
+   "original_close": 9607.080078125,
+   "day_median": 9616.60498046875,
+   "overall_median": 11.680000305175781,
+   "ratio": 823.3394459936209,
+   "neighbor_median": 15.78499984741211,
+   "nb_ratio": 609.2242681931579,
+   "pct_prev": 636.0742789608694,
+   "pct_next": -0.9982731485511022,
+   "link": 0.1001326416791346,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "价位整体偏离历史中位（整日坏）",
+   "method": "remove_day",
+   "source": {
+    "bars": 48,
+    "first_close": 9635.5302734375,
+    "last_close": 9607.080078125,
+    "all_index_like": true
+   }
+  },
+  {
+   "code": "sz000004",
+   "date": 20010709,
+   "kind": "partial",
+   "bars": 48,
+   "original_close": 11.569999694824219,
+   "day_median": 28.399999618530273,
+   "overall_median": 12.829999923706055,
+   "ratio": 2.2135619475769017,
+   "neighbor_median": 28.520000457763672,
+   "nb_ratio": 0.9957923970088601,
+   "pct_prev": -0.5927490405855057,
+   "pct_next": 1.4580813555924386,
+   "link": 0.0010559903839013618,
+   "families": [
+    "F1"
+   ],
+   "reason": "日内有偏离当日中位的根（剔除后重算日线）",
+   "method": "drop_intraday_bars+recompute_daily",
+   "bad_count": 14,
+   "bad_times": [
+    1355,
+    1400,
+    1405,
+    1410,
+    1415,
+    1420,
+    1425,
+    1430,
+    1435,
+    1440,
+    1445,
+    1450,
+    1455,
+    1500
+   ],
+   "bad_closes": [
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219,
+    11.569999694824219
+   ],
+   "kept_bars": 34,
+   "new_close": 28.450000762939453,
+   "new_open": 28.40999984741211,
+   "new_high": 28.579999923706055,
+   "new_low": 28.1200008392334,
+   "source": {
+    "bars": 48,
+    "first_close": 28.1200008392334,
+    "last_close": 11.569999694824219,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz000010",
+   "date": 20100930,
+   "kind": "partial",
+   "bars": 48,
+   "original_close": 2303.449951171875,
+   "day_median": 14.630000114440918,
+   "overall_median": 5.309999942779541,
+   "ratio": 2.7551789589629987,
+   "neighbor_median": 14.049999713897705,
+   "nb_ratio": 1.0412811681390641,
+   "pct_prev": 156.44702208841375,
+   "pct_next": -0.9939655734167532,
+   "link": -0.04989750445661845,
+   "families": [
+    "F1",
+    "F2"
+   ],
+   "reason": "日内有偏离当日中位的根（剔除后重算日线）",
+   "method": "drop_intraday_bars+recompute_daily",
+   "bad_count": 1,
+   "bad_times": [
+    1500
+   ],
+   "bad_closes": [
+    2303.449951171875
+   ],
+   "kept_bars": 47,
+   "new_close": 14.630000114440918,
+   "new_open": 14.630000114440918,
+   "new_high": 14.630000114440918,
+   "new_low": 14.630000114440918,
+   "source": {
+    "bars": 48,
+    "first_close": 14.630000114440918,
+    "last_close": 2303.449951171875,
+    "all_index_like": false
+   }
+  },
+  {
+   "code": "sz000411",
+   "date": 20020323,
+   "bars": 48,
+   "original_close": 9.020000457763672,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020330,
+   "bars": 44,
+   "original_close": 8.890000343322754,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020330,
+   "bars": 44,
+   "original_close": 7.559999942779541,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020420,
+   "bars": 1,
+   "original_close": 7.079999923706055,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600818",
+   "date": 20020427,
+   "bars": 48,
+   "original_close": 11.4399995803833,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600845",
+   "date": 20020427,
+   "bars": 48,
+   "original_close": 21.1200008392334,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020511,
+   "bars": 1,
+   "original_close": 8.680000305175781,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020511,
+   "bars": 1,
+   "original_close": 7.559999942779541,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600818",
+   "date": 20020518,
+   "bars": 1,
+   "original_close": 11.350000381469727,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600845",
+   "date": 20020518,
+   "bars": 1,
+   "original_close": 22.15999984741211,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020518,
+   "bars": 1,
+   "original_close": 8.600000381469727,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020518,
+   "bars": 1,
+   "original_close": 7.5,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600818",
+   "date": 20020525,
+   "bars": 1,
+   "original_close": 11.149999618530273,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600845",
+   "date": 20020525,
+   "bars": 1,
+   "original_close": 23.15999984741211,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020525,
+   "bars": 1,
+   "original_close": 9.0,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020525,
+   "bars": 1,
+   "original_close": 7.349999904632568,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020608,
+   "bars": 1,
+   "original_close": 7.559999942779541,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020615,
+   "bars": 1,
+   "original_close": 9.920000076293945,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020615,
+   "bars": 1,
+   "original_close": 7.940000057220459,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sh600818",
+   "date": 20020622,
+   "bars": 1,
+   "original_close": 13.569999694824219,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020622,
+   "bars": 1,
+   "original_close": 10.420000076293945,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000536",
+   "date": 20020622,
+   "bars": 1,
+   "original_close": 8.34000015258789,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020629,
+   "bars": 1,
+   "original_close": 10.9399995803833,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000411",
+   "date": 20020706,
+   "bars": 1,
+   "original_close": 11.489999771118164,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000546",
+   "date": 20020817,
+   "bars": 1,
+   "original_close": 6.96999979019165,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000613",
+   "date": 20021012,
+   "bars": 1,
+   "original_close": 5.699999809265137,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000613",
+   "date": 20021019,
+   "bars": 1,
+   "original_close": 4.5,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz000613",
+   "date": 20021026,
+   "bars": 1,
+   "original_close": 4.730000019073486,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  },
+  {
+   "code": "sz002211",
+   "date": 20100327,
+   "bars": 48,
+   "original_close": 13.710000038146973,
+   "method": "remove_day",
+   "reason": "非交易日（周六；交易所周一至周五开市）"
+  }
+ ],
+ "backup": {
+  "label": "<dirty-backup>",
+  "files": 102,
+  "manifest": [
+   {
+    "file": "bars__sh600656.bin.z",
+    "bytes": 1250009,
+    "sha256": "f9797a22dce6b5487fc813af071c4c652d60f777a21cd6fd12243513025cb239",
+    "code": "sh600656",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sh600656.bin.z",
+    "bytes": 67805,
+    "sha256": "8c3db4ab89c77484bd04a508b17a1e3246e13a5e27601481e0047ebb7c13c84d",
+    "code": "sh600656",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000001.bin.z",
+    "bytes": 2589871,
+    "sha256": "b39a39659ee2d23e54b79f670bfd8348eb3336cddfea1a3ea968ac3ad799508f",
+    "code": "sz000001",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000001.bin.z",
+    "bytes": 90977,
+    "sha256": "0f327721e59e76c146837fca9ab802f22ed05c2fb0d6677cb2329b864e5305cc",
+    "code": "sz000001",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000831.bin.z",
+    "bytes": 1794690,
+    "sha256": "e8d29d6f1fb74c200e9b8e71346a646c5fd2eb5618ab8757a72c1db799ebe54f",
+    "code": "sz000831",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000831.bin.z",
+    "bytes": 97742,
+    "sha256": "f5bfeed4963d450c01fbfcad3b1cfeae6a733fe7225e9dc516d094475256b899",
+    "code": "sz000831",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000916.bin.z",
+    "bytes": 1493862,
+    "sha256": "478e994330dad5c3b6e125e22aae3133ac2f719dd95080677f805e7f887ee186",
+    "code": "sz000916",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000916.bin.z",
+    "bytes": 77818,
+    "sha256": "df22930d56cd7774942f0d62a18b3717fad352d61169e68de61d1e12a104e0a7",
+    "code": "sz000916",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000987.bin.z",
+    "bytes": 2574693,
+    "sha256": "e3765e54b52aeda8b1f6ca473a2675143f26b263a297646087f9abddb446c29b",
+    "code": "sz000987",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000987.bin.z",
+    "bytes": 150386,
+    "sha256": "665fa3991020d74d444e9cfb1ef1cac1fc6616f7a25929aada78c498492c8f77",
+    "code": "sz000987",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300013.bin.z",
+    "bytes": 1673902,
+    "sha256": "5e47e54887da2736c887920d5a8daa8f7a80c03d09596e3e992ad6555ec71e0d",
+    "code": "sz300013",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300013.bin.z",
+    "bytes": 100668,
+    "sha256": "3537f9e6074753f8ff18de5007c0ffdb9ee48c4ba4784aaf82f41cf1c13c913f",
+    "code": "sz300013",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300014.bin.z",
+    "bytes": 2189855,
+    "sha256": "0e68f6d0c71d4ae6e88d80291d58c7a1c95d60b594b3a748ace25168e362681d",
+    "code": "sz300014",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300014.bin.z",
+    "bytes": 113541,
+    "sha256": "c1cc440da364ebd2eb71671b2b9eb35809390233d304ff37b19a156efdd77255",
+    "code": "sz300014",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300015.bin.z",
+    "bytes": 2059489,
+    "sha256": "49af5094437b65e1b7764ed917b47684210fdaf24dc00ff0f226ef65ade4e363",
+    "code": "sz300015",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300015.bin.z",
+    "bytes": 111734,
+    "sha256": "d414ace6434a26ce1e2aa626492f7c263e3200bffded2c3e05068a50cf5bd64a",
+    "code": "sz300015",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300017.bin.z",
+    "bytes": 1942938,
+    "sha256": "055cdd8a831a5c172eb889844ca0f83c84edec5de26ca461a490f2aeafbda456",
+    "code": "sz300017",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300017.bin.z",
+    "bytes": 108769,
+    "sha256": "efe53cef0de8b50b950c9ece0be8084f208afc30ffc9f5a7c91e8b2e44e0df1a",
+    "code": "sz300017",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300018.bin.z",
+    "bytes": 1730815,
+    "sha256": "ae3f68c0ef872a9661c1c375029e038b1258d0e90cae6628ce6b3d22cf99b91c",
+    "code": "sz300018",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300018.bin.z",
+    "bytes": 103323,
+    "sha256": "734bf65b9137c8b3d7542d6254966f871e8d7885f4d77118624aee5f39ed0a11",
+    "code": "sz300018",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300019.bin.z",
+    "bytes": 1842577,
+    "sha256": "84b719b02ed6f8491c0ab855d6cd5d86964cfc9b614cb2690ef5a1b18c58b7ad",
+    "code": "sz300019",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300019.bin.z",
+    "bytes": 105477,
+    "sha256": "caaaf4542661a6a35c6bc8a5d559c3dfd223be1be3cdc3e694336822dd0de17c",
+    "code": "sz300019",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300020.bin.z",
+    "bytes": 1795692,
+    "sha256": "b47472e17cd2ece43766a3d79d76af2cd26bd1229ccca296927779afb218dff9",
+    "code": "sz300020",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300020.bin.z",
+    "bytes": 103186,
+    "sha256": "dca0d79703437f76cdc74274c1a2b87a4bf4c2e69cf5a6ce53a3fcf473b74912",
+    "code": "sz300020",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300021.bin.z",
+    "bytes": 1736391,
+    "sha256": "b388473d1a316fa60a807655d7a71e4876aeba6ad2877a54564af552df67805a",
+    "code": "sz300021",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300021.bin.z",
+    "bytes": 102535,
+    "sha256": "6dc0aac804539f52b2b5724e824c156d58b54ff04351f56847860df1ab1e46e8",
+    "code": "sz300021",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300022.bin.z",
+    "bytes": 1657399,
+    "sha256": "dc7c24838f1bf73a270a756415217ed75fbb99d34468b6914f48d0d9d8485afb",
+    "code": "sz300022",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300022.bin.z",
+    "bytes": 97919,
+    "sha256": "b7cc49ef0ccb3510e6f68475fd674e6f546b46eb3ac438ac715d04546760579f",
+    "code": "sz300022",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300023.bin.z",
+    "bytes": 1367752,
+    "sha256": "696f1ea46875e6c5dd1ef57d4468b60c5d172c149de857c5f9caf25e8822416a",
+    "code": "sz300023",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300023.bin.z",
+    "bytes": 79775,
+    "sha256": "51b14a1ed423ff5c739ae2a71ef8127d0fe329de77a8f60369922b273f12b497",
+    "code": "sz300023",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300024.bin.z",
+    "bytes": 2019275,
+    "sha256": "8f2f358c2791512808a9439b86ac7ac0588bc9873b2ad27c0dd4a1ff99eb543f",
+    "code": "sz300024",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300024.bin.z",
+    "bytes": 110558,
+    "sha256": "12968cc55fa051b850fe561ad060b23c4cddf8a4f1272aadb14646e996892de4",
+    "code": "sz300024",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300025.bin.z",
+    "bytes": 1613683,
+    "sha256": "9b654870939ceb260cc843c1d4c2f486f13c35448cefbc6d67fc1352037e0323",
+    "code": "sz300025",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300025.bin.z",
+    "bytes": 95580,
+    "sha256": "e515160d15232de77809c3f2062f152d1232f6187dbbfa81adf094a5b1e78210",
+    "code": "sz300025",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300027.bin.z",
+    "bytes": 1705007,
+    "sha256": "9163daef9ea4a37d0f8c4d6844d356d45186a2208923345647238fbe786654b8",
+    "code": "sz300027",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300027.bin.z",
+    "bytes": 100810,
+    "sha256": "8617a3d32b47e8f493a225827383fb059bd3929b2832e0c726ecbde503c09668",
+    "code": "sz300027",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300028.bin.z",
+    "bytes": 815185,
+    "sha256": "6a5ded9646518f2daa1ae696dd399f5e9008fc0200144f3f5b9a9ee5a05e902a",
+    "code": "sz300028",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300028.bin.z",
+    "bytes": 49199,
+    "sha256": "20ca77b244f00cd279cd79efd25190faa2a5b6fce03a3a939dd2cd179cd78dfc",
+    "code": "sz300028",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300029.bin.z",
+    "bytes": 1704427,
+    "sha256": "91bac467ffd74078e79302bc5bd8a82abb3bd1a02664d86e340625da19d1a2f8",
+    "code": "sz300029",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300029.bin.z",
+    "bytes": 100130,
+    "sha256": "a52e02de167bb7c65de21aec09705da30e87cca4fe45c2c98e02ce8e23949459",
+    "code": "sz300029",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300030.bin.z",
+    "bytes": 1680931,
+    "sha256": "a89d9788c4c4b04fa42d7e0e957296a9aab42f17709e2977ab3ba87100e755c5",
+    "code": "sz300030",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300030.bin.z",
+    "bytes": 99506,
+    "sha256": "4681ec38a31375ed5191288743458b24b992b8553b772bd6d126d065a2e806fe",
+    "code": "sz300030",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300031.bin.z",
+    "bytes": 1866209,
+    "sha256": "da1f4d544dc9435ae58613733fc1ac942d9ea87fc8ad18c1adea9ee5b543aed7",
+    "code": "sz300031",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300031.bin.z",
+    "bytes": 103756,
+    "sha256": "e5b9394e24220ae12049bd2cef22e5d5c1dd325ba76ca00343cf253b6fe89a8d",
+    "code": "sz300031",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300032.bin.z",
+    "bytes": 1649388,
+    "sha256": "bfe47f3e651263b6b864449122e4b216621320b65b97552a221df4cfaf75a7ac",
+    "code": "sz300032",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300032.bin.z",
+    "bytes": 98408,
+    "sha256": "471646772cd5229f8b30077152d67596e43f9531ef394743113730085fead2b3",
+    "code": "sz300032",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300033.bin.z",
+    "bytes": 2244316,
+    "sha256": "15c357a3c9de561f5ac948a397bb10b7007074eafce6177aefa1f75b8acfd736",
+    "code": "sz300033",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300033.bin.z",
+    "bytes": 116947,
+    "sha256": "9ae0df67fc632089f5bdf586bc7c94f1e00d4fa575ec7ec208e473aab6ca986f",
+    "code": "sz300033",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300034.bin.z",
+    "bytes": 1960691,
+    "sha256": "bf70e620ca4914aaeeced5b4bbea74a1b2023a1687613530e1c20c7b4224c331",
+    "code": "sz300034",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300034.bin.z",
+    "bytes": 106480,
+    "sha256": "3c9552d2affc4fd1d1361ac422c04049176a321483af30f40869cbc797cde7dd",
+    "code": "sz300034",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300035.bin.z",
+    "bytes": 1806918,
+    "sha256": "45d396a17e79217611557ee92c5c28a2729214a940be0bcc78f31a0f8a637d94",
+    "code": "sz300035",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300035.bin.z",
+    "bytes": 104358,
+    "sha256": "0c2a834186a72fc3afc6f02fceaff7eb4abd62b8f4da25af9dd419941e82ca28",
+    "code": "sz300035",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300036.bin.z",
+    "bytes": 1945832,
+    "sha256": "ed24c62a8ed7e47196537f65caac4cbe3d2b1c49381f5c357549750d60d9d748",
+    "code": "sz300036",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300036.bin.z",
+    "bytes": 105772,
+    "sha256": "c81283e019dc63938faf1456e5d48cd8fe9a22e7f5fa912bc84def494c146a2b",
+    "code": "sz300036",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300039.bin.z",
+    "bytes": 1702217,
+    "sha256": "bd3199f3d46c0329c04a25e1d1690bd36e54f6d6d7724fab1053df6635d85a7c",
+    "code": "sz300039",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300039.bin.z",
+    "bytes": 103183,
+    "sha256": "36041f7110913d9f1d2d045f93184b0cf3c45c9ca12e11ea73c62bfc6acf7025",
+    "code": "sz300039",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300041.bin.z",
+    "bytes": 1839861,
+    "sha256": "872d981d4802bcab1e12ac903c9749937d639baae130f1bc3ea09fab020a99cf",
+    "code": "sz300041",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300041.bin.z",
+    "bytes": 105470,
+    "sha256": "14c2808544b1270831d4bb9b4744776ea5f8cbbce5c726144b9a756b8ba71fab",
+    "code": "sz300041",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300042.bin.z",
+    "bytes": 1931344,
+    "sha256": "1894d78b846c2311eb6c5f6813037de2bb29a6f9b044ef799bebaf41424e54d8",
+    "code": "sz300042",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300042.bin.z",
+    "bytes": 108000,
+    "sha256": "04574c36c2606a0a807a2e1c08a65604d05eb16495c240e323ca54510700c898",
+    "code": "sz300042",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300043.bin.z",
+    "bytes": 1543860,
+    "sha256": "6d2d5db8283b27e5d145d29ea4cc8121daf7977d7119e7abad2593ea4ad29c77",
+    "code": "sz300043",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300043.bin.z",
+    "bytes": 94597,
+    "sha256": "27b16116ba42a33b5cd9a6b8c9736e6379a3192cb6af474e42d871d5f21e17d2",
+    "code": "sz300043",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300044.bin.z",
+    "bytes": 1722373,
+    "sha256": "4ab11c1e33aeb745998e0673c85d63283809848751ce05f4641eccfed20a4cf5",
+    "code": "sz300044",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300044.bin.z",
+    "bytes": 100175,
+    "sha256": "6b1f6e54528cbab1081bc8144bfaf622c71ae7d1ec4096206a92d43a910d8c6c",
+    "code": "sz300044",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300046.bin.z",
+    "bytes": 1883370,
+    "sha256": "5fbd6335c8868fcc3d41cb1633a8952182ccd4647c2ac522b8ab3bad17f06876",
+    "code": "sz300046",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300046.bin.z",
+    "bytes": 104621,
+    "sha256": "f199acd3a7ed77ea33242795f383a55594c734e40c78e7b80682a8511b2b4145",
+    "code": "sz300046",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300047.bin.z",
+    "bytes": 1768679,
+    "sha256": "4d3c4b5c8dd26c9278bd4fab3e5759dab35a26cc537fcdbe3c25a14156079e62",
+    "code": "sz300047",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300047.bin.z",
+    "bytes": 99969,
+    "sha256": "dc267a04c3409e9151c0df7b8d00004a79800cf06cad5a3b7390966eb9ec644c",
+    "code": "sz300047",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300048.bin.z",
+    "bytes": 1644354,
+    "sha256": "ef9288c2e8e88e48c4efa119259e49a155f7a7186bce4f3999b5f65d339f25cc",
+    "code": "sz300048",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300048.bin.z",
+    "bytes": 100447,
+    "sha256": "727eb25608c756c6c64346ae12c0bc735c62b176be753c1f2b023e956e1abd27",
+    "code": "sz300048",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300049.bin.z",
+    "bytes": 1832756,
+    "sha256": "a3e4a373e6dd5cb56795b9960b05945643650488bb6d2b9e47885d3a3de1b625",
+    "code": "sz300049",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300049.bin.z",
+    "bytes": 103544,
+    "sha256": "5dc4b4249c9213d963585951720eb9b51e0f955a2d436146fc7c317ae9f9414a",
+    "code": "sz300049",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300076.bin.z",
+    "bytes": 1678801,
+    "sha256": "0dd4c105f5ce653b017d2b0f716408ae9ed2648caa4bc62208dff76abc5696b1",
+    "code": "sz300076",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300076.bin.z",
+    "bytes": 98990,
+    "sha256": "4101c486521e1467342054419cb5e488b307e275649fa19f7a21b9ee74c63f99",
+    "code": "sz300076",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300080.bin.z",
+    "bytes": 1510362,
+    "sha256": "baa31911dd9cec9ac06e98d957ce74e078694a2629e731df5ac800b998b9b814",
+    "code": "sz300080",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300080.bin.z",
+    "bytes": 89913,
+    "sha256": "3c9950e6ef1b5fe1d6645571662c0a4ea7ca76d1480f8fbe6fbad93f161b53f4",
+    "code": "sz300080",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300088.bin.z",
+    "bytes": 1601686,
+    "sha256": "e1cc4330781c36ac31a70ff3ad9024bc1b658517490bd928320660d09b1341ef",
+    "code": "sz300088",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300088.bin.z",
+    "bytes": 91485,
+    "sha256": "98c1bb6927fbdef0b45aaa356c9c09d2ea59792b84e703d87e2448bf6166d84b",
+    "code": "sz300088",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300111.bin.z",
+    "bytes": 1422464,
+    "sha256": "c8d80efb8a47f8ae86b481d9004e5238c06a15f0c1185373eac86a8cfee06e5c",
+    "code": "sz300111",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300111.bin.z",
+    "bytes": 89585,
+    "sha256": "816f8374e02db734ef00f3b1e990785885286d541be3b4599d927d98e9d155a0",
+    "code": "sz300111",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300120.bin.z",
+    "bytes": 1606202,
+    "sha256": "12766d898fa56e0744cc93f84b414e474347123a1d0afdc1c0d59bbdc4cb7fc7",
+    "code": "sz300120",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300120.bin.z",
+    "bytes": 95385,
+    "sha256": "2344120476ac499632a7e7163c19714ef0fd9e36666abbef29d3dc864c7f7ccd",
+    "code": "sz300120",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz300123.bin.z",
+    "bytes": 1626707,
+    "sha256": "517ee9c13fbae479ca93ceef38aa42df197c3a53b161b76a000f43a0044739e7",
+    "code": "sz300123",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz300123.bin.z",
+    "bytes": 93486,
+    "sha256": "619951b80a9b61e8a19413779fecfc0cce608691662f02216d807f8c7aa21813",
+    "code": "sz300123",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000004.bin.z",
+    "bytes": 2593264,
+    "sha256": "9b8a594ce007ae2641b7e950a747afd17a5838e2764bcbffbe5a089246cb1631",
+    "code": "sz000004",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000004.bin.z",
+    "bytes": 152719,
+    "sha256": "5f7ae362753fb74040b0515e72fdf4b31a2216484a16f64c4817e28a4107a259",
+    "code": "sz000004",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000010.bin.z",
+    "bytes": 2102355,
+    "sha256": "f8dd50189f4b83e2f9be56ab7c09173d0b22ba559f71b173f5573de23a56131a",
+    "code": "sz000010",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000010.bin.z",
+    "bytes": 128839,
+    "sha256": "7662629f3805c6c075abf70def582fa11b35b85dea5b98c5c7ffc412c3db450f",
+    "code": "sz000010",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sh600818.bin.z",
+    "bytes": 2630337,
+    "sha256": "24ca6ee5f8bd3fbd3644884f7dcf1aeec8de3de8af232889e942ddddb63fd66d",
+    "code": "sh600818",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sh600818.bin.z",
+    "bytes": 151895,
+    "sha256": "5b09cd08b0eecaa4002d607734668993ec993fa14018d972af23a377e18809f2",
+    "code": "sh600818",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sh600845.bin.z",
+    "bytes": 2778360,
+    "sha256": "9587d76be58c6c1736ef9fea089f649faa3e401c6b415ee7f074def6e701d1b9",
+    "code": "sh600845",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sh600845.bin.z",
+    "bytes": 156912,
+    "sha256": "0ac9527d772cbf4797feddee07b1ca643580d699c83961784873cf99409f1ddc",
+    "code": "sh600845",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000411.bin.z",
+    "bytes": 2459223,
+    "sha256": "a89476abaa7551b9565491817efb2ea4b80913119ebbd7445a4c84d72f70672f",
+    "code": "sz000411",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000411.bin.z",
+    "bytes": 144745,
+    "sha256": "5b07115252b7dcdc235a96b491f2bb360378892e200e277f2c3f52219b179258",
+    "code": "sz000411",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000536.bin.z",
+    "bytes": 2134355,
+    "sha256": "eacd77849a78a28d62347be2309c76645cb69836d4c3e9c1230257bc8a45f6ec",
+    "code": "sz000536",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000536.bin.z",
+    "bytes": 131907,
+    "sha256": "a40f038694f0ef19738a080600252fdbedfbfc28978279f8b13f96cb4d0fd94a",
+    "code": "sz000536",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000546.bin.z",
+    "bytes": 2447130,
+    "sha256": "94391c5f15389fb691f2dc387190032639ae06974a67ae61ad4666dbba7ec0ec",
+    "code": "sz000546",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000546.bin.z",
+    "bytes": 142953,
+    "sha256": "24ab5eedeaaca7675432c782e184ed1866e1716fe7711eeb5ac15f88d6035aaf",
+    "code": "sz000546",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz000613.bin.z",
+    "bytes": 1869995,
+    "sha256": "85f8db0813fd962e1196e191e6d22ead45fcf053301d46c7a8d1c9c79a3108f1",
+    "code": "sz000613",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz000613.bin.z",
+    "bytes": 115586,
+    "sha256": "c57130d7f8fc3d0ba6d51322ca1dc18cc9206df3e05838424e1015eadf75cbb5",
+    "code": "sz000613",
+    "kind": "daily"
+   },
+   {
+    "file": "bars__sz002211.bin.z",
+    "bytes": 1700880,
+    "sha256": "f418333023048046d5885912a9225b7716e0b2701d0628e234b10a4eef9a1d99",
+    "code": "sz002211",
+    "kind": "bars"
+   },
+   {
+    "file": "daily__sz002211.bin.z",
+    "bytes": 103102,
+    "sha256": "f8f17010831d76c39938d97481a01438ac91a37dcd49c0d2f33c28f1c6e77f7f",
+    "code": "sz002211",
+    "kind": "daily"
+   }
+  ]
+ },
+ "notes": [
+  "sz000001 的 74 根是上证指数点位残根；票 04 实测这些日期的复权因子未变，故与复权无关。",
+  "票面 8 处（7 只创业板 + sz000001 2002-02-25）的同日 5 分钟在源包里也是同一段坏值，重算仍异常，因此全部剔除而不是重算。"
+ ]
+}
