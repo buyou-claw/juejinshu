@@ -38,9 +38,10 @@ r"""从原版包重建 / 回填资源库：**幂等**、按校验判「已完成
 | `meta.json` | `codes` / `total_bars` / `zip_bytes` / `trade_days` **从实际状态重算**（不是本次累加器） |
 | `rebuild-ledger.jsonl` | 每票的起止 / 根数 / 载荷 sha256 留档（**预期**的留档，不是结论） |
 
-日线**不覆盖外部口径**：库里有些票的日线来自别处（`cache/fsdb/qfq` 那 30 只是前复权），
+日线**不覆盖外部口径**：库里有些票的日线不是本脚本写的（`cache/fsdb/qfq` 那 30 只），
 判据是「现有日线是否**缺**期望的交易日」—— 不缺就保留（报告里计「保留外部日线」），
-缺才重算。这一条让回填不会把前复权价格换成 5 分钟聚合的未复权价。
+缺才重算。**那 30 只实测并不是前复权**（`_notes/release-1.0/BRIEF.md` §2.4：与未复权的
+5 分钟逐字节相等、逐日比值恒 1.0），保留它们只是为了不把外部来源的字节换掉。
 
 ## 退出码
 
@@ -95,6 +96,7 @@ COVERAGE_DB = "coverage.db"
 DAILY_DB = "daily.db"
 META_JSON = "meta.json"
 STOCKS_JSON = "stocks.json"
+CALENDAR_JSON = "calendar.json"
 PROGRESS_JSONL = "progress.jsonl"
 LEDGER_JSONL = "rebuild-ledger.jsonl"
 
@@ -604,7 +606,7 @@ class Rebuilder:
 
     def _handle_daily(self, code: str, state: FileState,
                       expected: Sequence[tuple[int, int]]) -> tuple[str, int, FileState]:
-        """日线：**缺期望的交易日**才重算；不缺就保留（外部口径，比如前复权那 30 只）。"""
+        """日线：**缺期望的交易日**才重算；不缺就保留（外部来源那 30 只，实测并非前复权）。"""
         path = os.path.join(self.daily_dir, f"{code}.bin.z")
         current = decode_file(path)
         if current.ok:
@@ -793,21 +795,63 @@ def open_db(path: str, *, create: bool, writable: bool) -> sqlite3.Connection | 
     return conn
 
 
-def sync_trade_day(conn: sqlite3.Connection, *, dry_run: bool) -> tuple[int, int, int]:
-    """`trade_day` 按缺补 / 按 prev 漂移修，返回 `(新增, 改 prev, 删除)`。
+def calendar_dates(lib: str) -> list[int]:
+    """`calendar.json` 的日期列；不在 / 读坏 → `[]`（退回「按 `minute_day` 现算」的旧口径）。"""
+    try:
+        with open(os.path.join(lib, CALENDAR_JSON), "r", encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    out: list[int] = []
+    for value in rows if isinstance(rows, list) else []:
+        try:
+            out.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def wanted_trade_days(conn: sqlite3.Connection, lib: str) -> tuple[list[int], list[int]]:
+    """`trade_day` 该有的日期序列 + 「数据里有、日历里没有」的日期。
+
+    **权威是 `calendar.json`**（有的话）。`minute_day` 是数据事实，单只票的脏点不该把
+    日历撑开：真库的 `20100327`（周六）只有 `sz002211` 一只、48 根，回填也消不掉它
+    （源包就那样），但它不是交易日。日历区间**之外**的日期照旧补进来（日历陈旧时新
+    数据不能丢）；区间内、日历里没有的只报出来，由脏点清单去清。
+    """
+    rows = [int(row[0]) for row in conn.execute(
+        "SELECT DISTINCT date FROM minute_day ORDER BY date")]
+    calendar = calendar_dates(lib)
+    if not calendar:
+        return rows, []
+    lo, hi = calendar[0], calendar[-1]
+    inside = set(calendar)
+    extra = [date for date in rows if date < lo or date > hi]
+    dropped = [date for date in rows if lo <= date <= hi and date not in inside]
+    return sorted(set(calendar) | set(extra)), dropped
+
+
+def sync_trade_day(conn: sqlite3.Connection, *, dry_run: bool,
+                   lib: str = "") -> tuple[int, int, int, list[int]]:
+    """`trade_day` 按缺补 / 按 prev 漂移修，返回 `(新增, 改 prev, 删除, 日历外丢弃)`。
 
     只补差：整表重写在幂等口径下等于「每次跑都把表重写一遍」，虽然内容一样，
     但没有必要动它 —— 「连跑两次零字节变化」要的正是这个。
+
+    `lib` 给了就去读它的 `calendar.json`（票 03：D 断言要求 `trade_day` 与日历相等）；
+    没给 / 读不到就退回旧口径（`SELECT DISTINCT date FROM minute_day`）。
     """
-    rows = conn.execute("SELECT DISTINCT date FROM minute_day ORDER BY date").fetchall()
-    wanted = [(rows[i][0], rows[i - 1][0] if i else 0) for i in range(len(rows))]
+    days, dropped = wanted_trade_days(conn, lib) if lib else (
+        [int(row[0]) for row in conn.execute(
+            "SELECT DISTINCT date FROM minute_day ORDER BY date")], [])
+    wanted = [(days[i], days[i - 1] if i else 0) for i in range(len(days))]
     have = dict(conn.execute("SELECT date, prev FROM trade_day"))
     insert = [row for row in wanted if row[0] not in have]
     update = [(prev, date) for date, prev in wanted if date in have and have[date] != prev]
     wanted_dates = {row[0] for row in wanted}
     delete = [date for date in have if date not in wanted_dates]
     if dry_run:
-        return len(insert), len(update), len(delete)
+        return len(insert), len(update), len(delete), dropped
     if insert:
         conn.executemany("INSERT INTO trade_day(date, prev) VALUES(?,?)", insert)
     if update:
@@ -815,7 +859,7 @@ def sync_trade_day(conn: sqlite3.Connection, *, dry_run: bool) -> tuple[int, int
     if delete:
         conn.executemany("DELETE FROM trade_day WHERE date=?", [(d,) for d in delete])
     conn.commit()
-    return len(insert), len(update), len(delete)
+    return len(insert), len(update), len(delete), dropped
 
 
 def recount_meta(lib: str, coverage: sqlite3.Connection | None,
@@ -886,12 +930,12 @@ def update_meta(lib: str, counted: dict, *, dry_run: bool) -> tuple[dict, bool]:
     daily = counted.get("daily")
     if daily is not None:
         section = dict(merged.get("daily") or {})
-        section.setdefault("source", "cache/fsdb/qfq（30 只，前复权）+ resource_lib/bars"
-                                     "（其余，5m 聚合，规则同 YifeiPackedSource.daily）")
+        section.setdefault("source", "同源 5 分钟聚合（resource_lib/bars，规则同 "
+                                     "YifeiPackedSource.daily）；cache/fsdb/qfq 那 30 只实测**未复权**"
+                                     "（BRIEF §2.4：与 bars/ 逐字节相等），保留其外部字节")
         section.setdefault("granularity", "1d")
-        section.setdefault("note", "5 分钟聚合出来的个股是未复权（与 bars/ 同源），"
-                                   "turnover/vol_ratio 为 FINANCE.dat 股本与 5 日均量的派生列；"
-                                   "qfq 那 30 只价格仍是前复权")
+        section.setdefault("note", "未复权（与 bars/ 同源）：30 只外部日线实测同样未复权；"
+                                   "turnover/vol_ratio 为 FINANCE.dat 股本与 5 日均量的派生列")
         daily_changed = False
         for key, value in (("codes", daily["codes"]), ("total_bars", daily["total_bars"]),
                            ("zip_bytes", daily["zip_bytes"]),
@@ -1103,7 +1147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.check:
         total_missing, broken, index_drift, results = _check(rebuilder, codes)
-        daily_missing, daily_broken = _check_daily(rebuilder, codes)
+        daily_days, daily_bars, daily_broken = _check_daily(rebuilder, codes)
         for result in results[:20]:
             if result.gaps is not None:
                 say(f"  {_fmt_gap(result.code, result.gaps)}")
@@ -1111,7 +1155,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             say(f"  …另有 {len(results) - 20} 只（计数见下）")
         say("")
         say(f"分钟缺口 {total_missing:,} 根 / {broken} 只票")
-        say(f"日线缺口 {daily_missing:,} 根 / {daily_broken} 只票")
+        say(f"日线缺口 {daily_days:,} 天 / {daily_broken} 只票"
+            f"（按**交易日**算；这些天背后的 5 分钟根数是 {daily_bars:,}，不是日线根数）")
         say(f"索引与文件不一致 {index_drift} 只票")
         say(f"用时 {time.perf_counter() - started:.1f} s")
         verdict = EXIT_GAP if (broken or daily_broken or index_drift) else EXIT_OK
@@ -1129,8 +1174,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         exit_code = EXIT_STOPPED
     finally:
         inserted = updated = removed = 0
+        dropped: list[int] = []
         if coverage is not None and not args.dry_run:
-            inserted, updated, removed = sync_trade_day(coverage, dry_run=False)
+            inserted, updated, removed, dropped = sync_trade_day(
+                coverage, dry_run=False, lib=lib)
         counted = recount_meta(lib, coverage, daily_db)
         _meta, meta_changed = update_meta(lib, counted, dry_run=args.dry_run)
         ledger_state = rebuilder.flush_ledger()
@@ -1138,6 +1185,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if inserted or updated or removed:
         say(f"trade_day 新增 {inserted} / 改 prev {updated} / 删除 {removed}")
+    if dropped:
+        say(f"trade_day 未收录 {len(dropped)} 天（数据里有、calendar.json 里没有，"
+            f"归脏点清单）：" + "、".join(str(date) for date in dropped[:12]))
     _summary(rebuilder, counted, meta_changed, ledger_state,
              time.perf_counter() - started, exit_code)
     if rebuilder.failures:
@@ -1184,9 +1234,15 @@ def _check(rebuilder: Rebuilder, codes: Sequence[str]) -> tuple[int, int, int, l
     return total_missing, len(broken), index_drift, broken
 
 
-def _check_daily(rebuilder: Rebuilder, codes: Sequence[str]) -> tuple[int, int]:
-    """日线缺口（与分钟同一口径：期望的交易日 vs 日线文件里的交易日）。"""
-    total = 0
+def _check_daily(rebuilder: Rebuilder, codes: Sequence[str]) -> tuple[int, int, int]:
+    """日线缺口：**按天算**（缺多少个交易日），另附「那些天背后的 5 分钟根数」。
+
+    票 02 的 `--check` 只打了后一个数（`270,142,195 根`），读起来像「日线少了 2.7 亿根」——
+    日线总量才 1,400 万根（= 每票的去重交易日数之和），差着两个量级。两个数都留着，
+    标签分清楚：`天` 是日线的缺口，`根` 是那些交易日对应的 5 分钟根数。
+    """
+    days = 0
+    bars = 0
     broken = 0
     for code in codes:
         expect = rebuilder.expect(code)
@@ -1195,15 +1251,17 @@ def _check_daily(rebuilder: Rebuilder, codes: Sequence[str]) -> tuple[int, int]:
         expected = rebuilder.expected_days(code)
         state = decode_file(os.path.join(rebuilder.lib, DAILY_DIR, f"{code}.bin.z"))
         if not state.ok:
-            total += sum(bars for _date, bars in expected)
+            days += len(expected)
+            bars += sum(count for _date, count in expected)
             broken += 1
             continue
         have = {date for date, _bars in day_map_of_dates(payload_dates(state))}
-        missing = [bars for date, bars in expected if date not in have]
+        missing = [count for date, count in expected if date not in have]
         if missing:
-            total += sum(missing)
+            days += len(missing)
+            bars += sum(missing)
             broken += 1
-    return total, broken
+    return days, bars, broken
 
 
 def _summary(rebuilder: Rebuilder, counted: dict, meta_changed: bool,

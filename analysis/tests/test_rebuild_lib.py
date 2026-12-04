@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 02 的主证据：重建脚本**幂等**、中断后重跑 == 一次跑完、部分写入必重写。
 
 三类夹具场景（票面要求的一条不落）：
@@ -180,6 +180,85 @@ def test_check_reports_the_missing_segment_and_the_exit_code(tmp_path, packs, ca
     assert "20010102..20010108" in out            # sh000001 只有 2001 那一段
     assert "退出码 1" in out
     assert "progress.jsonl" not in out            # 没有线索文件时不多话
+
+
+def test_check_reports_the_daily_gap_in_days_not_in_minute_bars(tmp_path, packs, capsys):
+    """票 03 的口径修正：日线缺口按**交易日**报，另附「那些天背后的 5 分钟根数」。
+
+    票 02 打印的 `270,142,195 根` 是分钟根数，读起来像日线少了 2.7 亿根；库里日线总量
+    才 1,400 万根（每票的去重交易日数之和）。两个数都留着，但标签必须分开。
+    """
+    lib = empty_lib(tmp_path)
+    assert run(packs, lib, "--check", "--all") == rb.EXIT_GAP
+    out = capsys.readouterr().out
+    assert f"日线缺口 {TOTAL_DAYS:,} 天 / {len(CODE_PACKS)} 只票" in out
+    assert f"5 分钟根数是 {TOTAL_BARS:,}" in out
+    assert "不是日线根数" in out
+
+
+# ---------------------------------------------------------------- 4b 交易日历
+
+CAL_DAYS = sorted({day for days in PACK_DAYS.values() for day in days})
+
+
+def test_trade_day_follows_the_calendar_and_drops_a_stray_saturday(tmp_path, packs):
+    """`calendar.json` 是权威：数据里多出来的周六不进 `trade_day`（票 03 的 D 断言）。
+
+    真库的 `20100327`（周六）只有 `sz002211` 一只、48 根，回填消不掉（源包就那样）。
+    日历**区间内**、日历里没有的日期只报出来并从 `trade_day` 里删掉 —— 否则 D 永远红。
+    夹具把日历补到 2010-03-26 / 03-29（那两天没有数据，但日历说是交易日，照日历写）。
+    """
+    lib = build_lib(packs, empty_lib(tmp_path))
+    calendar = sorted(CAL_DAYS + [20100326, 20100329])
+    (lib / "calendar.json").write_text(json.dumps(calendar), encoding="utf-8")
+    conn = sqlite3.connect(str(lib / "coverage.db"))
+    try:
+        conn.execute("INSERT INTO minute_day(code, date, bars) VALUES(?,?,?)",
+                     ("sh600000", 20100327, 48))
+        conn.execute("INSERT INTO trade_day(date, prev) VALUES(?,?)", (20100327, 20100326))
+        conn.commit()
+        inserted, updated, removed, dropped = rb.sync_trade_day(conn, dry_run=False,
+                                                                lib=str(lib))
+        days = [row[0] for row in conn.execute("SELECT date FROM trade_day ORDER BY date")]
+        prevs = [row[0] for row in conn.execute("SELECT prev FROM trade_day ORDER BY date")]
+    finally:
+        conn.close()
+    assert 20100327 not in days
+    assert dropped == [20100327]
+    assert days == calendar
+    assert prevs[0] == 0 and prevs[1:] == calendar[:-1]
+    assert (inserted, updated, removed) == (2, 0, 1)   # 加 03-26 / 03-29，删掉周六
+
+
+def test_trade_day_keeps_dates_after_the_calendar_ends(tmp_path, packs):
+    """日历陈旧时新数据不能丢：日历末日**之后**的日期照旧补进 `trade_day`。"""
+    lib = build_lib(packs, empty_lib(tmp_path))
+    (lib / "calendar.json").write_text(json.dumps(CAL_DAYS), encoding="utf-8")
+    conn = sqlite3.connect(str(lib / "coverage.db"))
+    try:
+        conn.execute("INSERT INTO minute_day(code, date, bars) VALUES(?,?,?)",
+                     ("sh600000", 20020111, 48))
+        conn.commit()
+        inserted, _updated, _removed, dropped = rb.sync_trade_day(conn, dry_run=False,
+                                                                  lib=str(lib))
+        days = [row[0] for row in conn.execute("SELECT date FROM trade_day ORDER BY date")]
+    finally:
+        conn.close()
+    assert days == sorted(CAL_DAYS + [20020111])
+    assert dropped == []
+    assert inserted == 1
+
+
+def test_trade_day_falls_back_to_minute_day_without_a_calendar(tmp_path, packs):
+    lib = build_lib(packs, empty_lib(tmp_path))
+    conn = sqlite3.connect(str(lib / "coverage.db"))
+    try:
+        _ins, _upd, _rem, dropped = rb.sync_trade_day(conn, dry_run=False, lib=str(lib))
+        days = [row[0] for row in conn.execute("SELECT date FROM trade_day ORDER BY date")]
+    finally:
+        conn.close()
+    assert days == CAL_DAYS
+    assert dropped == []
 
 
 # ---------------------------------------------------------------- 5 幂等
