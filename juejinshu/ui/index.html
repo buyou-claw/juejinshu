@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>掘金鼠双盲测试</title>
+<!-- 品牌图标（票 15）：同一只鼠，六处落位里 PC 侧的五处由这三行起头。
+     路径是 `ui/assets/brand/…`：界面在 `/` 上发出，`/ui/*` 由内核的静态路由接（docs/03 §1）。 -->
+<link rel="icon" type="image/png" sizes="32x32" href="ui/assets/brand/favicon-32.png">
+<link rel="icon" type="image/png" sizes="180x180" href="ui/assets/brand/favicon-180.png">
+<link rel="apple-touch-icon" sizes="180x180" href="ui/assets/brand/favicon-180.png">
 <link rel="stylesheet" href="ui/styles.css">
 </head>
 <body data-theme="day" data-screen="home" data-touch="false">
@@ -13,7 +18,11 @@
   <!-- ── 顶部状态条：48px（docs/02 §2）────────────────────────────── -->
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark">掘</span>
+      <!-- 26px 品牌位：原来是方块里写「掘」，现在换成同一尺寸的图标（票 15）。
+           1x / 2x 两份，DPR 上限 2（docs/02 §12）；字号与布局一个不动。 -->
+      <img class="brand-mark" src="ui/assets/brand/mark-26.png"
+           srcset="ui/assets/brand/mark-26.png 1x, ui/assets/brand/mark-52.png 2x"
+           width="26" height="26" alt="">
       <span class="brand-name">掘金鼠</span>
       <span class="brand-sub">双盲测试</span>
     </div>
@@ -595,6 +604,9 @@
         <div class="set-pane" data-pane="about" hidden>
           <section class="set-card">
             <h4>关于</h4>
+            <!-- 关于页的品牌位（票 15）：CSS 72px，图是 144（2x）。 -->
+            <img class="about-logo" src="ui/assets/brand/about-144.png" width="72" height="72"
+                 alt="掘金鼠">
             <div class="set-row"><span>版本</span>
               <span class="v num" data-id="settings.field.version"
                     data-test="settings.field.version">{{version}}</span></div>
@@ -641,6 +653,9 @@
       <p class="state-text" id="state-loading-text">存档加载中…</p>
     </div>
     <div class="state state-empty" data-id="state.empty" hidden>
+      <!-- 首页空态的品牌位（票 15）：CSS 64px，图是 128（2x）。
+           这块节点在首页与结算页共用，只有落在首页那个 slot 里才显示（styles.css 里按 slot 收口）。 -->
+      <img class="state-logo" src="ui/assets/brand/empty-128.png" width="64" height="64" alt="">
       <p class="state-text" id="state-empty">还没有训练记录，开始第一局</p>
     </div>
     <div class="state state-error" data-id="state.error" hidden>
