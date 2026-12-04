@@ -1,46 +1,72 @@
 # -*- coding: utf-8 -*-
-"""票 12 · 数据段与分钟数据包入口（判据 4/5）。
+"""票 12 · 数据段与分钟数据包导入（判据 2/3/4/5/6）。
 
 数据段只回答三个问题（`docs/02` §6 数据段）：
 
 - 资源库在哪、多大（`data.resource_path` + 字节数换算成 GB）；
-- 分钟数据包到了哪一档（`data.minute_pack` 的 `state`）；
+- 分钟数据包到了哪一态（**未导入 / 已校验 / 版本不符**）；
 - 存档目录在哪。
 
-数据包导入在 PC 上**只做文件选择 + 头校验**（`adr/0004`：包 = 文件头 + 索引 + 每只一块），
-不认识的格式必须给明确的中文错误，而不是静默失败。
+**格式真值只有一个**：`juejinshu/data/filepack.py`（`adr/0017`）。票 12 之前这里另造过一套
+12 字节伪头、并且「读前 12 字节就算通过」（于是真包 160 B 永远判「不认识的数据包格式」）——
+那条路连同常量一起删了。现在 PC 的导入口与设备读包**同一份夹具包、同一个读取器**：
+本文件末尾那条真值用例（`test_one_fixture_pack_...`）就是原来「各造各包」两条用例的合并。
+
+判据：
+
+1. 导入 = 文件头 → 证券索引 → 整文件摘要（`settings.inspect_pack`），坏包按 `filepack`
+   的五个错误码拒，**不写标记、不返回半截数据**；
+2. 空间与版本在**动手之前**预检：空间不足报差额（`PACK_NO_SPACE`）；
+3. 标记写在运行期数据根（`paths.data_root()`），**只记路径，不复制整包**；
+4. 三态的文案由快照字段拼出来（`settings.minute_pack == minute_pack_view.text`）；
+5. 同一份夹具包：PC 的导入路径与设备读取路径给出**相同的 bars**。
 """
 from __future__ import annotations
 
 import base64
+import collections
 import json
 import os
+import shutil
 import struct
 import sys
 from pathlib import Path
 
 import pytest
 
+from juejinshu.core import paths
 from juejinshu.core.errors import KernelError
+from juejinshu.data import filepack
 from juejinshu.data.resource import ResourceLibrary
+from juejinshu.domain import periods
 from juejinshu.kernel import api, bridge
 from juejinshu.kernel.providers import settings as provider
+from tools import pack_build
+
+from test_pack_file import DAILY, MINUTE, FakeLib as PackFixtureLib
 
 pytestmark = pytest.mark.kernel
 
-MAGIC = b"JJSDPACK"
 
+# ---------------------------------------------------------------- 夹具：一份真包
+@pytest.fixture(scope="module")
+def truth_pack(tmp_path_factory) -> Path:
+    """**一份**夹具包（`tools.pack_build` 打的真 `.jjspack`，不是手搓的头）。
 
-def make_pack(path: Path, version: int = 1, header_bytes: int = 12,
-              body: bytes = b"\0" * 64) -> Path:
-    """按 `adr/0004` 造一个头合法的最小包（12 字节头 + 占位正文）。"""
-    path.write_bytes(MAGIC + struct.pack("<HH", version, header_bytes) + body)
-    return path
+    模块级：导入口、四类坏包、三态、真值用例共用它 —— 各造各包是票 12 要消灭的毛病。
+    形状见 `test_pack_file` 的 `DAILY` / `MINUTE`：三只票，其中 `sh600004` 只有日线。
+    """
+    out = tmp_path_factory.mktemp("truth-pack") / "truth.jjspack"
+    fake = PackFixtureLib()                       # 默认就是 DAILY / MINUTE 那份合成库
+    pack_build.build_pack(fake, fake.codes(), out, chunk_size=2)
+    return out
 
 
 @pytest.fixture()
 def root(tmp_path, monkeypatch):
     monkeypatch.setenv("JJS_ROOT", str(tmp_path / "root"))
+    monkeypatch.delenv("JJS_DATA_ROOT", raising=False)
+    monkeypatch.delenv("JJS_PACK", raising=False)
     base = tmp_path / "root"
     base.mkdir(parents=True, exist_ok=True)
     return base
@@ -60,14 +86,36 @@ def make_ctx(root: Path, lib_path: Path | None = None) -> api.KernelContext:
                              resource_lib=ResourceLibrary(lib_path) if lib_path else None)
 
 
+def marker_file(root: Path) -> Path:
+    """导入记录的位置：`paths.data_root()`（`JJS_ROOT` 已由夹具指到 `root`）。"""
+    return paths.data_root() / provider.PACK_MARKER
+
+
 def marker(root: Path) -> dict:
-    path = root / "minute_pack.json"
+    path = marker_file(root)
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def _bad_pack(kind: str, source: Path, out: Path) -> Path:
+    """按票面的四类坏法改一处字节，写到 `out`。"""
+    raw = bytearray(source.read_bytes())
+    if kind == "magic":                                   # 错 magic（拷了别的文件）
+        raw[0:8] = b"BADMAGIC"
+    elif kind == "version":                               # 错版本（比本实现新）
+        struct.pack_into(">I", raw, 8, filepack.FORMAT_VERSION + 1)
+    elif kind == "truncated":                             # 截断（比头里声明的短）
+        del raw[len(raw) - 32:]
+    elif kind == "checksum":                              # 字节被改（块 CRC 覆盖的字节）
+        entry = {row.code: row for row in filepack.read_index(source)}["sh600000"]
+        at = entry.minute_offset + entry.minute_length - 1
+        raw[at] ^= 0xFF
+    else:                                                 # pragma: no cover - 拼错 kind
+        raise AssertionError(f"没有这种坏法：{kind}")
+    out.write_bytes(bytes(raw))
+    return out
+
+
 # ---------------------------------------------------------------- 三个数
-
-
 def test_data_section_shows_path_size_and_records_dir(root, lib):
     free = root / "resource_lib" / "minute" / "5m"
     free.mkdir(parents=True)
@@ -81,7 +129,7 @@ def test_data_section_shows_path_size_and_records_dir(root, lib):
     assert settings["resource_size"] == "%.1f KB" % (expected / 1024)
     assert settings["records_dir"] == str(root / "records")
     assert settings["minute_pack"] == "未导入"
-    assert settings["minute_pack_view"]["state"] == snap["data"]["minute_pack"]["state"]
+    assert settings["minute_pack_view"]["state"] == "none"
 
 
 def test_data_section_without_resource_lib_shows_dashes_not_crash(root, monkeypatch):
@@ -126,85 +174,298 @@ def test_size_is_cached_per_directory_mtime(root, lib, monkeypatch):
     assert provider.dir_bytes(lib) == first
 
 
-# ---------------------------------------------------------------- 包导入
+# ---------------------------------------------------------------- 导入：成功那条路
+def test_import_pack_by_path_writes_the_marker_from_the_reader(root, truth_pack):
+    """导入的读数**全部来自 `filepack`**：头 / 索引 / 摘要说多少，标记与快照就写多少。"""
+    header = filepack.read_header(truth_pack)
+    bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(truth_pack)})
 
-
-def test_import_pack_by_path_accepts_known_header(root, tmp_path, lib):
-    pack = make_pack(tmp_path / "minute.pack")
-    ctx = make_ctx(root, lib)
-    bridge.dispatch(ctx, "data.import_pack", {"path": str(pack)})
     saved = marker(root)
-    assert saved["name"] == "minute.pack"
-    assert saved["version"] == 1
-    assert saved["size"] == pack.stat().st_size
-    snap = api.snapshot(ctx)
-    assert "已校验" in snap["settings"]["minute_pack"]
-    assert "minute.pack" in snap["settings"]["minute_pack"]
+    assert saved["name"] == truth_pack.name
+    assert saved["size"] == truth_pack.stat().st_size == header.file_length
+    assert saved["format_version"] == header.format_version == filepack.FORMAT_VERSION
+    assert saved["codes"] == header.code_count
+    assert saved["digest"] == header.file_digest.hex()
+    assert saved["digest8"] == header.file_digest.hex()[:8]
+    assert saved["checks"] == ["magic", "version", "header", "index", "digest"]
+    assert saved["verified"] is True and saved["checked_at"]
+
+    view = api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]
+    assert view["state"] == "verified"
+    assert view["digest_source"] == "marker"
+    assert view["path"] == str(truth_pack)
 
 
-def test_import_pack_by_header_from_file_picker(root, lib):
-    """界面用 `<input type=file>` 只读前 12 字节送上来（浏览器拿不到本机路径）。"""
-    head = MAGIC + struct.pack("<HH", 1, 12)
-    ctx = make_ctx(root, lib)
-    bridge.dispatch(ctx, "data.import_pack", {
-        "name": "minute-10y.pack",
-        "head_b64": base64.b64encode(head).decode("ascii"),
-        "bytes": 12345678,
-    })
-    assert marker(root)["name"] == "minute-10y.pack"
-    assert marker(root)["size"] == 12345678
+def test_import_pack_does_not_copy_the_pack(root, truth_pack, monkeypatch):
+    """**不复制整包**（7.41 GB 拷一份不可接受）：数据根下只多一个标记，没有包的第二份。
+
+    判据是「数据根里的字节数」，不是「代码里没写 copy」：包 900 多字节也要按同一条口径判。
+    """
+    before = sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and p.suffix != ".log")
+    bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(truth_pack)})
+    after = sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and p.suffix != ".log")
+
+    assert marker_file(root).is_file(), "标记没落在运行期数据根"
+    assert after - before == marker_file(root).stat().st_size, (
+        "数据根多出来的字节数比标记还多 —— 包被复制进来了")
+    assert not [p for p in root.rglob("*.jjspack")], "仓库/数据根里出现了包的副本"
 
 
-@pytest.mark.parametrize("make", [
-    lambda p: p.write_bytes(b"NOTAPACK" + b"\0" * 32),          # 魔数不对
-    lambda p: p.write_bytes(b"JJS"),                             # 太短
-    lambda p: p.write_bytes(MAGIC + struct.pack("<HH", 9, 12)),  # 版本不认识
-    lambda p: p.write_bytes(MAGIC + struct.pack("<HH", 1, 4)),   # 头长度不对
-    lambda p: p.write_bytes(b""),                                # 空文件
+def test_import_pack_leaves_the_previous_marker_alone_on_failure(root, tmp_path, truth_pack):
+    """坏包被拒时**一个字节都不写**：上一次的「已校验」记录还在（不然界面会翻成未导入）。"""
+    ctx = make_ctx(root)
+    bridge.dispatch(ctx, "data.import_pack", {"path": str(truth_pack)})
+    good = marker_file(root).read_bytes()
+
+    bad = _bad_pack("checksum", truth_pack, tmp_path / "bad.jjspack")
+    with pytest.raises(KernelError):
+        bridge.dispatch(ctx, "data.import_pack", {"path": str(bad)})
+    assert marker_file(root).read_bytes() == good
+
+
+# ---------------------------------------------------------------- 导入：四类坏包
+@pytest.mark.parametrize("kind,code,needle", [
+    ("magic", filepack.PACK_BAD_MAGIC, "JJSPACK1"),
+    ("version", filepack.PACK_BAD_VERSION, "格式版本"),
+    ("truncated", filepack.PACK_BLOCK_TRUNCATED, "file_length"),
+    ("checksum", filepack.PACK_CHECKSUM_MISMATCH, "file_digest"),
 ])
-def test_import_pack_rejects_unknown_format_with_chinese_error(root, tmp_path, lib, make):
-    pack = tmp_path / "weird.pack"
-    make(pack)
-    ctx = make_ctx(root, lib)
+def test_import_pack_rejects_the_four_bad_pack_classes(root, tmp_path, truth_pack,
+                                                       kind, code, needle):
+    """四类坏包**都被拒**、错误码是 `filepack` 那五个之一、提示说得出坏在哪（中文）。"""
+    bad = _bad_pack(kind, truth_pack, tmp_path / f"bad-{kind}.jjspack")
     with pytest.raises(KernelError) as exc:
-        bridge.dispatch(ctx, "data.import_pack", {"path": str(pack)})
+        bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(bad)})
+    assert exc.value.code == code, "错误码没照 filepack 报：%s" % exc.value.code
+    assert needle in exc.value.text, "提示里没写坏在哪一段：%r" % exc.value.text
+    assert str(bad) in exc.value.text, "提示里没说是哪个文件：%r" % exc.value.text
+    assert not marker(root), "坏包还落了一笔「已校验」"
+
+
+def test_import_pack_rejects_the_four_bad_pack_classes_without_half_data(root, tmp_path,
+                                                                        truth_pack):
+    """「不返回半截数据」：坏包在读取路径上同样是**抛**，不吞成空列表。
+
+    CRC 那一类最能说明问题：同一只票的另一块还没被动过 —— 读得出来；被动过的那一块
+    整块拒（`PACK_CHECKSUM_MISMATCH`），而不是解出一半根数当结果。
+    """
+    bad = _bad_pack("checksum", truth_pack, tmp_path / "crc.jjspack")
+    packed = filepack.FilePack(bad)
+    assert packed.bars("sh600000", "1d")            # 日线块没被动：照旧读得出来
+    with pytest.raises(KernelError) as exc:
+        packed.bars("sh600000", "5m")
+    assert exc.value.code == filepack.PACK_CHECKSUM_MISMATCH
+    assert "sh600000" in exc.value.text and "CRC32" in exc.value.text
+
+
+def test_import_pack_from_the_browser_header_says_what_it_cannot_check(root, truth_pack):
+    """浏览器只送得上来文件头：magic 与版本判得过，**但不许记「已校验」**（摘要没验）。
+
+    UI（`ui/screens.settings.js`）走的就是这条路：内核要把「验不了的部分」说清，
+    并指一条真能验完的路（`path`），而不是把头通过当成包通过。
+    """
+    head = truth_pack.read_bytes()[:filepack.HEADER_LEN]
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack", {
+            "name": truth_pack.name,
+            "head_b64": base64.b64encode(head).decode("ascii"),
+            "bytes": truth_pack.stat().st_size,
+        })
     assert exc.value.code == "PACK_INVALID"
-    assert provider.PACK_MAGIC.decode() in exc.value.text, "提示里要写清楚支持什么格式"
-    assert not marker(root), "校验没过还落了一笔账"
+    assert "path" in exc.value.text and "摘要" in exc.value.text
+    assert filepack.MAGIC.decode() in exc.value.text      # 头是对的，说清楚
+    assert not marker(root), "只验了文件头，却写了一笔「已校验」"
 
 
-def test_import_pack_reports_missing_file(root, tmp_path, lib):
-    ctx = make_ctx(root, lib)
+@pytest.mark.parametrize("head,code", [
+    (b"NOTAPACK" + b"\0" * 8, filepack.PACK_BAD_MAGIC),
+    (b"JJSPACK1" + struct.pack(">I", filepack.FORMAT_VERSION + 1), filepack.PACK_BAD_VERSION),
+    (b"JJS", filepack.PACK_BLOCK_TRUNCATED),
+])
+def test_browser_head_probe_uses_the_reader_error_codes(root, head, code):
+    """头预检也照 `filepack` 的错误码说话（界面照它弹提示，不自己发明措辞）。"""
     with pytest.raises(KernelError) as exc:
-        bridge.dispatch(ctx, "data.import_pack", {"path": str(tmp_path / "nope.pack")})
+        bridge.dispatch(make_ctx(root), "data.import_pack",
+                        {"head_b64": base64.b64encode(head).decode("ascii")})
+    assert exc.value.code == code
+
+
+def test_import_pack_reports_missing_file(root, tmp_path):
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack",
+                        {"path": str(tmp_path / "nope.jjspack")})
     assert exc.value.code == "PACK_INVALID"
     assert "找不到" in exc.value.text
 
 
-def test_import_pack_without_any_source_says_so(root, lib):
-    ctx = make_ctx(root, lib)
+def test_import_pack_without_any_source_says_so(root):
     with pytest.raises(KernelError) as exc:
-        bridge.dispatch(ctx, "data.import_pack", {})
+        bridge.dispatch(make_ctx(root), "data.import_pack", {})
     assert exc.value.code == "PACK_INVALID"
 
 
-def test_import_pack_rejects_broken_base64(root, lib):
-    ctx = make_ctx(root, lib)
+def test_import_pack_rejects_broken_base64(root):
     with pytest.raises(KernelError) as exc:
-        bridge.dispatch(ctx, "data.import_pack", {"head_b64": "不是base64"})
+        bridge.dispatch(make_ctx(root), "data.import_pack", {"head_b64": "不是base64"})
     assert exc.value.code == "PACK_INVALID"
 
 
-def test_pack_formats_are_advertised_for_the_hint(root, lib):
-    """界面要能告诉用户「支持什么格式」：能力位里带格式名与头长度。"""
-    info = api.snapshot(make_ctx(root, lib))["settings"]["pack_import"]
-    assert info["header_bytes"] == 12
-    assert any("JJSDPACK" in fmt for fmt in info["formats"])
+# ---------------------------------------------------------------- 导入前预检：空间与版本
+def test_import_pack_refuses_up_front_when_the_disk_is_short(root, truth_pack, monkeypatch):
+    """空间不够**在动手之前**就拒，并写出还差多少（票面判据 3；`adr/0022` 决定 2）。"""
+    reserve = provider.IMPORT_RESERVE_BYTES
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(10 ** 12, 10 ** 12, 1024))
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(truth_pack)})
+    assert exc.value.code == "PACK_NO_SPACE"
+    assert "还差" in exc.value.text
+    assert provider._fmt_size(reserve - 1024) in exc.value.text
+    assert not marker(root)
+
+
+def test_import_space_need_is_two_copies_only_when_the_pack_is_copied():
+    """PC 不复制包 → 门槛是标记余量；设备拷副本 → 2 × 体积（同一套函数，两套口径）。"""
+    assert provider.import_need(0) == provider.IMPORT_RESERVE_BYTES
+    assert provider.import_need(7_406_493_766) == provider.IMPORT_RESERVE_BYTES
+    assert provider.import_need(7_406_493_766, copies=True) == 2 * 7_406_493_766
+
+
+def test_version_precheck_happens_before_the_digest(root, tmp_path, truth_pack, monkeypatch):
+    """版本不认识就**不必**读完 7 GB（`adr/0017` §2 决定 5）：摘要那一遍一次都不该跑。"""
+    seen: list[str] = []
+
+    def spy(self, *args, **kwargs):
+        seen.append("verify")
+        raise AssertionError("版本不认识却还在算整文件摘要（`adr/0017` §2 决定 5 白写了）")
+
+    bad = _bad_pack("version", truth_pack, tmp_path / "v2.jjspack")
+    monkeypatch.setattr(filepack.FilePack, "verify", spy)
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(bad)})
+    assert exc.value.code == filepack.PACK_BAD_VERSION
+    assert seen == []
+
+
+# ---------------------------------------------------------------- 三个状态
+def test_the_three_states_are_built_from_the_snapshot_fields(root, tmp_path, truth_pack):
+    """未导入 → 已校验 → 版本不符：`settings.minute_pack` 与 `minute_pack_view` 逐字一致。
+
+    「近 10 年」这一档从设置里删掉了（`adr/0017` §8 决定只有全量一档）：这个快照里
+    不许再出现那四个字，也不许出现 `near10y` 这个取值。
+    """
+    ctx = make_ctx(root)
+
+    snap = api.snapshot(ctx)
+    assert snap["settings"]["minute_pack"] == "未导入"
+    assert snap["settings"]["minute_pack_view"]["state"] == "none"
+    assert snap["data"]["minute_pack"]["state"] == "none"      # data 分区照旧报档位（只增不改）
+
+    bridge.dispatch(ctx, "data.import_pack", {"path": str(truth_pack)})
+    snap = api.snapshot(ctx)
+    view = snap["settings"]["minute_pack_view"]
+    assert view["state"] == "verified"
+    assert snap["settings"]["minute_pack"] == view["text"]
+    for piece in (truth_pack.name, "v%d" % filepack.FORMAT_VERSION,
+                  view["size_text"], view["digest8"]):
+        assert piece and piece in view["text"], "「已校验」那一行少了 %r：%r" % (piece, view["text"])
+    assert "（重启后生效）" in view["text"], "本进程没在读这只包，却没说重启才生效"
+
+    # 版本不符：标记指向一个格式版本更高的包（模拟「装了新版的包、程序还是旧版」）
+    v2 = _bad_pack("version", truth_pack, tmp_path / "v2.jjspack")
+    saved = marker(root)
+    saved.update({"path": str(v2), "name": v2.name})
+    marker_file(root).write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+
+    snap = api.snapshot(make_ctx(root))
+    view = snap["settings"]["minute_pack_view"]
+    assert view["state"] == "mismatch"
+    assert snap["settings"]["minute_pack"] == view["text"]
+    assert "版本不符" in view["text"]
+    assert "v%d" % (filepack.FORMAT_VERSION + 1) in view["text"]
+    assert "v%d" % filepack.FORMAT_VERSION in view["text"]
+    blob = json.dumps(snap["settings"], ensure_ascii=False)
+    assert "近 10 年" not in blob and "near10y" not in blob
+
+
+def test_a_replaced_pack_is_not_reported_as_verified(root, tmp_path, truth_pack):
+    """标记与盘上那份对不上（大小变了 = 包被换过）时不报「已校验」：摘要不能照抄老包的。"""
+    ctx = make_ctx(root)
+    bridge.dispatch(ctx, "data.import_pack", {"path": str(truth_pack)})
+    saved = marker(root)
+    other = tmp_path / "other.jjspack"
+    other.write_bytes(truth_pack.read_bytes() + b"\0" * 64)      # 同一只包 + 一截尾巴
+    saved.update({"path": str(other), "name": other.name})
+    marker_file(root).write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+
+    view = api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]
+    assert view["state"] == "none"
+    assert "重新导入" in view["hint"]
+
+
+def test_a_missing_pack_falls_back_to_none_with_a_reason(root, tmp_path, truth_pack):
+    """标记指向的包不见了 → 未导入，并在 `hint` 里说清是哪个路径（不是静默当没事）。"""
+    ctx = make_ctx(root)
+    bridge.dispatch(ctx, "data.import_pack", {"path": str(truth_pack)})
+    saved = marker(root)
+    gone = tmp_path / "gone.jjspack"
+    saved.update({"path": str(gone), "name": gone.name})
+    marker_file(root).write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+
+    view = api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]
+    assert view["state"] == "none"
+    assert str(gone) in view["hint"]
+
+
+def test_pack_formats_are_advertised_for_the_hint(root):
+    """界面要能告诉用户「支持什么格式」：能力位里的数字全部来自 `filepack`。"""
+    info = api.snapshot(make_ctx(root))["settings"]["pack_import"]
+    assert info["magic"] == filepack.MAGIC.decode()
+    assert info["format_version"] == filepack.FORMAT_VERSION
+    assert info["header_bytes"] == filepack.HEADER_LEN
+    assert info["copies"] is False                    # PC 不复制整包
+    assert info["checks"] == ["magic", "version", "header", "index", "digest"]
+    assert any(filepack.MAGIC.decode() in fmt for fmt in info["formats"])
+    assert info["marker"] == str(marker_file(root))
+
+
+# ---------------------------------------------------------------- 真值用例（两条并一条）
+def test_one_fixture_pack_gives_the_same_bars_on_both_paths(root, truth_pack):
+    """票 12 的主判据：**一份夹具包 + 一个读取器**，PC 的导入路径与设备读法逐根相同。
+
+    以前是两条用例各造各包：PC 那条手搓 12 字节伪头、设备那条用 `pack_build` 打真包 ——
+    于是「PC 那个包永远是坏的」这件事在用例里根本看不出来，两条都绿。现在共用
+    `truth_pack`：PC 走 `data.import_pack`（头 → 索引 → 摘要）与快照三态，设备走
+    `filepack.FilePack`（嵌入式内核的那条路），两边给出的读数与 bars 必须一致。
+    """
+    # PC：导入口 + 设置页三态（读数来自 filepack）
+    bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(truth_pack)})
+    saved = marker(root)
+    header = filepack.read_header(truth_pack)
+    view = api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]
+    assert view["digest8"] == header.file_digest.hex()[:8]
+    assert view["codes"] == header.code_count == len(filepack.read_index(truth_pack))
+
+    # 读包那条缝（`adr/0017` §6）：PC 与设备都是这一条，路径来自标记 / JJS_PACK
+    pc_pack = periods.open_pack(env={"JJS_PACK": saved["path"]})
+    device_pack = filepack.FilePack(truth_pack)            # 嵌入式内核读到的就是它
+
+    assert Path(pc_pack.lib.path) == Path(device_pack.path) == truth_pack
+    assert [row["code"] for row in pc_pack.lib.stocks()] == \
+        [row["code"] for row in device_pack.catalog.stocks()]
+    for code in sorted({*MINUTE, *DAILY}):
+        for period in ("5m", "1d"):
+            mine = list(pc_pack.bars(code, period))
+            theirs = list(device_pack.bars(code, period))
+            assert mine == theirs, "%s %s：PC 与设备两条路给出的 bars 不同" % (code, period)
+            if period == "1d" or code in MINUTE:
+                assert mine, "%s %s 一根都没有（夹具包里本来有）" % (code, period)
+
+    # 摘要那一遍也在读取路径上验过：包没被动过
+    device_pack.verify()
 
 
 # ---------------------------------------------------------------- 存档包导出
-
-
 def test_pack_export_capability_matches_the_real_export_entry(root, lib):
     """设置页的能力位必须与「真的去导出一次」的结果一致（运行时判据）。
 

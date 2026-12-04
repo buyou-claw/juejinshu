@@ -239,6 +239,47 @@ def read_header(path: Path | str) -> PackHeader:
     return header
 
 
+def peek_version(path: Path | str) -> int | None:
+    """只读文件头里的 `format_version`（8 B 魔数之后 4 B 大端）；读不出来给 `None`。
+
+    为什么要有它：`read_header()` 在版本高于本实现时**抛**（`adr/0017` §2 决定 3），
+    而设置页要能说清「包是 v2、本版只认 v1」—— 报错之外还得报出**那个版本号**。
+    只读 12 字节，不校验任何东西，**不构成第二条校验路径**（读取/装包仍只走
+    `read_header` 与 `FilePack.verify`）。
+    """
+    target = Path(path)
+    try:
+        with _open(target) as handle:
+            raw = handle.read(len(MAGIC) + struct.calcsize(">I"))
+    except KernelError:
+        return None
+    if len(raw) < len(MAGIC) + struct.calcsize(">I"):
+        return None
+    return int(struct.unpack_from(">I", raw, len(MAGIC))[0])
+
+
+def head_facts(raw: bytes) -> tuple[bytes, int]:
+    """一段**文件头字节** → `(magic, format_version)`；魔数 / 版本不对就按 §4 的错误码抛。
+
+    浏览器那条路（`data.import_pack {head_b64}`）只送得上来文件头：magic 与版本在前
+    12 字节里，判得了；索引与整文件摘要要整包，判不了（`adr/0017` §3 的两层分工没变，
+    「验不了」这件事由调用方照实说，不许当成验过）。
+    """
+    need = len(MAGIC) + struct.calcsize(">I")
+    if len(raw) < need:
+        raise PackError(PACK_BLOCK_TRUNCATED,
+                        f"文件头不足 {need} B（只有 {len(raw)} B：magic {len(MAGIC)} B + "
+                        f"版本 4 B）")
+    if raw[:len(MAGIC)] != MAGIC:
+        raise PackError(PACK_BAD_MAGIC,
+                        f"数据包魔数不对：{raw[:len(MAGIC)]!r}（要 {MAGIC!r}）")
+    version = int(struct.unpack_from(">I", raw, len(MAGIC))[0])
+    if version > FORMAT_VERSION:
+        raise PackError(PACK_BAD_VERSION,
+                        f"数据包格式版本 {version} 比本实现（{FORMAT_VERSION}）新，装不了")
+    return MAGIC, version
+
+
 def _check_header(header: PackHeader, target: Path) -> None:
     """三段的偏移/长度与文件长度对得上（`adr/0017` §3 的两条判据）。"""
     try:

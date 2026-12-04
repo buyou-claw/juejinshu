@@ -170,7 +170,8 @@ python tools\pack_resume_check.py --codes 20                            # 断点
 - `pyproject.toml` 的 `0.0.0`：环境钉版本（uv/pip 与 `gate.py --lane doctor` 读它）；
 - `.python-version` 的 `3.12`：解释器版本；
 - `tools/**` 里的 `VERSION`：工具自己的版本；
-- **格式版本**：分钟数据包 `JJSDPACK`（`1`）、存档包 manifest（`2.0.0`，只认主版本 2）——
+- **格式版本**：分钟数据包 `JJSPACK1`（`1`，常量在 `juejinshu/data/filepack.py`）、
+  存档包 manifest（`2.0.0`，只认主版本 2）——
   1.0.0 导出的存档包写的是 `2.0.0`，下一版照样读得回来；
 - `android/**` 的 `versionName 0.6-embedded` / `versionCode 2`：APK 元数据，1.0.0 的对齐归票 16。
 

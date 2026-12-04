@@ -163,11 +163,16 @@ def test_eight_periods_draw_numbers_that_come_from_the_pack(tmp_path, monkeypatc
         assert ready["ready"] is True
 
         # 设置页「数据」那一段的读数也是包自己说的（`settings.field.minute_pack`；
-        # 判据同 `data.minute_pack.state`：全量包 → 「全量」）
+        # 票 12 起这一行报**导入状态**：内核正在读这只包 → 「已校验 · 包名 · v1 · 体积 · 摘要」，
+        # 数字来自包文件头，界面不加一个字）
+        header = filepack.read_header(pack_path)
         app.click("nav.settings")
         app.click("settings.tab.data")
         app.expect(lambda: app.text("settings.field.minute_pack"),
-                   lambda got: got == "全量", timeout=10,
+                   lambda got: (got.startswith("已校验") and pack_path.name in got
+                                and "v%d" % header.format_version in got
+                                and header.file_digest.hex()[:8] in got),
+                   timeout=10,
                    what="设置页 minute_pack 读数")
         app.click("nav.home")
         assert app.wait_until(

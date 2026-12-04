@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 03 · 全量包服务整个产品：8 周期 / 分钟覆盖 / 池子同口径 / `minute_pack`。
 
 判据（票面 7 条 + `adr/0017` §1.2）：
@@ -12,7 +12,8 @@
 3. **训练池同口径**：`pool.build_pool(FilePack.catalog)` 与 `pool.build_pool(lib)` 名单相同
    （同票数、同 `excluded` 分类与原因）；**代码一行不改**，改了就说明契约漏了口子。
 4. **快照 `minute_pack` 从包自己说的覆盖算**：长包 `full`、`--since` 那种短包 `near10y`、
-   没有包仍是 `none`；设置页那一行（`settings.minute_pack`）跟着走。
+   没有包仍是 `none`；设置页那一行（`settings.minute_pack`）说的是**导入状态**
+   （未导入 / 已校验 / 版本不符，票 12），档位只剩 `data.minute_pack` 一处。
 5. 边界区间（只给起点 / 只给终点 / 越界）在包上与目录一致。
 
 真库只用在 `requires_lib` 的那几条（拿真库自己的票与覆盖当对照）；结构性判据
@@ -428,7 +429,11 @@ def test_pack_catalog_answers_the_two_raw_reads(tmp_path):
 
 
 def test_a_long_pack_reports_full_and_points_at_the_pack(tmp_path, monkeypatch):
-    """长包（11 年）→ `full`，`path` 指向包；设置页那一行跟着变成「全量」。"""
+    """长包（11 年）→ `data.minute_pack` 落 `full`、`path` 指向包；设置页那行说「已校验」。
+
+    设置页那一行（票 12）说的是**导入状态**，不是档位：档位只剩 `data.minute_pack.state`
+    一处（`adr/0017` §8：设置里不再有「近 10 年」这一档）。
+    """
     out = _build(_wide_lib(), tmp_path / "full.jjspack")
     snap = api.snapshot(_ctx(tmp_path, out, monkeypatch, name="full"))
     data = snap["data"]
@@ -437,18 +442,27 @@ def test_a_long_pack_reports_full_and_points_at_the_pack(tmp_path, monkeypatch):
     assert pack["state"] == "full"
     assert pack["path"] == str(out), "报的必须是包自己那个文件"
     assert pack["years"] >= home.FULL_PACK_YEARS
-    assert snap["settings"]["minute_pack"] == "全量"
-    assert snap["settings"]["minute_pack_view"]["state"] == "full"
+    text = snap["settings"]["minute_pack"]
+    view = snap["settings"]["minute_pack_view"]
+    assert view["state"] == "verified" and text == view["text"]
+    assert out.name in text and "v1" in text, "设置页那行没说是哪只包、哪个格式版本：%r" % text
+    assert view["digest8"] == filepack.read_header(out).file_digest.hex()[:8]
 
 
 def test_a_since_shaped_pack_reports_near10y(tmp_path, monkeypatch):
-    """短包（分钟只从 2022 年起，= `--since` 的产物）→ `near10y`（这一档字段的意义）。"""
+    """短包（分钟只从 2022 年起，= `--since` 的产物）→ `near10y`（这一档字段的意义）。
+
+    **设置页不跟它走**：那一行只说导入状态（已校验），「近 10 年」这一档已经从设置里删掉
+    （票 12 / `adr/0017` §8）。
+    """
     out = _build(_wide_lib(minute_from=2600), tmp_path / "since.jjspack")
     snap = api.snapshot(_ctx(tmp_path, out, monkeypatch, name="since"))
     pack = snap["data"]["minute_pack"]
     assert pack["state"] == "near10y"
     assert pack["path"] == str(out)
-    assert snap["settings"]["minute_pack"] == "近 10 年"
+    text = snap["settings"]["minute_pack"]
+    assert text.startswith("已校验"), "设置页那行应报导入状态：%r" % text
+    assert "近 10 年" not in text and "near10y" not in text
 
 
 def test_without_a_pack_the_state_is_still_none(tmp_path, monkeypatch):

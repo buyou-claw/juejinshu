@@ -145,8 +145,16 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 这份夹具是**目录模式 + 没有因子表**，于是原文多出
 #: `"adjust": {"basis": "raw", "schema": "", "base_date": null, "codes": 0}` 这 73 字节
 #: （270991 → 271064），sha256 随内容换。同一条「只增不改」：`session` 其余键与语义一个没动。
-GOLDEN_RAW_BYTES = 271064
-GOLDEN_RAW_SHA256 = "a04a238b189a4d4fb2f7f461701c999211c9551609c174cdeb4f6f6912be95f1"
+#:
+#: 票 12（release-1.0）—— `settings` 分区**改写**了数据段那两处（`adr/0017` §8 + §9.2）：
+#: `minute_pack` 从档位文案（未导入 / 近 10 年 / 全量）换成**导入三态**文案
+#: （未导入 / 已校验 / 版本不符 → 这份夹具没有包，仍是「未导入」），`minute_pack_view` 补上
+#: `state/text/path/name/format_version/size/size_text/digest8/digest_source/codes/checked_at/
+#: hint/live_path/live_source`，`pack_import` 从「12 字节伪头」换成真格式自述
+#: （`JJSPACK1` / 160 B / `copies:false` / 五项校验）。原文 271064 → 271683 B（+619），
+#: sha256 随内容换；`data` 分区一个字没动，「近 10 年」那一档已从设置里删掉（票 12）。
+GOLDEN_RAW_BYTES = 271683
+GOLDEN_RAW_SHA256 = "3b5392781993c6a74ffc56936fd006dbe68aa60424065cd64c883841d3e0d822"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -420,7 +428,7 @@ def test_a_client_that_asks_for_nothing_still_gets_the_bytes_ticket_02_shipped(w
     # 证明自己 —— 换成 stub 也绿。这里只认钉死夹具下测到的字节数与 sha256。
     assert raw.length == GOLDEN_RAW_BYTES, (
         f"原文 {raw.length} B ≠ golden {GOLDEN_RAW_BYTES} B（原文这条路被动了："
-        f"字段、精度或 `records_dir` 换了）")
+        f"字段、精度或 `records_dir` 换了；实得 sha256 {hashlib.sha256(raw.wire).hexdigest()}）")
     assert hashlib.sha256(raw.wire).hexdigest() == GOLDEN_RAW_SHA256, (
         f"原文的 sha256 与 golden 不符（期望 {GOLDEN_RAW_SHA256}，"
         f"实得 {hashlib.sha256(raw.wire).hexdigest()}）")
