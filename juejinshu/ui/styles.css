@@ -17,6 +17,8 @@
 
 /* ── 0. token ──────────────────────────────────────────────────────────── */
 
+/* 品牌位那圈描边（票 15）：日间透明 —— 浅底上不加框；夜间一圈浅色，图标不糊进深色底。
+   只是颜色：26px 的盒子、8px 圆角、间距两套主题完全一样（硬规矩 5）。 */
 body[data-theme="day"]{
   --bg: #f3f5f9;
   --panel: #ffffff;
@@ -33,6 +35,7 @@ body[data-theme="day"]{
   --hero-a: #0b1b3a;
   --hero-b: #15408a;
   --shadow: 0 1px 2px rgba(14,23,38,.06), 0 18px 40px -24px rgba(14,23,38,.35);
+  --brand-ring: transparent;
   --r-card: 14px;
   --fs: 1;
 }
@@ -53,6 +56,7 @@ body[data-theme="night"]{
   --hero-a: #0a1a38;
   --hero-b: #123a7a;
   --shadow: 0 1px 2px rgba(0,0,0,.5), 0 24px 60px -30px rgba(0,0,0,.9);
+  --brand-ring: rgba(233,238,247,.42);
   --r-card: 14px;
   --fs: 1;
 }
@@ -175,11 +179,23 @@ button{ font: inherit; color: inherit; }
 }
 
 .brand{ display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 26px 品牌位（票 15）：原来是方块里写「掘」字，现在换成同一尺寸的图标。
+   **尺寸、字号、间距一条不动**：宽高 / flex basis / 圆角 / display / font-size / font-weight
+   全部照旧 —— 后四条在 `img` 上不起作用，留着是为了「属性级零改动」这条判据能逐条比。
+   换掉的只有两件与布局无关的事：底纹（原渐变方块）去掉，换成一圈夜间可见的描边。
+   描边用四向 `drop-shadow` 而不是 `box-shadow`：它跟着 PNG 的 alpha 走 —— 方的盒子 +
+   圆的脑袋，方框会把这颗脑袋框起来；何况 `--r-mark` 现在是 0px（`--r-card` 只在主题块里
+   定义，`calc` 在 `:root` 上解析不出来，老问题、不在本票改动面），方框会更显眼。 */
 .brand-mark{
   width: 26px; height: 26px; flex: 0 0 26px; border-radius: var(--r-mark);
   display: grid; place-items: center;
   font-size: 12px; font-weight: 700; color: var(--hero-ink);
-  background: linear-gradient(135deg, var(--hero-b), var(--accent));
+  object-fit: contain;
+  filter:
+    drop-shadow(1px 0 0 var(--brand-ring))
+    drop-shadow(-1px 0 0 var(--brand-ring))
+    drop-shadow(0 1px 0 var(--brand-ring))
+    drop-shadow(0 -1px 0 var(--brand-ring));
 }
 .brand-name{ font-weight: 600; white-space: nowrap; }
 .brand-sub{ font-size: var(--fs-sub); color: var(--muted); white-space: nowrap; }
@@ -989,6 +1005,9 @@ code{
   color: var(--muted);
   font-weight: 500;
 }
+/* 关于页的品牌位（票 15）：72px，两套主题同一份尺寸（图是 144 的 2x）。
+   上下留白都吃现成的：h4 的 8px 下边距 + 下面那行 .set-row 的 8px 内边距，不新增间距。 */
+.about-logo{ display: block; width: 72px; height: 72px; }
 .set-row{
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 8px 0;
@@ -1038,6 +1057,10 @@ label.set-row{ cursor: default; }
   text-align: center;
 }
 .state[hidden]{ display: none; }
+/* 首页空态的品牌位（票 15）：64px（图是 128 的 2x）。这块节点首页与结算页共用，
+   只有落进首页那个 slot（`archive`）时才显示 —— 结算页的「无成交」不长出鼠来。 */
+.state-logo{ display: none; width: 64px; height: 64px; }
+.state-slot[data-slot="archive"] .state-logo{ display: block; }
 .state-text{ margin: 0; color: var(--muted); font-size: calc(13px * var(--fs)); }
 .state-title{ margin: 0; font-size: calc(15px * var(--fs)); font-weight: 600; }
 .state-hint{ margin: 0; font-size: var(--fs-sub); color: var(--muted); }
