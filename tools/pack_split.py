@@ -337,10 +337,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     pack = Path(args.pack).expanduser()
-    if not pack.is_file():
+    out_dir = Path(args.out_dir).expanduser() if args.out_dir else pack.parent
+    do_split = args.split or not (args.verify or args.merge)
+    # 分卷要读包本体；合并 / 验证只认清单 —— 发版场景里用户手上**只有片段与清单**，
+    # 包本体正是要拼出来的那一个（所以这里不能要求它先存在）。
+    if do_split and not pack.is_file():
         print("没有这个包：%s" % pack)
         return EXIT_USAGE
-    out_dir = Path(args.out_dir).expanduser() if args.out_dir else pack.parent
     try:
         if args.merge:
             manifest = load_manifest(pack)

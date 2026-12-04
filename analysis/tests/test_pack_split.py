@@ -139,6 +139,24 @@ def test_merge_rebuilds_the_pack_in_place(tmp_path):
     assert pack.read_bytes() == before
 
 
+def test_merge_works_when_only_the_parts_and_manifest_exist(tmp_path):
+    """发版场景：用户手上只有 5 卷 + 清单（没有包本体），`--merge` 要能把包拼出来。"""
+    import shutil
+
+    pack = _fake_pack(tmp_path)
+    original = pack.read_bytes()
+    assert pack_split.main(["--pack", str(pack), "--parts", "5"]) == 0
+    deliver = tmp_path / "deliver"
+    deliver.mkdir()
+    for item in tmp_path.glob(pack.name + ".*"):
+        shutil.copy2(item, deliver / item.name)
+    pack.unlink()                                     # 只留片段与清单
+    pack.with_name(pack.name + ".sha256").unlink()
+    assert pack_split.main(["--merge", "--pack", str(deliver / pack.name),
+                            "--out", str(deliver / pack.name)]) == 0
+    assert (deliver / pack.name).read_bytes() == original
+
+
 def test_merge_refuses_a_manifest_that_is_not_ours(tmp_path):
     pack = _fake_pack(tmp_path)
     (tmp_path / (pack.name + ".parts.json")).write_text("{\"schema\": \"other\"}",
