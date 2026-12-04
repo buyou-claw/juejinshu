@@ -179,6 +179,12 @@ POLICY: tuple[Policy, ...] = (
         "池子构建器的本机兜底路径，`JJS_V1_ROOT` 可覆盖",
     ),
     Policy(
+        "tools/scan_lib.py",
+        (KIND_ABS_PATH,),
+        "数据不变量扫描的 `resolve_lib` 本机 v1 兜底路径（与 `tools/pool_build.py` 同一套），"
+        "`JJS_V1_ROOT` 可覆盖",
+    ),
+    Policy(
         "analysis/gate.py",
         (KIND_ABS_PATH,),
         "门入口的本机数据兜底路径，`JJS_V1_ROOT` 可覆盖",

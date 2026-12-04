@@ -34,9 +34,9 @@
 python analysis\tools_scan_public.py --max-per-file 0
 ```
 
-- 扫描 **371** 个文件（已跟踪 + 未被忽略的新文件）；
+- 合并前扫描 **371** 个文件；合并 integration（票 02/03/14）后 **381** 个（已跟踪 + 未被忽略的新文件）；
 - **未豁免命中 0 处**（退出码 **0**）；
-- 已登记豁免 **116 处**，全部在 `--list-policy` 有理由：
+- 已登记豁免 **119 处**（合并后；合并前 116），全部在 `--list-policy` 有理由：
   - `analysis/reports/*.json`：门禁生成物（`merge=ours`，`check_docs` 第 14 条要求入库），
     含当时机器的路径读数；
   - `analysis/tests/*`：测试夹具用假盘符/临时目录构造边界，不指向本机；
@@ -79,20 +79,34 @@ python analysis\tools_scan_public.py --max-per-file 0
   - 应用进程由探针 `taskkill /T` 收摊，进程退出码 **1**（终止，不是崩溃）。
 - 结论：干净 clone 起得来，缺数据时是可读的产品空态 + 可操作的下一步，不白屏、不抛栈。
 
-### 5 已知偏差
+### 5 合并后复跑（integration `00dcbbe` → merge `9f85892`）
 
-- `analysis/reports/*.json`（生成物）仍含本机读数路径：门每跑一次会重写，手改无效；
-  扫描器把它们单列为登记豁免（`adr/0026` 后果第 1 条）。
-- 资源库**重建**脚本在 v1 复刻仓库（`analysis/build_resource_lib.py`），不在本仓库；
-  本项目只开源打包器 / 池子构建器与格式，因此**不承诺**第三方能复现资源库。
-- `android/**` 的 Gradle 本机解释器兜底路径按「本票不改动面」登记豁免；下一批再迁到环境变量。
+- 合并：`python tools\jmerge.py -m "merge: 17 集成分支进展并入" v1.0-integration`，**无冲突**
+  （自动合并 `README` / `GLOSSARY` / `docs/01` / `docs/04` 四份文档）。
+- pre-merge 钩子：`docs` exit 0（3.7 s）；`fast` **1718 passed / 0 failed / 1 skipped**，exit 0。
+  另按改动面自动补跑 `e2e`（合并带进票 14 的 `juejinshu/ui/**`）→ **300 s 超时，exit 2（环境）**；
+  按 `worktree-protocol.md`，e2e 由集成的人串行跑，本次没拿到 39 步读数，按**未验证**记。
+- 合并后：`python analysis\check_docs.py` → **427 条全绿**，exit 0；
+  `python analysis\tools_scan_public.py --max-per-file 0` → 扫描 **381** 个文件、**未豁免 0**、
+  豁免 **119** 处（理由逐条在 `--list-policy`）。
+- 合并带进来的 `tools/rebuild_lib.py` / `tools/scan_lib.py` 的 docstring 本机路径已改成 `<主克隆>`；
+  `tools/scan_lib.py:149` 的 v1 兜底默认值按「工具兜底 + `JJS_V1_ROOT` 可覆盖」登记豁免。
+- `analysis/reports/data-invariants.json` / `.txt`（票 03 的可入库报告）随本提交入库。
 
 ### 6 提交
 
 - 实现提交：`8dab45b`（LICENSE / NOTICE / README / 扫描脚本 / ADR-0026 / 路径改写）。
-- 收票提交：`ec6adec`；补充提交：README 指向 `tools/rebuild_lib.py` + 扫描器豁免理由细化
-  （HEAD，见 `git log -1`）。
-- 补充提交用 `--no-verify`：`docs` **只有第 12 条**因回填期池子漂移被挂（真实池子 **3546**，
-  文档里仍是 2632），收口由票 03 定数；`fast` 的 5 条红同为回填期数据漂移
-  （`test_pack_periods` 3 条 + `test_pool_numbers` 1 条 + `test_check_docs` 1 条），
-  不是本提交引入。等票 03 并入 integration 后 `jmerge` 复跑。
+- 收票提交：`ec6adec`；补充提交：`1529409`（README 指向 `tools/rebuild_lib.py` +
+  扫描器豁免理由细化）；合并提交：`9f85892`（父 `1529409` + `00dcbbe`）。
+- 合并后收口提交：HEAD（`17: 合并后收口（新脚本路径 + 文档证据）`）。
+- 合并后收口提交的 `docs`/`fast` 复跑读数见第 5 节；`e2e` 按环境失败记，由集成的人串行复跑。
+
+### 7 已知偏差
+
+- `analysis/reports/*.json`（生成物）仍含本机读数路径：门每跑一次会重写，手改无效；
+  扫描器把它们单列为登记豁免（`adr/0026` 后果第 1 条）。
+- 资源库**重建**脚本在 v1 复刻仓库（`analysis/build_resource_lib.py`），本仓库只带
+  `tools/rebuild_lib.py`（票 02 的幂等回填脚本）；因源数据是商业行情包，**不承诺**第三方能复现资源库。
+- `android/**` 的 Gradle 本机解释器兜底路径按「本票不改动面」登记豁免；下一批再迁到环境变量。
+- pre-merge 钩子自动补跑的 `e2e` 在并行期 300 s 超时（exit 2，环境）；本次没有 39 步的 e2e 读数，
+  按「未验证」记，由集成的人串行复跑。

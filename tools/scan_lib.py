@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 r"""资源库数据不变量扫描（票 03 建；票 05 / 07 复用）：A–E 五条断言 + 可入库报告。
 
-    $env:JJS_PYTHON = "E:\ai_project\juejinshu-wt\_integration\.venv\Scripts\python.exe"
+    $env:JJS_PYTHON = "<主克隆>\.venv\Scripts\python.exe"
     $py tools\scan_lib.py --check --report analysis\reports\data-invariants.json
     $py tools\scan_lib.py --check --assertions A,B,D          # 不读源包（快）
     $py tools\scan_lib.py --check --sample 50 --seed 7        # 抽样换一批
