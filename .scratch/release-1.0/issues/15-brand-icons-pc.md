@@ -62,7 +62,8 @@ python tools\brand_icons.py --src <素材 PNG> --check
 python analysis\gate.py --lane docs                     → exit=0（2.1s）
 python analysis\gate.py --lane fast                     → exit=0  1805 passed / 0 failed / 3 skipped（150.3s）
 python -m pytest analysis\tests\test_brand_assets.py -q → 28 passed（含真实像素、ICO 四档、夜间描边、布局属性 diff）
-python analysis\tools_scan_public.py                    → 未豁免命中 11 处，与起点 667c259 **逐条相同**（新增 0）
+python analysis\tools_scan_public.py                    → 未豁免命中 13 处：11 处与起点 667c259 逐条相同
+                                                          （本票新增 0），另 2 处来自并入的 05（tools/scan_adjust.py:4/115）
 python analysis\accept_v0.py --json .tmp_brand\accept.json
    → 全绿｜失败 0 步｜覆盖 39/39｜76400 ms｜seed=947002957｜HEAD=0ead00c（退出码 0）
 ```
