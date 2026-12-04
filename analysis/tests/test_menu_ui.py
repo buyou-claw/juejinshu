@@ -458,8 +458,12 @@ def test_chart_settings_change_the_line_width_without_touching_settings(app):
 
 @requires_lib
 def test_overlay_draws_a_normalized_line_and_can_be_turned_off(app):
-    """判据 5：叠加指数（归一化到同一窗口起点），可关闭；没覆盖就老实说。"""
-    start(app)                      # seed 20260101 → 窗口 2011..2013（指数这段是缺的）
+    """判据 5：默认叠加深证成指（归一化到同一窗口起点），图上真有线，可关闭。
+
+    票 09 把默认指数从 `sh000001` 换成 `sz399001`（`adr/0025`）：这里的窗口在 2024 年之后，
+    旧默认在这段没有行情（`covered=false`），新默认必须画得出线。
+    """
+    start(app)                      # seed 20260101 → 窗口在 2020 年之后（默认指数覆盖得住）
     reset_ui(app)
     if app.snapshot()["chart"]["overlay"] is not None:
         app.command("chart.overlay", {"index": None})
@@ -469,18 +473,26 @@ def test_overlay_draws_a_normalized_line_and_can_be_turned_off(app):
     app.click("menu.overlay")
     assert wait(app, lambda: app.snapshot()["chart"]["overlay"] is not None, 6)
     overlay = app.snapshot()["chart"]["overlay"]
-    assert overlay["index"] == "sh000001"
-    if not overlay["covered"]:
-        assert wait(app, lambda: "无覆盖" in text_of(app, "chart.overlay"), 6)
-        assert app.eval_js(
-            "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 0
+    assert overlay["index"] == "sz399001", overlay.get("index")
+    assert overlay["covered"] is True, overlay.get("note")
+    assert len(overlay["ratios"]) == len(app.snapshot()["chart"]["bars"])
+    assert wait(app, lambda: app.eval_js(
+        "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 1, 6), \
+        "图上没画大盘对照线"
+    legend = text_of(app, "chart.overlay")
+    assert "深证成指" in legend and "→" in legend, legend
+    assert app.eval_js(
+        "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 1
 
     reset_ui(app)
     right_click_chart(app)
     app.click("menu.overlay")
     assert wait(app, lambda: app.snapshot()["chart"]["overlay"] is None, 6), "第二次没关掉"
+    assert wait(app, lambda: app.eval_js(
+        "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 0, 6), \
+        "关掉后对照线还在"
 
-    # 换一段指数覆盖得住的窗口（`sh601066` @ 同一种子）：这回图上要真画出对照线
+    # 换一只票（`sh601066` @ 同一种子）再验一遍：默认指数照样覆盖，图上线只有一条
     app.command("train.finish", {"choice": "abandon"})
     assert wait(app, lambda: app.snapshot()["phase"] == "idle", 6)
     app.command("train.start", {"cash": 100000, "span_days": 313, "allow_short": False,
@@ -500,7 +512,7 @@ def test_overlay_draws_a_normalized_line_and_can_be_turned_off(app):
         "document.querySelectorAll('svg.chart-svg [data-role=\"overlay\"]').length") == 1, 6), \
         "图上没画大盘对照线"
     legend = text_of(app, "chart.overlay")
-    assert "上证指数" in legend and "→" in legend, legend
+    assert "深证成指" in legend and "→" in legend, legend
     assert ("%.4f" % overlay["last"]) in legend, legend
 
     reset_ui(app)

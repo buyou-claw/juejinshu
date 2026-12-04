@@ -38,7 +38,7 @@
      "until": {"eval": "JJS.state.snap.chart.zoom.visible === 30"}, "ms": 30000},
     {"op": "shot", "name": "03-zoom-max"},
     {"op": "expect_snapshot", "path": "chart.zoom.visible", "equals": 30},
-    {"op": "expect_eval", "js": "JJS.state.snap.chart.bars.length > 3000", "equals": "true"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.bars.length === JJS.state.snap.chart.zoom.total && JJS.state.snap.chart.zoom.total > 1000", "equals": "true"},
     {"op": "expect_eval", "js": "!('load_ms' in JJS.state.snap.chart)", "equals": "true"},
 
     {"op": "click", "id": "chart.zoom.pct", "until": {"eval": "JJS.state.snap.chart.zoom.visible === JJS.state.snap.chart.zoom.total"}, "ms": 15000},
