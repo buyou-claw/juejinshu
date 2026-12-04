@@ -30,7 +30,7 @@
 6. **H5·APK 同发**：接管工作树里已做好的 Android 壳；安装包只装程序，行情走 `adr/0017` 定的 `.jjspack`（全量一档），**两端读同一个包**。
 7. **消灭两份包格式真值**：PC 端那条 `JJSDPACK` 假校验删掉，统一到 `JJSPACK1`；导入行为按 ADR-0017 的 SAF 路径。
 8. **把 `v0.9-tablet` 合回主干**，`AGENTS.md` 硬规矩 8 与 `adr/0006` 的「本期不写平板」随之作废，并写一条新 ADR 记录 1.0.0 的交付形态。
-9. **版本收敛为 1.0.0**：目前程序里唯一真值是 `2.0.0`（被 `/api/health`、关于页、`--version`、测试断言共同引用），要一并改。
+9. **版本收敛为 1.0.0**：`__version__` 一处定义，`/api/health`、快照、关于页、`--version` 四处引用（做法与边界见 D12、`docs/03` §4.1）。
 10. **开源**：Apache-2.0，数据与存档不进仓库。存档 11 列与 CSV 15 列**冻结**。
 
 ## User Stories
@@ -193,8 +193,9 @@
 
 ### D12 版本单一真值 1.0.0
 
-- 现在唯一被程序读取的真值是 `2.0.0`：`/api/health`、快照、关于页、`--version`、`test_skeleton` 断言都引用它；APK 侧另写 `0.6-embedded`（versionCode 2），`pyproject` 是 `0.0.0`（不是产品版本源）。
+- **改动前**唯一被程序读取的真值是 `2.0.0`（内部代号 v2 留下的数字）：`/api/health`、快照、关于页、`--version`、`test_skeleton` 断言都引用它；APK 侧另写 `0.6-embedded`（versionCode 2），`pyproject` 是 `0.0.0`（不是产品版本源）。
 - 决策：`1.0.0` 一处定义，四处引用（健康检查 / 快照 / 关于页 / CLI）；APK 的 `versionName` 与 `versionCode` 从同一处生成（`1.0.0` / `10000`）；`test_skeleton` 断言跟着改；`pyproject` 保持环境钉版本，不进产品口径。
+- 已落地（票 14）：`juejinshu.__version__` + `juejinshu.version()` 是唯一读取口；关于页静态首帧改成 `{{version}}` 占位符、内核发出前替换；哪些数字不属于产品版本（`pyproject` 的 `0.0.0`、`.python-version`、`tools/**` 的 `VERSION`、存档包格式版本、APK 元数据）写在 `docs/03` §4.1。
 
 ### D13 存档与 CSV 冻结
 

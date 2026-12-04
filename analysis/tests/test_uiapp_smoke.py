@@ -10,6 +10,7 @@ import pathlib
 
 import pytest
 
+import juejinshu
 from analysis import uiapp
 
 pytestmark = pytest.mark.ui
@@ -34,7 +35,7 @@ def test_host_starts_kernel_and_drives_real_clicks(tmp_path):
     with uiapp.App(root=tmp_path / "run", page=page) as app:
         assert app.port > 0
         snap = app.snapshot()
-        assert snap["version"] == "2.0.0"
+        assert snap["version"] == juejinshu.__version__
         assert snap["phase"] == "idle"
         assert app.text("state") == "wait"
         app.click("train.start")

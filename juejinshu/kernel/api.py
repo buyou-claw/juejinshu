@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
+from .. import version
 from ..core import config, paths, theme as theme_mod
 from ..core.state import StateMachine
 from ..data import resource as resource_mod
@@ -128,7 +128,7 @@ def capabilities() -> dict[str, Any]:
 def snapshot(ctx: KernelContext) -> dict[str, Any]:
     """全量快照：字段只增不改，未实现的分区给默认值。"""
     snap: dict[str, Any] = {
-        "version": __version__,
+        "version": version(),
         "phase": ctx.state.phase,
         "capabilities": capabilities(),
     }
