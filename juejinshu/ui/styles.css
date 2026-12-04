@@ -705,24 +705,36 @@ body[data-touch="true"] kbd.key{ display: none; }
   margin-top: 8px; box-shadow: none;
 }
 
+/* 票 10：买卖点标记（`docs/02` §4）
+   盒子 28×28 = 命中区（三角 18px 贴盒底）；触摸态 48×48 在文件末尾那条规则里。
+   尺寸只有这一份：`chart.js` 按同一组数摆位（`markerBox()` / `MARK_GAP` / `MARK_STEP`）。
+   四向只靠形状 + 方向分：买开/卖平实心，卖开/买平空心虚线边；颜色仍红涨绿跌走 token。 */
 .marker{
-  position: absolute; width: 24px; height: 24px; padding: 0;
+  position: absolute; width: 28px; height: 28px; padding: 0;
   appearance: none; border: 0; background: transparent; cursor: pointer;
-  display: flex; align-items: center; justify-content: center; z-index: 3;
+  display: flex; align-items: flex-end; justify-content: center;
+  overflow: visible; z-index: 3; color: var(--fg);
 }
-/* 票 10：三角 12px（买向上、卖向下）；有理由时右上角 5px 圆点（docs/02 §4） */
-.marker::before{
-  content: ""; display: block; width: 0; height: 0;
-  border-left: 6px solid transparent; border-right: 6px solid transparent;
-  border-bottom: 12px solid currentColor;
+/* 三角本体 18px：SVG 矢量，空心/虚线边才画得出来（border 三角做不到虚线）。 */
+.marker-shape{ display: block; width: 18px; height: 18px; pointer-events: none; }
+.marker-shape polygon{ fill: currentColor; stroke: none; }
+.marker[data-fill="hollow"] .marker-shape polygon{
+  fill: none; stroke: currentColor; stroke-width: 1.4;
+  stroke-dasharray: 3 2; stroke-linejoin: round;
 }
+.marker[data-point="down"] .marker-shape{ transform: rotate(180deg); }
 .marker[data-side="buy"], .marker[data-side="short"]{ color: var(--up); }
 .marker[data-side="sell"], .marker[data-side="cover"]{ color: var(--down); }
-.marker[data-side="short"]::before, .marker[data-side="cover"]::before{ transform: rotate(180deg); }
+/* 1px 引线：从成交价拉到三角上沿（位置/长度由 `chart.js` 按真实几何写 inline）。 */
+.marker-lead{
+  position: absolute; left: 50%; width: 1px; margin-left: -0.5px;
+  background: currentColor; opacity: .55; pointer-events: none;
+}
 .marker-dot{ display: none; }
+/* 有理由的提示点 6px：盒子右上角，三角（贴盒底、18px）够不着这一带 */
 .marker.has-reason .marker-dot{
   display: block; position: absolute; right: 0; top: 0;
-  width: 5px; height: 5px; border-radius: 50%; background: currentColor;
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
 }
 .marker.expanded{ outline: 1px dashed var(--muted); outline-offset: 1px; border-radius: 6px; }
 .marker:hover{ filter: brightness(1.15); }
@@ -1396,7 +1408,7 @@ body[data-touch="true"] [data-id="train.start"],
 body[data-touch="true"] [data-id="settle.replay"],
 body[data-touch="true"] [data-id="settle.again"],
 body[data-touch="true"] [data-id="settle.csv"]{ min-height: 68px; min-width: 104px; }
-/* 图上买卖点：盒子 48×48、三角仍是 12（`chart.js` 按同一尺寸摆位） */
+/* 图上买卖点：盒子 48×48（命中垫）、三角仍是 18（`chart.js` 的 `markerBox()` 按同一尺寸摆位） */
 body[data-touch="true"] .marker{ width: 48px; height: 48px; }
 /* 竖屏操作条真的能横向滚：**按钮与速度组不许被压扁**（压扁就会被 `overflow:hidden` 裁掉一枚
    `1x/2x/4x`），而中间的弹性组照旧可以收缩 —— 1222×764 这种「差 14px」的档位靠它把整条塞满，

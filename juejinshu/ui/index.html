@@ -360,8 +360,14 @@
           </div>
         </div>
         <!-- 13 号票：买入时按「买入设止损」提示一行（07 的下单框接上后搬进框里） -->
+        <!-- 10 号票：标记 = 28×28 命中盒 + 18px 三角（实心/空心由 data-fill 定、方向由 data-point
+             定）+ 1px 引线回成交价 + 有理由时的 6px 角点（几何由 chart.js 的 paintMarkers 摆） -->
         <template id="tpl-marker">
           <button class="marker" data-id="chart.marker" data-side="" data-seq="" title="">
+            <span class="marker-lead" aria-hidden="true"></span>
+            <svg class="marker-shape" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <polygon points="9,1.6 16.4,16 1.6,16"></polygon>
+            </svg>
             <span class="marker-dot"></span>
           </button>
         </template>      </div>
