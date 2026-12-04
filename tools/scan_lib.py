@@ -457,6 +457,9 @@ def scan_e(lib: str, conn: sqlite3.Connection, stocks: dict[str, dict],
 
     `strict=False`（默认）**不判 0**：回填完、复权前的这个数只当基线（票 05 用它证
     「复权把脏点吃掉了」）。`strict=True` 时命中 > 0 就红。
+
+    **计数不受样例上限影响**：`hits` 是全量计数，`samples` 只留最离谱的那几条（真库回填后
+    是四位数，逐条塞进报告没有意义）；`by_code` 的 `hits` 也是逐票精确值。
     """
     codes = [str(row[0]) for row in conn.execute("SELECT code FROM minute_range")]
     universe: list[tuple[str, str]] = []
@@ -477,10 +480,11 @@ def scan_e(lib: str, conn: sqlite3.Connection, stocks: dict[str, dict],
             skipped_not_main.append(code)
             continue
         universe.append((code, name))
-    hits: list[Surge] = []
-    per_code: dict[str, list[float]] = {}
+    sample_rows: list[Surge] = []
+    per_code: dict[str, dict[str, float]] = {}
     broken: list[str] = []
     days_counted = 0
+    hit_total = 0
     for code, _name in universe:
         path = os.path.join(lib, rb.BARS_DIR, f"{code}.bin.z")
         try:
@@ -501,18 +505,20 @@ def scan_e(lib: str, conn: sqlite3.Connection, stocks: dict[str, dict],
             ret = cur / prev - 1.0
         valid = np.isfinite(ret) & (prev > 0)
         hit_idx = np.flatnonzero(valid & (np.abs(ret) > threshold))
-        if hit_idx.size:
-            per_code[code] = [float(np.max(np.abs(ret[valid])))]
-        for i in hit_idx:
-            if len(hits) < 4000:                     # 基线量级已知（回填前 8 只票各 1 根）
-                hits.append(Surge(code, int(day_dates[i + 1]), float(prev[i]),
-                                  float(cur[i]), float(ret[i])))
-    hits.sort(key=lambda item: (-abs(item.pct), item.date, item.code))
-    by_code = sorted(({"code": code, "hits": sum(1 for hit in hits if hit.code == code),
-                       "max_abs": values[0]} for code, values in per_code.items()),
+        if not hit_idx.size:
+            continue
+        hit_total += int(hit_idx.size)
+        per_code[code] = {"hits": float(hit_idx.size),
+                          "max_abs": float(np.max(np.abs(ret[valid])))}
+        for i in hit_idx[:200]:                      # 样例只留前 200 条，计数另算
+            sample_rows.append(Surge(code, int(day_dates[i + 1]), float(prev[i]),
+                                     float(cur[i]), float(ret[i])))
+    sample_rows.sort(key=lambda item: (-abs(item.pct), item.date, item.code))
+    by_code = sorted(({"code": code, "hits": int(values["hits"]),
+                       "max_abs": values["max_abs"]} for code, values in per_code.items()),
                      key=lambda row: (-row["hits"], -row["max_abs"], row["code"]))
     return {
-        "green": (not hits) if strict else None,
+        "green": (hit_total == 0) if strict else None,
         "strict": strict,
         "threshold": threshold,
         "definition": "日 K 根：当日末根 close / 上一交易根 close − 1，|r| > 阈值；未复权（5 分钟折叠）",
@@ -522,11 +528,12 @@ def scan_e(lib: str, conn: sqlite3.Connection, stocks: dict[str, dict],
                      "broken": len(broken)},
         "skipped_not_in_stocks": _cap(sorted(skipped_not_in_stocks), 40),
         "broken": _cap(broken, 40),
-        "hits": len(hits),
+        "hits": hit_total,
         "hit_codes": len(per_code),
         "by_code": by_code,
         "samples": [{"code": hit.code, "date": hit.date, "prev_close": hit.prev_close,
-                     "close": hit.close, "pct": hit.pct} for hit in hits[:samples]],
+                     "close": hit.close, "pct": hit.pct}
+                    for hit in sample_rows[:max(1, int(samples))]],
     }
 
 
