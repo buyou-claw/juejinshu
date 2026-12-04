@@ -45,12 +45,12 @@ P3b 的平板要断网开局，就得把一个**单文件包**装进应用私有
 用法
 ----
 ```
-python tools\\pack_build.py --out E:\\...\\full.jjspack          # 全量（3,808 只）
+python tools\\pack_build.py --out <输出>.jjspack          # 全量（3,808 只）
 python tools\\pack_build.py --codes smoke                       # 冒烟包：小规模池那 10 只
 python tools\\pack_build.py --codes sh600000,sz000001 --out .tmp_pack\\one.jjspack
 python tools\\pack_build.py --since 2020-01-01 --out .tmp_pack\\since.jjspack
-python tools\\pack_build.py --resume --out E:\\...\\full.jjspack  # 中断接着写
-python tools\\pack_build.py --check --out E:\\...\\full.jjspack   # 只校验不写
+python tools\\pack_build.py --resume --out <输出>.jjspack  # 中断接着写
+python tools\\pack_build.py --check --out <输出>.jjspack   # 只校验不写
 ```
 
 退出码：`0` 成功 / 一致；`1` `--check` 发现盘上不一致（含没有包可比对）；`2` 找不到资源库、
@@ -64,7 +64,7 @@ python tools\\pack_build.py --check --out E:\\...\\full.jjspack   # 只校验不
 * **单进程**：一票一票顺序写（本模块 docstring 的「单进程」那条；`--jobs` 本轮不做 —— 打包是 IO 与内存受限，
   多进程只会把峰值内存乘以进程数，而全量的瓶颈在压缩与读盘）。
 * 生成物不进 git：缺省落 `<仓库>\\.tmp_pack\\`（`.gitignore` 的 `.tmp*` 覆盖）；全量包写仓库外
-  （本批落 `E:\\ai_project\\juejinshu-wt\\_shared\\full.jjspack`）。
+  （本机落在仓库外的共享目录）。
 """
 from __future__ import annotations
 

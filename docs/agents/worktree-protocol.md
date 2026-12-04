@@ -5,18 +5,18 @@
 ## 一张票一棵树
 
 ```
-E:\ai_project\juejinshu            主克隆，停在主线分支（v0.1-base）
-E:\ai_project\juejinshu-wt\_integration   集成分支（v0.x-integration），所有票往这里并
-E:\ai_project\juejinshu-wt\tNN     一张票一棵树，分支名同目录名
+<仓库根>\juejinshu            主克隆，停在主线分支（v0.1-base）
+<仓库根>\juejinshu-wt\_integration   集成分支（v0.x-integration），所有票往这里并
+<仓库根>\juejinshu-wt\tNN     一张票一棵树，分支名同目录名
 ```
 
-开树：`git worktree add E:\ai_project\juejinshu-wt\t07 -b ticket/07-<slug> v0.2-integration`。
+开树：`git worktree add <仓库根>\juejinshu-wt\t07 -b ticket/07-<slug> v0.2-integration`。
 目录名用 `t<NN>` 图短，分支名照 `issue-tracker.md` 的 `ticket/<NN>-<slug>`；两者靠这条约定对上。
 
 **新树没有 `.venv`，钩子会拒跑**。开工第一件事把解释器指到主克隆那份（`_python.sh` 的第三跳）：
 
 ```
-$env:JJS_PYTHON = "E:\ai_project\juejinshu\.venv\Scripts\python.exe"
+$env:JJS_PYTHON = "<主克隆>\.venv\Scripts\python.exe"
 ```
 
 **先提交，再继续**。每完成一个检查点（改完一处、跑过一轮用例）就提交一次，别攒到最后：

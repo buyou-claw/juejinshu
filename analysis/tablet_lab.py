@@ -18,7 +18,7 @@
 
 用法：
 
-    set ADB=E:\\ai_project\\redmik20\\tools\\scrcpy-win64-v5.0.1\\adb.exe
+    set ADB=%LOCALAPPDATA%\\Android\\Sdk\\platform-tools\\adb.exe
     python analysis\\tablet_lab.py                  # 全流程
     python analysis\\tablet_lab.py --no-rotate      # 不旋转（平板正被占用时）
     python analysis\\tablet_lab.py --shots .tmp_tablet   # 顺带留图（默认不留）
