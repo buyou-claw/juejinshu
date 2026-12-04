@@ -31,7 +31,7 @@
 |---|---|---|
 | 合并前 | `5ed1455` | **425** |
 | 合并后（合并提交 `e56127c`，父 `5ed1455` + `d267782`） | `e56127c` | **430** |
-| 本票两条 `01:` 提交之后 | 见回报行 | **432** |
+| 本票的 `01:` 提交全部落库后（ADR/文档 `89d867e` + 收票提交，含门读数补记） | 见回报行 | **433** |
 
 - 分叉面（合并前 `git rev-list --left-right --count HEAD...v0.1-base`）：**左 192 / 右 4** —— 即
   `v0.1-base` 比 `v0.9-tablet` 多 4 个提交：`cb812f3`（旧批次 `.scratch/**` 结项删除）、
@@ -56,21 +56,35 @@
 
 ## 交付证据
 
-### 门（全部真跑，HEAD=`89d867e` 之后收票）
+### 门（全部真跑）
+
+第一次（HEAD=`89d867e`，代码与收票提交只差本文件）：
 
 ```
 $env:JJS_PYTHON = "E:\ai_project\juejinshu-wt\_integration\.venv\Scripts\python.exe"
-python analysis\gate.py --lane docs     → exit=0  1.8s  [gate] lane=docs verdict=green ok=1
+python analysis\gate.py --lane docs     → exit=0   1.8s  [gate] lane=docs verdict=green ok=1
 python analysis\gate.py --lane fast     → exit=0  102.7s 1657 passed 0 failed 1 skipped
-python analysis\accept_v0.py            → exit=0  77.7s  全绿｜失败 0 步｜覆盖 39/39｜seed=470236940
+python analysis\accept_v0.py            → exit=0   77.7s  全绿｜失败 0 步｜覆盖 39/39｜seed=470236940
 ```
 
+收票后在最终 HEAD（`607fe23`）上重跑一遍（三条命令都跑在同一个 HEAD 上）：
+
+```
+python analysis\gate.py --lane docs     → exit=0    2.2s  [gate] lane=docs verdict=green ok=1 HEAD=607fe23
+python analysis\gate.py --lane fast     → exit=0  119.0s  1657 passed 0 failed 1 skipped  HEAD=607fe23
+python analysis\accept_v0.py --keep     → exit=0   85.0s  全绿｜失败 0 步｜覆盖 39/39｜seed=1149058323  HEAD=607fe23
+```
+
+- **先说两次红（`607fe23` 的前两跑，退出 1，30 步失败 / 覆盖 9/39 / 各 338 s）**：失败面全是
+  `TimeoutError` 与 `URLError [WinError 10061] 连接被拒`（内核中途退出），以及「前置步骤失败、未实测」的连带；
+  9 个通过步恰好是不碰分钟覆盖的 `start.*` / `shell.route` / `flow.random_start` / `chart.daily` /
+  `theme.daynight` / `ui.tablet_buttons`。同一时间窗内**票 02 的 `tools\rebuild_lib.py` 正在重写共享资源库**
+  （`resource_lib\coverage.db-shm` / `daily.db-shm` 的 mtime 落在跑门窗口内，02:33 仍在写）。
+  这两次属并行期抢同一个资源库的环境失败，不是产品红：紧跟着的 `--keep` 那一跑（内核没被抢）39/39 全绿。
 - 合并提交那一刻的提交钩子也跑了同两条：`[gate] lane=docs,fast verdict=green ok=1 exit=0
   1657 passed 0 failed 1 skipped 103.5s HEAD=5ed1455`（钩子在 `5ed1455` 上取 HEAD，属正常）。
-- `accept_v0` 报告：`analysis/reports/accept_v0.json`（39 步逐条 pass，最小按钮高 68 / 宽 104）。
-  注意 `analysis/reports/*.json` 是生成物（`merge=ours`）：本票按规矩在提交前 `git checkout -- analysis/reports`
-  恢复，所以**入库的报告仍是上一批的读数**（`v0.8-integration` @ `5bf2bb2`）；本票这一跑的读数以上面那行输出为准，
-  要文件就重跑一次 `python analysis\accept_v0.py`。
+- `analysis/reports/*.json` 是生成物（`merge=ours`）：本票每次提交前都 `git checkout -- analysis/reports` 恢复，
+  所以**入库的报告不是本票的读数**（`accept_v0.json` 里仍是 `v0.8-integration` @ `5bf2bb2`）；要文件就在 HEAD 上重跑一次。
 
 ### 39 步零变化
 
@@ -107,7 +121,7 @@ settings.four / theme.daynight / theme.persist / ui.tablet_buttons` —— **零
 
 - `e56127c` `merge: 01 旧主干并入 1.0.0 基线`（双父 `5ed1455` + `d267782`）
 - `89d867e` `01: 交付形态改口径（AGENTS 硬规矩 8 / docs/00 D21+§2 / README 平板段 / adr-0006 状态）并落 ADR-0024`
-- 本文件随收票那条 `01: …` 提交入库
+- 收票那条 `01: …` 提交（本文件所在提交，含上面这段「两次红」的补记；sha 见回报行）
 
 ### 收活前的集成分支并入
 
