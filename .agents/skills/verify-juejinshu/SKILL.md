@@ -24,10 +24,10 @@ description: 驱动掘金鼠双盲训练器的真实界面并出证据——PC �
 `JJS_PORT=0`）并读 `ready.json` 等就绪，收尾自己收掉。只有在排查「起不来」时才手起：
 
 ```powershell
-$py = "E:\ai_project\juejinshu\.venv\Scripts\python.exe"   # 主 clone 的 venv，worktree 共用；换机只改这一行
+$py = "<主克隆>\.venv\Scripts\python.exe"   # 主 clone 的 venv，worktree 共用；换机只改这一行
 $env:JJS_ROOT = "$env:TEMP\jjs-manual"; $env:JJS_PORT = "0"
 $env:JJS_READY_FILE = "$env:JJS_ROOT\ready.json"
-$env:JJS_RESOURCE_LIB = "E:\ai_project\trader-pratice\resource_lib"   # 或设 YF_RESOURCE_LIB
+$env:JJS_RESOURCE_LIB = "<资源库目录>"   # 或设 YF_RESOURCE_LIB
 & $py -m juejinshu serve          # 就绪行：[juejinshu] kernel on http://127.0.0.1:<port>/
 ```
 
@@ -45,7 +45,7 @@ python analysis\tablet_lab.py --doctor         # 真机侧：解释器/资源库
 
 `--doctor` 红在任何一条（缺资源库、adb 没连、平板还在分屏）都是**环境**问题，别当成产品红。
 真机环还需要两个环境变量：`set ADB=<adb.exe>`、`set ADB_SERIAL=<ip:port>`
-（本机 adb 在 `E:\ai_project\redmik20\tools\scrcpy-win64-*\adb.exe`；两台设备时 `--serial` 必须给）。
+（adb 用 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` 或 `set ADB=` 指定；两台设备时 `--serial` 必须给）。
 
 ## Drive
 

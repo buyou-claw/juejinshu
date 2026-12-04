@@ -25,7 +25,7 @@
 ----
 ```
 python tools\\pool_build.py                    # 生成 pool.json（库里四跳探测自动找库）
-python tools\\pool_build.py --lib D:\\resource_lib   # 指定资源库
+python tools\\pool_build.py --lib <资源库>   # 指定资源库
 python tools\\pool_build.py --check            # 只比对不写：和盘上一致退出 0，不一致退出 1
 python tools\\pool_build.py --out .tmp\\pool.json   # 换个输出位置（调试用）
 ```

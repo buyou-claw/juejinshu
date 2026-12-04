@@ -6,13 +6,13 @@
 产品自己的入口 `python -m juejinshu`（= `juejinshu/launcher.py`）只做三件事：起内核、
 开 Edge、关窗收摊。但它**不认资源库在哪**：四跳探测（`docs/03` §3）只看环境变量与
 `<数据根>\\resource_lib`、`<仓库>\\resource_lib`，而本机 7 GB 的资源库在 v1 主 clone
-`E:\\ai_project\\trader-pratice\\resource_lib` 里 —— 于是直接跑出来的首屏是「找不到行情
+`<v1 仓库>\\resource_lib` 里 —— 于是直接跑出来的首屏是「找不到行情
 资源库」错误态，体验验证从第一步就卡住。
 
 本脚本在容器外面补三件事，产品代码一行不改：
 
 1. **定位资源库**：`--lib` → `YF_RESOURCE_LIB`/`JJS_RESOURCE_LIB` → `<根>\\resource_lib`
-   → `<仓库>\\resource_lib` → v1 仓库（`JJS_V1_ROOT` 或 `E:\\ai_project\\trader-pratice`），
+   → `<仓库>\\resource_lib` → v1 仓库（`JJS_V1_ROOT` 或 `<v1 仓库>` 默认位置），
    判据与内核一致（目录里有 `coverage.db`）。找到就把 `JJS_RESOURCE_LIB` 传给内核。
 2. **场景预设**：一组 `config.json` + `theme.json` 的取值（跨度/资金/做空/主题），
    外加「起完内核自动 `train.start`」——省掉每次体验都要手点 5 个参数卡。
