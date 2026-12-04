@@ -152,12 +152,27 @@ def _iso_week(date: int) -> tuple[int, int]:
 
 
 def _first_day(ctx) -> int:
-    """开局第一根：日线图上最左那根（= 已揭示日线的第一根）。"""
-    return int(live.current_session(ctx).bars[0].date)
+    """开局第一根：日线图上最左那根（= 已揭示日线的第一根）。
+
+    票 19：`chart.bars` 是一帧的图元，日线图左边界 = `live._revealed()`（已揭示 +
+    `CONTEXT_BARS` 根左侧上下文）的第一根 —— 与 `chart.bars[0]` 同一个日期。
+    """
+    kept = live._revealed(live.current_session(ctx))
+    return int(kept[0].date) if kept else 0
 
 
 def _revealed_days(ctx) -> int:
-    return len(live.current_session(ctx).bars)
+    """日线图上那一段有几天（票 19 起 = 已揭示 + 左侧上下文，不再是「上市至今」）。"""
+    return len(live._revealed(live.current_session(ctx)))
+
+
+def _chart_total(got: dict) -> int:
+    """这一帧「已经揭示」的真 bar 根数（票 19：`chart.frame.total`）。
+
+    `chart.bars` 的**长度**从票 19 起是一帧的图元个数（见 `chart.frame`），
+    不是已揭示根数 —— 判「整段」要读 `frame.total`，判「画几根」才读 `len(bars)`。
+    """
+    return int(got["chart"]["frame"]["total"])
 
 
 # ---------------------------------------------------------------- 1 起点
@@ -173,12 +188,16 @@ def test_five_minute_at_full_zoom_starts_on_the_first_bar_of_the_game(ctx):
     got = switch(ctx, "5m")
     bars, view_zoom = got["chart"]["bars"], got["chart"]["zoom"]
     assert bars, "5 分钟一根都没有"
-    assert view_zoom["visible"] == view_zoom["total"] == len(bars), \
-        "100% = 开局至今全部已揭示（不是最近 480 根）"
+    assert view_zoom["visible"] == view_zoom["total"] == _chart_total(got), \
+        "100% = 开局至今全部已揭示（不是最近 480 根；票 19：真根数在 chart.frame.total）"
     assert _bar_date(bars[0]) == first, "最左一根必须是开局第一根 %r" % (first,)
     assert _bar_date(bars[-1]) == live.current_session(ctx).bar().date, "末根是视图根"
     # 根数：前 days-1 天整天，当日只到视图根（开局停在当日起点 → 1 根）
-    assert len(bars) == PER_DAY["5m"] * (days - 1) + got["chart"]["view"]["index"] + 1
+    assert _chart_total(got) == PER_DAY["5m"] * (days - 1) + got["chart"]["view"]["index"] + 1
+    # 票 19：图元数 = 真根数按屏幕列合并后的那一份（100% 时一屏最多 `FRAME_COLUMNS` 个）
+    frame = got["chart"]["frame"]
+    assert len(bars) == frame["bars"] and frame["every"] >= 1
+    assert len(bars) <= live.FRAME_COLUMNS + 2, "一帧的图元数不许超过屏宽列数"
 
 
 def test_five_minute_at_day_end_is_exactly_days_times_48(ctx):
@@ -189,7 +208,7 @@ def test_five_minute_at_day_end_is_exactly_days_times_48(ctx):
     got = press(ctx, PER_DAY["5m"] - 1)          # 当日起点 → 当日末根
     bars = got["chart"]["bars"]
     assert got["chart"]["view"]["at_day_end"] is True
-    assert len(bars) == PER_DAY["5m"] * days, "末根 = 末根，一天不落 = %d 根" % (
+    assert _chart_total(got) == PER_DAY["5m"] * days, "末根 = 末根，一天不落 = %d 根" % (
         PER_DAY["5m"] * days)
     assert _bar_date(bars[0]) == _first_day(ctx)
 
@@ -247,8 +266,8 @@ def test_the_window_follows_the_cursor_day(ctx):
     day = live.current_session(ctx).bar().date
     assert _bar_date(bars[0]) == first, "左边界还是开局第一根"
     assert _bar_date(bars[-1]) == day, "右边界跟着交易游标走"
-    # 新的一天只揭到当日起点：前 days-1 天整天 + 1
-    assert len(bars) == PER_DAY["15m"] * (_revealed_days(ctx) - 1) + 1
+    # 新的一天只揭到当日起点：前 days-1 天整天 + 1（票 19：真根数看 chart.frame.total）
+    assert _chart_total(got) == PER_DAY["15m"] * (_revealed_days(ctx) - 1) + 1
 
 
 # ---------------------------------------------------------------- 3 没有懒加载
@@ -258,11 +277,12 @@ def test_zooming_out_at_full_zoom_changes_only_the_visible_count(ctx):
     open_session(ctx)
     got = switch(ctx, "15m")
     bars = got["chart"]["bars"]
-    assert got["chart"]["zoom"]["visible"] == len(bars)
+    assert got["chart"]["zoom"]["visible"] == _chart_total(got), "100%：可见 = 已揭示"
     assert "load_ms" not in got["chart"], "票 07 的 `chart.load_ms` 已经删掉"
     after = zoom(ctx, delta=1)
     assert after["chart"]["bars"] == bars, "范围不因为按缩小而变（没有懒加载再取一屏）"
-    assert after["chart"]["zoom"]["visible"] == len(bars) == after["chart"]["zoom"]["total"]
+    assert (after["chart"]["zoom"]["visible"] == _chart_total(after)
+            == after["chart"]["zoom"]["total"])
     assert "load_ms" not in after["chart"]
 
 
@@ -270,11 +290,13 @@ def test_zooming_in_then_back_to_100_returns_the_whole_range(ctx):
     """放大只看尾部，回到 100% 又是整段（`chart.zoom.total` 按当前级别根数算）。"""
     open_session(ctx)
     got = switch(ctx, "5m")
-    total, first = len(got["chart"]["bars"]), _bar_date(got["chart"]["bars"][0])
+    total, first = _chart_total(got), _bar_date(got["chart"]["bars"][0])
     zoomed = zoom(ctx, delta=-6)
     assert zoomed["chart"]["zoom"]["total"] == total, "总量按这一级的根数"
     assert zoomed["chart"]["zoom"]["visible"] < total, "放大：看得见的更少"
-    assert len(zoomed["chart"]["bars"]) == total, "快照仍给整段（渲染层裁视口）"
+    # 票 19：放大不改「已揭示」范围（`frame.total` 不变），只把图元的粒度变细
+    assert _chart_total(zoomed) == total, "快照仍给整段（渲染层裁视口）"
+    assert zoomed["chart"]["frame"]["every"] <= got["chart"]["frame"]["every"]
     back = zoom(ctx, visible=total)
     assert back["chart"]["zoom"]["visible"] == back["chart"]["zoom"]["total"] == total
     assert _bar_date(back["chart"]["bars"][0]) == first

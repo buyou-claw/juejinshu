@@ -88,7 +88,10 @@ TOTAL_BARS = WINDOW_DAYS + blind.WARMUP + 1
 #: gzip 后的绝对预算（`spec.md`：最坏 ≤100 KiB）
 GZIP_BUDGET_BYTES = 100 * 1024
 #: 同帧 `gzip / raw` 的护栏（实测 0.2719；只增不减就是回退）
-SAME_FRAME_RATIO_LIMIT = 0.30
+#: 同帧 `gzip / raw` 的护栏（实测 0.2766；票 19 之后这一帧是 951 个图元的合并序列，
+#: 重复模式变少 → 实测 0.2978，所以放到 0.32。真要回退成「整段进快照」，先撞的是
+#: `GZIP_BUDGET_BYTES` 与 `test_snapshot_budget.py` 的 raw 预算）
+SAME_FRAME_RATIO_LIMIT = 0.32
 #: 对「收敛前 raw」的护栏（`spec.md` 的 12.1%，票面的 0.20 指的就是它；实测 0.1279）
 PRESLIM_RATIO_LIMIT = 0.20
 #: 耗时判据：同机 20 次采样、p95 增量（票面第 6 条）
@@ -145,8 +148,12 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 这份夹具是**目录模式 + 没有因子表**，于是原文多出
 #: `"adjust": {"basis": "raw", "schema": "", "base_date": null, "codes": 0}` 这 73 字节
 #: （270991 → 271064），sha256 随内容换。同一条「只增不改」：`session` 其余键与语义一个没动。
-GOLDEN_RAW_BYTES = 271064
-GOLDEN_RAW_SHA256 = "a04a238b189a4d4fb2f7f461701c999211c9551609c174cdeb4f6f6912be95f1"
+#: 票 19（release-1.0）—— **帧窗口**：`chart.bars` 从「已揭示整段」变成「这一帧的图元」
+#: （一屏最多 `live.FRAME_COLUMNS` 个，超了按屏幕列合并，见 `chart.frame`）。同一份夹具
+#: 1902 根被合并成 951 个图元，原文 271064 → 141407 字节，sha256 随内容换；
+#: 字段集、精度、`frame` 之外的每个键都没动（`test_kernel_api` 的键集断言照旧钉着）。
+GOLDEN_RAW_BYTES = 141407
+GOLDEN_RAW_SHA256 = "6c2cad0a0e7886cf9a3f52f1742ea8a83c53780e8af6790a8ecb9e23dbaf5061"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -432,7 +439,7 @@ def test_the_worst_frame_compresses_under_the_gzip_budget_and_ratio(worst):
     """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（实测 0.2766）。"""
     raw = _wire(worst.port, None)
     got = _wire(worst.port, "gzip")
-    assert len(json.loads(raw.text())["chart"]["bars"]) == TOTAL_BARS, \
+    assert int(json.loads(raw.text())["chart"]["frame"]["total"]) == TOTAL_BARS, \
         "夹具不是最长训练态：这条用例什么都没测到"
     assert got.length <= GZIP_BUDGET_BYTES, (
         f"gzip {got.length} B（{got.length / 1024:.1f} KiB）超过预算 "

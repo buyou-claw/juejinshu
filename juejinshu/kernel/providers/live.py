@@ -62,6 +62,7 @@ from ...core import format as fmt
 from ...core.errors import KernelError
 from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT, REVIEWING
 from ...core.store import append_log, read_json, write_json_atomic
+from ...data.pack import Bar
 from ...domain import blind, csvio, indicators, periods, session as session_mod, trading
 from .. import bridge
 
@@ -107,6 +108,22 @@ DRAW_MIN_POINTS: dict[str, int] = {"polyline": 2}
 GOLDEN_RATIOS: tuple[float, ...] = (0.236, 0.382, 0.5, 0.618, 1.0)
 #: 撤销栈上限（票面：最多 20 步）
 DRAW_UNDO_LIMIT = 20
+
+# ---------------------------------------------------------------- 票 19：帧窗口（快照体积）
+# 为什么要有这三个数：票 03 把库补全到 7 亿根之后，「已揭示」从「上市至今」整段进快照，
+# 单帧 608 KiB → 1562 KiB（5 分钟档 49 105 根时 raw 6.9 MiB），`docs/03` §5 的硬指标
+# （raw ≤400 KiB / gzip ≤100 KiB）当场失守。界面一次只画一个视口，**一屏最多这么多个
+# 图元** —— 超了就按屏幕列合并（与 `ui/chart.js` 的 `mergeColumns` 同一条规矩，
+# 只是合并点从渲染层挪到内核：同一个决定不做两遍）。
+
+#: 一帧最多带多少个图元（≈ 屏宽 1300px 的列数；`ui/chart.js` 的 `padL/padR` 之后约 1270）
+FRAME_COLUMNS = 1200
+#: 帧里额外带上的「往左翻」余量（真 bar；`docs/02` §4 要求往左翻 ≥240 根）
+PAN_MARGIN = 240
+#: **左侧上下文**最多带多少根（`docs/03` §10「已揭示 + 左侧历史窗口」那个窗口的宽度）：
+#: 指标预热最长要 250 根，再留 50 根余量。超过它的历史不再进「已揭示」——
+#: 那部分今天画在一屏上也只是几列像素宽，却要占掉整帧的 5/6。
+CONTEXT_BARS = 300
 
 #: 多久跟盘比一次「我们的 `ui_state` 还在不在」（秒）；`config.save()` 会整份重写配置
 HEAL_INTERVAL = 3.0
@@ -340,33 +357,47 @@ def _save_notes(ctx: Any, payload: dict[str, Any]) -> None:
     setattr(ctx, NOTES_ATTR, None)          # 下一次读重新按 mtime 取
 
 
-def _annotations_for(ctx: Any) -> list[dict[str, Any]]:
-    """当前会话那只票的标注（`chart.annotations`：只给 `{index,text}`，不给代码）。"""
+def _annotations_for(ctx: Any, frame: Frame | None = None) -> list[dict[str, Any]]:
+    """当前会话那只票的标注（`chart.annotations`：只给 `{index,text}`，不给代码）。
+
+    票 19：落盘的 `index` 是**真 bar** 下标（`mark.annotation` 收的是界面点的图元下标，
+    落盘前已换回真 bar）；这里按 `frame.at()` 换成图元下标，换不出来（不在这一帧里）
+    的那几条不发给界面 —— 和「日期不在图上」同一条处理，不画但要能改。
+    """
     session = current_session(ctx)
     if not session.opened or not session.code:
         return []
     last = max(0, len(session.bars) - 1)
-    rows = [{"index": note["index"], "text": note["text"]}
-            for note in _notes(ctx)["notes"]
-            if note["code"] == session.code
-            and note["source"] == ANNOT_SOURCE
-            and note["text"]
-            and 0 <= note["index"] <= last]
+    rows: list[dict[str, Any]] = []
+    for note in _notes(ctx)["notes"]:
+        if not (note["code"] == session.code and note["source"] == ANNOT_SOURCE
+                and note["text"] and 0 <= note["index"] <= last):
+            continue
+        position = frame.at(note["index"]) if frame is not None else note["index"]
+        if position is None:
+            continue
+        rows.append({"index": position, "text": note["text"]})
     rows.sort(key=lambda row: row["index"])
     return rows
 
 
 def _cmd_mark_annotation(ctx: Any, args: dict[str, Any]) -> None:
-    """写/删一根 K 线的文字标注（空文本 = 删掉那一条）。"""
+    """写/删一根 K 线的文字标注（空文本 = 删掉那一条）。
+
+    票 19：界面送的是**图元**下标（`chart.bars` 的下标），落盘要的是**真 bar** 下标
+    （`_annotations_for` 按真 bar 反算回来），所以先过 `Frame.real()`。
+    """
     session = current_session(ctx)
     if not session.opened or not session.code:
         raise KernelError("BAD_PHASE", "还没开局：先开始训练")
     last = max(0, len(session.bars) - 1)
     try:
-        index = int(args.get("index"))
+        raw = int(args.get("index"))
     except (TypeError, ValueError):
         raise KernelError("BAD_ARGS", "标注要先选中一根 K 线") from None
-    if index < 0 or index > last:
+    frame = _current_frame(ctx)
+    index = frame.real(raw) if frame is not None else raw
+    if index is None or index < 0 or index > last:
         raise KernelError("BAD_ARGS", f"标注位置超出已揭示的 K 线（0~{last}）")
     text = str(args.get("text") or "").strip()
     payload = _notes(ctx)
@@ -439,26 +470,50 @@ def measure(index1: Any, price1: Any, index2: Any, price2: Any,
 
 
 def _cmd_mark_ruler(ctx: Any, args: dict[str, Any]) -> None:
-    """记下这一次量度（保留到下一次 `mark.ruler`；推进/缩放都不擦）。"""
+    """记下这一次量度（保留到下一次 `mark.ruler`；推进/缩放都不擦）。
+
+    票 19：界面送的是图元下标，量度的「几个交易日」要按**真 bar** 数，所以先过
+    `Frame.real()`（`every == 1` 时是恒等变换，与旧口径逐字节相同）。
+    """
     session = current_session(ctx)
     if not session.opened:
         raise KernelError("BAD_PHASE", "还没开局：先开始训练")
     last = max(0, len(session.bars) - 1)
+    frame = _current_frame(ctx)
+    picked: dict[str, int] = {}
     for name in ("index1", "index2"):
         try:
             got = int(args.get(name))
         except (TypeError, ValueError):
             raise KernelError("BAD_ARGS", "量度需要两个点") from None
-        if got < 0 or got > last:
+        real = frame.real(got) if frame is not None else got
+        if real is None or real < 0 or real > last:
             raise KernelError("BAD_ARGS", f"量度的位置超出已揭示的 K 线（0~{last}）")
-    setattr(ctx, RULER_ATTR, measure(args.get("index1"), args.get("price1"),
-                                     args.get("index2"), args.get("price2"),
+        picked[name] = real
+    setattr(ctx, RULER_ATTR, measure(picked["index1"], args.get("price1"),
+                                     picked["index2"], args.get("price2"),
                                      str(args.get("metric") or "measure")))
 
 
-def _ruler_payload(ctx: Any) -> dict[str, Any] | None:
+def _ruler_payload(ctx: Any, frame: Frame | None = None) -> dict[str, Any] | None:
+    """`chart.ruler`：`measure()` 的结果，下标换回**图元**（票 19）。
+
+    两个点都在帧里才换算（`bar1/bar2/index1/index2` 一起换，`bars`/`trading_days` 那份
+    **真 bar 距离**不动）；有一个不在帧里就原样给 —— 与「用户把窗口拖走了」同一处理，
+    界面画不到窗口外的那一头，读数仍是这次的量度。
+    """
     got = getattr(ctx, RULER_ATTR, None)
-    return dict(got) if got else None
+    if not got:
+        return None
+    payload = dict(got)
+    if frame is None or frame.every == 1 and not frame.from_index:
+        return payload
+    first, second = frame.at(payload.get("bar1")), frame.at(payload.get("bar2"))
+    if first is None or second is None:
+        return payload
+    payload["bar1"] = payload["index1"] = first
+    payload["bar2"] = payload["index2"] = second
+    return payload
 
 
 # ---------------------------------------------------------------- 票 13：止损
@@ -634,10 +689,35 @@ def _drawing_row(draw_id: int, kind: str, points: list[dict[str, Any]],
     return row
 
 
+def _current_frame(ctx: Any, period: str | None = None) -> Frame | None:
+    """当前这一帧的换算表（`_chart_section` 的同源版本；没开局给 `None`）。
+
+    `chart.*` 命令（`mark.annotation` / `mark.ruler`）收到的是界面上的**图元**下标，
+    落盘要的是真 bar 下标 —— 换算只有这一处，别在命令里各算一遍。
+    """
+    session = current_session(ctx)
+    if not getattr(session, "opened", False):
+        return None
+    key = period or str(chart_state(ctx)["period"])
+    bars = _chart_bars(ctx, session, key)
+    zoom = session.zoom_view(len(bars))
+    return _frame(bars, zoom["visible"], key, _base_of(session, bars, key))
+
+
 def _current_bars(ctx: Any) -> tuple[list[Any], str]:
-    """当前级别图上那串 bars + 级别键（落笔时把 `index` 反查成日期用）。"""
+    """当前级别图上那串 bars + 级别键（落笔时把 `index` 反查成日期用）。
+
+    票 19：界面点的是**图元**下标（`chart.bars` 的下标），所以这里给的就是这一帧的
+    图元 —— `_draw_point` 反查出来的日期是那一列的末根，与图上看到的那根是同一根。
+    """
     period = str(chart_state(ctx)["period"])
-    return _chart_bars(ctx, current_session(ctx), period), period
+    session = current_session(ctx)
+    if not getattr(session, "opened", False):
+        return [], period
+    bars = _chart_bars(ctx, session, period)
+    zoom = session.zoom_view(len(bars))
+    frame = _frame(bars, zoom["visible"], period)
+    return frame.bars, period
 
 
 def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
@@ -788,7 +868,8 @@ def _visible_rows(ctx: Any) -> list[dict[str, Any]]:
 
 
 def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
-                      hide_date: bool) -> tuple[list[dict[str, Any]], int, int]:
+                      hide_date: bool, frame: Frame | None = None
+                      ) -> tuple[list[dict[str, Any]], int, int]:
     """把存着的线解析成「当前级别画得出来的形状」：`(rows, missing, total)`。
 
     * 只出**当前级别**的线（各周期各存，不做跨级别换算 —— `adr/0021` 决定 5）；
@@ -796,6 +877,9 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
       整条 `visible=false`，并计入 `missing`（渲染层跳过，图例标出）；
     * 训练中（`hide_date`）不把真日期发给界面：双盲漏日期等于直接告诉受训者今天是哪天
       （`docs/04` §10 的遮罩名单同一条规矩）。
+
+    票 19：反查出来的下标是**真 bar** 的，发给界面前一律过 `frame.at()` 换成图元下标
+    （`chart.js` 只认 `chart.bars` 的下标）；换不出来（不在这一帧里）的顶点按「查不到」算。
     """
     items = _visible_rows(ctx)
     total = len(items)
@@ -816,10 +900,13 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
     by_stamp: dict[int, int] = {}
     by_group: dict[Any, int] = {}
     for index, bar in enumerate(bars or ()):
-        by_stamp.setdefault(_bar_stamp(bar, period), index)
+        position = frame.at(index) if frame is not None else index
+        if position is None:
+            continue
+        by_stamp.setdefault(_bar_stamp(bar, period), position)
         if group_key is not None:
             try:
-                by_group.setdefault(group_key(int(getattr(bar, "date", 0) or 0)), index)
+                by_group.setdefault(group_key(int(getattr(bar, "date", 0) or 0)), position)
             except Exception:
                 continue
     rows: list[dict[str, Any]] = []
@@ -860,9 +947,10 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
 
 
 def _drawings_payload(ctx: Any, bars: Sequence[Any], period: str,
-                      hide_date: bool) -> tuple[list[dict[str, Any]], int, int, int]:
+                      hide_date: bool, frame: Frame | None = None
+                      ) -> tuple[list[dict[str, Any]], int, int, int]:
     """`(drawings, undo_depth, missing, total)`：快照 `chart` 的那四个键。"""
-    rows, missing, total = _resolve_drawings(ctx, bars, period, hide_date)
+    rows, missing, total = _resolve_drawings(ctx, bars, period, hide_date, frame)
     return rows, len(_draw_store(ctx)["undo"]), missing, total
 
 
@@ -1021,8 +1109,13 @@ def overlay_ratios(bar_dates: Sequence[Any], index_pairs: Sequence[tuple[int, fl
             "note": "", "first": ratios[0], "last": ratios[-1]}
 
 
-def _overlay_payload(ctx: Any) -> dict[str, Any] | None:
-    """`chart.overlay`：`overlay_ratios()` 的结果 + 指数名（没有代码之外的私货）。"""
+def _overlay_payload(ctx: Any, bars: Sequence[Any] | None = None,
+                     frame: Frame | None = None) -> dict[str, Any] | None:
+    """`chart.overlay`：`overlay_ratios()` 的结果 + 指数名（没有代码之外的私货）。
+
+    票 19：比值序列**与 `chart.bars` 逐元素对齐**（界面按下标画线）。所以先在真 bar 上
+    算（缺口判据要真日期），再按帧的分组取组内末值 —— 与指标线同一个规矩。
+    """
     spec = getattr(ctx, OVERLAY_ATTR, None)
     if not spec:
         return None
@@ -1032,7 +1125,8 @@ def _overlay_payload(ctx: Any) -> dict[str, Any] | None:
                                "base_index": 0, "ratios": [], "pct": [],
                                "first": None, "last": None, "note": ""}
     session = current_session(ctx)
-    revealed = session.bars if session.opened else []
+    revealed = (list(bars) if bars is not None else
+                _revealed(session) if session.opened else [])
     if not revealed:
         payload["note"] = "还没开局"
         return payload
@@ -1042,6 +1136,15 @@ def _overlay_payload(ctx: Any) -> dict[str, Any] | None:
         return payload
     got = overlay_ratios([bar.date for bar in revealed], pairs)
     payload.update(got)
+    if frame is not None and payload.get("ratios"):
+        ratios = _series_cells(payload["ratios"], frame)
+        payload["ratios"] = ratios
+        payload["pct"] = [(value - 1.0) * 100.0 if value is not None else None
+                          for value in ratios]
+        if ratios and ratios[0] is not None:
+            payload["first"] = ratios[0]
+        if ratios and ratios[-1] is not None:
+            payload["last"] = ratios[-1]
     return payload
 
 
@@ -1478,11 +1581,12 @@ def _minute_index_of(trade: dict[str, Any], bars: list[Any]) -> int | None:
     return last
 
 
-def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int | None:
+def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str,
+                    base: int = 0) -> int | None:
     """这一笔成交在**当前周期**的 `chart.bars` 数组里是第几根（画标记用）。
 
-    * 日线：`chart.bars` 就是已揭示的日线（从绝对 0 起、含左侧 warmup），所以数组下标
-      = `trades[].index`（与标注 `chart.annotations[].index`、尺子同一套）；
+    * 日线：`chart.bars` 是已揭示的日线（含左侧上下文），`trades[].index` 是**会话下标**
+      （绝对），所以要减掉 `base`（票 19：日线图不再从上市第一天起）；
     * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`；
     * 分钟：按（日期, 时间）定位（票 03 起不再恒 `None`）——
       `trades[].bar_time` 是下单时视图游标那根的 `HHMM`，见 `_minute_index_of`。
@@ -1490,7 +1594,7 @@ def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int 
     if periods.is_minute(period):
         return _minute_index_of(trade, bars)
     if period == "1d":
-        position = int(trade.get("index") or 0)
+        position = int(trade.get("index") or 0) - int(base)
         return position if 0 <= position < len(bars) else None
     target = int(trade.get("date") or 0)
     for position, bar in enumerate(bars):
@@ -1499,7 +1603,8 @@ def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int 
     return None
 
 
-def _markers(ctx: Any, session: Any, bars: list[Any], period: str) -> list[dict[str, Any]]:
+def _markers(ctx: Any, session: Any, bars: list[Any], period: str,
+             frame: Frame | None = None) -> list[dict[str, Any]]:
     """`chart.markers[]`（`docs/03` §7 + 票 10 的 `chart_index`）。
 
     两套下标都给（lead 2026-11-21 定的口径）：
@@ -1509,6 +1614,7 @@ def _markers(ctx: Any, session: Any, bars: list[Any], period: str) -> list[dict[
     * `chart_index` = 这一根在 `chart.bars` 数组里的位置（`chart.js` 只按
       `chart_index − windowInfo().from` 落笔）；算不出来给 `null`（图不画、气泡仍可开）。
       分钟档按（日期, 时间）定位（票 03），所以它不再恒为 `null`。
+      票 19：`chart.bars` 是一帧的图元，这里统一走 `frame.at()` 换算（不在帧里 → `null`）。
     """
     if not getattr(session, "opened", False):
         return []
@@ -1521,10 +1627,12 @@ def _markers(ctx: Any, session: Any, bars: list[Any], period: str) -> list[dict[
             continue
         seq = int(trade.get("seq") or 0)
         reason = str(trade.get("reason") or "")
+        position = _chart_index_of(trade, bars, period,
+                                   frame.base if frame is not None else 0)
         rows.append({
             "seq": seq,
             "index": max(0, int(trade.get("index") or 0) - offset),
-            "chart_index": _chart_index_of(trade, bars, period),
+            "chart_index": frame.at(position) if frame is not None else position,
             "side": str(trade.get("side") or ""),
             "price": float(trade.get("price") or 0.0),
             "reason": reason,
@@ -1622,34 +1730,181 @@ def _account_section(ctx: Any) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- 票 19：帧窗口
+
+class Frame:
+    """这一帧的「真 bar ↔ 图元」换算（票 19）。
+
+    图元（cell）= 真 bar 按 `every` 根一组合并出来的那一个：`o` 取组内第一根的开盘、
+    `h`/`l` 取极值、`c` 取末根收盘、`v` 求和、时间戳取**组内末根**（于是末图元的日期
+    就是视图游标那根，`chart.bars[-1].t` 与 `session.bar.time` 永远同一根）。
+
+    分组**从末根往前对齐**：最后那一组恰好是最后 `every` 根，往前推。这样「可见窗口」
+    永远是帧的尾部，界面按 `len(chart.bars) − visible` 截出来的就是内核算的那个窗口。
+
+    `every == 1` 时图元就是真 bar，`from` 为 0 时与旧行为逐字节相同 —— 1d 档恒为此情况
+    （`CONTEXT_BARS + span` ≤ 800 < `FRAME_COLUMNS`），所以日/周/月的快照一个字节都没变。
+    """
+
+    __slots__ = ("from_index", "every", "bars", "total", "span", "base")
+
+    def __init__(self, from_index: int, every: int, bars: list[Any],
+                 total: int, span: int, base: int = 0) -> None:
+        self.from_index = int(from_index)
+        self.every = max(1, int(every))
+        self.bars = bars
+        self.total = int(total)
+        self.span = int(span)
+        #: 这个数组的 [0] 在**会话下标空间**（`session.bars`）里的位置。1d 的左侧上下文
+        #: 裁剪之后 `chart.bars[0]` 不再等于 `session.bars[0]`，`trades[].index` /
+        #: 标注的 `index` 仍是会话下标，换算时先减掉它（分钟/周月是另一套空间，恒 0）。
+        self.base = int(base)
+
+    def at(self, index: Any) -> int | None:
+        """真 bar 下标 → 图元下标；`None` / 不在帧里 → `None`（界面据此不画）。
+
+        分组**从末根往前数**（`(total-1-index) // every`），所以首组不满也不影响换算。
+        """
+        if index is None:
+            return None
+        try:
+            value = int(index) - self.base
+        except (TypeError, ValueError):
+            return None
+        if value < self.from_index or value >= self.total:
+            return None
+        back = (self.total - 1 - value) // self.every
+        if back >= len(self.bars):
+            return None
+        return len(self.bars) - 1 - back
+
+    def payload(self) -> dict[str, int]:
+        """`chart.frame`（只增字段）：图元 ↔ 真 bar 的换算表。"""
+        return {"from": self.from_index, "every": self.every,
+                "bars": len(self.bars), "total": self.total}
+
+    def real(self, index: Any) -> int | None:
+        """图元下标 → 它**末根**的真 bar 下标（`at()` 的逆；越界给 `None`）。
+
+        落盘的键是「那一根的日期」，所以换算必须回到真 bar 空间：图元 i 覆盖真 bar
+        `[total-(n-i)*every, total-(n-1-i)*every)`，取末根 = 这一列"走到最后"的那根。
+        """
+        if index is None:
+            return None
+        try:
+            value = int(index)
+        except (TypeError, ValueError):
+            return None
+        if value < 0 or value >= len(self.bars):
+            return None
+        back = len(self.bars) - 1 - value
+        return self.base + self.total - 1 - back * self.every
+
+
+def _merge_cells(bars: Sequence[Any], start: int, every: int) -> list[Any]:
+    """`bars[start:]` 按 `every` 根一组合并成图元（末组与末根对齐，见 `Frame`）。"""
+    out: list[Any] = []
+    end = len(bars)
+    if end <= start:
+        return out
+    while end > start:
+        head = max(start, end - every)
+        group = bars[head:end]
+        first, last = group[0], group[-1]
+        out.append(Bar(int(last.date), int(getattr(last, "time", 0) or 0),
+                       float(first.open),
+                       max(float(bar.high) for bar in group),
+                       min(float(bar.low) for bar in group),
+                       float(last.close),
+                       sum(float(bar.volume) for bar in group),
+                       float(getattr(first, "pre_close", first.open) or first.open),
+                       sum(int(getattr(bar, "trading_days", 1) or 1) for bar in group)))
+        end = head
+    out.reverse()
+    return out
+
+
+def _frame(bars: Sequence[Any], visible: Any, period: str, base: int = 0) -> Frame:
+    """把「已揭示 + 左侧上下文」裁成**这一帧要装的那一段**，并按屏幕列合并。
+
+    * `every = ceil(可见根数 / FRAME_COLUMNS)` —— 一屏最多画 `FRAME_COLUMNS` 个图元；
+      放大（`visible` 变小）就自动回到 1 根 = 1 根，缩到 100% 才合并；
+    * 帧只带尾部 `visible + PAN_MARGIN` 根真 bar（按 `every` 向上取整到整组），
+      于是「往左翻」的余量仍是 `PAN_MARGIN` 个图元，界面那边一次都不用改；
+    * `period` 只用来决定 `t` 长什么样（`_bar_row` 自己做），这里不另算一套。
+    """
+    total = len(bars)
+    if not total:
+        return Frame(0, 1, [], 0, 0)
+    try:
+        shown = int(visible)
+    except (TypeError, ValueError):
+        shown = total
+    shown = max(1, min(shown or total, total))
+    every = max(1, -(-shown // FRAME_COLUMNS))          # 向上取整
+    span = min(total, shown + PAN_MARGIN)
+    groups = -(-span // every)                          # 组数（末组对齐末根）
+    start = max(0, total - groups * every)
+    cells = _merge_cells(bars, start, every)
+    return Frame(start, every, cells, total, total - start, base)
+
+
+def _series_cells(values: Sequence[Any], frame: Frame) -> list[Any]:
+    """一条指标序列按帧的分组取**组内最后一个有效值**（全空的一组给 `None`）。
+
+    与 K 线的合并同一个粒度、同一套分组（从末根往前数）：图上第 i 个图元那一列的指标
+    读数 = 那一组走到末根时的值。
+    """
+    out: list[Any] = []
+    every = frame.every
+    start = frame.from_index
+    end = frame.total
+    while end > start:
+        head = max(start, end - every)
+        value = None
+        for position in range(head, min(end, len(values))):
+            candidate = values[position]
+            if candidate is not None:
+                value = candidate
+        out.append(value)
+        end = head
+    out.reverse()
+    return out
+
+
 def _chart_section(ctx: Any) -> dict[str, Any]:
     session = current_session(ctx)
     state = chart_state(ctx)
     period = state["period"]
     hide_date = bool(session.snapshot().get("hide_date", True))
     bars, view, trimmed_from = _chart_view(ctx, session, period)
-    rows = _bar_rows(ctx, bars, period, hide_date)
-    total = len(rows)
+    # 可见窗口归票 05：`zoom.total` 仍是**已揭示的真 bar 根数**（百分比、缩放下限、
+    # 判据都按它，一个数都没改）；票 19 只是把「这一帧要画的那一段」按屏幕列合并成
+    # `frame.bars` 个图元 —— 见 `_frame()`。
+    zoom = session.zoom_view(len(bars))
+    frame = _frame(bars, zoom["visible"], period, _base_of(session, bars, period))
+    rows = _bar_rows(ctx, frame.bars, period, hide_date)
     drawings, undo_depth, drawings_missing, drawings_total = _drawings_payload(
-        ctx, bars, period, hide_date)
+        ctx, bars, period, hide_date, frame)
     return {
         "period": period,
-        # 可见窗口归票 05：`bars` 永远是**全量已揭示**（渲染层按 `visible` 截取），
-        # 裁剪点只有渲染层一处；`total` 按**当前周期**的根数算 —— 票 01 起 8 个级别都是
-        # 「开局第一根 → 当前游标」的整段，于是 100% 在任何级别上都等于「开局至今全部」。
-        "zoom": session.zoom_view(total),
-        "indicators": _indicator_section(bars, state),
+        "zoom": zoom,
+        "indicators": _indicator_section(bars, state, frame),
         "bars": rows,
+        # 票 19（只增不改）：这一帧的图元 ↔ 真 bar 的换算表。`chart.bars` 里第 i 个图元
+        # 覆盖真 bar `[from + i*every, from + (i+1)*every)`；`every == 1` 且 `from == 0`
+        # 时与「已揭示全量原样发出」逐字节等价（1d 在 span ≤ 900 根时恒等于这种情况）。
+        "frame": frame.payload(),
         # 票 06：视图游标（`adr/0012`、`docs/08` §5）—— 分钟周期推的是当日下一根，
         # 交易游标只在跨日那一下 +1；界面每 250 ms 读一帧，所以它必须随帧更新。
         "view": view,
         # 票 06/01：这票的分钟覆盖（或超预算截过）时给文字，无缺口 null。
         "minute_note": _minute_note(ctx, session, trimmed_from),
-        "overlay": _overlay_payload(ctx),
+        "overlay": _overlay_payload(ctx, bars, frame),
         # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
-        "markers": _markers(ctx, session, bars, period),
-        "annotations": _annotations_for(ctx),
-        "ruler": _ruler_payload(ctx),
+        "markers": _markers(ctx, session, bars, period, frame),
+        "annotations": _annotations_for(ctx, frame),
+        "ruler": _ruler_payload(ctx, frame),
         # 票 11：画线八项 + 撤销栈深度（`adr/0014`）
         # 票 10：坐标存日期（`adr/0021` 决定 4）—— 这里给的是**按当前级别反查过下标**的那一份；
         # `drawings_missing` 是「日期不在图上、这一帧画不出来」的条数（图例据此标出），
@@ -1673,6 +1928,18 @@ def _fmt_minute(date: int, time: int) -> str:
 
 # ---------------------------------------------------------------- 周期
 
+def _base_of(session: Any, bars: Sequence[Any], period: str) -> int:
+    """`bars[0]` 在**会话下标空间**里的位置（票 19：1d 的左侧上下文裁剪才会非 0）。
+
+    `trades[].index`、标注的 `index`、`mark.ruler` 的 `bar1/bar2` 都是「已揭示日线里的
+    第几根」（绝对下标）。日线图不再从上市第一天起给，所以这两套下标差一个 `base`；
+    分钟 / 周 / 月走的是另一套空间（日期或聚合根），恒 0。
+    """
+    if period != "1d":
+        return 0
+    return max(0, len(getattr(session, "bars", None) or ()) - len(bars))
+
+
 def _chart_view(ctx: Any, session: Any,
                 period: str) -> tuple[list[Any], dict[str, Any], int]:
     """当前周期的图表 bars（已按视图游标裁）+ `chart.view` + 「超预算截过」的左边界日期。
@@ -1693,9 +1960,9 @@ def _chart_view(ctx: Any, session: Any,
     if not getattr(session, "opened", False):
         return [], session.view_payload(period, 0), 0
     if period == "1d":
-        return session.bars, session.view_payload(period, 1), 0
+        return _revealed(session), session.view_payload(period, 1), 0
     if period in periods.DAILY_PERIODS:
-        return (periods.aggregate(session.bars, period),
+        return (periods.aggregate(_revealed(session), period),
                 session.view_payload(period, 1), 0)
     bars, bars_in_day = session.minute_frame(_minute_window(ctx, session, period))
     trimmed_from = 0
@@ -1725,6 +1992,24 @@ def _reset_chart_cache(ctx: Any) -> None:
 
 # ---------------------------------------------------------------- 分钟档全量（票 01 / adr/0020）
 
+def _revealed(session: Any) -> list[Any]:
+    """已揭示的日线，**左侧只带 `CONTEXT_BARS` 根上下文**（票 19 的唯一裁剪点）。
+
+    `Session.bars` 是「上市至今 → 游标」（完整库之后动辄 6 000+ 根），而界面一屏最多画
+    `FRAME_COLUMNS` 列：多出来的那几万根画出来也只有半个像素宽，却要占掉整帧 5/6 的字节。
+    `docs/03` §10 的原话是「已揭示 + **左侧历史窗口**」—— 这里就是那个窗口的宽度，
+    所以 8 个级别的左边界仍是同一个日期（`_minute_days` 读的也是这一份）。
+    """
+    bars = getattr(session, "bars", None) or []
+    if not bars:
+        return list(bars or ())
+    start = int(getattr(session, "start_index", 0) or 0)
+    keep = max(1, len(bars) - start) + CONTEXT_BARS
+    if keep >= len(bars):
+        return bars
+    return bars[len(bars) - keep:]
+
+
 def _minute_days(session: Any) -> tuple[int, int] | None:
     """这一局**已揭示**的日线区间 `(首日, 游标日)` —— 分钟窗口的左边界就是它。
 
@@ -1734,7 +2019,8 @@ def _minute_days(session: Any) -> tuple[int, int] | None:
     revealed = getattr(session, "bars", None) or []
     if not revealed:
         return None
-    return int(revealed[0].date), int(revealed[-1].date)
+    kept = _revealed(session)
+    return int(kept[0].date), int(kept[-1].date)
 
 
 def _minute_window(ctx: Any, session: Any, period: str) -> list[Any]:
@@ -1884,13 +2170,31 @@ def _catalog() -> dict[str, Any]:
             "params": {key: indicators.param_spec(key) for key in indicators.ALL_KEYS}}
 
 
-def _indicator_section(bars: list[Any], state: dict[str, Any]) -> dict[str, Any]:
-    """主图叠加 + 副图两条线的序列（已裁到与 `chart.bars` 等长）。"""
+def _indicator_section(bars: list[Any], state: dict[str, Any],
+                       frame: Frame | None = None) -> dict[str, Any]:
+    """主图叠加 + 副图两条线的序列（已按帧合并到与 `chart.bars` 等长）。
+
+    指标在**真 bar** 上算（与旧口径逐值相同），再按 `frame` 的分组取组内末值 ——
+    所以每一根图元上的读数就是「那一列走到末根时」的读数，放大到 `every == 1` 时
+    与不合并完全一样（票 19）。
+    """
     main_key, sub_key = state["main"], state["sub"]
     main = indicators.compute(main_key, bars, state["params"].get(main_key))
     sub = indicators.compute(sub_key, bars, state["params"].get(sub_key))
-    main_lines = _line_rows(main_key, main["series"])
-    sub_lines = _line_rows(sub_key, sub["series"])
+    main_series = main["series"]
+    sub_series = sub["series"]
+    if frame is not None and frame.every > 1:
+        main_series = {name: _series_cells(values, frame)
+                       for name, values in main_series.items()}
+        sub_series = {name: _series_cells(values, frame)
+                      for name, values in sub_series.items()}
+    elif frame is not None and frame.from_index:
+        main_series = {name: list(values[frame.from_index:])
+                       for name, values in main_series.items()}
+        sub_series = {name: list(values[frame.from_index:])
+                      for name, values in sub_series.items()}
+    main_lines = _line_rows(main_key, main_series)
+    sub_lines = _line_rows(sub_key, sub_series)
     return {
         "main": main_key,
         "sub": sub_key,
