@@ -37,7 +37,7 @@
 
 ```
 python -m pytest analysis\tests\test_marker_geometry_ui.py -q
-→ 8 passed（13.5 s，HEAD=ffef907）
+→ 8 passed（18.2 s，最终 HEAD=9de1bf9；合并前在 ffef907 上也是 8 passed / 13.5 s）
 ```
 
 读数（2026-12-05，`sh600004`，1440×900）：
@@ -59,11 +59,11 @@ python -m pytest analysis\tests\test_marker_geometry_ui.py -q
 low 下方 40 px 以外，违反同一张票的「盒底 6–20 px」。实现按票面的 **+6 px**，
 用例断言的是「6 px 阶梯 + 两笔不重合 + 各自的独占命中带 + 各自点开」，没有断言 rect 不相交。
 
-### 既有行为回归（合并后在 HEAD=`b2657f5` 上复跑）
+### 既有行为回归（合并后在最终 HEAD=`9de1bf9` 上复跑）
 
 ```
 pytest analysis\tests\test_minute_marker_ui.py analysis\tests\test_note_ui.py analysis\tests\test_order_feedback_ui.py -q
-→ 17 passed（101.6 s）
+→ 17 passed（161.6 s）
 ```
 
 （横向对准、出窗贴边、气泡开/收/双击/删除成交、`marker-enter` 200 ms 动画全部未变。）
@@ -73,28 +73,32 @@ pytest analysis\tests\test_minute_marker_ui.py analysis\tests\test_note_ui.py an
 `chart.view.index`）。改成 `_next(app)`：点一次、等视图游标真前进一格（`docs/05` T5「等终态，
 不重试断言」）。判据一个字没改。
 
-### 门（合并 `v1.0-integration` 之后，HEAD=`b2657f5`）
+### 门（合并 `v1.0-integration`@`37da268` 之后，最终 HEAD=`9de1bf9`）
 
 ```
-python analysis\gate.py --lane docs   → exit=0  3.0s  verdict=green
-python analysis\gate.py --lane fast   → exit=0  175.4s  1718 passed 0 failed 1 skipped
-python analysis\gate.py --lane e2e    → exit=0  99.6s  39 passed 0 failed（accept 报告 seed=1570204877、HEAD=b2657f5）
+python analysis\gate.py --lane docs   → exit=0    2.1s  verdict=green
+python analysis\gate.py --lane fast   → exit=0  149.4s  1767 passed 0 failed 3 skipped
+python analysis\gate.py --lane e2e    → exit=0  101.7s  39 passed 0 failed（accept 报告 HEAD=9de1bf9）
 ```
 
-（`--lane e2e` 在回填期间两次卡 300 s 判 env：同一 HEAD 直跑 `accept_v0.py` 96.7 s / 39/39 全绿；
-回填停下后门自己那一跑 99.6 s 全绿。跑前都按协议清了 headless Edge 与孤儿内核。）
+- `--lane e2e` 第一次红在**浏览器掉线**（`ConnectionClosedError`，8/39，`settings.four` 起
+  连续 31 步「前置失败」；accept 自己写「这一步不计产品红 —— 重跑一次」）。清掉 headless Edge
+  与孤儿内核后重跑，**39/39 全绿**。回填期间另两次 300 s 超时也是同一类环境红（同 HEAD 直跑
+  `accept_v0.py` 96.7 s 全绿）。
+- 定向几何用例在最终 HEAD 上复跑：`pytest analysis\tests\test_marker_geometry_ui.py -q` →
+  **8 passed（18.2 s）**。
 
 ### 提交
 
 - `ffef907` `10: 买卖点重做（…）` —— 代码检查点。这次提交用了 `--no-verify`：当时
   `--lane docs` 的红**只有第 12 条**（回填期池子数漂移，lead 已授权），钩子里的 fast 那一段
   当时也红在同一批池子/库漂移上，故意没在回填期绕它。
-- `b2657f5` `merge: 10 集成分支进展并入`（父 `ffef907` + `00dcbbe`）。
-- 收票提交：本文件所在提交（sha 见回报行；docs + fast 两条车道由提交钩子真跑全绿）。
+- `baeb760` `10: 收票（…）` —— 勾选 / `Status: resolved` / 本文件 + 分钟标记用例的时序修正。
+- `b2657f5`、`9de1bf9` `merge: 10 集成分支进展并入`（后者父 `baeb760` + `37da268`；冲突 0）。
 
 ### 收活前的集成分支并入
 
 ```
-python tools\jmerge.py -m "merge: 10 集成分支进展并入" v1.0-integration
-→ b2657f5（父 ffef907 + 00dcbbe），冲突 0
+python tools\jmerge.py -m "merge: 10 集成分支进展并入（04/17/05）" v1.0-integration
+→ 9de1bf9（父 baeb760 + 37da268），冲突 0
 ```
