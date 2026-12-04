@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 r"""从原版包重建 / 回填资源库：**幂等**、按校验判「已完成」、部分写入必重写。
 
-    $env:JJS_PYTHON = "E:\ai_project\juejinshu-wt\_integration\.venv\Scripts\python.exe"
+    $env:JJS_PYTHON = "<主克隆>\.venv\Scripts\python.exe"
     $py tools\rebuild_lib.py --pack-root $env:YF_DATA_ROOT --out $env:YF_RESOURCE_LIB --all
     $py tools\rebuild_lib.py --pack-root $env:YF_DATA_ROOT --out $env:YF_RESOURCE_LIB --check --all
     $py tools\rebuild_lib.py --pack-root $env:YF_DATA_ROOT --out <临时库> --codes sh600000,sz000016

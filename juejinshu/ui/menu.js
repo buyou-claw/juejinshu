@@ -49,7 +49,10 @@
   DRAW_ITEMS.forEach(function (kind) { MENU_ITEMS.push("menu.draw." + kind); });
   MENU_ITEMS.push("menu.draw.delete", "menu.draw.undo");
   var TOOL_NAMES = ["trade_history", "journal", "orig_detail"];
-  var OVERLAY_INDEX = "sh000001";          // `docs/03` §5 定稿：大盘对照用上证指数
+  /* 默认指数 = 深证成指（`adr/0025`）：离线包里 2000-01-04…2026-02-27 共 6,330 根，
+     训练窗口（几乎都在 2019-11-29 之后）画得出对照线；上证只有 705 根、止于 2019-11-29。
+     右键层仍是 8 项、不加选择器；命令层 `chart.overlay {index}` 仍可按代码开任意指数。 */
+  var OVERLAY_INDEX = "sz399001";
   var OVERLAY_HINT = "这一段的指数行情不完整，画不了对照线";
   var CSV_NOT_READY = "导出功能未就绪";
   var CSV_PREFIX = "已导出：";             // 与内核提示条同一句（票 10）

@@ -1,0 +1,8 @@
+掘金鼠双盲测试 (Juejinshu Blind Test)
+Copyright 2026 buyou-claw
+
+本产品的源代码与文档以 Apache License 2.0 授权，全文见 LICENSE。
+行情数据、数据包（.jjspack）与训练存档不属于本仓库，也不在 Apache-2.0 的授权范围内；
+仓库里没有任何行情字节。数据的来源、为什么不入库、怎么用自己合法持有的数据建库，
+见 README 的「数据从哪来 / 为什么不进仓库 / 怎么自己建库 / 怎么打包」四节与
+docs/adr/0026-开源自建库与数据不入库.md。
