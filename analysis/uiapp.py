@@ -3,7 +3,7 @@
 用法：
 
 ```python
-with App(root=r"D:\\tmp\\run", resource_lib=r"D:\\lib\\resource_lib") as app:
+with App(root="<临时目录>", resource_lib="<资源库目录>") as app:
     app.click("train.start")
     app.wait_until(lambda: app.snapshot()["phase"] == "training")
     assert app.text("status.price")

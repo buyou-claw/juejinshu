@@ -1,9 +1,9 @@
 # AGENTS.md
 
-> 跨仓库起点：`E:\ai_project\home\AGENTS.md`（其它仓库路径、门禁清单、skill 落位规则都在那）。本文件只写本仓库的规矩。
+> 跨仓库起点：`home` 仓库的 `AGENTS.md`（跨仓库路径、门禁清单、skill 落位规则都在那）。本文件只写本仓库的规矩。
 >
-> 产品名已定：**掘金鼠双盲测试**；仓库目录 `E:\ai_project\juejinshu`（原名 `trader-practice-v2`）。
-> 更名时旧目录被一个图片查看器占着，可能残留 `E:\ai_project\trader-practice-v2` 空壳，内容以 `juejinshu` 为准。
+> 产品名已定：**掘金鼠双盲测试**；仓库目录名 `juejinshu`（原名 `trader-practice-v2`）。
+> 更名时旧目录被一个图片查看器占着，可能残留一个同名空壳，内容以 `juejinshu` 为准。
 > 文档一律用相对路径。
 
 ## 开工先读（按序）
@@ -99,8 +99,8 @@ Standards 轴逐条对照之后，回报里要列出「查了哪几条、结论�
 `resource_lib/` 7.0 GB 只在 v1 主 clone 里。解析顺序 `$env:YF_RESOURCE_LIB` → `<data_root>\resource_lib` →
 `<本仓库>\resource_lib`；只有环境变量这一跳对门禁和被测窗口同时生效。
 **产品的四跳里没有 v1 主 clone**，所以 `python -m juejinshu` 直接跑的首屏是「找不到行情资源库」。
-要做体验验证用 `python tools\exp.py <场景>`（第五跳自动找 `E:\ai_project\trader-pratice\resource_lib`，
-`--lib` 可指别处），说明见 `docs/06`。
+要做体验验证用 `python tools\exp.py <场景>`（第五跳自动找 v1 主 clone 的 `resource_lib`，
+用 `JJS_V1_ROOT` 指过去；`--lib` 可指别处），说明见 `docs/06`。
 
 ### T3 不要从 v1 的未合并 worktree 抄代码
 

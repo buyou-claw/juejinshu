@@ -20,7 +20,7 @@
 ## Driving it with verify-juejinshu
 
 ```powershell
-set ADB=E:\ai_project\redmik20\tools\scrcpy-win64-v5.0.1\adb.exe
+set ADB=%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe
 set ADB_SERIAL=192.168.31.244:5555
 & $py analysis\tablet_lab.py --doctor                      # 值得驱动吗（0/2）
 & $py analysis\tablet_lab.py --shots .tmp_tablet           # 几何 + 旋转 + 与 sim 对照（约 16 s）

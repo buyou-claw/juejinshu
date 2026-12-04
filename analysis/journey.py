@@ -577,8 +577,8 @@ def resolve_lib(explicit: str | None) -> Path | None:
     """`--lib` 是**权威**的：给了就只看它，不往后跳。
 
     `accept_v0.resolve_resource_lib` 在显式路径不成立时会继续往 v1 主 clone 找 ——
-    那是「四跳探测」的语义，不是「我只想用这个库」的语义。实测过一次：`--lib C:\\nope`
-    静默回落到 v1 库，整条旅程照样绿，等于把「指错了」这件事藏起来（2026-11-24）。
+    那是「四跳探测」的语义，不是「我只想用这个库」的语义。实测过一次：`--lib` 指到一个
+    不存在的目录，静默回落到 v1 库，整条旅程照样绿，等于把「指错了」这件事藏起来（2026-11-24）。
     """
     if explicit:
         path = Path(explicit).expanduser()
