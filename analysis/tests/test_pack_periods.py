@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """票 03 · 全量包服务整个产品：8 周期 / 分钟覆盖 / 池子同口径 / `minute_pack`。
 
 判据（票面 7 条 + `adr/0017` §1.2）：
@@ -40,13 +40,19 @@ from v1_golden import LIB_PATH, requires_lib
 
 pytestmark = pytest.mark.domain
 
-#: 真库那一组的票：长史完整（5490 个交易日）、短史完整、分钟止于 2001（缺口票）。
-#: 三只票覆盖「覆盖得住 / 覆盖不住 / 只到 2001」三种形态，8 周期都要在它们身上成立。
+#: 真库那一组的票：长史完整（5490 个交易日）、短史完整（1985 天）、首根 2000-01-04 的老票（6215 天）。
+#: **1.0.0 全量回填之后三只都是全程**：原来那只「分钟止于 2001」的缺口票（`sh600000`）已经补全，
+#: 所以这一组不再有缺口形态 —— 缺口提示的两个方向改由合成库（`_gap_lib`）与
+#: `test_view_cursor.py` 的 `gap_ctx` 钉住，真库这一侧改钉「一句话都不该出现」。
 REAL_CODES = ("sh600004", "sh600025", "sh600000")
 #: 真库里没打进包的票（目录报得出覆盖、包必须报 `None`）
 REAL_ABSENT = "sh600519"
-#: 真库分钟止于 2001 的那只票的覆盖（`docs/04` §10 的「一次性断代」那批）
-REAL_GAP_SPAN = (20000104, 20011231)
+#: 真库那只「首根最早」的票的覆盖：回填后末根到冻结日 2026-02-27
+REAL_SPAN_OLD = (20000104, 20260227)
+#: 真退市票（`tools/scan_lib.py` 的 B 名单里的一只）：末根 2017-01-23。
+#: **不是缺陷** —— 它自己那一段（2000-01-04…2017-01-23）分钟是完整的，只是公司退市了。
+REAL_DELISTED = "sh600005"
+REAL_DELISTED_SPAN = (20000104, 20170123)
 
 
 # ---------------------------------------------------------------- 合成资源库
@@ -310,7 +316,9 @@ def test_minute_range_is_reported_for_every_packed_code(real):
     spans = lib.minute_ranges()
     for code in REAL_CODES:
         assert packed.minute_range(code) == directory.minute_range(code) == spans[code], code
-    assert packed.minute_range("sh600000") == REAL_GAP_SPAN, "只到 2001 也要如实报"
+    assert packed.minute_range("sh600000") == REAL_SPAN_OLD, "全程覆盖也要如实报"
+    assert directory.minute_range(REAL_DELISTED) == REAL_DELISTED_SPAN, \
+        "真退市票的覆盖照实报（末根 2017-01-23，不是缺陷）"
     # 包里没有这只票：目录说得出覆盖，包必须 `None`
     assert directory.minute_range(REAL_ABSENT) is not None
     assert packed.minute_range(REAL_ABSENT) is None
@@ -320,32 +328,40 @@ def test_minute_range_is_reported_for_every_packed_code(real):
 
 
 @requires_lib
-def test_a_gap_note_appears_on_the_pack_when_the_window_is_not_covered(real, tmp_path,
-                                                                      monkeypatch):
-    """缺口提示的两个方向（判据仍是 provider 里那条 `_minute_coverage`，不新开一跳）。
+def test_no_gap_note_for_any_packed_real_code(real, tmp_path, monkeypatch):
+    """回填后真库**没有缺口票**：窗口开到 1000 天，一句话都不该出现（票 03 的验收面）。
 
-    窗口取 1000 个交易日：缺口票的分钟只有 475 天（2000-01 ~ 2001-12），任何 1000 天的
-    窗口都不可能被覆盖住 → 提示必须出现；完整票的分钟到最新交易日 → 提示必须不出现。
+    这条原来断言「`sh600000` 的分钟只到 2001-12-31，所以必须照实说」。1.0.0 的全量回填把
+    那 1,043 只补全之后，`minute_range.last` 只剩 261 只真退市 / 停牌，而它们**自己的整段
+    是完整的** —— 于是真库上这条提示不该再出现。**文案逐字**仍由两处钉着：
+    `test_view_cursor.py::test_minute_note_reports_the_real_coverage_when_the_window_is_not_covered`
+    （合成缺口库，断言逐字相等）与 `test_minute_full.py::test_over_budget_keeps_the_tail_and_says_so`
+    （裁剪分支）。这里改钉的是「补全之后不会再闪出来」这个新事实。
     """
     _lib, out = real                                   # noqa: RUF059 - 只要包
     ctx = _ctx(tmp_path, out, monkeypatch, name="gap-real")
     try:
-        assert _start(ctx, "sh600000", span=1000)["chart"]["minute_note"] == \
-            "该票分钟数据 2000-01-04 ~ 2001-12-31", "缺口票必须照实说"
-        bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
-        assert _start(ctx, "sh600004", span=1000)["chart"]["minute_note"] is None, \
-            "覆盖得住就别乱说话"
+        for code in REAL_CODES:
+            assert _start(ctx, code, span=1000)["chart"]["minute_note"] is None, \
+                f"{code} 回填后是全程分钟，不该再有缺口提示"
+            bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
     finally:
         ctx.state.reset()
 
 
 def test_gap_note_stays_quiet_when_the_pack_covers_the_window(tmp_path, monkeypatch):
-    """合成对照：分钟覆盖整段 → 不出现；只覆盖前 60 天 → 出现（判据与真库同一条）。"""
+    """合成对照（**文案逐字**在这里钉）：覆盖整段 → 不出现；只覆盖前 60 天 → 逐字印出覆盖。
+
+    真库回填后已经没有缺口票（见上一条），所以「该票分钟数据 A ~ B」这句话的**格式与取值**
+    只能在合成库上钉：期望值取包自己报的那一对日期，不写死夹具的年月日。
+    """
     complete = _build(_gap_lib(None), tmp_path / "cover.jjspack")
     assert _note(tmp_path, complete, "cover", monkeypatch) is None
     partial = _build(_gap_lib(60), tmp_path / "gap.jjspack")
     note = _note(tmp_path, partial, "gap", monkeypatch)
-    assert note is not None and note.startswith("该票分钟数据 "), note
+    span = filepack.FilePack(partial).minute_range("sh600000")
+    assert span is not None, "合成包的缺口票必须报得出覆盖"
+    assert note == f"该票分钟数据 {_dash(span[0])} ~ {_dash(span[1])}", note
 
 
 def _note(tmp_path: Path, pack: Path, name: str, monkeypatch) -> str | None:
@@ -386,12 +402,14 @@ def test_the_pool_agrees_with_the_directory_on_every_packed_code(real):
     assert from_pack["latest_trade_day"] == from_dir["latest_trade_day"]
     kept = {row["code"]: row for row in from_dir["codes"]}
     excluded = {row["code"]: row["reason"] for row in from_dir["excluded"]}
-    assert sorted(row["code"] for row in from_pack["codes"]) == ["sh600004", "sh600025"]
+    # 回填后这三只都是全程分钟 → 包里的票**全部**入池，`excluded` 空（原来那只 2001 缺口票
+    # `sh600000` 补全了，本该不再被判 `minute_ends_2001`）
+    assert sorted(row["code"] for row in from_pack["codes"]) == sorted(REAL_CODES)
     for row in from_pack["codes"]:
         assert row == kept[row["code"]], row["code"]
-    assert from_pack["excluded"] == [{"code": "sh600000", "reason": pool.REASON_LEGACY}]
-    assert excluded["sh600000"] == pool.REASON_LEGACY, "目录侧同口径（不是包自己编的）"
-    assert len(pool.codes(lib)) > 1000, "真库的池子本来就很大（全量 2,632 只）"
+    assert from_pack["excluded"] == []
+    assert "sh600000" not in excluded, "回填后它补全了，不该再被判 minute_ends_2001"
+    assert len(pool.codes(lib)) == 3546, "真库池子定数（`docs/04` §1.1、`pool.json` 同一个数）"
 
 
 # ---------------------------------------------------------------- 4 minute_pack

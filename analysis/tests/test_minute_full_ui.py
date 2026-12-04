@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """票 01 · 分钟档全量（界面半边，真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1–4 里跟界面有关的那几条，全部真点击 / 真读 DOM）：
@@ -9,7 +9,10 @@
    那一根（这一条在票 07 的懒加载下是红的：那时只有最近 480 根，起点差十来个交易日）；
 3. **不逐根建节点**：5 分档 100% 时步长 < 1px，`data-count`（根数）远大于
    `data-columns`（真画出来的屏幕列数），`rect` 节点数跟着列数走 —— 不是跟着根数；
-4. 缺口票照实印那句话、完整票不印、切回日线收起（票 06/07 定的通道与文案，一条不改）。
+4. **回填后真库上不该再出现缺口提示**：原来那句「缺口票照实印」的样例（`sz000001` 的分钟只到
+   2001-12-31）已被 1.0.0 的全量回填补全，真退市票（`sh600005`）自己的整段也是完整的 ——
+   两种票都必须**不印**那句话。文案逐字仍由 `test_view_cursor.py`（合成缺口库）与
+   `test_minute_full.py`（裁剪分支）钉着。
 
 开局用 `train.start` 命令点票（不是鼠标）：真实用户靠池子随机抽，而这几条判据要**指定**
 一张分钟完整、且段首有分钟数据的票。除此之外一律真点击（周期按钮、缩放按钮），断言走
@@ -31,10 +34,13 @@ pytestmark = [pytest.mark.ui, requires_lib]
 SEED = 20260101
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "analysis" / "reports" / "minute_full_live.json"
-#: 票 06 定稿、票 07 上屏的原文（`docs/03` §7）
-GAP_TEXT = "该票分钟数据 2000-01-04 ~ 2001-12-31"
-GAP_CODE = "sz000001"          # 真库：分钟 2000-01-04 ~ 2001-12-31，日线到 2026-02-27
-FULL_CODE = "sh600004"         # 真库：日线 / 分钟都从 2003-04-28 起，45 万根 5 分钟
+#: 1.0.0 全量回填**之前**的缺口样例：那时它是 `该票分钟数据 2000-01-04 ~ 2001-12-31`。
+#: 回填后它也有全程分钟（2000-01-04 ~ 2026-02-27）—— 现在只用来证「**不该**再印那句话」。
+FORMER_GAP_CODE = "sz000001"
+#: 真退市票（`tools/scan_lib.py` 的 B 名单里的一只）：末根 2017-01-23。
+#: **不是缺陷**（它自己那一段分钟是完整的），所以同样不该印缺口提示。
+DELISTED_CODE = "sh600005"
+FULL_CODE = "sh600004"         # 真库：日线 / 分钟都从 2003-04-28 起，26 万根 5 分钟
 NOTE = '[data-test="chart.minute_note"]'
 SVG = "document.querySelector('svg.chart-svg')"
 PERIODS = ("5m", "15m", "30m", "60m", "120m", "1d", "1w", "1M")
@@ -185,28 +191,36 @@ def test_a_dense_minute_chart_paints_columns_not_bars(app):
 
 # ---------------------------------------------------------------- 4 缺口提示
 
-def test_a_gap_ticket_prints_the_note_on_the_chart(app):
-    """缺口票切 15 分，图上照实印那句话（逐字）。"""
-    got = open_ticket(app, GAP_CODE)
-    assert got["chart"]["minute_note"] == GAP_TEXT, "内核先说清楚（票 06 的字段）"
-    span = to_period(app, "15m")
-    assert span["chart"]["minute_note"] == GAP_TEXT, "切周期不改这条提示"
-    assert wait(app, lambda: note_state(app)["visible"] is True, 20), \
-        "缺口票切到分钟周期，提示条必须上屏"
-    assert note_state(app)["text"] == GAP_TEXT, "文案逐字照印"
+def test_no_gap_note_on_the_real_library_after_the_backfill(app):
+    """回填后真库**没有缺口票**：历史缺口样例与真退市票都不印那句话。
+
+    这条原来断言「缺口票切 15 分照实印 `该票分钟数据 2000-01-04 ~ 2001-12-31`」。1.0.0 的
+    全量回填把那 1,043 只补全后，真库上 `minute_range.last` 只剩 261 只真退市 / 停牌，
+    而它们**自己的整段是完整的** —— 于是这条提示在真库上不该出现。文案逐字仍由
+    `test_view_cursor.py::test_minute_note_reports_the_real_coverage_when_the_window_is_not_covered`
+    （合成缺口库）与 `test_minute_full.py::test_over_budget_keeps_the_tail_and_says_so`
+    （裁剪分支）钉着；这里钉的是「补全之后不会再闪出来」。
+    """
+    for code in (FORMER_GAP_CODE, DELISTED_CODE):
+        got = open_ticket(app, code)
+        assert got["chart"]["minute_note"] is None, "回填后真库不该再有缺口提示：%s" % code
+        span = to_period(app, "15m")
+        assert span["chart"]["minute_note"] is None, "切周期也不许编：%s" % code
+        assert wait(app, lambda: note_state(app)["visible"] is False, 20), \
+            "提示条不许上屏：%s" % code
+        assert note_state(app)["text"] == "", "DOM 上不许留着那句话：%s" % code
 
 
-def test_a_complete_ticket_has_no_note_and_daily_hides_it(app):
-    """完整票不印；缺口票切回日线收起（提示只在分钟周期上屏）。"""
+def test_a_complete_ticket_has_no_note_on_any_period(app):
+    """完整票在 8 个级别上都不印提示（回填后真库没有「有缺口的完整票」这种东西了）。
+
+    原版还在这里断言「缺口票切回日线收起」—— 那需要一个真的缺口票，回填后真库上已经
+    不存在（见上一条）；「切日线收起」这一跳由 `test_minute_full.py` 的裁剪分支覆盖。
+    """
     open_ticket(app, FULL_CODE)
     assert app.snapshot()["chart"]["minute_note"] is None
-    to_period(app, "15m")
-    assert wait(app, lambda: note_state(app)["visible"] is False, 20), "完整票不许有提示条"
-    assert note_state(app)["text"] == ""
-
-    open_ticket(app, GAP_CODE)
-    to_period(app, "15m")
-    assert wait(app, lambda: note_state(app)["visible"] is True, 20), "缺口票提示没上屏"
-    to_period(app, "1d")
-    assert wait(app, lambda: note_state(app)["visible"] is False, 20), "切回日线后提示条还在"
-    assert note_state(app)["text"] == ""
+    for period in PERIODS:
+        assert to_period(app, period)["chart"]["minute_note"] is None, period
+        assert wait(app, lambda: note_state(app)["visible"] is False, 20), \
+            "%s 上不该有提示条" % period
+        assert note_state(app)["text"] == ""

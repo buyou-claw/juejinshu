@@ -557,7 +557,11 @@ def _cmd_archive_delete(ctx: Any, args: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- archive.export / import
 
 def _cmd_archive_export(ctx: Any, args: dict[str, Any]) -> None:
-    """导出一个 `.zip` 存档包（11 列 + 明细 + 理由 + 版本号 `2.0.0`）。"""
+    """导出一个 `.zip` 存档包（11 列 + 明细 + 理由 + 存档包**格式**版本 `archive.PACK_VERSION`）。
+
+    包里那个版本号是格式版本（主版本 2），不是产品版本（`juejinshu.version()`）——
+    两者不同源，见 `docs/03` §4.1。
+    """
     raw = args.get("path")
     target = Path(raw) if isinstance(raw, str) and raw.strip() else None
     try:

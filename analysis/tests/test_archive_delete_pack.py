@@ -4,7 +4,8 @@
 判据（票面 3、4 条）：
 * `archive.delete` 先弹 `confirm.dialog` 的 `confirm.yes/no`，**确认过才删**；
 * 删完列表与 4 项统计同步变（首页统计条跟着动）；
-* `archive.export` 出一个 `.zip`（11 列 + 明细 + 理由 + 版本号 `2.0.0`）；
+* `archive.export` 出一个 `.zip`（11 列 + 明细 + 理由 + **存档包格式版本** `archive.PACK_VERSION`，
+  主版本 2；与产品版本 1.0.0 不是一回事，见 `docs/03` §4.1）；
 * `archive.import` 先校验版本号再落盘；**导出 → 删 → 导入**之后列表与统计回到导出前。
 """
 from __future__ import annotations
@@ -114,7 +115,7 @@ def test_export_writes_a_zip_with_the_eleven_columns_detail_and_reasons(tmp_path
         detail = json.loads(bundle.read("detail.json"))
         reasons = json.loads(bundle.read("reasons.json"))
 
-    assert manifest["version"] == "2.0.0"
+    assert manifest["version"] == archive.PACK_VERSION   # 存档包格式版本，不是产品版本
     assert manifest["kind"] == archive.PACK_KIND
     assert manifest["number"] == 1
     assert len(manifest["columns"]) == 11
@@ -208,20 +209,21 @@ def test_import_refuses_a_wrong_version(tmp_path):
     package = lab.records_dir_of(ctx) / "B1.zip"
     bridge.dispatch(ctx, "archive.export", {"id": "B1", "path": str(package)})
 
-    broken = lab.records_dir_of(ctx) / "旧版本.zip"
+    broken = lab.records_dir_of(ctx) / "别的格式.zip"
     with zipfile.ZipFile(package) as src, zipfile.ZipFile(broken, "w") as dst:
         for name in src.namelist():
             data = src.read(name)
             if name == "manifest.json":
                 manifest = json.loads(data)
-                manifest["version"] = "1.0.0"
+                # 主版本不同的包（格式版本是 2.x；1.x 是上一代格式，产品版本 1.0.0 说不上话）
+                manifest["version"] = "0.9.0"
                 data = json.dumps(manifest).encode("utf-8")
             dst.writestr(name, data)
     other = lab.make_ctx(tmp_path / "elsewhere")
     with pytest.raises(KernelError) as exc:
         bridge.dispatch(other, "archive.import", {"path": str(broken)})
     assert exc.value.code == "ARCHIVE_FAILED"
-    assert "2.0.0" in exc.value.text and "1.0.0" in exc.value.text
+    assert archive.PACK_VERSION in exc.value.text and "0.9.0" in exc.value.text
     assert lab.snapshot(other)["home"]["archives"] == []
 
 

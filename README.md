@@ -154,6 +154,21 @@ python tools\pack_build.py --out <输出>.jjspack --check                 # 只�
 `sha256` 清单 + 合并说明；首装需约 **15 GB** 空闲（`adr/0022`）。装机三步：装 APK →
 下载分卷并合并 → 系统文件选择器选包。
 
+## 版本口径
+
+对外版本 **1.0.0**，真值只有一处：`juejinshu/__init__.py` 的 `__version__`（唯一读取口
+`juejinshu.version()`）。健康检查、快照、关于页、`--version` 四处都从那里取；关于页的静态首帧
+写的是 `{{version}}` 占位符，由内核发出去之前替换，所以刷新不会闪出一个旧号。
+
+下面这些数字**不是产品版本**，别拿来对发版号（逐条边界见 `docs/03` §4.1）：
+
+- `pyproject.toml` 的 `0.0.0`：环境钉版本（uv/pip 与 `gate.py --lane doctor` 读它）；
+- `.python-version` 的 `3.12`：解释器版本；
+- `tools/**` 里的 `VERSION`：工具自己的版本；
+- **格式版本**：分钟数据包 `JJSDPACK`（`1`）、存档包 manifest（`2.0.0`，只认主版本 2）——
+  1.0.0 导出的存档包写的是 `2.0.0`，下一版照样读得回来；
+- `android/**` 的 `versionName 0.6-embedded` / `versionCode 2`：APK 元数据，1.0.0 的对齐归票 16。
+
 ## 文档地图
 
 | 文件 | 回答什么 |

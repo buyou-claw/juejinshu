@@ -21,7 +21,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from ... import __version__
+from ... import version
 from ...core import config
 from ...core import theme as theme_mod
 from ...core.errors import KernelError
@@ -171,7 +171,7 @@ def _settings_section(ctx: Any) -> dict[str, Any]:
         "minute_pack": pack["text"],
         "records_dir": str(ctx.root / "records"),
         # 关于 1
-        "version": __version__,
+        "version": version(),
         # 元数据 / 能力位
         "meta": config.meta_payload(),
         "minute_pack_view": pack,

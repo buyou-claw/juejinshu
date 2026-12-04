@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+import juejinshu
 from analysis import accept_v0
 
 from v1_golden import requires_lib
@@ -112,7 +113,7 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path, monkeypatch)
                   "artifacts_failed"):
         assert field in saved, "报告缺字段 %s" % field
     assert int(saved["artifacts_failed"]) >= 0
-    assert saved["version"] == "2.0.0"
+    assert saved["version"] == juejinshu.__version__
     assert saved["seed"] == 20260101
     assert int(saved["duration_ms"]) > 0
     assert saved["resource_lib"] and Path(saved["resource_lib"]).is_dir()

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+import juejinshu
 from analysis import uiapp
 
 pytestmark = pytest.mark.ui
@@ -125,7 +126,7 @@ def test_settings_screen_shows_kernel_values(tmp_path, monkeypatch):
         assert shown["pack"] == settings["minute_pack"]
 
         _open_settings(app, "about")
-        assert _field_text(app, "version") == snap["version"] == "2.0.0"
+        assert _field_text(app, "version") == snap["version"] == juejinshu.__version__
 
 
 def test_about_page_has_twelve_key_groups(tmp_path):
