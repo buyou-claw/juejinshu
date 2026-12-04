@@ -141,10 +141,16 @@ def _f32(value: float) -> float:
 
 
 def _f32_bar(bar) -> pack.Bar:
-    """同一根 K 线、价位落到 f32：等价性的**精确**对照物（不是容差）。"""
+    """同一根 K 线、**价位**落到 f32（体积原样）：等价性的**精确**对照物（不是容差）。
+
+    票 05 起价位全是复权价（float64 乘积），包只能存 f32，所以要投影；
+    但 `volume` **不能**一起投影 —— 聚合根的成交量是若干根的和，和值可能超过 f32 的
+    整数表示上限（2^24），投影一次就掉 1（`249 万` 那种周量实测：24877249 → 24877248），
+    而两边求和用的都是同几个 f32 值、和本身逐位相同。判据只对价位说「f32 等价」。
+    """
     return pack.Bar(bar.date, bar.time,
                     _f32(bar.open), _f32(bar.high), _f32(bar.low), _f32(bar.close),
-                    _f32(bar.volume), _f32(bar.pre_close), bar.trading_days)
+                    bar.volume, _f32(bar.pre_close), bar.trading_days)
 
 
 def _same_bars(got, want, where: str = "") -> None:

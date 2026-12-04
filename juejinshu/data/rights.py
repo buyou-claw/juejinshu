@@ -58,6 +58,10 @@ qfq(d) = raw(d) × f(d)                          # f(base_date) = 1，基准日�
 `(除权日, 该日起适用的因子)`，末条恒 `1.0`。于是 `f` 在任意日期上都能 O(log n) 取到，
 而不用给 3,800 只票 × 6,000 个交易日逐日落盘（那是 2 亿个数，不是一张表）。
 
+**读侧**只有本模块末尾的 `FactorTable` / `load_factor_table()`：资源库读取层
+（`data/resource.py`）拿它问「这只票这一天乘多少」，别处不再解这张表。缺表 → `None`
+（调用方按 1.0 降级，`adr/0023` 决定 11）；表坏（schema 不对 / 行坏了）→ `RightsFormatError`。
+
 ## 不插值、不外推、不猜
 
 - 没有除权记录的票：`head=1.0`、无断点、`f ≡ 1.0`（等于不复权）。5 只真股票
@@ -83,12 +87,14 @@ qfq(d) = raw(d) × f(d)                          # f(base_date) = 1，基准日�
 from __future__ import annotations
 
 import bisect
+import json
 import operator
 import os
 import struct
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
+from typing import Any
 
 #: `RIGHTS.IDX` 的零头（前 4 个全 0 槽位与它无法区分，按 10 处理）
 IDX_HEADER = 10
@@ -653,3 +659,103 @@ def row_from_parts(code: str, head: float, drops: Sequence[int],
                          drops=Drops.from_tuple(drops))
     except (TypeError, ValueError) as exc:
         raise RightsFormatError(f"{code}: 因子行形状不对（{exc}）") from exc
+
+
+# ---------------------------------------------------------------- 因子表（读）
+#
+# 写侧是 `tools/factor_build.py`（它 `import` 本模块、不反过来）；读侧只有这里 —— 读取层
+# （`data/resource.py`）拿到的是 `FactorTable`，问一只票某一天的因子只走 `factor()`。
+# **本模块不读盘做业务**：`load_factor_table()` 只是「文件 → 对象」的一跳，缺表返回 None
+# 由调用方决定怎么降级（`adr/0023` 决定 11：没有表就按 1.0，不算错）。
+
+#: 因子表在资源库里的位置（旁路目录，`adr/0023` 决定 3：**不改写** `bars/` 与 `daily/`）
+ADJUST_DIR = "adjust"
+TABLE_NAME = "factors.json"
+#: 表的 schema；格式一变就要改它，读取层据此拒绝旧表（不猜字段）
+SCHEMA = "jjs-adjust-1"
+
+
+@dataclass(frozen=True)
+class FactorTable:
+    """一整份 `adjust/factors.json`：头（基准日 / 戳）+ `code → FactorRow`。
+
+    缺一只票**不是错误**（`adr/0023` 决定 11）：查不到就按 1.0，与「这只票没有除权记录」
+    是同一件事。表坏（schema 不对 / 行形状不对 / JSON 读不动）才算错 —— 那种表拿来
+    折算等于换了一套口径，宁可退回「不复权」并在日志里喊一声。
+    """
+
+    path: str
+    rows: Mapping[str, FactorRow]
+    base_date: int
+    schema: str = SCHEMA
+    generator: str = ""
+    stamp: str = ""
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    @property
+    def codes(self) -> tuple[str, ...]:
+        return tuple(self.rows)
+
+    def row(self, code: str) -> FactorRow | None:
+        """这只票的因子行；没有 → `None`（调用方按 1.0 处理）。"""
+        return self.rows.get(str(code))
+
+    def factor(self, code: str, date: int) -> float:
+        """`f(date)`：没有这只票 / 没有断点 → 1.0（不复权）。"""
+        row = self.rows.get(str(code))
+        return 1.0 if row is None else row.factor(int(date))
+
+
+def adjust_table_path(root: str | os.PathLike[str]) -> str:
+    """资源库根 → `<root>/adjust/factors.json`（不管在不在，只拼路径）。"""
+    return os.path.join(os.fspath(root), ADJUST_DIR, TABLE_NAME)
+
+
+def parse_factor_table(payload: Mapping[str, Any], path: str = "") -> FactorTable:
+    """因子表 JSON（已解析的 dict）→ `FactorTable`（**纯函数**，坏形状抛 `RightsFormatError`）。
+
+    头只认 `schema` / `base_date` / `generator` / `stamp` 四个：`source` / `policy` /
+    `counts` 是构建侧的自证材料，读取层一个都不需要（而且它们会随构建参数变）。
+    """
+    if not isinstance(payload, Mapping):
+        raise RightsFormatError(f"{path or '<表>'}: 顶层不是一个对象")
+    schema = str(payload.get("schema") or "")
+    if schema != SCHEMA:
+        raise RightsFormatError(f"{path or '<表>'}: schema={schema!r}，这里是 {SCHEMA!r}"
+                                "（格式变过就重新跑 tools/factor_build.py）")
+    try:
+        base_date = int(payload.get("base_date"))
+    except (TypeError, ValueError) as exc:
+        raise RightsFormatError(f"{path or '<表>'}: base_date 不是日期（{exc}）") from exc
+    adjust = payload.get("adjust")
+    if not isinstance(adjust, Mapping):
+        raise RightsFormatError(f"{path or '<表>'}: 缺 adjust 段")
+    rows: dict[str, FactorRow] = {}
+    for code in sorted(adjust):
+        row = adjust[code]
+        if not isinstance(row, (list, tuple)) or len(row) != 3:
+            raise RightsFormatError(f"{code}: 行应当是 [head, 丢弃计数, 断点]")
+        rows[str(code)] = row_from_parts(str(code), row[0], row[1], row[2])
+    return FactorTable(path=path, rows=rows, base_date=base_date, schema=schema,
+                       generator=str(payload.get("generator") or ""),
+                       stamp=str(payload.get("stamp") or ""))
+
+
+def load_factor_table(path: str | os.PathLike[str]) -> FactorTable | None:
+    """读一份因子表；**文件不在 → `None`**（缺表是正常降级，不是错）。
+
+    文件在但读不动 / schema 不对 / 行坏了 → `RightsFormatError`：那种表不能拿来折算。
+    """
+    target = os.fspath(path)
+    try:
+        with open(target, "r", encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise RightsFormatError(f"{target}: 读不动（{exc}）") from exc
+    except ValueError as exc:
+        raise RightsFormatError(f"{target}: 不是合法 JSON（{exc}）") from exc
+    return parse_factor_table(payload, target)
