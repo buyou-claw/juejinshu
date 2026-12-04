@@ -35,7 +35,7 @@
   var NOTE = '[data-id="note.bubble"]';
   var MARKER = '[data-id="chart.marker"]';
   var NOTE_EMPTY = "添加理由";
-  var NOTE_GAP = 18;                       // 气泡锚在标记上方 18px（docs/02 §4）
+  var NOTE_GAP = 8;                        // 气泡锚在标记下方 8px（docs/02 §4）
 
   var MENU_ITEMS = ["menu.annotation", "menu.ruler.wave", "menu.ruler.measure",
                     "menu.stop", "menu.indicator.params", "menu.overlay",
@@ -464,7 +464,9 @@
     return null;
   }
 
-  /** 把气泡摆在标记上方 18px（放不下就翻到下方）；标记不在窗口里就贴着图左上。 */
+  /** 把气泡摆在标记**下方** 8px（放不下就翻到上方）；标记不在窗口里就贴着图左上。
+      票 10：原来在上方 18px —— 标记现在吊在 K 线下沿外面，气泡跟着往下走，
+      点开时不遮住刚看的那根 K 线。 */
   function placeBubble(payload) {
     var bubble = $(NOTE);
     var wrap = $(WRAP);
@@ -475,14 +477,15 @@
     var marker = markerFor(payload && payload.seq);
     var mbox = marker ? marker.getBoundingClientRect() : null;
     var anchorX = mbox ? (mbox.left + mbox.width / 2) : (host.left + 90);
-    var anchorY = mbox ? mbox.top : (host.top + host.height * 0.45);
+    var anchorY = mbox ? mbox.bottom : (host.top + host.height * 0.45);
     var left = Math.max(8, Math.min(anchorX - box.width / 2,
                                      Math.max(8, window.innerWidth - box.width - 8)));
-    var top = anchorY - box.height - NOTE_GAP;
-    if (top < 8) {
-      /* 上方放不下就翻到标记下面 —— 要留出整个命中区（24px）再过 18px，
+    var top = anchorY + NOTE_GAP;
+    if (top + box.height > window.innerHeight - 8) {
+      /* 下方放不下就翻到标记上面 —— 要留出整个命中区再过 8px，
          否则气泡会盖住标记，用户「再点一次收起」的那一下会点在气泡上。 */
-      top = Math.min(anchorY + 24 + NOTE_GAP, window.innerHeight - box.height - 8);
+      top = Math.max(8, anchorY - box.height - NOTE_GAP
+                        - (mbox ? mbox.height : 0));
     }
     bubble.style.left = left + "px";
     bubble.style.top = top + "px";

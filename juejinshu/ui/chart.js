@@ -746,27 +746,38 @@
     svg.setAttribute("data-main", String(o.mainKey || ""));
     svg.setAttribute("data-sub", String(o.subKey || ""));
     svg.setAttribute("data-drawings", String(drawCount));
-    /* 票 10：买卖点标记（DOM 按钮叠在 SVG 上 —— 命中区 ≥24px 靠 CSS，不靠 SVG 描边） */
+    /* 票 10：买卖点标记（DOM 按钮叠在 SVG 上 —— 命中区 ≥28px 靠 CSS，不靠 SVG 描边） */
     paintMarkers(o.markers);
     return data.length;
   }
 
-  /* ── 票 10：图上的买卖点（三角 12px + 有理由时 5px 圆点）────────────────
+  /* ── 票 10：图上的买卖点（18px 三角 + 有理由时 6px 圆点 + 1px 引线）──────
      `opts.markers` = 快照的 `chart.markers[]`：
        seq         成交序号（界面 `data-seq`，气泡按它对上）
        chart_index 这一根在 `chart.bars` 里的下标（**唯一**用来落笔的坐标）
-       side        buy/sell/short/cover（配色：买红卖绿走 token）
-       price       成交价（纵向位置）
+       side        buy/sell/short/cover（买开/卖平实心，卖开/买平空心虚线边；
+                   买开/买平向上、卖平/卖开向下；颜色仍红涨绿跌走 token）
+       price       成交价（引线回到这里，不再是标记中心）
        reason/has_reason/collapsed  圆点与展开态
      落笔：`x = padL + step*(chart_index - windowInfo().from) + step/2`；
      `chart_index` 为 null（还没揭示/滚出窗口）就不画 —— 气泡仍可开。
 
-     票 03 的纵向两条：
-     * 单价→y 走**主图**的高度（`geom.priceH`），与蜡烛、指标线同一把尺子 —— 原来按
-       `innerH`（主图 + 量窗 + 副图）算，标记会整体落到价格下方半个图；
-     * 成交价落在可见价格区间（`minP … maxP`）外时**贴边**：中心钳在
-       `[padT + half, padT + priceH − half]`，盒子因此整个待在主图区内；再用
-       `data-clip="above"/"below"` 给一个小箭头示意「这一笔在窗口外」。 */
+     纵向（票 10 重做；票 03 已把 `innerH` 换成的 `priceH` 保持不动）：
+     * 锚点 = 该根 K 线的 `low`（**不是成交价**）：盒子底边落在 low 下方 `MARK_GAP`，
+       验收区间 6–20px；盒子上半截是透明命中垫，三角 18px 贴盒底 —— 视觉上吊在下沿外面；
+     * 1px 引线从成交价拉到三角上沿（成交价就在 low 上时不画）；
+     * 同一根多笔按 `MARK_STEP` 依次往下错开（票面 +6px），每笔一个按钮、各带 `data-seq`；
+     * 成交价落在可见价格区间（`minP … maxP`）外时**贴边**（`data-clip`）：below 贴主图下沿、
+       above 贴上沿，盒子仍整个待在主图区内，再用小箭头示意「这一笔在窗口外」。
+       —— 这是既有行为（票 03 的用例钉着），不要改。 */
+  var MARK_GAP = 12;          // 盒底离 low 的距离（docs/02 §4：6–20px 区间，取中值）
+  var MARK_STEP = 6;          // 同根多笔的阶梯（票面 +6px）
+  var MARK_TRI = 18;          // 三角本体（styles.css 的 .marker-shape 同尺寸）
+  /* 命中区：桌面 28×28、触摸 48×48（`styles.css` 末尾那条 `body[data-touch]` 规则）。
+     盒子和偏移同一处算：盒底 = 锚点，所以 top = 盒底 − 盒高。 */
+  function markerBox() {
+    return document.body.dataset.touch === "true" ? 48 : 28;
+  }
   function paintMarkers(list) {
     var wrap = host();
     if (!wrap) return 0;
@@ -774,6 +785,9 @@
     var rows = Array.isArray(list) ? list : [];
     var tpl = document.getElementById("tpl-marker");
     var drawn = 0;
+    var box = markerBox();
+    var half = box / 2;
+    var triTop = box - MARK_TRI;      // 三角上沿在盒内的位置（三角贴盒底）
     /* 按 `seq` 复用已有节点，不再每帧删掉重建：4 Hz 重绘会在手指按下与抬起之间把按钮
        换成新节点，`click` 于是不触发 —— 真机上就是「第一下点标记没反应，第二下才开」
        （2026-12-04 平板实测：首点 `dialogs.note` 仍为 null，次点才开）。 */
@@ -781,10 +795,11 @@
     Array.prototype.slice.call(wrap.querySelectorAll(".marker"))
       .forEach(function (node) { have[String(node.getAttribute("data-seq") || "")] = node; });
     if (g && g.n) {
-      /* 主图上下沿（票 03）：`priceH` 是价格轴真正用的高度，`innerH` 是三段之和 */
+      /* 主图上下沿：`priceH` 是价格轴真正用的高度，`innerH` 是三段之和（票 03/09） */
       var mainTop = g.padT;
       var mainBottom = g.padT + (g.priceH || g.innerH);
       var span = g.maxP - g.minP;
+      var stack = {};                    // chart_index → 这根上已经画了几笔（阶梯序号）
       rows.forEach(function (m) {
         if (!m || m.chart_index == null) return;
         var i = Number(m.chart_index) - g.from;
@@ -801,23 +816,46 @@
           node = document.createElement("button");
           node.className = "marker";
           node.setAttribute("data-id", "chart.marker");
-          node.innerHTML = '<span class="marker-dot"></span>';
+          node.innerHTML = '<span class="marker-lead" aria-hidden="true"></span>'
+            + '<svg class="marker-shape" width="18" height="18" viewBox="0 0 18 18"'
+            + ' aria-hidden="true"><polygon points="9,1.6 16.4,16 1.6,16"></polygon></svg>'
+            + '<span class="marker-dot"></span>';
           wrap.appendChild(node);
         }
-        /* P2-07：触摸下标记盒子是 48×48（命中垫），三角仍在正中；桌面仍是 24×24。
-           盒子和偏移必须同一处算，否则标记会从落点上偏 12px。 */
-        var half = document.body.dataset.touch === "true" ? 24 : 12;
-        var x = g.padL + g.step * i + g.step / 2;
-        var y = span > 0
-          ? mainTop + (mainBottom - mainTop) * (1 - (price - g.minP) / span)
-          : (mainTop + mainBottom) / 2;
+        var side = String(m.side || "");
+        /* 四向：买开/买平向上、卖平/卖开向下；买开/卖平实心、卖开/买平空心（形状不靠颜色猜） */
+        var up = (side === "buy" || side === "cover");
+        var hollow = (side === "short" || side === "cover");
+        /* 这一根的 low：快照的 bars 就是 `render(bars, …)` 收到的那一份，下标与 chart_index 同套 */
+        var bar = lastBars[Number(m.chart_index)];
+        var low = (bar && isFinite(Number(bar.l))) ? Number(bar.l) : null;
+        var yLow = (low != null && span > 0)
+          ? mainTop + (mainBottom - mainTop) * (1 - (low - g.minP) / span)
+          : null;
+        var idx = String(m.chart_index);
+        var dup = stack[idx] || 0;
+        stack[idx] = dup + 1;
         var clip = "";
         if (price > g.maxP) clip = "above";
         else if (price < g.minP) clip = "below";
-        /* 贴边：中心再让出半个盒子，盒子才整个留在主图区内（高不够时不硬挤，居中） */
-        var lo = mainTop + half, hi = mainBottom - half;
-        y = hi > lo ? Math.min(Math.max(y, lo), hi) : (mainTop + mainBottom) / 2;
-        node.setAttribute("data-side", String(m.side || ""));
+        var yBottom;                       // 盒底（视口坐标）
+        if (yLow == null) {
+          /* 理论兜底：这根没有 low（不该发生）—— 退回成交价处、不贴边 */
+          yBottom = (mainTop + mainBottom) / 2 + half;
+          clip = "";
+        } else {
+          yBottom = yLow + MARK_GAP + dup * MARK_STEP;
+          /* 出窗的按「贴边 + 同根阶梯」排：below 从下沿往上叠、above 从上沿往下叠 */
+          if (clip === "below") yBottom = mainBottom - dup * MARK_STEP;
+          if (clip === "above") yBottom = mainTop + box + dup * MARK_STEP;
+        }
+        /* 盒子整个留在主图区内（贴边那两条已经在上沿/下沿上，这一钳只兜极端档位） */
+        yBottom = Math.min(yBottom, mainBottom);
+        yBottom = Math.max(yBottom, mainTop + box);
+        var x = g.padL + g.step * i + g.step / 2;
+        node.setAttribute("data-side", side);
+        node.setAttribute("data-fill", hollow ? "hollow" : "solid");
+        node.setAttribute("data-point", up ? "up" : "down");
         node.setAttribute("data-seq", String(m.seq == null ? "" : m.seq));
         node.setAttribute("data-index", String(m.index == null ? "" : m.index));
         node.setAttribute("data-has-reason", m.has_reason ? "1" : "0");
@@ -828,8 +866,30 @@
         node.classList.toggle("has-reason", !!m.has_reason);
         node.classList.toggle("expanded", !m.collapsed);
         node.title = m.has_reason ? String(m.reason || "") : "添加理由";
-        /* 出窗的小箭头画在标记盒子的上/下沿（样式写在这里，不新增 `styles.css` 的规则：
-           本票的改动面只有 `chart.js`）。`data-test="marker.clip"` 是留给门与用例的读数。 */
+        /* 1px 引线：从成交价拉到三角上沿（盒内坐标；超出盒顶就靠 overflow:visible 画到外面）。
+           成交价在窗口外时靠小箭头，不拉线（线会横穿整张图）。 */
+        var lead = node.querySelector(".marker-lead");
+        if (!lead) {
+          lead = document.createElement("span");
+          lead.className = "marker-lead";
+          lead.setAttribute("aria-hidden", "true");
+          node.insertBefore(lead, node.firstChild);
+        }
+        var leadTop = 0, leadH = 0;
+        if (!clip && yLow != null && span > 0) {
+          var yPrice = mainTop + (mainBottom - mainTop) * (1 - (price - g.minP) / span);
+          leadTop = yPrice - (yBottom - box);
+          leadH = Math.max(0, triTop - leadTop);
+        }
+        if (leadH > 0.5) {
+          lead.style.display = "block";
+          lead.style.top = leadTop.toFixed(1) + "px";
+          lead.style.height = leadH.toFixed(1) + "px";
+        } else {
+          lead.style.display = "none";
+        }
+        /* 出窗的小箭头画在标记盒子的外沿（箭头在盒子外，不压三角）。
+           `data-test="marker.clip"` 是留给门与用例的读数。 */
         var tip = node.querySelector('[data-test="marker.clip"]');
         if (clip) {
           if (!tip) {
@@ -842,12 +902,12 @@
           tip.setAttribute("style",
             "position:absolute;left:50%;margin-left:-4px;width:8px;font-size:8px;"
             + "line-height:1;text-align:center;color:currentColor;pointer-events:none;"
-            + (clip === "above" ? "top:0;" : "bottom:0;"));
+            + (clip === "above" ? "top:-9px;" : "bottom:-9px;"));
         } else if (tip) {
           tip.remove();
         }
         node.style.left = (x - half) + "px";
-        node.style.top = (y - half) + "px";
+        node.style.top = (yBottom - box) + "px";
         drawn += 1;
       });
     }
