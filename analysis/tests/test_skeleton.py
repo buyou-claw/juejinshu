@@ -59,10 +59,17 @@ def test_module_imports(name):
     importlib.import_module(name)
 
 
-def test_version_is_2_0_0():
+def test_version_is_1_0_0():
+    """对外发布号是 1.0.0（内部代号 v2 不是版本号）。
+
+    这里**允许**出现产品版本的字面量，而且是全仓库唯一一处：它是「这一版发的是 1.0.0」
+    的发布断言。四处引用（健康检查 / 快照 / 关于页 / `--version`）不写死数字，
+    它们与真值的同步机制由 `test_version_single_truth.py` 验。
+    """
     import juejinshu
 
-    assert juejinshu.__version__ == "2.0.0"
+    assert juejinshu.__version__ == "1.0.0"
+    assert juejinshu.version() == juejinshu.__version__
 
 
 # ---- 依赖方向（docs/03 §2）：ui → kernel → domain → core/data ----

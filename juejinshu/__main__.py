@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__
+from . import version
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,7 +16,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", nargs="?", default="run", choices=("run", "serve"))
     parser.add_argument("--port", type=int, default=None, help="内核端口，0=随机（默认）")
     parser.add_argument("--no-browser", action="store_true", help="只起内核，不开窗口")
-    parser.add_argument("--version", action="version", version=__version__)
+    # 版本走 `juejinshu.version()`（唯一读取口）：`--version` 与健康检查/快照/关于页同源
+    parser.add_argument("--version", action="version", version=version())
     args = parser.parse_args(argv)
 
     if args.command == "serve":

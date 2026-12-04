@@ -19,11 +19,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from .. import version
 from ..core import paths
 from ..core.errors import KernelError
 from . import api, bridge
 
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+
+#: 关于页静态首帧里的版本占位符（`ui/index.html`）。**发出去之前**由 `render_index_html()`
+#: 换成 `juejinshu.version()`：静态首帧与运行时值是同一个来源，刷新/首帧都不闪，
+#: 而且 `index.html` 里不用抄一个版本数字（抄了就是第二份真值，`docs/03` §4.1）。
+VERSION_TOKEN = b"{{version}}"
 
 MIME_OVERRIDES = {
     ".js": "text/javascript; charset=utf-8",
@@ -39,6 +45,16 @@ MIME_OVERRIDES = {
 def _mime(path: Path) -> str:
     return MIME_OVERRIDES.get(path.suffix.lower()) or \
         (mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+
+
+def render_index_html(body: bytes) -> bytes:
+    """把 `index.html` 里的 `{{version}}` 换成产品版本（`docs/03` §4.1）。
+
+    只替换**发出去的这一份字节**，磁盘上的文件不动：关于页的静态首帧因此在任何容器里
+    （PC 的 Edge、平板的 WebView）都与快照里的 `version` 一字不差，第一帧就不会闪一下旧号。
+    文件里没有占位符（测试夹具的迷你 `index.html`）时原样返回。
+    """
+    return body.replace(VERSION_TOKEN, version().encode("utf-8"))
 
 
 #: `/api/snapshot` 的压缩级别（`tablet-p1` 票 03）。级别是拿实测曲线挑的，不是默认值：
@@ -193,7 +209,13 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
     """每个服务器一份 handler 类（把 ctx / ui_dir 挂在类上，不用全局）。"""
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "juejinshu/2.0.0"
+        #: 响应头 `Server:` 里的版本，与产品版本同源（别写死字面量）。
+        #: 用 property 而不是类属性：类属性在 handler 类造出来那一刻就绑死了，
+        #: 「改真值 → 一起变」在那条路径上就不成立（`test_version_single_truth.py` 会验）。
+        @property
+        def server_version(self) -> str:
+            return f"juejinshu/{version()}"
+
         protocol_version = "HTTP/1.1"
 
         # -- 基础 ---------------------------------------------------
@@ -237,9 +259,7 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
         def do_GET(self) -> None:  # noqa: N802 (http.server 约定)
             path = unquote(urlsplit(self.path).path)
             if path == "/api/health":
-                from .. import __version__
-
-                self._json(200, {"ok": True, "version": __version__})
+                self._json(200, {"ok": True, "version": version()})
                 return
             if path == "/api/snapshot":
                 # 唯一认 Accept-Encoding 的端点（票 03）：客户端要了才压，不要就逐字节照旧
@@ -303,9 +323,14 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                 self._text(404, "not found")
                 return
             try:
-                self._send(200, target.read_bytes(), _mime(target))
+                body = target.read_bytes()
             except OSError:
                 self._text(500, "read error")
+                return
+            if target.name == "index.html":
+                # 关于页静态首帧：占位符在这里换成真值（`/` 与 `/ui/index.html` 同一份）
+                body = render_index_html(body)
+            self._send(200, body, _mime(target))
 
     return Handler
 

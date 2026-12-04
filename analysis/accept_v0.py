@@ -44,7 +44,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import juejinshu
 from analysis import cdp, uiapp  # noqa: E402
+from juejinshu.domain import archive as archive_mod  # noqa: E402
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
 #: 报告落点的环境变量（票 05）：**没给 `--json` 时**才生效。为什么要有这一层：
@@ -1455,8 +1457,11 @@ def step_archive_pack(g: Gate) -> str:
     with zipfile.ZipFile(pack) as archive:
         names = archive.namelist()
         payload = json.loads(archive.read(names[0]).decode("utf-8"))
-    expect(payload.get("version") == "2.0.0",
-           "存档包版本号：期望 2.0.0，实际 %r" % payload.get("version"))
+    # 存档包 manifest 里的 `version` 是**存档包格式版本**（`domain/archive.py` 的
+    # `PACK_VERSION`，主版本 2），不是产品版本 1.0.0 —— 两者不同源，别对照错对象
+    expect(payload.get("version") == archive_mod.PACK_VERSION,
+           "存档包格式版本：期望 %s（archive.PACK_VERSION），实际 %r"
+           % (archive_mod.PACK_VERSION, payload.get("version")))
     got_return = app.snapshot()["home"]["archives"][0]["return_pct"]
 
     # 删掉这一条（也顺带把 archive.delete 的二次确认走通）
@@ -1974,7 +1979,7 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     started = time.perf_counter()
     root = Path(tempfile.mkdtemp(prefix="jjs-accept-"))
     report: dict[str, Any] = {
-        "ok": False, "version": "2.0.0", "started_at": started_at.isoformat(timespec="seconds"),
+        "ok": False, "version": juejinshu.version(), "started_at": started_at.isoformat(timespec="seconds"),
         "duration_ms": 0, "seed": resolved_seed, "resource_lib": str(lib),
         "git": git_info(), "steps": [], "coverage": {"covered": [], "missing": list(ALL_KEYS)},
         "artifacts": [], "artifacts_failed": 0, "total_keys": len(ALL_KEYS),

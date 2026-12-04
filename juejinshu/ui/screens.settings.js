@@ -109,8 +109,12 @@
     if (records) { records.textContent = s.records_dir || "—"; records.title = s.records_dir || ""; }
 
     // 关于 1
+    // 兜底用首帧（内核发的 index.html 已把 {{version}} 换成真值），**不写版本字面量**：
+    // 这里再抄一个数字就是第二份真值（docs/03 §4.1）。
     var version = byId("settings.field.version");
-    if (version) version.textContent = s.version || (snap && snap.version) || "2.0.0";
+    if (version && (s.version || (snap && snap.version))) {
+      version.textContent = s.version || snap.version;
+    }
 
     paintPackExport(s.pack_export);
   }

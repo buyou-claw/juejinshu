@@ -18,6 +18,7 @@ import urllib.request
 
 import pytest
 
+import juejinshu
 from juejinshu.data import resource
 from juejinshu.kernel import api, server
 
@@ -169,7 +170,7 @@ def test_snapshot_does_not_block_on_probe_and_health_answers_first(tmp_path, mon
         t0 = time.perf_counter()
         health = _get(srv.url + "api/health")
         health_ms = (time.perf_counter() - t0) * 1000
-        assert health["ok"] is True and health["version"] == "2.0.0"
+        assert health["ok"] is True and health["version"] == juejinshu.__version__
         assert health_ms < 500, f"健康检查等了 {health_ms:.0f} ms"
 
         probe = getattr(srv.ctx, "_jjs_data_probe", None)

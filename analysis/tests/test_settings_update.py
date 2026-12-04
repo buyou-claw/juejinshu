@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+import juejinshu
 from juejinshu.core import config
 from juejinshu.core.errors import KernelError
 from juejinshu.kernel import api, bridge
@@ -76,7 +77,7 @@ def test_snapshot_settings_cover_the_fifteen_contract_names(root):
     snap = api.snapshot(make_ctx(root))
     for name in contract_field_names():
         assert name in snap["settings"], f"settings 分区缺 {name}"
-    assert snap["settings"]["version"] == "2.0.0"
+    assert snap["settings"]["version"] == juejinshu.__version__
 
 
 def test_snapshot_settings_keep_all_fifteen_v1_fields(root):
