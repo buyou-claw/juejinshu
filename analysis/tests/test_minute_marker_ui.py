@@ -97,6 +97,20 @@ def _view_bar(app: uiapp.App) -> dict:
     return bars[-1]
 
 
+def _next(app: uiapp.App) -> None:
+    """点一次「下一根」并等**视图游标**真的前进一格。
+
+    回填后 5 分钟档是一整段（`sh600004` 约 3.7 万根），连点三次不等的写法会在
+    两次点击之间撞上重画、丢输入（`docs/05` T5 / §8：等终态，不重试断言）。
+    """
+    before = int(app.snapshot()["chart"]["view"]["index"])
+    app.click("replay.next")
+    assert app.wait_until(
+        lambda: int(app.snapshot()["chart"]["view"]["index"]) == before + 1, timeout=8), \
+        "「下一根」没把视图游标推前一格（%d → %r）" % (
+            before, app.snapshot()["chart"]["view"]["index"])
+
+
 def _minute_of(stamp: str) -> int:
     """`"YYYY-MM-DD HH:MM"` → `HHMM`（分钟 K 的 `bar_time` 就是它）。"""
     assert len(stamp) == 16 and stamp[10] == " " and stamp[13] == ":", \
@@ -159,7 +173,7 @@ def test_a_minute_fill_marks_the_bar_the_view_cursor_is_on(app):
     _start(app)
     _to_period(app, "5m")
     for _ in range(3):
-        app.click("replay.next")
+        _next(app)
     assert app.wait_until(lambda: app.snapshot()["chart"]["view"]["index"] == 3, timeout=8), \
         "三次「下一根」之后视图游标没到第 4 根"
     bar = _view_bar(app)
@@ -201,7 +215,7 @@ def test_switching_to_daily_points_the_same_fill_at_that_day(app):
     _start(app)
     _to_period(app, "5m")
     for _ in range(3):
-        app.click("replay.next")
+        _next(app)
     assert app.wait_until(lambda: app.snapshot()["chart"]["view"]["index"] == 3, timeout=8)
     minute_bar = _view_bar(app)
     got = _buy_through_the_dialog(app)
