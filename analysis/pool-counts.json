@@ -1,9 +1,9 @@
 {
- "schema": 1,
+ "schema": 2,
  "tool": "tools/pool_build.py",
- "generated_at": "2026-12-05T15:29:25+08:00",
+ "generated_at": "2026-12-05T19:17:03+08:00",
  "library": {
-  "path": "E:\\ai_project\\trader-pratice\\resource_lib",
+  "dir": "resource_lib",
   "meta_built_at": "2026-12-05T05:02:19",
   "meta_json_sha256": "d43870d730f8b8a38e683c26c4808fe0339836b2440cc7ea481fe32ff754319f",
   "stocks_json_sha256": "9a1422e74a38f537b66a15d0e2b6262927a036a349fbee2f8b286a4e7b7446ab",

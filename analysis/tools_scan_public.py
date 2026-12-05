@@ -267,12 +267,6 @@ POLICY: tuple[Policy, ...] = (
         "`DEFAULT_V1_ROOT` 是本机兜底（`JJS_V1_ROOT` 可覆盖），与 `tools/pack_build.py` 同一形状",
     ),
     Policy(
-        "analysis/pool-counts.json",
-        (KIND_ABS_PATH,),
-        "票 02 的**生成物**：`path` 记录的是建池那台机器的资源库位置（与 `analysis/reports/*` 同一性质），"
-        "不是源码也不是凭据；真源在 `tools/pool_build.py`",
-    ),
-    Policy(
         "docs/09-数据质量.md",
         (KIND_ABS_PATH,),
         "票 02 的文档：§「复跑」那段是本机命令示例，由 `tools/rebuild_lib.py` 生成"
@@ -614,11 +608,19 @@ def _self_check() -> int:
         failures.append("豁免表过宽：juejinshu/ui/app.js 不该被豁免")
     # 豁免是**按类别**生效的（票 04 加了 9 条只针对绝对路径的登记）：同一条登记的路径上
     # 出现凭据 / 行情数据仍然要红 —— 否则一条「路径示例」的豁免就顺手放走了一个 .pem。
-    for path in ("tools/snapshot_budget.py", "analysis/pool-counts.json",
+    for path in ("tools/snapshot_budget.py",
                  "docs/09-数据质量.md", "juejinshu/data/rights.py"):
         for kind in (KIND_DATA, KIND_CREDENTIAL):
             if policy_for(path, kind) is not None:
                 failures.append(f"豁免表过宽：{path} 只该豁免绝对路径一类，不该放走 {kind}")
+    # 我们自己的生成物不许靠豁免过关（评审 R1 的 S1）：`analysis/pool-counts.json` 进仓库，
+    # 「私人绝对路径不许混进会进仓库的文件」这条判据对它**从第一天**就该成立。
+    # 生成器已经只写目录名 + 指纹（`tools/pool_build.py` 的 `_library_state`）；
+    # 谁把它改回写绝对路径、再给这条登记豁免，自检就红。
+    for kind in (KIND_ABS_PATH, KIND_DATA, KIND_CREDENTIAL, KIND_ARTIFACT):
+        if policy_for("analysis/pool-counts.json", kind) is not None:
+            failures.append("analysis/pool-counts.json 不该被任何类别豁免"
+                            "（生成物要可携带：只留目录名 + 指纹）")
 
     if failures:
         for line in failures:

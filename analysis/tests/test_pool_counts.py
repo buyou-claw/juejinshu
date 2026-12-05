@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -148,7 +149,10 @@ def test_the_artifact_records_the_count_the_excluded_list_and_the_library_state(
     assert payload["generated_at"], "生成时间要落下来（缺了就只能靠人记）"
 
     state = payload["library"]
-    assert state["path"] == str(lib.root)
+    # 评审 R1 的 S1：只留**目录名**，不留绝对路径 —— 这份文件进仓库，绝对路径就是把建池
+    # 那台机器的私人目录提交上去（原来靠 `tools_scan_public.py` 的一条豁免兜着，等于防线空转）。
+    assert state["dir"] == lib.root.name
+    assert "path" not in state, "`library.path` 已改成 `library.dir`（schema 2）：绝对路径不许进生成物"
     assert state["meta_built_at"] == "2026-12-05T09:00:00"
     assert state["coverage_db_bytes"] == lib.coverage_db.stat().st_size
     assert state["coverage_db_sha256"] == hashlib.sha256(
@@ -205,20 +209,55 @@ def test_a_moved_library_makes_a_new_stamp_and_new_numbers(tmp_path):
     after = _artifact(tree)
 
     assert after["pool"]["count"] == 121 and after["excluded"]["count"] == 19
-    assert after["library"]["path"] == str(newer.root)
+    assert after["library"]["dir"] == newer.root.name
     assert after["library"]["meta_built_at"] == "2026-12-05T09:00:00"
     assert after["generated_at"] != "2020-01-01T00:00:00+08:00", "换了库要重新盖戳"
+
+
+def test_the_artifact_carries_only_a_portable_library_identity(tmp_path):
+    """生成物里一个绝对路径都不许有（评审 R1 的 S1）。
+
+    它入库，「私人绝对路径不许混进会进仓库的文件」这条防线对它**从第一天就该成立** ——
+    修之前它靠 `analysis/tools_scan_public.py` 的 `POLICY` 里那条专门为它加的豁免过关，
+    等于这道防线对自己的新生成物空转。定位够用：目录名 + 三个文件的 sha256 / 规模。
+    """
+    tree = _tree(tmp_path)
+    lib = _FakeLib(tmp_path / "elsewhere" / "resource_lib",
+                   complete=_codes("sh", 120), truncated=_codes("sz", 20))
+
+    assert _build(tree, lib) == 0
+    text = (tree / ARTIFACT).read_text(encoding="utf-8")
+
+    assert lib.root.name == "resource_lib" and '"dir": "resource_lib"' in text
+    assert str(lib.root) not in text, "生成物里混进了建池那台机器的绝对路径"
+    assert str(tmp_path) not in text
+    assert not re.search(r"[A-Za-z]:[\\/]", text), "生成物里出现了盘符路径"
+
+
+def test_the_checked_in_artifact_is_portable_too():
+    """真仓库里那份也一样：没有盘符路径、只有目录名与指纹（S1 的落地判据）。"""
+    text = (ROOT / ARTIFACT).read_text(encoding="utf-8")
+    payload = json.loads(text)
+    assert not re.search(r"[A-Za-z]:[\\/]", text), "入库生成物里出现了盘符路径"
+    assert payload["library"]["dir"] and "\\" not in payload["library"]["dir"]
+    assert "path" not in payload["library"]
 
 
 # ---------------------------------------------------------------- 门只认生成物
 
 
 def test_the_docs_gate_reads_the_count_from_the_artifact_not_the_runtime_copy(tmp_path, fresh_counts):
-    """`cache/pool.json` 是运行期副本：门不读它（库怎么变都不该影响门）。"""
+    """`cache/pool.json` 是运行期副本：门不读它（库怎么变都不该影响门）。
+
+    文档里两半说法都写上（池子数 + 排除数）：第 12 条的两半各自要求「至少扫到一处」，
+    只写一半会让另一半按空转判红（评审 R1 的 S2）。
+    """
     tree = _tree(tmp_path)
-    lib = _FakeLib(tmp_path / "lib", complete=_codes("sh", 120), truncated=_codes("sz", 20))
+    # 排除数取三位数：`POOL_EXCLUDED` 只认 `[0-9][0-9,]{2,5}`（池子/排除都是几百只量级），
+    # 两位数的夹具造不出能被扫到的说法。
+    lib = _FakeLib(tmp_path / "lib", complete=_codes("sh", 120), truncated=_codes("sz", 120))
     assert _build(tree, lib) == 0
-    _doc(tree, "01-功能对照表.md", "训练池 **120 只**")
+    _doc(tree, "01-功能对照表.md", "训练池 **120 只**，排除 120 只")
     (tree / "cache" / "pool.json").write_text(
         json.dumps({"codes": [{"code": "sh600004"}, {"code": "sz000002"}]}), encoding="utf-8")
 
@@ -256,11 +295,14 @@ def test_a_corrupt_artifact_is_red_and_not_silently_skipped(tmp_path, fresh_coun
 
 
 def test_a_wrong_pool_claim_names_the_file_the_line_and_the_number_to_use(tmp_path, fresh_counts):
-    """错一位就红：点名文件 + 行号 + 「改成几」。"""
+    """错一位就红：点名文件 + 行号 + 「改成几」。
+
+    排除数那半也写对（100 只），这棵树就只该有一条红 —— 别让「另一半空转」混进这条判据。
+    """
     tree = _tree(tmp_path)
-    lib = _FakeLib(tmp_path / "lib", complete=_codes("sh", 120), truncated=_codes("sz", 20))
+    lib = _FakeLib(tmp_path / "lib", complete=_codes("sh", 120), truncated=_codes("sz", 100))
     assert _build(tree, lib) == 0
-    _doc(tree, "01-功能对照表.md", "# 表\n\n训练池 **121 只**")
+    _doc(tree, "01-功能对照表.md", "# 表\n\n训练池 **121 只**，排除 100 只")
 
     check_docs.check_pool_counts(tree)
 
@@ -284,15 +326,19 @@ def test_a_wrong_excluded_claim_names_the_file_and_the_number_to_use(tmp_path, f
 
 
 def test_the_library_moving_on_does_not_move_the_gate_until_the_artifact_is_rebuilt(tmp_path, fresh_counts):
-    """票面的第三条判据：旧生成物 + 变了的库 → 门仍按生成物判；重跑生成物 → 门跟着新数。"""
+    """票面的第三条判据：旧生成物 + 变了的库 → 门仍按生成物判；重跑生成物 → 门跟着新数。
+
+    两只假库的**排除数相同**（100），只有池子数从 120 变 119 —— 这条用例问的是「门跟生成物
+    还是跟活库」，别让排除数也一起变，那会把两个判据混在一条红里。
+    """
     tree = _tree(tmp_path)
-    older = _FakeLib(tmp_path / "older", complete=_codes("sh", 120), truncated=_codes("sz", 20))
+    older = _FakeLib(tmp_path / "older", complete=_codes("sh", 120), truncated=_codes("sz", 100))
     assert _build(tree, older) == 0
-    _doc(tree, "01-功能对照表.md", "训练池 **120 只**")
+    _doc(tree, "01-功能对照表.md", "训练池 **120 只**，排除 100 只")
     check_docs.check_pool_counts(tree)
     assert check_docs.problems == [], "库变了但生成物没变 —— 门不许自己变红"
 
-    newer = _FakeLib(tmp_path / "newer", complete=_codes("sh", 119), truncated=_codes("sz", 21))
+    newer = _FakeLib(tmp_path / "newer", complete=_codes("sh", 119), truncated=_codes("sz", 100))
     assert _build(tree, newer) == 0            # 重跑生成物 = 换真值
     check_docs.problems.clear()                # 重来一次判决
     check_docs.check_pool_counts(tree)

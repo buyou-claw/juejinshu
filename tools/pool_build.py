@@ -88,8 +88,11 @@ DEFAULT_V1_ROOT = r"E:\ai_project\trader-pratice"
 #: 入库生成物的相对路径（**仓库内**、随代码提交）。理由见模块头「为什么要有第 3 步」。
 ARTIFACT_REL = Path("analysis") / "pool-counts.json"
 #: 生成物自己记是谁写的、按哪版 schema 写的（将来换形状时好判新旧）。
+#: schema 2（评审 R1 的 S1）：`library.path` → `library.dir` —— 生成物**入库**，不许带
+#: 建池那台机器的绝对路径；定位靠目录名 + 下面那几个指纹（`stocks.json` / `meta.json` /
+#: `coverage.db` 的 sha256 与字节数）。
 TOOL_ID = "tools/pool_build.py"
-SCHEMA = 1
+SCHEMA = 2
 
 
 def _candidates(explicit: str | None) -> list[Path]:
@@ -144,9 +147,11 @@ def _report(lib: ResourceLibrary, payload: dict, out: Path, artifact: Path,
 #
 # 三块字段各有分工，别合并：
 # * `pool` / `excluded` —— **门只看这两块**（只数 + 排除清单）；
-# * `library` —— 这份数算在**哪一版库**上（路径 + `meta.json` 的构建时间 + 三个文件的
+# * `library` —— 这份数算在**哪一版库**上（目录名 + `meta.json` 的构建时间 + 三个文件的
 #   sha256 / 字节数）。它的作用是将来有人问「为什么是 3,546 不是 3,547」时能回答，
 #   **不是**让门去比它 —— 门一比，库一改就把全队的提交堵住，正是这一票要消灭的病；
+#   **也不许写绝对路径**：这份文件进仓库，绝对路径等于把建池那台机器的私人目录提交上去
+#   （评审 R1 的 S1：公共面扫描的「私人路径」判据不该为自己的生成物开豁免）；
 # * `generated_at` —— 什么时候算的。同一版库连跑两次会**保留**旧戳，字节不变（幂等）。
 
 
@@ -205,7 +210,13 @@ def _now() -> str:
 
 
 def _library_state(lib: object, payload: dict) -> dict:
-    """这份数算在哪个库状态上：路径 + 库构建时间 + 三个文件的规模 / sha256。
+    """这份数算在哪个库状态上：**目录名** + 库构建时间 + 三个文件的规模 / sha256。
+
+    为什么只留目录名、不留绝对路径（评审 R1 的 S1）：这份文件**进仓库**。`analysis/
+    tools_scan_public.py` 的头号判据就是「私人绝对路径不许混进会进仓库的文件」，而它为了让
+    这道生成物过关，专门在 `POLICY` 里给自己开了一条豁免 —— 一条防线对**自己人**空转，
+    比没有这条防线更糟。定位不需要绝对路径：目录名 `resource_lib` 加上 `stocks.json` /
+    `meta.json` / `coverage.db` 的 sha256 与字节数，足够回答「这是哪一版库」。
 
     全是「读数」，缺了就落 `None`/`""`（假资源库、只读挂载、库正在被重建都不该让生成器崩）。
     """
@@ -214,7 +225,7 @@ def _library_state(lib: object, payload: dict) -> dict:
     stocks = _path_of(lib, "stocks_json", "stocks.json")
     meta = _path_of(lib, "meta_json", "meta.json")
     progress = _path_of(lib, "progress_jsonl", "progress.jsonl")
-    return {"path": str(base) if base else "",
+    return {"dir": base.name if base else "",
             "meta_built_at": str(payload.get("built_at") or ""),
             "meta_json_sha256": _sha256_of(meta),
             "stocks_json_sha256": _sha256_of(stocks),
