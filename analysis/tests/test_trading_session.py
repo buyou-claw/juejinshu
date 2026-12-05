@@ -253,6 +253,33 @@ def test_short_at_limit_down_is_rejected():
     assert sess.submit_order("short", 100, 9.01)["action"] == "卖开仓"
 
 
+def test_st_limit_tier_follows_the_bar_not_only_the_todays_name():
+    """票 20：当期名是 ST，但这根 K 的涨跌幅证明那天不是 5% 档 → 按能装下的最小档。
+
+    夹具：400 根日线，窗口起点 122（跨度 313 装不下 → `blind.pick` 取 `low=122`）。
+    第 1 根（下标 123）真跌停：20.00 → 19.00（−5.00%），开空必须被拒；
+    第 2 根（下标 124）历史那天 −6.00%：19.00 → 17.86，5% 档会误杀，10% 档放行。
+    """
+    closes = [20.0] * 400
+    closes[123] = 19.0
+    closes[124:] = [17.86] * (400 - 124)
+    bars = [Bar(date, 0, close, close, close, close, 1000.0, 0.0, 1)
+            for date, close in zip(_dates(400), closes)]
+    sess = make_session(bars=bars, allow_short=True,
+                        code="sh600001", name="ST某某", market="sh")
+    assert sess.start_index == 122, "窗口起点变了，下面的下标断言要重算"
+
+    sess.seek(1)                                # 窗口第 2 根 = 真跌停那根
+    with pytest.raises(KernelError) as exc:
+        sess.submit_order("short", 100)
+    assert "跌停价 19.00" in exc.value.text, exc.value.text
+
+    sess.seek(2)                                # 窗口第 3 根 = 历史那天的 −6.00%
+    trade = sess.submit_order("short", 100)
+    assert trade["action"] == "卖开仓"
+    assert trade["price"] == pytest.approx(17.86)
+
+
 @pytest.mark.parametrize("code,name,market,pct", [
     ("sh600000", "浦发银行", "sh", 0.10),      # 主板
     ("sz300001", "特锐德", "sz", 0.20),        # 创业板

@@ -150,6 +150,18 @@
     return (n > 0 ? "+" : "") + n.toFixed(d) + "%";
   }
 
+  /* 价格显示（票 20）：**界面侧对 `core/format.py` 的唯一镜像**（≥1 元两位、<1 元三位）。
+     只在「值不来自内核」的地方用它（十字光标价、旧快照兜底、图表坐标轴/末价/止损标签）；
+     内核给了 `text` / `price_text` 的一律照印（状态条、下单框、成交记录、结算行）——
+     这样「价格显示只有一份口径」在 Python 侧与 UI 侧各只有一个出口，不再散落 `toFixed(2)`。
+     金额（元）、涨跌、涨幅、比率不是「价格」，仍按两位 / 各自口径走 `money/signed/pct`。 */
+  function priceText(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return "—";
+    return n.toFixed(Math.abs(n) >= 1 ? 2 : 3);
+  }
+  JJS.priceText = priceText;
+
   /* ── 主题与 token（adr/0003：一份布局，两套颜色）────────────────────── */
 
   function applyThemeName(name, opts) {
@@ -813,9 +825,10 @@
     setText('[data-test="stats.float_pnl"]',
       hasPos ? (pnl >= 0 ? "+" : "-") + money(Math.abs(pnl)) + pnlPctSuffix(acc) : "—");
     setText('[data-test="stats.qty"]', String(longQty - shortQty));
+    var barText = (bar && bar.text) || {};
     setText('[data-test="stats.price"]',
-      hasPos ? Number(longQty ? longLeg.cost : shortLeg.cost).toFixed(2)
-        + " / " + Number(price).toFixed(2) : "—");
+      hasPos ? priceText(longQty ? longLeg.cost : shortLeg.cost)
+        + " / " + (barText.close || priceText(price)) : "—");
     setText('[data-test="stats.cash"]', acc ? money(acc.cash) : "—");
   }
 
@@ -898,14 +911,18 @@
   function renderLive(snap) {
     var s = snap && snap.session;
     var bar = s && s.bar;
+    var barText = (bar && bar.text) || {};
     setText('[data-test="session.symbol_label"]', (s && s.symbol_label) || "—");
+    /* 四个价格照内核的显示串印（`session.bar.text`，口径只有 `core/format.py` 一份）；
+       老快照没有 `text` 才退回**界面唯一那份**价格格式器（`priceText`）。
+       `screens.live.js` 的 `renderStatus` 随后会再印一次同一份串 —— 两处同源，不是两套口径。 */
     var cells = [
-      ["status.price", bar ? Number(bar.close).toFixed(2) : "—"],
+      ["status.price", bar ? (barText.close || priceText(bar.close)) : "—"],
       ["status.change", bar ? signed(bar.change) : "—"],
       ["status.change_pct", bar ? pct(bar.change_pct) : "—"],
-      ["status.open", bar ? Number(bar.open).toFixed(2) : "—"],
-      ["status.high", bar ? Number(bar.high).toFixed(2) : "—"],
-      ["status.low", bar ? Number(bar.low).toFixed(2) : "—"]
+      ["status.open", bar ? (barText.open || priceText(bar.open)) : "—"],
+      ["status.high", bar ? (barText.high || priceText(bar.high)) : "—"],
+      ["status.low", bar ? (barText.low || priceText(bar.low)) : "—"]
     ];
     cells.forEach(function (pair) { setText('[data-test="' + pair[0] + '"]', pair[1]); });
 
@@ -921,7 +938,7 @@
     var acc = snap && snap.account;
     setText('[data-test="account.cash"]', acc ? money(acc.cash) : "—");
     setText('[data-test="account.qty"]', acc && acc.long ? String(acc.long.qty | 0) : "0");
-    setText('[data-test="account.cost"]', acc && acc.long && acc.long.cost ? Number(acc.long.cost).toFixed(2) : "—");
+    setText('[data-test="account.cost"]', acc && acc.long && acc.long.cost ? priceText(acc.long.cost) : "—");
     setText('[data-test="account.t1"]', acc && acc.long ? String(acc.long.frozen | 0) : "—");
     renderStats(acc, bar);
 
@@ -1011,7 +1028,7 @@
         row.innerHTML =
           '<span class="dim" data-test="settle.marker.time">' + esc(m.time || "—") + "</span>" +
           '<span class="tag ' + (/买/.test(m.action || "") ? "b" : "s") + '">' + esc(m.action || "—") + "</span>" +
-          '<span class="num" data-test="settle.marker.price">' + esc(Number(m.price || 0).toFixed(2)) + "</span>" +
+          '<span class="num" data-test="settle.marker.price">' + esc(m.price_text != null ? m.price_text : priceText(m.price)) + "</span>" +
           '<span class="dim" data-test="settle.marker.reason">' + esc(m.reason || "添加理由") + "</span>" +
           '<span class="num" data-test="settle.marker.return">' + esc(pct(m.return_pct)) + "</span>";
         list.appendChild(row);

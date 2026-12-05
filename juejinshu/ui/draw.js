@@ -510,7 +510,9 @@
     if (h) { h.style.top = ly + "px"; h.style.left = geo.padL + "px"; h.style.width = (geo.w - geo.padL - geo.padR) + "px"; }
     if (v) { v.style.left = lx + "px"; v.style.top = top + "px"; v.style.height = (bottom - top) + "px"; }
     if (priceTag) {
-      priceTag.textContent = hit.price.toFixed(2);
+      /* 十字光标的价签也是**价格**：口径照 `core/format.py`（≥1 元两位、<1 元三位），
+         界面侧只有 `JJS.priceText` 一个出口（app.js）。 */
+      priceTag.textContent = JJS.priceText(hit.price);
       priceTag.style.right = "4px";
       /* 贴顶（准星被钳在绘图区上沿）时读数换到准星另一侧 */
       var flipTop = ly <= top + 2;
