@@ -380,6 +380,24 @@ def restore_cli(*, keep_dirty: bool = False, dry_run: bool = False,
     return 0
 
 
+def lane_argv(lane: str) -> list[str]:
+    """跑一条车道的命令行（票 03：**显式带 seed**）。
+
+    2026-12-05 之前这里是 `[python, gate.py, "--lane", lane]` —— 一个 seed 都不传。
+    而门那一侧的缺省是 `random.SystemRandom()`，于是「合并钩子补跑的端到端那一局」
+    每次都是另一局：1.0.0 期间它随机撞红两次，其中一次把合并堵死要人裁决。
+
+    现在这里显式带上门钉的那个 seed（`gate.effective_seed()` 的唯一口径，与
+    `accept_v0.DEFAULT_SEED` 同一个数）：钩子补跑的那一局与人在本地跑的那一局是同一局，
+    红了照着这一行重跑就行。`docs` / `fast` 这类没有随机步的车道也照样带上 ——
+    **一条规则、不分叉**；它们有没有真的用到由 `gate.json` 的 `seed_applied` 说明。
+    """
+    from analysis import gate as gate_mod           # noqa: PLC0415 — 只有跑门时才需要它
+
+    seed, _source = gate_mod.effective_seed(None)
+    return [sys.executable, str(GATE), "--lane", lane, "--seed", str(seed)]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="合并门：按改动面选车道")
     parser.add_argument("--dry-run", action="store_true", help="只打印决定，不跑门")
@@ -422,8 +440,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     for lane in lanes:
-        print("[pre-merge] >>> gate --lane %s" % lane, flush=True)
-        code = subprocess.call([sys.executable, str(GATE), "--lane", lane])
+        argv_lane = lane_argv(lane)
+        print("[pre-merge] >>> %s" % " ".join(argv_lane[1:]), flush=True)
+        code = subprocess.call(argv_lane)
         if code != 0:
             print("[pre-merge] lane=%s 红了（exit=%d）：修完再合并，不要 --no-verify"
                   % (lane, code))

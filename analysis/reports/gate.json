@@ -1,22 +1,24 @@
 {
  "version": "1.0",
- "lane": "docs",
+ "lane": "e2e",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-12-05T14:20:15+08:00",
- "finished_at": "2026-12-05T14:20:18+08:00",
- "duration_ms": 2286,
+ "started_at": "2026-12-05T17:12:30+08:00",
+ "finished_at": "2026-12-05T17:13:55+08:00",
+ "duration_ms": 84615,
  "git": {
-  "branch": "ticket/18-release-closeout",
-  "head": "a62911b",
+  "branch": "ticket/03-pin-seeds",
+  "head": "20f33e4",
   "dirty": "1",
-  "head_after": "a62911b"
+  "head_after": "20f33e4"
  },
  "stale": false,
- "seed": null,
+ "seed": 20261205,
+ "seed_source": "pinned",
+ "seed_applied": true,
  "repeat": 3,
- "timeout_s": 120,
+ "timeout_s": 300,
  "filters": {
   "lane_spec": "显式 --lane",
   "markers": [],
@@ -29,21 +31,21 @@
  },
  "lanes": [
   {
-   "name": "docs",
-   "kind": "docs",
+   "name": "e2e",
+   "kind": "accept",
    "ok": true,
    "exit": 0,
-   "duration_ms": 2167,
-   "passed": 0,
+   "duration_ms": 84479,
+   "passed": 40,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "docs",
-   "report": null,
+   "selector": "accept",
+   "report": "analysis/reports/accept_v0.json",
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（444 条检查）\n"
+   "output_tail": "成指', 'covered': True, 'base_index': 0, 'ratios': [1.0, 1.00165512054003\n  ✓ menu.chart_settings       60 ms  图表设置可开可改可关（主图 60% · VOL 13% · MACD 27%；线宽 1.5）\n  ✓ menu.draw                248 ms  菜单 19 项（画线 11）；menu.draw.trend 画出 1 条（2 点）→ 撤销回 0 条\n  ✓ tools.trade_history       35 ms  交易记录 4 行 × 8 列：时间/动作/价格/数量/金额/费用/理由/操作（票 10 追加：操作）\n  ✓ tools.journal             35 ms  交易日志 1 行（与 trades[].reason 同源）\n  ✓ csv.export               119 ms  交易记录-20261205-171244.csv：5 行 × 15 列（序号…交易理由）\n  ✓ session.expiry         37877 ms  第 303/303 根到期：徽标「已到期 · 只可平仓」、买被拦（0 成交）\n  ✓ session.finish           409 ms  三选一 → 结算，phase=reviewing（游标锁在 302）\n  ✓ settle.summary           104 ms  -0.04%｜跨度 303 天 · 持仓 3 天 · 4 笔｜6 项 ['0.00%', '0.000', '-0.04%', '4', '303 天', '300']｜结算页导出 交易记录-20261205-17132\n  ✓ settle.full_stats         46 ms  14 项展开：¥499,783.96 / ¥0.00 / ¥499,783.96 / -¥216.04 / -0.04% / -0.04%\n  ✓ settle.jump              139 ms  点第 2 行 → 第 5 根（session.index 与 markers[].index 同套）\n  ✓ tools.orig_detail         30 ms  原版明细 1 行 × 11 列（只读 · C:\\Users\\ADMINI~1\\A）\n  ✓ archive.list              61 ms  首页 1 行存档（'2026-12-05 · 303 天'）→ 详情 11 列 存档编号/训练日期/起止K线/天数…\n  ✓ archive.resume          1080 ms  重起 571 ms → 续训接上第 302 根 → 放弃回 idle\n  ✓ archive.pack           20706 ms  包 B1.zip（3 项）→ 删 → 导入：收益率 -0.043199999999999995 一致\n  ✓ archive.delete           337 ms  取消不动、确认才删（1 → 0）\n  ✓ settings.four            381 ms  四段都切过：appearance/training/data/about；费率 0.003 → 0.004\n  ✓ theme.daynight            36 ms  日 rgb(243, 245, 249) → 夜 rgb(11, 18, 32) → 日（只换颜色，屏不变）\n  ✓ theme.persist           1163 ms  调色 accent #e8467c → #123456：落 theme.json、重起后仍在\n  ✓ ui.tablet_buttons       2525 ms  10 个按钮（这一局没开做空）：最小高 68 / 最小宽 104（规格高 68 / 宽 104；docs/00 §6 的下限 64dp）\n  ✓ trade.exrights          5412 ms  除权日：change_pct +2.50%（未复权 −48.75%）｜开空通过｜四向 卖平仓→买平仓→买开仓→卖开仓｜跨除权日 equity 100022.00（对冲 99994.00）\n[accept_v0] 全绿｜失败 0 步｜覆盖 40/40｜84022 ms｜seed=20261205｜HEAD=20f33e4｜报告 E:\\ai_project\\juejinshu-wt\\t03\\analysis\\reports\\accept_v0.json\n"
   }
  ],
  "failures": [],
@@ -54,6 +56,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "docs"
+  "lane_env": "e2e"
  }
 }
