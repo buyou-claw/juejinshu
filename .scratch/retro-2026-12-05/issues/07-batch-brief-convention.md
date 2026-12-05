@@ -29,7 +29,7 @@
 | `docs/agents/worktree-protocol.md` | 137 → **208** 行（+71） | 新增两节：`## 一批票一张 brief：事实写一次，派单只给指针`（放进 `_notes/` 的三条理由 / 必写九节表（节 × 写什么 × 缺了会怎样）/ **派单 = 指针 + 验收** / 谁写何时写 / 怎么知道这一节有用）与 `## 进度行：一行一条，过检查点就写`（表头样例、四列、谁写、什么时候写、与回报第一行对齐） |
 | `docs/agents/batch-brief-template.md` | 新建 **125** 行 | 可复制骨架：九节，**六节 `【开工前必填】`**（位置与分支 / 解释器 / 数据与环境 / 已知根因 / 门怎么跑 / 写作用域）、三节 `【照抄】`（反证做法 / 提交纪律 / 回报格式）；末尾附 `progress.md` 表头 |
 | `AGENTS.md` | **118 → 118** 行 | 没有新增行：把已有的「多棵树并行」那条指针补上「一批票一张 brief、进度行（派单只给指针）」两个触发词（`4 +-` = 那两行）。06 的判据 A5 上限是 120 行，余量只剩 2；同一目标再写一条指针就是「一个分支写两遍」 |
-| `.scratch/retro-2026-12-05/issues/07-check_brief.py` | 新建 **269** 行 | 本票判据 10 条（P1–P10），随票入库、可复跑 |
+| `.scratch/retro-2026-12-05/issues/07-check_brief.py` | 新建 **275** 行 | 本票判据 10 条（P1–P10），随票入库、可复跑 |
 
 为什么模板单独成页而不是塞进协议页：协议页讲「一批票怎么并行」，模板要整份抄进 `_notes/<批次>/BRIEF.md`；塞在一起，抄的时候要手工挑行，挑漏一节就是一份缺节的 brief。
 
@@ -113,8 +113,9 @@ Q3 下一步谁做什么？    跑 docs 车道
 ```
 python .scratch\retro-2026-12-05\issues\07-check_brief.py .   # 10 条，exit 0
 python analysis\check_docs.py            → [ok] 文档与代码对齐（456 条检查）                        exit 0
-python analysis\gate.py --lane docs      → lane=docs verdict=green 1 passed 3.3 s                   exit 0
-                                            （docs 2.2 s + scan 0.8 s，468 个文件、0 处未豁免）
+python analysis\gate.py --lane docs      → lane=docs verdict=green 1 passed 0 failed 5.0 s          exit 0
+                                            HEAD=9e3492a（并完集成分支 tip 之后那一跑）
+                                            （docs 2.2 s + scan 1.0 s，468 个文件、0 处未豁免）
 ```
 
 `--lane fast` 没跑：本票零代码改动（`git diff --stat` 只有 `docs/**`、`AGENTS.md`、`.scratch/**`），按
