@@ -282,7 +282,13 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
             PlannedStep("seeds", "seeds", timeout_s),
             # 1619 条拆成「全量减 heavy」+「heavy」两步（票 05）：合起来一条不少，
             # 但满载敏感的那两条不再和整局抢 CPU —— 它们单列一步，红的时候只怪它们自己。
-            *whole_suite_steps("full", timeout_s),
+            #
+            # 兜底与 `--lane pytest` 同一个口径（`retro-2026-12-05` 收口实测）：`not heavy` 这一步
+            # 2026-12-05 在收口那一趟里**撞在默认的 600 s 上**（`full` 的 9 步里只有它红，别的全绿：
+            # docs / scan / smoke / seeds / heavy / e2e / journey / tablet780）。500 s 是 1.0.0 的
+            # 读数，那时全量 1873 条；现在 2324 条，同一台机器上空闲也要 600 s 上下。
+            # 600 s 只用来区分「慢」和「卡死」，长车道给长兜底 —— 这不是性能判据。
+            *whole_suite_steps("full", max(int(timeout_s), PYTEST_LANE_TIMEOUT_S)),
             PlannedStep("accept", "e2e", 300),
             PlannedStep("journey", "journey", JOURNEY_TIMEOUT_S),  # 六条旅程，见下
             PlannedStep("tablet_journey", "tablet780", 240),       # 平板 780 那一档的画线旅程
