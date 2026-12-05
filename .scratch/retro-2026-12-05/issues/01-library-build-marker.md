@@ -2,6 +2,8 @@
 
 **What to build:** 当资源库正在被重写（回填 / 清洗 / 重建索引）时，任何车道都**拒绝开跑并说清是谁在施工**，而不是跑出一条看起来像产品缺陷的红。
 
+**Touches:** `analysis/build_marker.py`（新建）、`analysis/gate.py`、`analysis/accept_v0.py`、`tools/rebuild_lib.py`、`tools/factor_build.py`、`analysis/tests/test_build_marker.py`（新建）、`analysis/tests/test_build_marker_lanes.py`（新建）、`analysis/tests/test_build_marker_tools.py`（新建）、`docs/05-测试框架.md`
+
 **Blocked by:** None (can start immediately)
 
 **Status:** resolved

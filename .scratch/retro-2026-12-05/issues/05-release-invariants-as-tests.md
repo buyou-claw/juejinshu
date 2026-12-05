@@ -2,6 +2,8 @@
 
 **What to build:** 两句只能靠人读代码才守得住的发布纪律，变成会自己红的检查：签名包不许开 WebView 调试口；包格式真值只许有一个魔数。
 
+**Touches:** `analysis/tests/test_release_invariants.py`（新建）、`docs/12-发布检查单.md`（新建）
+
 **Blocked by:** None (can start immediately)
 
 **Status:** resolved

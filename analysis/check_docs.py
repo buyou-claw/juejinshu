@@ -390,6 +390,11 @@ def pool_findings(root: Path, expected: int) -> list[tuple[str, int, int]]:
 # 1. 真值是**入库的生成物** `analysis/pool-counts.json`（`tools/pool_build.py` 写、随代码提交）；
 # 2. 文档里的「训练池 N 只 / 当前 N 只 / 排除 N 只」只跟它比 —— 资源库怎么变都不影响门；
 # 3. 生成物不在 / 坏了 → 红，并在修法里写清「先跑生成器、再把生成的那份提交」，不降级成跳过。
+#
+# 第四条是「防空转」（评审 R1 的 S2）：**两半各自**要求「至少扫到一处说法」。写法一变
+# （口径句被改写 / 被删），那半就再也匹配不上任何东西 —— 不判红的话它会一直绿下去，
+# 而「绿」在这里的意思是「没有任何东西被检查」。原来只有池子数那半有 `bool(claims)` 兜底，
+# 排除数那半没有：把文档里两处「排除 243 只」删掉，第 12 条照样绿。
 
 def check_pool_counts(root: Path) -> None:
     """第 12 条落地：池子说法与生成物一致；生成物不在就是红（并指路）。"""
@@ -415,6 +420,8 @@ def check_pool_counts(root: Path) -> None:
           bool(claims) and not wrong, pool_fix)
 
     # 「排除了几只」同一个生成物：`excluded.count`（生成物里连清单一起落着）。
+    # 兜底与池子数那半**同一个写法**（评审 R1 的 S2）：一处说法都没扫到也是红 ——
+    # 否则把文档里那两处「排除 243 只」删掉，这条判据照样绿，等于一半在空转。
     expected_excluded = payload["excluded"]["count"]
     out_claims = pool_excluded_claims(root)
     out_wrong = [item for item in out_claims if item[2] != expected_excluded]
@@ -422,10 +429,13 @@ def check_pool_counts(root: Path) -> None:
         check(f"第12条 {rel}:{line} 的排除数 = {expected_excluded}", False,
               f"把这一行的 {value} 改成 {expected_excluded}"
               f"（{COUNTS_REL} 的 `excluded.count`；历史粗测要标「作废/粗测」才跳过）")
+    out_fix = ("一处排除数说法都没扫到，这条防线已经空转（写法变了？）"
+               " → 先确认文档里的「排除 N 只」口径句（docs/04 §1.1、docs/11 §1），"
+               "再回来看 POOL_EXCLUDED") if not out_claims else (
+               "%d 处与生成物的 `excluded.count` %d 不一致，见上面逐条"
+               % (len(out_wrong), expected_excluded))
     check(f"第12条 %d 处排除数说法都是 {expected_excluded} 只" % len(out_claims),
-          not out_wrong,
-          "%d 处与生成物的 `excluded.count` 不一致" % len(out_wrong) if out_wrong
-          else "")
+          bool(out_claims) and not out_wrong, out_fix)
 
 
 # --------------------------------------------------------------------------- 第 13 条：批次票据成对

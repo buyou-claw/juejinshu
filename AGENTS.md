@@ -28,11 +28,12 @@
 | 只想知道全量用例绿不绿 | `python analysis\gate.py --lane pytest` |
 | 动过门 / 断言 / 覆盖键 | `python analysis\gate.py --lane teeth`（故意改坏一条断言，门必须红） |
 | 改过 `juejinshu/ui/**` | `python analysis\gate.py --lane ui`；平板在手边再跑 `python analysis\tablet_lab.py` |
-| 新树第一天 / 门红得莫名其妙 | `python analysis\gate.py --lane doctor`（环境体检五条） |
+| 新树第一天 / 门红得莫名其妙 | `python analysis\gate.py --lane doctor`（环境体检，逐条说缺什么） |
 | 收工、合进集成分支前 | `python analysis\gate.py --lane full` |
 
-**唯一入口是 `analysis/gate.py`**，十一条车道 `docs` / `fast` / `pytest` / `ui` / `e2e` / `teeth` /
-`journey` / `full` / `soak` / `seeds` / `doctor` —— 选 → 跑 → 判 → 写 `analysis/reports/gate.json`；
+**唯一入口是 `analysis/gate.py`**，`--lane` 接车道名（`docs` / `fast` / `pytest` / `ui` / `e2e` /
+`teeth` / `journey` / `full` / `soak` / `seeds` / `doctor`，可逗号并列；**全表与逐条读数在
+`docs/05` §2**，这一页不数条数 —— 数会烂）—— 选 → 跑 → 判 → 写 `analysis/reports/gate.json`；
 退出码与门同口径：`0` 绿 / `1` 产品红 / `2` 环境（或库在施工，见下）。
 
 **判绿只有两条口径**（`docs/05` §1）：**报告即结论** —— `gate.json` 带 `git.head` / `head_after` /
