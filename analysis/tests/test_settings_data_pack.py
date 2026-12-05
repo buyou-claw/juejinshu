@@ -498,6 +498,171 @@ def test_pack_export_capability_matches_the_real_export_entry(root, lib):
         assert "11" in cap["reason"]
 
 
+# ---------------------------------------------------------------- 票 13：首装门槛与设备落位
+ROOT = Path(__file__).resolve().parents[2]
+ADR_0022 = ROOT / "docs" / "adr" / "0022-首装数据门槛与装数据链路.md"
+
+
+def test_the_gate_numbers_are_the_ones_in_adr_0022():
+    """门槛的每一个数都来自 `adr/0022`，而且界面那一句**逐字**能在 ADR 里找到。
+
+    判据方向是「文档 → 代码」：ADR 写 7,406,493,766 B、7.41 GB、约 15 GB、以及关于页那句
+    「行情数据 7.4 GB，首次使用需安装」；这里钉的是代码里那一个常量、那几句文案与它一致。
+    谁在界面里另写一个「7.5 GB」或「需要 8 GB」，这条不会红 —— 但 `test_home_no_data`
+    的「界面上的门槛 == 快照里的 gate.text」会红，两条一起把「各写一套」堵死。
+    """
+    doc = ADR_0022.read_text(encoding="utf-8")
+    gate = provider.pack_gate()
+    assert provider.FULL_PACK_BYTES == 7_406_493_766
+    assert "7,406,493,766 B" in doc and "7.41 GB" in doc, "ADR 里的包体积口径变了？"
+    assert gate["full_text"] == "7.4 GB" and gate["full_text"] in doc
+    assert gate["need_bytes"] == 2 * provider.FULL_PACK_BYTES, "门槛必须是 2 × 体积（adr/0022 决定 2）"
+    assert gate["need_text"] == "14.8 GB"
+    assert gate["free_text"] == "约 15 GB" and "约 15 GB" in doc
+    assert gate["short"] == "行情数据 7.4 GB，首次使用需安装"
+    assert gate["short"] in doc, "关于页那句不是 ADR 里那一句：%r" % (gate["short"],)
+    assert gate["full_text"] in gate["text"] and gate["free_text"] in gate["text"]
+
+
+def test_the_snapshot_carries_the_gate_once(root):
+    """设置·数据段与首页空态读的是**同一个** `settings.pack_import.gate`（不是各拼一句）。"""
+    cap = api.snapshot(make_ctx(root))["settings"]["pack_import"]
+    assert cap["gate"] == provider.pack_gate()
+    assert cap["home"] == str(provider.pack_home(provider._data_root(make_ctx(root))))
+
+
+def test_space_plan_refuses_a_full_pack_before_anything_is_copied(root, tmp_path, monkeypatch):
+    """7.41 GB 的包 + 只剩 3 GB：**动手之前**拒，差额真算（不是写死的一句话）。
+
+    大包不真造：用 `truncate` 造一个 7,406,493,766 B 的稀疏文件（秒级），再按 `adr/0022`
+    的 2 倍口径算一次 —— 这条要证明的是「门槛数学」，不是「能不能拷贝 7 GB」。
+    """
+    full = tmp_path / "full.jjspack"
+    with open(full, "wb") as handle:
+        handle.truncate(provider.FULL_PACK_BYTES)
+    home = provider.pack_home(root / "jjs-root")
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(10 ** 12, 10 ** 12, 3 * 10 ** 9))
+
+    plan = provider.pack_import_plan(full.stat().st_size, home)
+    assert plan["ok"] is False
+    assert plan["need"] == 14_812_987_532
+    assert plan["short"] == plan["need"] - 3 * 10 ** 9
+    assert "还差 11.8 GB" in plan["text"], plan["text"]
+    assert "约 15 GB" in plan["text"], "拒绝的理由里没写 ADR 的口径：%r" % (plan["text"],)
+    # 一个字节都没拷：包目录里连 `.part` 都没有
+    assert not list(home.glob("*")), "空间不够却已经开始拷副本"
+
+
+def test_space_plan_says_how_much_is_short_for_the_smoke_pack(root, monkeypatch):
+    """小包也要真算：19.5 MB 的冒烟包在只剩 1 MB 的盘上「还差 38.1 MB」。"""
+    home = provider.pack_home(root)
+    home.mkdir(parents=True, exist_ok=True)
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(10 ** 12, 10 ** 12, 10 ** 6))
+    plan = provider.pack_import_plan(19_539_000, home)
+    assert plan["need"] == 39_078_000 and plan["ok"] is False
+    assert plan["short"] == 39_078_000 - 10 ** 6
+    assert "还差 38.1 MB" in plan["text"], plan["text"]
+
+
+def test_when_space_cannot_be_measured_the_import_is_not_blocked(root, monkeypatch):
+    """读不到剩余空间 → 不挡人，也不编一个数（`short` 是 `None`，不是 0）。"""
+    def boom(_p):
+        raise OSError("no such disk")
+
+    monkeypatch.setattr(shutil, "disk_usage", boom)
+    plan = provider.pack_import_plan(1024, provider.pack_home(root))
+    assert plan["ok"] is True and plan["free"] is None and plan["short"] is None
+    assert "读不到剩余空间" in plan["text"]
+
+
+def _stage(root: Path, source: Path, name: str) -> Path:
+    """把一份包摆成「壳已经拷进来的副本」：`<root>/pack/<name>.part`。"""
+    home = provider.pack_home(root)
+    home.mkdir(parents=True, exist_ok=True)
+    part = home / (name + ".part")
+    part.write_bytes(source.read_bytes())
+    return part
+
+
+def test_adopt_moves_the_copy_into_place_and_deletes_the_old_pack(root, tmp_path, truth_pack):
+    """设备侧落位（票 13 判据 4）：验 → 原子换位 → 删旧包 → 写标记，`.part` 不留。"""
+    home = provider.pack_home(root)
+    home.mkdir(parents=True, exist_ok=True)
+    old = home / "old.jjspack"
+    old.write_bytes(truth_pack.read_bytes())              # 上一版装着的包
+    part = _stage(root, truth_pack, "device")
+
+    bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(part), "adopt": True})
+
+    final = home / "device.jjspack"
+    assert final.is_file() and final.stat().st_size == truth_pack.stat().st_size
+    assert not part.exists(), "落位之后副本还在（`.part` 会一直堆着）"
+    assert not old.exists(), "旧包没删（adr/0017 §10 第 3 条：不留两份 4 GB）"
+    assert provider.find_pack(root) == final
+    saved = marker(root)
+    assert saved["path"] == str(final) and saved["verified"] is True
+    assert saved["digest"] == filepack.read_header(truth_pack).file_digest.hex()
+    # 内核读的就是它：同一份包、同一个读取器
+    pack = periods.open_pack(env={"JJS_PACK": str(final)})
+    assert [row["code"] for row in pack.lib.stocks()]
+
+
+def test_adopt_only_takes_copies_from_the_pack_home(root, truth_pack, tmp_path):
+    """`adopt` 不搬用户目录里的文件（那是 PC 的口径：给 path 只记录、不移动）。"""
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack",
+                        {"path": str(truth_pack), "adopt": True})
+    assert exc.value.code == "PACK_INVALID"
+    assert "pack" in exc.value.text
+    assert truth_pack.is_file(), "被 adopt 的路径上的原文件不见了"
+    assert not marker(root)
+
+
+def test_a_half_copied_pack_is_invisible_after_a_power_cut(root, truth_pack):
+    """拷到一半断电：盘上只有 `.part`，重进必须是「未导入」，不是「半个已安装」。"""
+    part = _stage(root, truth_pack, "half")
+    with open(part, "ab") as handle:                      # 只写了一半的字节
+        handle.write(b"\0" * 64)
+    assert provider.find_pack(root) is None, "`find_pack` 把 `.part` 当成包了"
+    view = api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]
+    assert view["state"] == "none" and api.snapshot(make_ctx(root))["settings"]["minute_pack"] == "未导入"
+    # 重来一次（同一个文件名的完整副本）就装上了 —— 可重来
+    part.write_bytes(truth_pack.read_bytes())
+    bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(part), "adopt": True})
+    assert api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]["state"] == "verified"
+
+
+def test_a_bad_copy_is_deleted_and_nothing_is_declared(root, tmp_path, truth_pack):
+    """验不过的副本：内核删掉它、不写标记、不留 `*.jjspack`（重装是唯一出路）。"""
+    bad = _bad_pack("magic", truth_pack, tmp_path / "bad.jjspack")
+    part = _stage(root, bad, "bad")
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(part), "adopt": True})
+    assert exc.value.code == filepack.PACK_BAD_MAGIC
+    assert not part.exists(), "验不过的副本还留在盘上（下次启动会被 find_pack 捡走吗？）"
+    assert not list(provider.pack_home(root).glob("*.jjspack"))
+    assert not marker(root)
+
+
+def test_a_version_mismatch_tells_the_user_to_install_again(root, tmp_path, truth_pack):
+    """包版本比本实现新：三态说「版本不符 · 只认 v1」，不静默使用（票 12 的态 + 票 13 的入口）。"""
+    newer = _bad_pack("version", truth_pack, tmp_path / "v9.jjspack")
+    part = _stage(root, newer, "v9")
+    with pytest.raises(KernelError) as exc:
+        bridge.dispatch(make_ctx(root), "data.import_pack", {"path": str(part), "adopt": True})
+    assert exc.value.code == filepack.PACK_BAD_VERSION
+    assert not part.exists() and not marker(root)
+    # 把一份「装着的旧版记录」摆出来：界面要说版本不符，并提示换包
+    saved = {"path": str(provider.pack_home(root) / "v9.jjspack"), "name": "v9.jjspack",
+             "size": newer.stat().st_size, "digest": "0" * 64, "format_version": 1}
+    (provider.pack_home(root) / "v9.jjspack").write_bytes(newer.read_bytes())
+    marker_file(root).write_text(json.dumps(saved), encoding="utf-8")
+    view = api.snapshot(make_ctx(root))["settings"]["minute_pack_view"]
+    assert view["state"] == "mismatch" and "版本不符" in view["text"]
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(pytest.main([__file__, "-q"]))

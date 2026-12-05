@@ -3,16 +3,20 @@ package com.juejinshu.shell;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -25,7 +29,12 @@ import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 
 import java.io.File;
-import java.util.Arrays;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+
 
 /**
  * 调试壳（P3a）+ **内嵌内核**（P3b 票 06）。
@@ -56,6 +65,12 @@ public class MainActivity extends Activity {
     static final String DEFAULT_URL = "http://127.0.0.1:9866/";
 
     private static final String EXTRA_URL = "url";
+    /** 设备环（票 13）：`-e import <设备上的路径>` 跑一遍装上数据的全流程（跳过系统选择器）。 */
+    private static final String EXTRA_IMPORT = "import";
+    /** 设备环（票 13）：`-e facts <包路径>` 把「票数 / 年份区间 / 8 周期根数」写进 `pack-facts.json`。 */
+    private static final String EXTRA_FACTS = "facts";
+    /** 系统文件选择器（`ACTION_OPEN_DOCUMENT`）的请求码。 */
+    private static final int REQ_PICK_PACK = 4101;
     /** 错误页上「重试」用的伪协议：WebView 拦下来重走一次启动，不需要 JS 桥。 */
     private static final String RETRY_URL = "jjs://retry";
     /** 超过这个时间还没确定（成功或失败）就换错误页：不许无限「正在启动」。 */
@@ -69,6 +84,12 @@ public class MainActivity extends Activity {
     private volatile boolean bootSettled;
     /** 当前形态：内嵌（错误页文案要分两种，别让平板用户去 PC 上起内核）。 */
     private boolean embedded = true;
+    /** 设备环留下的「进来就装这个包」（`-e import`）；跑完清空。 */
+    private String pendingImport;
+    /** 竖屏提示只说一次（`strings.xml` 的 `portrait_hint`；不引第二套布局，硬规矩 5）。 */
+    private boolean portraitHinted;
+    /** 等着投递给页面的「副本已就绪」（`{"path":…,"name":…,"bytes":…}`；`null` = 没有）。 */
+    private String pendingPack;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -88,6 +109,11 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setWebViewClient(new Client());
+        // 票 13：页面 → 容器的三个动作（开系统选择器 / 重启内核 / 删没验过的副本）。
+        // 为什么用 JS 接口而不是再开两个伪协议：`location.href = "jjs://…"` 走的是
+        // 「未知 scheme 的导航失败」那条路，WebView 可能同时回调 onReceivedError ——
+        // 那会把用户踹到「内核没连上」页上。接口是同步的，也不掺网络错误。
+        web.addJavascriptInterface(new Bridge(), "JJSBridge");
         setContentView(web);
         // 沉浸必须在 setContentView 之后：`getInsetsController()` 要 DecorView，之前在 onCreate 里
         // 直接 NPE（2026-11-29 平板实测：壳启动即崩、`pidof` 空、devtools socket 不出现）
@@ -101,6 +127,8 @@ public class MainActivity extends Activity {
             load(external);
             return;
         }
+        // 设备环的两个入口（都不进产品 API）：装这个包 / 量这份包的读数。
+        pendingImport = stringExtra(getIntent(), EXTRA_IMPORT);
         bootEmbedded();
     }
 
@@ -176,10 +204,13 @@ public class MainActivity extends Activity {
                 throw new java.io.IOException("建不出根目录：" + root);
             }
             File uiDir = UiBundle.ensure(this);
-            File pack = firstPack(new File(files, "pack"));
             if (!Python.isStarted()) {
                 Python.start(new AndroidPlatform(getApplicationContext()));
             }
+            // 包放哪、启动读哪个：**只有** `jjsimport`（内核 `settings.pack_home/find_pack`）
+            // 一处说了算 —— `.part` 永不认，所以断电之后不会拿半个包去开局。
+            runFactsExtra(root);                        // `-e facts`（设备环取证据）
+            File pack = firstPack(root);
             PyObject boot = Python.getInstance().getModule("jjsboot");
             int port = boot.callAttr("start",
                     root.getAbsolutePath(),
@@ -195,6 +226,8 @@ public class MainActivity extends Activity {
                 if (isFinishing()) return;
                 bootSettled = true;
                 load(url);
+                schedulePortraitHint(0);
+                startPendingImport();
             });
         } catch (Throwable error) {
             ShellLog.crash("内嵌内核没起来", error);
@@ -207,12 +240,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** `files/pack/` 里第一个 `*.jjspack`（按名字排序：推进去几个也只用一个，选择可复现）。 */
-    private static File firstPack(File dir) {
-        File[] packs = dir.listFiles((d, name) -> name.endsWith(".jjspack"));
-        if (packs == null || packs.length == 0) return null;
-        Arrays.sort(packs);
-        return packs[0];
+    /** `<root>/pack` 里那一个 `.jjspack`（没有就 `null`）；判定归 `jjsimport.first_pack()`。 */
+    private File firstPack(File root) {
+        PyObject raw = Python.getInstance().getModule("jjsimport")
+                .callAttr("first_pack", root.getAbsolutePath());
+        String path = raw == null ? "" : raw.toString();
+        return path.isEmpty() ? null : new File(path);
     }
 
     /** 异常 → 错误页上那一行（`BootError` 是 Python 侧给的中文，别的退化成类名 + 消息）。 */
@@ -225,6 +258,327 @@ public class MainActivity extends Activity {
         int cut = text.indexOf('\n');
         if (cut > 0) text = text.substring(0, cut);
         return text.length() > 400 ? text.substring(0, 400) + "…" : text;
+    }
+
+    // ---------------------------------------------------------------- 装数据（票 13）
+    //
+    // 一次导入的四步，与 `adr/0022` 决定 2 / 6 和 `adr/0017` §10 第 1/3/4 条逐条对上：
+    //
+    //   1. `ACTION_OPEN_DOCUMENT` 选包（系统文件选择器，不自造目录协议）；
+    //   2. **动手之前**问空间：`jjsimport.space_plan()` 用内核那一个函数（2 × 体积、
+    //      差额现算），不够就当场拒绝并写出「还差 N GB」—— 一个字节都不拷；
+    //   3. 拷到 `<root>/pack/<名字>.part`（**不是** `.jjspack`：断电之后它就不算包）；
+    //   4. 页面送 `path` 给内核（`JJS.onPackCopied` → `data.import_pack {adopt:true}`）：
+    //      验整包 → 原子换位 → 删旧包 → 写导入记录，然后**重启内核**（`adr/0017` §6 第 4 条）。
+    //
+    // 拷贝放后台线程（7.41 GB 走几十秒），进度与失败都回主线程说一句话。
+
+    private static final int COPY_BUFFER = 256 * 1024;
+
+    /** 页面 → 容器的三个动作（`window.JJSBridge`）。方法都在主线程上落地。 */
+    private final class Bridge {
+        @JavascriptInterface
+        public void pickPack() {
+            ui.post(MainActivity.this::openPackPicker);
+        }
+
+        @JavascriptInterface
+        public void restartKernel() {
+            ui.post(MainActivity.this::restartKernel);
+        }
+
+        @JavascriptInterface
+        public void removeStaged(String path) {
+            if (path == null || path.trim().isEmpty()) return;
+            File staged = new File(path.trim());
+            if (staged.getName().endsWith(".part") && staged.delete()) {
+                ShellLog.info("pack", "删掉没验过的副本：" + staged.getName());
+            }
+        }
+    }
+
+    /** 系统文件选择器：`ACTION_OPEN_DOCUMENT`（`adr/0017` §10 第 1 条，不自造目录协议）。 */
+    private void openPackPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        // 打开就落在「下载」：用户拿到的 `.jjspack` 几乎都在那儿（发版说明也这么写）。
+        // 只给初始目录，不加任何过滤器 —— 选错文件由内核的 `inspect_pack` 说清坏在哪。
+        try {
+            intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                    android.provider.DocumentsContract.buildDocumentUri(
+                            "com.android.externalstorage.documents", "primary:Download"));
+        } catch (Throwable error) {                   // 有的 ROM 没有这个 provider：退回默认目录
+            ShellLog.info("pack", "选择器初始目录没设上：" + oneLine(error));
+        }
+        try {
+            startActivityForResult(intent, REQ_PICK_PACK);
+        } catch (Throwable error) {                    // 没有 DocumentsUI（极端 ROM）
+            ShellLog.info("pack", "开不了系统文件选择器：" + oneLine(error));
+            dialog(getString(R.string.pack_pick_title),
+                    "这台设备没有可用的文件选择器：" + oneLine(error));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != REQ_PICK_PACK) return;
+        Uri uri = data == null ? null : data.getData();
+        if (result != RESULT_OK || uri == null) {
+            ShellLog.info("pack", "用户取消了选择（result=" + result + "）");
+            return;
+        }
+        new Thread(() -> importFromUri(uri), "jjs-pack").start();
+    }
+
+    /** `content://` → 名字与大小 → 空间预检 → 拷副本（都在后台线程）。 */
+    private void importFromUri(Uri uri) {
+        String name = displayName(uri);
+        long size = declaredSize(uri);
+        InputStream in = null;
+        try {
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) throw new IOException("打不开这个文件：" + uri);
+            copyAndInstall(in, name, size);
+        } catch (Throwable error) {
+            ShellLog.crash("装数据失败（content）", error);
+            dialogLater(getString(R.string.pack_failed_title), oneLine(error));
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    /** 设备环入口：`-e import <设备上的路径>`（跳过系统选择器，走同一段拷贝与校验）。 */
+    private void startPendingImport() {
+        final String path = pendingImport;
+        if (path == null || path.trim().isEmpty()) return;
+        pendingImport = null;
+        new Thread(() -> {
+            File source = new File(path.trim());
+            try (InputStream in = new FileInputStream(source)) {
+                copyAndInstall(in, source.getName(), source.length());
+            } catch (Throwable error) {
+                ShellLog.crash("装数据失败（-e import）", error);
+                dialogLater(getString(R.string.pack_failed_title), oneLine(error));
+            }
+        }, "jjs-pack").start();
+    }
+
+    /**
+     * 拷一份进 `<root>/pack/<名字>.part` —— **先问空间，再动手**。
+     *
+     * 文件名带 `.part`：`find_pack()` 不认它，于是「拷到一半断电」在下次启动时就是
+     * 「还没有装数据」（空态 + 装数据入口），不是「半个已安装」。
+     */
+    private void copyAndInstall(InputStream in, String rawName, long size) throws IOException {
+        File root = new File(getFilesDir(), "jjs-root");
+        PyObject module = Python.getInstance().getModule("jjsimport");
+        File home = new File(module.callAttr("pack_home", root.getAbsolutePath()).toString());
+        if (!home.isDirectory() && !home.mkdirs()) {
+            throw new IOException("建不出包目录：" + home);
+        }
+        // ① 动手之前问空间（内核那一个函数算的差额，不是壳里再写一套）。
+        // 注意：Chaquopy 的 `PyObject.toJava(Map.class)` 不认 Python dict（真机上当场
+        // `ClassCastException: Cannot convert dict object to java.util.Map`，2026-12-05 实测），
+        // 所以按 key 取值，不整只转换。
+        PyObject plan = module.callAttr("space_plan", root.getAbsolutePath(), size);
+        PyObject okObj = plan == null ? null : plan.callAttr("get", "ok");
+        PyObject textObj = plan == null ? null : plan.callAttr("get", "text");
+        boolean fits = okObj != null && okObj.toBoolean();
+        String text = textObj == null ? "" : textObj.toString();
+        ShellLog.info("pack", "空间预检：" + text);
+        if (!fits) {
+            dialogLater(getString(R.string.pack_space_title),
+                    text.isEmpty() ? "空间不够" : text);
+            return;
+        }
+        // ② 拷副本（进度只写日志：7.41 GB 的进度条会挡住整屏，用户能从系统通知看到 IO）
+        File part = new File(home, safeName(rawName) + ".part");
+        if (!part.delete() && part.exists()) throw new IOException("删不掉上次的副本：" + part);
+        long copied = 0;
+        long started = System.currentTimeMillis();
+        try (FileOutputStream out = new FileOutputStream(part)) {
+            byte[] buffer = new byte[COPY_BUFFER];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+                copied += read;
+            }
+            out.flush();
+            out.getFD().sync();                        // 把字节交给盘：断电也别只落一半
+        } catch (IOException error) {
+            part.delete();
+            throw error;
+        }
+        if (size > 0 && copied != size) {
+            part.delete();
+            throw new IOException("只拷到 " + copied + " / " + size + " 字节，文件没读完");
+        }
+        long seconds = Math.max(1L, (System.currentTimeMillis() - started) / 1000L);
+        ShellLog.info("pack", "副本落盘：" + part.getName() + "（" + copied + " B / "
+                + seconds + " s）→ 交给内核验");
+        // ③ 交给页面送 path（票 12 留的口子：只送 12 字节头验不了索引与摘要）。
+        // **页面可能还没就绪**：内核刚起、`load(url)` 刚发出去的那一刻 `window.JJS` 还不存在
+        // （2026-12-05 真机实测：`evaluateJavascript` 照样回 'ok' —— `&&` 短路骗了自己，
+        // 结果副本躺在 `pack/` 里、内核一条命令都没收到）。所以按「'late' 就重试」投递。
+        final String json = "{\"path\":" + quote(part.getAbsolutePath())
+                + ",\"name\":" + quote(part.getName()) + ",\"bytes\":" + copied + "}";
+        pendingPack = json;
+        ui.post(() -> deliverPack(0));
+    }
+
+    /** 把「副本已就绪」这件事交给页面（重试到 `JJS.onPackCopied` 真的接住为止）。 */
+    private void deliverPack(int attempt) {
+        final String json = pendingPack;
+        if (json == null || attempt > 50) return;                 // 50 × 400 ms ≈ 20 s
+        String js = "(function(){if(!window.JJS||typeof JJS.onPackCopied!=='function') return 'late';"
+                + "try{JJS.onPackCopied(" + json + ");return 'ok';}catch(e){return String(e);}})()";
+        web.evaluateJavascript(js, value -> {
+            if ("\"ok\"".equals(value)) {
+                pendingPack = null;
+                ShellLog.info("pack", "页面已收到副本（第 " + (attempt + 1) + " 次投递）");
+            } else {
+                ui.postDelayed(() -> deliverPack(attempt + 1), 400);
+            }
+        });
+    }
+
+    /** 换包 = 重启内核（`adr/0017` §6 第 4 条：`JJS_PACK` 只在进程启动时读一次）。 */
+    private void restartKernel() {
+        ShellLog.info("pack", "重启内核（装完数据，让新包进 JJS_PACK）");
+        new Thread(() -> {
+            try {
+                if (Python.isStarted()) {
+                    Python.getInstance().getModule("jjsboot").callAttr("stop");
+                }
+            } catch (Throwable error) {
+                ShellLog.info("pack", "收旧内核时出错：" + oneLine(error));
+            }
+            ui.post(this::bootEmbedded);
+        }, "jjs-restart").start();
+    }
+
+    /** 竖屏提示只说一次：用产品自己的提示条（`JJS.toast`），不摆第二套布局。 */
+    private void schedulePortraitHint(int attempt) {
+        if (portraitHinted || attempt > 20) return;
+        if (getResources().getConfiguration().orientation != Configuration.ORIENTATION_PORTRAIT) return;
+        web.evaluateJavascript(
+                "(function(){if(window.JJS&&JJS.toast){JJS.toast(" + quote(getString(R.string.portrait_hint))
+                        + ");return 'ok';}return 'late';})()",
+                value -> {
+                    if ("\"ok\"".equals(value)) {
+                        portraitHinted = true;
+                        ShellLog.info("ui", "竖屏提示已说一次");
+                    } else {
+                        ui.postDelayed(() -> schedulePortraitHint(attempt + 1), 500);
+                    }
+                });
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        schedulePortraitHint(0);
+    }
+
+    // ---------------------------------------------------------------- 设备环的两个入口
+
+    /** `-e facts <包路径>`：把三组读数写进 `<root>/pack-facts.json`（证据环，不进产品 API）。 */
+    private void runFactsExtra(File root) {
+        String path = stringExtra(getIntent(), EXTRA_FACTS);
+        if (path == null) return;
+        File out = new File(root, "pack-facts.json");
+        PyObject module = Python.getInstance().getModule("jjsimport");
+        PyObject got = module.callAttr("facts", path.trim(), out.getAbsolutePath());
+        ShellLog.info("facts", "写入 " + out.getAbsolutePath() + "：" + got);
+    }
+
+    // ---------------------------------------------------------------- 小工具：对话框 / 名字
+
+    private void dialog(String title, String message) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setMessage(message);
+        builder.setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    /** 后台线程说话 → 主线程弹框（不弹框就等于让用户对着首页猜）。 */
+    private void dialogLater(String title, String message) {
+        ui.post(() -> {
+            if (!isFinishing()) dialog(title, message);
+        });
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0 && !cursor.isNull(index)) name = cursor.getString(index);
+            }
+        } catch (Throwable error) {
+            ShellLog.info("pack", "读不出文件名：" + oneLine(error));
+        }
+        if (name == null || name.trim().isEmpty()) name = "pack-" + System.currentTimeMillis() + ".jjspack";
+        return name;
+    }
+
+    /** 系统选择器给的大小；读不到 → -1（内核那边按 0 算，不挡人也不编数）。 */
+    private long declaredSize(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (index >= 0 && !cursor.isNull(index)) return cursor.getLong(index);
+            }
+        } catch (Throwable error) {
+            ShellLog.info("pack", "读不出文件大小：" + oneLine(error));
+        }
+        return -1L;
+    }
+
+    /** 落到私有目录的名字：只留安全字符，`.jjspack` 由内核落位时补（`_adopt_final`）。 */
+    private static String safeName(String raw) {
+        String name = raw == null ? "" : raw.trim();
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) name = name.substring(slash + 1);
+        name = name.replaceAll("[^A-Za-z0-9._~-]", "_");
+        if (name.isEmpty()) name = "pack.jjspack";
+        if (name.endsWith(".jjspack")) name = name.substring(0, name.length() - ".jjspack".length());
+        return name;
+    }
+
+    /** JSON 字符串字面量（路径里的反斜杠与引号不能把 `evaluateJavascript` 打穿）。 */
+    private static String quote(String text) {
+        StringBuilder out = new StringBuilder("\"");
+        for (char ch : String.valueOf(text).toCharArray()) {
+            switch (ch) {
+                case '\\': out.append("\\\\"); break;
+                case '"': out.append("\\\""); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (ch < 0x20) out.append(String.format("\\u%04x", (int) ch));
+                    else out.append(ch);
+            }
+        }
+        return out.append('"').toString();
+    }
+
+    private static void closeQuietly(InputStream stream) {
+        if (stream == null) return;
+        try {
+            stream.close();
+        } catch (IOException ignored) {           // 关不掉不影响已经拷完的字节
+        }
+    }
+
+    /** `-e <名字>` 取一个非空字符串（没给 / 空白 → `null`）。 */
+    private static String stringExtra(Intent intent, String key) {
+        if (intent == null) return null;
+        String value = intent.getStringExtra(key);
+        if (value == null) return null;
+        value = value.trim();
+        return value.isEmpty() ? null : value;
     }
 
     // ---------------------------------------------------------------- 返回键

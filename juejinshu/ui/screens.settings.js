@@ -1,11 +1,17 @@
-/* screens.settings.js · 设置四段（外观 / 训练 / 数据 / 关于）+ 调色（票 12）
+/* screens.settings.js · 设置四段（外观 / 训练 / 数据 / 关于）+ 调色（票 12 / 票 13）
    ----------------------------------------------------------------------------
    界面这一半只做三件事：把快照里的值画到控件上、把用户的改动发成命令、
    把内核的失败原因原样弹给用户。口径与持久化在内核（`providers/settings.py`）：
 
      settings.update {section, values}   → cache/config.json / cache/theme.json
      theme.toggle / set / reset / export / import  → cache/theme.json（schema 1）
-     data.import_pack {path|head_b64}    → PC 端只做文件选择 + 头校验
+     data.import_pack {path, adopt}      → 验整包 → 落位 → 写导入记录（票 13）
+
+   票 13 把「只送 12 字节头」那条路换掉了：头只能判 magic 与版本，索引与整文件摘要
+   一条都验不了。现在点「装数据」/「导入数据包」→ 壳（APK）走系统文件选择器
+   （`ACTION_OPEN_DOCUMENT`）→ 空间预检 → 拷一份进本机暂存区 → 回调
+   `JJS.onPackCopied({path, name, bytes})` → 这里**送 path** 给内核做真校验。
+   PC 上没有系统选择器（`JJS_PACK` 是 PC 侧唯一的缝，`adr/0017` §6），按钮说明这一点。
 
    字段名逐字照 `docs/03` §6 的 15 个定稿名；错了就是违约（`test_settings_fields.py` 盯着）。
    四段的 tab 切换与主题/调色的即时生效仍在 `app.js`（那是壳的职责）。
@@ -28,7 +34,11 @@
     { value: "stock", label: "个股" },
     { value: "all", label: "全部" }
   ];
-  var PACK_HEAD_BYTES = 12;
+  /* 设置·数据段那一行说明里不属于门槛的尾巴（门槛那句由内核给，见 `gateText()`）。 */
+  var PACK_TAIL = "不认识的格式会直接说明支持哪一种，不会静默失败；8 个周期共用 5 分钟与日线两份原始数据。";
+  /* PC 上没有系统文件选择器：包路径只能走 `JJS_PACK`（`adr/0017` §6 的唯一那道缝）。 */
+  var PC_PACK_HINT = "PC 上没有系统文件选择器：把 .jjspack 的路径给 JJS_PACK（或用 -e pack 起内核），"
+    + "重开程序生效；设置·数据里能看到它验过没有";
 
   function byId(id) { return JJS.byId ? JJS.byId(id) : null; }
   function toast(text) { if (JJS.toast) JJS.toast(text); }
@@ -117,6 +127,8 @@
     }
 
     paintPackExport(s.pack_export);
+    // 票 13：门槛那句与「装数据」入口的说明都跟着快照走（`settings.pack_import.gate`）
+    syncPackEntry();
   }
 
   function paintPackExport(cap) {
@@ -213,40 +225,95 @@
     });
   }
 
-  /* ── 数据包：PC 端只做文件选择 + 头校验 ────────────────────────────── */
+  /* ── 数据包：系统文件选择器（SAF）→ 内核按 path 真校验（票 13）────────── */
 
-  function pickPackFile() {
-    var input = document.getElementById("pack-file");
-    if (input) input.click();
+  /* 门槛那一句只有一个来源：内核的 `settings.pack_import.gate`（`adr/0022` 决定 1/2/5）。
+     首页空态、关于页、设置·数据段、SAF 前的拒绝框都印它 —— 界面里不写第二个 7.4 GB / 15 GB。 */
+  function gateText(short) {
+    var cap = packImport();
+    var gate = cap.gate || {};
+    var text = short ? gate.short : gate.text;
+    return typeof text === "string" ? text : "";
   }
 
-  function base64Of(bytes) {
-    var text = "";
-    for (var i = 0; i < bytes.length; i += 1) text += String.fromCharCode(bytes[i]);
-    return window.btoa(text);
+  function packImport() {
+    return settingsOf(JJS.state && JJS.state.snap).pack_import || {};
   }
 
-  function importPackFromFile(file) {
-    var head = file.slice(0, PACK_HEAD_BYTES);
-    var reader = new FileReader();
-    reader.onload = function () {
-      var bytes = new Uint8Array(reader.result || new ArrayBuffer(0));
-      send("data.import_pack", {
-        name: file.name,
-        bytes: file.size,
-        head_b64: base64Of(bytes)
-      }).then(function (data) {
-        if (!data || data.ok === false) {
-          var err = (data && data.error) || {};
-          toast(err.text || "数据包没通过校验：" + file.name);
-          return;
+  /* 壳（APK）才有的系统文件选择器；PC 上没有 `JJSBridge`（`adr/0017` §6：PC 只认 JJS_PACK）。 */
+  function hasNativePicker() {
+    return !!(window.JJSBridge && typeof JJSBridge.pickPack === "function");
+  }
+
+  function pickPack() {
+    if (hasNativePicker()) { JJSBridge.pickPack(); return; }
+    toast(PC_PACK_HINT);
+  }
+
+  /* 壳拷完副本之后回调这里（`MainActivity` 的 `evaluateJavascript`）：
+     这一步才是**导入** —— 送 `path` 给内核，头 → 索引 → 整文件摘要验完才写标记。
+     `adopt: true` = 副本在 `<data_root>/pack/*.part`，验过就原子落位成 `<名字>.jjspack`。 */
+  function installCopiedPack(info) {
+    var path = info && info.path;
+    if (typeof path !== "string" || !path) { toast("壳没有给回包路径"); return; }
+    toast("正在验包（要读一遍整文件摘要）…");
+    send("data.import_pack", { path: path, adopt: true }, { quiet: true }).then(function (data) {
+      if (!data || data.ok === false) {
+        var err = (data && data.error) || {};
+        toast(err.text || "这个包没通过校验");
+        if (window.JJSBridge && typeof JJSBridge.removeStaged === "function") {
+          try { JJSBridge.removeStaged(path); } catch (e) { /* 删不掉也不挡住提示 */ }
         }
-        var s = settingsOf(data.snapshot);
-        toast("数据包已校验：" + (s.minute_pack || file.name));
-      });
-    };
-    reader.onerror = function () { toast("读不了这个文件：" + file.name); };
-    reader.readAsArrayBuffer(head);
+        return;
+      }
+      var s = settingsOf(data.snapshot);
+      toast("已装好：" + (s.minute_pack || (info.name || "数据包")) + "，重启内核后开始训练");
+      if (window.JJSBridge && typeof JJSBridge.restartKernel === "function") {
+        JJSBridge.restartKernel();          // `adr/0017` §6 第 4 条：换包 = 重启内核
+      }
+    });
+  }
+  JJS.onPackCopied = installCopiedPack;
+
+  /* 首页空态那一行（`docs/02` §9）：「还没有行情数据」+ 装数据入口 + 门槛一句。
+     显隐跟着 `start.hint` 走（app.js 那一边的 `renderStartGate` 是唯一判据），
+     这里只在它变化时把入口与门槛同步过去 —— 不引第二套布局（硬规矩 5）。 */
+  function syncPackEntry() {
+    var hint = document.querySelector('[data-test="start.hint"]');
+    var btn = byId("start.install");
+    var note = document.querySelector('[data-test="start.pack_gate"]');
+    var missing = !!(hint && !hint.hidden);
+    if (btn) {
+      btn.hidden = !missing;
+      btn.title = gateText(false) || "选一个 .jjspack 装到本机";
+    }
+    if (note) {
+      var text = gateText(false);
+      note.textContent = text;
+      note.hidden = !missing || !text;
+    }
+    var importBtn = byId("settings.data.pack_import");
+    if (importBtn) {
+      importBtn.title = (gateText(false) ? gateText(false) + "；" : "")
+        + "选一个 .jjspack：拷进本机 → 验整包 → 写导入记录（不认识的格式会说明支持哪一种）";
+    }
+    var setNote = document.querySelector('[data-test="settings.pack_gate"]');
+    if (setNote) {
+      var gate = gateText(false);
+      setNote.textContent = gate ? gate + "。" + PACK_TAIL : PACK_TAIL;
+    }
+    var about = document.querySelector('[data-test="about.pack_gate"]');
+    var aboutText = (packImport().gate || {}).about;
+    if (about && typeof aboutText === "string" && aboutText) about.textContent = aboutText;
+  }
+
+  function mountPackEntry() {
+    var hint = document.querySelector('[data-test="start.hint"]');
+    if (hint && typeof MutationObserver === "function") {
+      new MutationObserver(syncPackEntry).observe(
+        hint, { attributes: true, attributeFilter: ["hidden"] });
+    }
+    syncPackEntry();
   }
 
   function exportArchivePack() {
@@ -309,8 +376,10 @@
 
     JJS.on("theme.export", exportTheme);
     JJS.on("theme.import", pickThemeFile);
-    JJS.on("settings.data.pack_import", pickPackFile);
+    JJS.on("settings.data.pack_import", pickPack);
+    JJS.on("start.install", pickPack);          // 首页空态那一行的入口（票 13）
     JJS.on("settings.data.pack_export", exportArchivePack);
+    mountPackEntry();
 
     var themeFile = document.getElementById("theme-file");
     if (themeFile) {
@@ -321,15 +390,6 @@
         readTextFile(file).then(function (text) {
           importThemeFromText(text, file.name);
         }).catch(function (err) { toast(err.message); });
-      });
-    }
-    var packFile = document.getElementById("pack-file");
-    if (packFile) {
-      packFile.addEventListener("change", function () {
-        var file = packFile.files && packFile.files[0];
-        packFile.value = "";
-        if (!file) return;
-        importPackFromFile(file);
       });
     }
   }

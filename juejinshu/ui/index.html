@@ -136,9 +136,14 @@
 
           <!-- 没有行情数据时「开始训练」为什么是灰的，只有这一句（`tablet-p3b` 票 05、
                docs/02 §9）：设备中性、PC 与平板同一句，不写环境变量名、不写「资源库」。
-               「装数据」入口 P4 接导入时插进这一行，本批**不渲染**它
-               （所以这里没有按钮、也没有占位节点：DOM 里不留点了没用的东西）。 -->
+               票 13 把「装数据」入口接到这一行上（P4）：按钮与门槛那一句的显隐跟着上面
+               那个 `[data-test="start.hint"]` 走（`screens.settings.js` 的 `syncPackEntry()`），
+               文案里的 7.4 GB / 约 15 GB 来自内核快照（`settings.pack_import.gate`，
+               `adr/0022`），HTML 里不抄数字。 -->
           <p class="start-hint" data-test="start.hint" hidden>还没有行情数据</p>
+          <button class="btn-quiet small" data-id="start.install" data-test="start.install" hidden
+                  title="选一个 .jjspack 装到本机">装数据</button>
+          <span class="start-hint" data-test="start.pack_gate"></span>
 
           <div class="advanced-panel" id="advanced-panel" hidden>
             <span class="cp-label">开局高级参数（来自快照 `start.advanced`）</span>
@@ -594,14 +599,12 @@
               <span>分钟数据包</span>
               <span class="row-actions">
                 <button class="btn-quiet small" data-id="settings.data.pack_import"
-                        title="选一个分钟数据包：PC 端只做文件选择与头校验">导入数据包</button>
+                        title="选一个 .jjspack：拷进本机 → 验整包 → 写导入记录">导入数据包</button>
                 <button class="btn-quiet small" data-id="settings.data.pack_export" disabled
                         title="存档包导出由 11 号票接入">导出存档包</button>
               </span>
             </div>
-            <input type="file" class="hidden-file" id="pack-file" accept=".pack,.bin"
-                   aria-label="选择分钟数据包">
-            <p class="set-note">导入是一次性复制 + 校验；不认识的格式会直接说明支持哪一种，不会静默失败。8 个周期共用 5 分钟与日线两份原始数据。</p>
+            <p class="set-note" data-test="settings.pack_gate">—</p>
           </section>
         </div>
 
@@ -614,8 +617,8 @@
             <div class="set-row"><span>版本</span>
               <span class="v num" data-id="settings.field.version"
                     data-test="settings.field.version">{{version}}</span></div>
-            <div class="set-row"><span>数据来源</span>
-              <span class="v">自建离线行情库（日线 0.4 GB · 5 分钟线 6.1 GB）</span></div>
+            <div class="set-row"><span>行情数据</span>
+              <span class="v" data-test="about.pack_gate">—</span></div>
             <div class="set-row"><span>存档格式</span>
               <span class="v">11 列，兼容原版 history.ini</span></div>
             <p class="set-note">掘金鼠双盲测试 · 离线双盲 K 线训练器。不联网、无账号，成交与理由都保存在本机。</p>

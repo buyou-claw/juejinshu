@@ -4,4 +4,9 @@
     <string name="back_busy">这一局还在进行</string>
     <string name="back_finish">结束并结算</string>
     <string name="back_keep">继续训练</string>
+    <!-- 票 13：竖屏只说一次（不引第二套布局，硬规矩 5）——走产品自己的提示条 `JJS.toast` -->
+    <string name="portrait_hint">横屏更好用：K 线铺满整屏，按钮也不再挤</string>
+    <string name="pack_pick_title">装数据</string>
+    <string name="pack_space_title">空间不够，先没开始拷</string>
+    <string name="pack_failed_title">这次没装上</string>
 </resources>

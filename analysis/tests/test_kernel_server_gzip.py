@@ -168,9 +168,19 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 合并）。同一份夹具 1902 根 → 951 个图元（`every = 2`），原文 271783 → **142126** 字节。
 #: 这是**唯一**一次让 golden 变小的改动；字段集、精度、`frame` 之外的每个键一个没动
 #: （`test_kernel_api` 的键集断言照旧钉着），`gzip/raw` 比值也仍受下面两道护栏约束。
-#: 合并后（12 + 08 + 19 都在树上）实测就是这条；三票各自记过的旧值全部作废，只认这条。
-GOLDEN_RAW_BYTES = 142126
-GOLDEN_RAW_SHA256 = "830df4cbc016060ac0293c9177ec30f3a7d5d0cb5ff77881fdb93c7b793daebc"
+#:
+#: 票 13（release-1.0）—— `settings.pack_import` 里**只增**两个键，在 19 那份 142126 B 之上
+#: **+439 字节**（同一段文字在 19 落地前实测过 271783 → 272222，两个数差的就是这 439）：
+#: * `home`（包落位目录 `<data_root>/pack`，设备侧导入的目标）：这份夹具的根是钉死的
+#:   `C:/jjs-tablet-p1/worst`，所以路径串是稳定长度；
+#: * `gate`（首装门槛的单一真值，`adr/0022` 决定 1/2/5）：`full_bytes/full_text/need_bytes/
+#:   need_text/free_text/short/text/about` 八个键 —— 首页空态、关于页、设置·数据段都印它，
+#:   界面里不再写第二个 7.4 GB / 15 GB。
+#: 同一条「只增不改」：`pack_import` 原有的 `formats/magic/format_version/header_bytes/copies/
+#: need_bytes/need_text/root/marker/checks` 一个没动，`chart.*` 一个字没动。
+#: 合并后（12 + 08 + 19 + 13 都在树上）实测就是这条；各自记过的旧值全部作废，只认这条。
+GOLDEN_RAW_BYTES = 142565
+GOLDEN_RAW_SHA256 = "fe42378033189fe9010702bcbfa90560a5f2298c5fbca1d3182aa18ee81639d9"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
