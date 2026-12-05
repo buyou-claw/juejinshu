@@ -413,10 +413,10 @@ def step_chart_daily(g: Gate) -> str:
     # = 3）的图元：6.984752 在线上是 6.985，拿它取位会把 6.98 判成 6.99（票 20 的
     # `chart.daily` 随机 seed 红）。图上那根与状态条那根仍钉在一起（下面第二条断言）。
     want_price = fmt.price_text(close)
-    got = read(app, tests=("status.price",))
-    expect(T(got, "status.price") == want_price,
+    shown = read(app, tests=("status.price",))
+    expect(T(shown, "status.price") == want_price,
            "status.price：期望 %s（末根收盘 %r，按 format.py 取位），实际 %r"
-           % (want_price, close, T(got, "status.price")))
+           % (want_price, close, T(shown, "status.price")))
     expect(str((bar.get("text") or {}).get("close")) == want_price,
            "session.bar.text.close：期望 %s（format.py 按全精度 %r 取位），实际 %r"
            % (want_price, close, (bar.get("text") or {}).get("close")))

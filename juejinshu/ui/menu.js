@@ -948,8 +948,8 @@
     if (qty) args.qty = qty.value;
     if (price) {
       var typed = String(price.value == null ? "" : price.value).trim();
-      /* 价格没动过 → 交回 `bar.close` 的原值（框里只显示 2 位小数，口径照 v1：
-         缺省价 = 当前收盘，不因为我们显示成了 37.16 就少付那 0.0000001） */
+      /* 价格没动过 → 交回 `bar.close` 的原值（框里印的是 `price_text`：≥1 元两位、
+         <1 元三位；缺省价仍是当前收盘，不因为我们显示成了 37.16 就少付那 0.0000001） */
       args.price = (typed === orderPriceText(payload)) ? payload.price : typed;
     }
     return send("order.submit", args, { quiet: true }).then(function (res) {
