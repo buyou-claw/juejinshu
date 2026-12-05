@@ -80,31 +80,36 @@
 | 命令 | 结果 |
 |---|---|
 | `analysis\gate.py --lane docs` | exit 0（文档↔代码全绿） |
-| `analysis\gate.py --lane fast` | **1857 passed / 0 failed / 3 skipped**，exit 0（189.4 s；含提交钩子那次） |
+| `analysis\gate.py --lane docs,fast` | **1869 passed / 0 failed / 3 skipped**，exit 0（211.6 s @`dd1019b`，合并 06 之后） |
 | `pytest analysis\tests\test_settings_data_pack.py` | 33 passed |
 | `pytest analysis\tests\test_pack_periods.py` | 39 passed |
 | `pytest analysis\tests\test_settings_ui.py test_pack_chart_ui.py` | 8 passed（真浏览器：设置页那行读的是包自己的读数） |
-| `JJS_PACK=full-1.0.0.jjspack analysis\accept_v0.py` | **环境红**（详见下） |
+| `analysis\accept_v0.py --seed 43`（目录模式） | **全绿 40/40，exit 0**（64.9 s @`dd1019b`） |
+| `JJS_PACK=full-1.0.0.jjspack analysis\accept_v0.py --seed 43` | **39/40，exit 1** —— 唯一红是 06 的 `trade.exrights`，详见下 |
 
-`accept_v0` 的红**不是本票的账，是 19 号票的账**，证据三条：
+新包那一跑（`seed=43`）：`start.entry` … `theme.persist` 与 39 步里的 `ui.tablet_buttons` **全过**
+（`chart.periods` 1.9 s、`session.expiry` 38.7 s、`settings.four` 385 ms、`archive.*` 全过），
+只有 06 新加的第 40 步 `trade.exrights` 红在 `session.total：期望 278，实际 313`。
 
-1. **帧体积实测**（`chart.periods` 那一步的内核侧耗时，不跑浏览器）：真包 + 跨度 426 交易日 →
-   `5m` 一帧 **18,072 KiB / 57,482 根**、`15m` 6,022 KiB、`1d` 375 KiB；8 个周期全切完内核只用 **2,283 ms**。
-   19 号票的判据是「最坏帧 ≤400 KiB」，实测 45 倍 —— 4 Hz 把 18 MB 推给 Edge，浏览器直接掉线。
-2. **基线对照**（同一台机器、同一只真包）：`9e47b1d`（本票改动之前）的 `accept_v0` 在
-   `chart.periods` 上 `TimeoutError`（40.2 s）→ 8/39；本票最好的那次跑到 **26/39**（`chart.periods` 过）。
-   红得更早的是没改的那棵树。
-3. **目录模式同样红**：不带 `JJS_PACK` 也死在 `chart.periods`（同一帧体积问题，与包无关）。
+**这一条不是包格式的红，是 06 那一步没清 `JJS_PACK`**，实测证据：按 06 的写法起一个内核
+（`uiapp.App(resource_lib=exrights_lib.build(...))`）而环境里 `JJS_PACK` 指着真包时 ——
+`snapshot.data.source == "pack"`、`symbols == 3789`（真包），不是那份 400 根夹具。
+`adr/0017` §6 第 1/3 条本来就是「包优先、两者都给以包为准」，所以这一步必须在自己起宿主前
+把 `JJS_PACK` 摘掉（一行 `env={"JJS_PACK": ""}`，06 的文件，本票不动）。
+把 `JJS_PACK` 摘掉之后同一条命令 **40/40 全绿**（上表第 6 行），说明 39 步 + 06 那一步与
+本票的改动互不干扰。
 
-本票新增的快照字节只有 `settings` 段那 619 B（见 `test_kernel_server_gzip` 的 golden：271064 → 271683），
-占 18 MB 那一帧的 0.003%。**19 号票合入后同一条命令应转绿**（它把 5m 帧收到 168 KiB）。
+**另一条环境账记在 19 号票**（不是本票）：随机 seed 下真包的 5 分钟帧实测 **18,072 KiB / 57,482 根**
+（跨度 426 交易日；19 号票的预算 400 KiB），4 Hz 推给 Edge → 浏览器掉线、`chart.periods` 40 s 超时。
+隔离证据：`9e47b1d`（本票改动之前）同一只真包死得更早（`chart.periods` TimeoutError → 8/39）；
+本票树最好一次 26/39；本票新增的快照字节只有 `settings` 段 619 B（`test_kernel_server_gzip` 的
+golden 271064 → 271683），占那一帧的 0.003%。19 号票合入后这一项应转绿。
 
 ### 已知偏差
 
-- `accept_v0` 未拿到 39/39（环境红，见 §6）；本票的 39 步判据只能等 19 号票合入后复跑。
-  本票树上的 `accept_v0` 最好一次 26/39，失败步全部是「浏览器掉线 / 前置失败」，唯一的非 env 红是
-  大帧导致的气泡收起超时（`note.reason`）。
+- 包模式的 40 步差 06 那一步（`trade.exrights` 要自己摘 `JJS_PACK`，见 §6）；本票不动那份步骤序列。
 - 浏览器文件选择器那条路（`ui/screens.settings.js` 只送 12 字节头 + `index.html` 的按钮 title
   仍写着「只做文件选择与头校验」）**没有改 UI**：本票改动面不含 `juejinshu/ui/**`。内核现在会明确
   拒绝并要 `path`，UI 改口（按钮文案 + 送 160 B 头或走 13 号票的 SAF）留给 13 号票。
 - `14-version-single-truth.md` 的正文里还写着「分钟数据包 `JJSDPACK`=1」（别人的票面历史描述），未改。
+
