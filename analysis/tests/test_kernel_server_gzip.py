@@ -148,12 +148,32 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 这份夹具是**目录模式 + 没有因子表**，于是原文多出
 #: `"adjust": {"basis": "raw", "schema": "", "base_date": null, "codes": 0}` 这 73 字节
 #: （270991 → 271064），sha256 随内容换。同一条「只增不改」：`session` 其余键与语义一个没动。
-#: 票 19（release-1.0）—— **帧窗口**：`chart.bars` 从「已揭示整段」变成「这一帧的图元」
-#: （一屏最多 `live.FRAME_COLUMNS` 个，超了按屏幕列合并，见 `chart.frame`）。同一份夹具
-#: 1902 根被合并成 951 个图元，原文 271064 → 141407 字节，sha256 随内容换；
-#: 字段集、精度、`frame` 之外的每个键都没动（`test_kernel_api` 的键集断言照旧钉着）。
-GOLDEN_RAW_BYTES = 141407
-GOLDEN_RAW_SHA256 = "6c2cad0a0e7886cf9a3f52f1742ea8a83c53780e8af6790a8ecb9e23dbaf5061"
+#: 票 19（release-1.0）—— **帧窗口**（本票，排在票 12 / 08 之后一起算）：
+#: `chart.bars` 从「已揭示整段」变成「这一帧的图元」（一屏最多 `live.FRAME_COLUMNS` 个，
+#: 超了按屏幕列合并，换算表在新字段 `chart.frame`）。1902 根合并成 951 个图元；字段集、
+#: 精度、`frame` 之外的每个键都没动（`test_kernel_api` 的键集断言照旧钉着）。
+#: 下面是**合并后重算**的那一份（票 12 的 `settings` 改写 + 票 08 的两个只增字段 + 本票的
+#: `chart.frame` 与合并后的 `chart.bars` 一起）。
+#:
+#: 票 12（release-1.0）—— `settings` 分区**改写**了数据段那两处（`adr/0017` §8 + §9.2）：
+#: `minute_pack` 从档位文案（未导入 / 近 10 年 / 全量）换成**导入三态**文案
+#: （未导入 / 已校验 / 版本不符 → 这份夹具没有包，仍是「未导入」），`minute_pack_view` 补上
+#: `state/text/path/name/format_version/size/size_text/digest8/digest_source/codes/checked_at/
+#: hint/live_path/live_source`，`pack_import` 从「12 字节伪头」换成真格式自述
+#: （`JJSPACK1` / 160 B / `copies:false` / 五项校验）。这一份 +619 字节（271064 → 271683），
+#: sha256 随内容换；`data` 分区一个字没动，「近 10 年」那一档已从设置里删掉（票 12）。
+#:
+#: 票 08（release-1.0）—— 两个**只增**字段，合计 +100 字节，sha256 随内容换：
+#: * `session.bar.text`（四个价格的显示串，口径只有 `core/format.py` 一份）：这份夹具是
+#:   训练态、有真实收盘价，于是多出 `"text": {"open": …, "high": …, "low": …, "close": …}`；
+#: * `account.initial_cash`（本局开局时抓的资金；状态条「账户盈亏」的分母）：空仓也是这个数，
+#:   多出 `"initial_cash": 100000.0` 这 27 字节。
+#: 两件都是「只增不改」：`bar` 的数值字段与 `account` 其余键一个没动。
+#:
+#: 合并后（12 + 08 都在树上）：271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783，
+#: 实测与这条算得一样；sha256 随内容换（两票各自记的那两个值都已作废，只认这条）。
+GOLDEN_RAW_BYTES = 142126
+GOLDEN_RAW_SHA256 = "830df4cbc016060ac0293c9177ec30f3a7d5d0cb5ff77881fdb93c7b793daebc"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -427,7 +447,7 @@ def test_a_client_that_asks_for_nothing_still_gets_the_bytes_ticket_02_shipped(w
     # 证明自己 —— 换成 stub 也绿。这里只认钉死夹具下测到的字节数与 sha256。
     assert raw.length == GOLDEN_RAW_BYTES, (
         f"原文 {raw.length} B ≠ golden {GOLDEN_RAW_BYTES} B（原文这条路被动了："
-        f"字段、精度或 `records_dir` 换了）")
+        f"字段、精度或 `records_dir` 换了；实得 sha256 {hashlib.sha256(raw.wire).hexdigest()}）")
     assert hashlib.sha256(raw.wire).hexdigest() == GOLDEN_RAW_SHA256, (
         f"原文的 sha256 与 golden 不符（期望 {GOLDEN_RAW_SHA256}，"
         f"实得 {hashlib.sha256(raw.wire).hexdigest()}）")

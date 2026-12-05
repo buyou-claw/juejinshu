@@ -486,5 +486,65 @@ def test_a_broken_pack_from_the_builder_still_fails_loudly(tmp_path, fake):
     assert caught.value.code == "PACK_CHECKSUM_MISMATCH"
 
 
+# ---------------------------------------------------------------- `--check`：逐块 CRC + 索引范围
+# 票 11：「`--check` 全绿 = 整文件 sha256 + 逐块 CRC + 索引范围」。上面那条是整文件摘要，
+# 这三条盯的是**每一块**：数据区改一个字节（头与索引都不动）必须被逐块 CRC 抓住。
+
+def test_check_reads_every_block_and_says_green(tmp_path, fake, capsys):
+    """好包：逐块 CRC 全对、数据区被索引正好盖满、整文件摘要与侧车一致 → 0。"""
+    out = tmp_path / "blocks.jjspack"
+    _build(fake, out)
+    capsys.readouterr()
+    assert pack_build.check_pack(out) == 0
+    text = capsys.readouterr().out
+    assert "逐块 CRC" in text and "全对" in text
+    assert "被索引正好盖满" in text
+    entries = filepack.read_index(out)
+    blocks = sum(1 for entry in entries for length in (entry.daily_length, entry.minute_length)
+                 if length)
+    assert " %d 块" % blocks in text.replace(",", ""), "块数不是索引里非空块的数量"
+
+
+def test_check_catches_one_flipped_byte_in_the_data_area(tmp_path, fake, capsys):
+    """数据区翻一个字节：头 / 索引 / 长度全不变，只有逐块 CRC 能抓住（文件摘要也红）。"""
+    out = tmp_path / "flip.jjspack"
+    _build(fake, out)
+    header = filepack.read_header(out)
+    raw = bytearray(out.read_bytes())
+    raw[header.data_offset + 3] ^= 0xFF                   # 落在第一块里，不在头/索引
+    out.write_bytes(bytes(raw))
+    capsys.readouterr()
+    assert pack_build.check_pack(out) == 1
+    text = capsys.readouterr().out
+    assert "块不符" in text, "逐块 CRC 没有报出来：%s" % text
+    assert "file_digest" in text and "与文件头不符" in text
+
+
+def test_check_quick_does_not_touch_the_data_area(tmp_path, fake, monkeypatch, capsys):
+    """`--quick` 只判「包还能不能打开」：它不许把 7.5 GB 数据区读一遍。"""
+    out = tmp_path / "quick.jjspack"
+    _build(fake, out)
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("--quick 不该读块")
+
+    monkeypatch.setattr(pack_build, "block_crc32", boom)
+    capsys.readouterr()
+    assert pack_build.check_pack(out, blocks=False) == 0
+    assert "跳过" in capsys.readouterr().out
+
+
+def test_check_catches_a_truncated_pack(tmp_path, fake, capsys):
+    """砍掉尾巴：长度对不上、数据区没盖到文件尾 → 1（不是「读回来没抛就算过」）。"""
+    out = tmp_path / "short.jjspack"
+    _build(fake, out)
+    raw = out.read_bytes()
+    out.write_bytes(raw[:-4])
+    capsys.readouterr()
+    assert pack_build.check_pack(out) == 1
+    text = capsys.readouterr().out
+    assert "file_length" in text or "没盖到文件尾" in text
+
+
 if __name__ == "__main__":                       # pragma: no cover - 手工单跑
     raise SystemExit(pytest.main([__file__, "-q", "-s"]))

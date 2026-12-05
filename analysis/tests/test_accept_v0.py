@@ -3,14 +3,14 @@
 
 判据（票面 2、4）：
 * 报告必须有 `ok/version/started_at/duration_ms/seed/resource_lib/git/steps/coverage/artifacts`；
-* `coverage` 必须逐字列出 `docs/03` §14 的 31 个行键 + 7 个流程键，外加 `docs/01` §4
-  画线那条**正向**判据 `menu.draw`（票 11 换掉了 `menu.no_linetool`，共 39）——**缺键即红**；
+* `coverage` 必须逐字列出 `docs/03` §14 的 32 个行键 + 7 个流程键，外加 `docs/01` §4
+  画线那条**正向**判据 `menu.draw`（票 11 换掉了 `menu.no_linetool`，共 40）——**缺键即红**；
 * 每一步都要有 `{key, status, detail, ms}`，`detail` 不许空（判据要能落到「控件编号 + 期望/实际」）；
 * 步骤之间声明的依赖必须都是花名册里的键（写错键名 = 依赖悄悄失效）。
 
 报告形状那一条真的跑一遍门（`only_until="chart.daily"`，4–5 s，带 `slow` + `requires_lib`）：
 判据必须与**当次改动**挂钩，而不是读一份入库的旧报告 —— 那是评审 R1 §6 的正题。
-整局 39 步的那条在 `test_accept_run.py`（`slow` + `heavy` 层）。
+整局 40 步的那条在 `test_accept_run.py`（`slow` + `heavy` 层）。
 """
 from __future__ import annotations
 
@@ -30,12 +30,13 @@ pytestmark = pytest.mark.gate
 
 ROOT = Path(__file__).resolve().parents[2]
 
-#: `docs/03` §14 表里的 31 行（逐字，顺序同文档）
+#: `docs/03` §14 表里的 32 行（逐字，顺序同文档）
 DOC_ROWS = (
     "start.entry", "start.params", "start.span", "start.blind",
     "chart.daily", "chart.periods", "chart.indicators",
     "trade.four_way", "live.position", "replay.play", "chart.zoom",
     "session.expiry", "session.finish", "nav.back", "note.reason",
+    "trade.exrights",
     "menu.annotation", "menu.rulers", "menu.stop", "menu.indicator_params",
     "menu.overlay", "menu.chart_settings", "csv.export",
     "tools.trade_history", "settle.summary", "tools.journal", "archive.list",
@@ -49,15 +50,15 @@ DOC_FLOWS = (
 )
 
 
-def test_roster_is_exactly_the_documented_31_rows_plus_flows():
-    """31 行 + 7 流程 = 38；再加 `docs/01` §4 的画线判据 `menu.draw` = 39。"""
-    assert len(DOC_ROWS) == 31, "docs/01 §1/§2/§3 是 15+7+9=31 行"
+def test_roster_is_exactly_the_documented_32_rows_plus_flows():
+    """32 行 + 7 流程 = 39；再加 `docs/01` §4 的画线判据 `menu.draw` = 40。"""
+    assert len(DOC_ROWS) == 32, "docs/01 §1/§2/§3 是 16+7+9=32 行"
     assert len(DOC_FLOWS) == 7, "§14 的下半张表有 7 个流程键"
-    assert accept_v0.COVERAGE_KEYS == DOC_ROWS, "31 个行键必须与 docs/03 §14 逐字一致"
+    assert accept_v0.COVERAGE_KEYS == DOC_ROWS, "32 个行键必须与 docs/03 §14 逐字一致"
     assert accept_v0.FLOW_KEYS == DOC_FLOWS, "流程键必须与 docs/03 §14 逐字一致"
     assert accept_v0.ALL_KEYS == DOC_ROWS + DOC_FLOWS + ("menu.draw",)
-    assert len(accept_v0.ALL_KEYS) == 39
-    assert len(set(accept_v0.ALL_KEYS)) == 39, "花名册里有重复键"
+    assert len(accept_v0.ALL_KEYS) == 40
+    assert len(set(accept_v0.ALL_KEYS)) == 40, "花名册里有重复键"
 
 
 def test_every_key_has_exactly_one_step_and_no_extra_steps():

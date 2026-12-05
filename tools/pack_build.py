@@ -45,12 +45,13 @@ P3b 的平板要断网开局，就得把一个**单文件包**装进应用私有
 用法
 ----
 ```
-python tools\\pack_build.py --out <输出>.jjspack          # 全量（3,808 只）
+python tools\\pack_build.py --out <输出>.jjspack          # 全量（stocks.json 里的全部票）
 python tools\\pack_build.py --codes smoke                       # 冒烟包：小规模池那 10 只
 python tools\\pack_build.py --codes sh600000,sz000001 --out .tmp_pack\\one.jjspack
 python tools\\pack_build.py --since 2020-01-01 --out .tmp_pack\\since.jjspack
 python tools\\pack_build.py --resume --out <输出>.jjspack  # 中断接着写
-python tools\\pack_build.py --check --out <输出>.jjspack   # 只校验不写
+python tools\\pack_build.py --check --out <输出>.jjspack   # 只校验不写（含逐块 CRC）
+python tools\\pack_build.py --check --quick --out <包>     # 只判头 / 索引 / 摘要（不读数据区）
 ```
 
 退出码：`0` 成功 / 一致；`1` `--check` 发现盘上不一致（含没有包可比对）；`2` 找不到资源库、
@@ -816,8 +817,94 @@ def build_pack(lib: Any, codes: Iterable[str], out: Path | str, *,
 
 # ---------------------------------------------------------------- `--check`
 
-def check_pack(out: Path) -> int:
-    """只校验不写：文件头 / 索引 / `file_digest` / `.sha256` 四件各比一遍（0 一致 / 1 不一致）。"""
+def read_region(path: Path, offset: int, length: int) -> bytes:
+    """读包的 `[offset, offset + length)`（整块；调用方已经按索引判过范围）。"""
+    with open(path, "rb", buffering=0) as handle:
+        handle.seek(int(offset))
+        data = handle.read(int(length))
+    if len(data) != int(length):
+        raise PackFailed("读块读短了：%s 要 %d B，读到 %d B（offset=%d）"
+                         % (path, int(length), len(data), int(offset)))
+    return data
+
+
+def block_crc32(path: Path, offset: int, length: int) -> int:
+    """流式算一块的 CRC32（`adr/0017` §1.2：索引里那一个覆盖块头 + 全部 chunk）。
+
+    不把整块读进内存：全量包的分钟块单块可以到几十 MB，7,616 块一起读就是 7 GB。
+    """
+    crc = 0
+    remaining = int(length)
+    with open(path, "rb") as handle:
+        handle.seek(int(offset))
+        while remaining > 0:
+            chunk = handle.read(min(COPY_BLOCK, remaining))
+            if not chunk:
+                raise PackFailed("读块读短了：%s 还差 %d B（offset=%d）"
+                                 % (path, remaining, int(offset)))
+            crc = zlib.crc32(chunk, crc)
+            remaining -= len(chunk)
+    return crc & 0xFFFFFFFF
+
+
+def scan_blocks(out: Path, header: filepack.PackHeader,
+                entries: Sequence[Any]) -> dict[str, Any]:
+    """逐块 CRC32 + 索引区间连续性：**数据区必须正好被索引里的块盖满**。
+
+    三件事（票 11 的「--check 全绿 = 整文件 sha256 + 逐块 CRC + 索引范围」）：
+
+    1. 每个非空块的 CRC32 == 索引里记的那一个（`PackEntry.daily_crc32` /
+       `minute_crc32`；读侧 `FilePack._block()` 用的就是同一条判据）；
+    2. 块的 `[offset, offset+length)` 首尾相接、从 `data_offset` 一直盖到 `file_length`
+       —— 留洞会让「索引范围合法」变成一句空话（洞里的字节谁都不认，也没人校验）；
+    3. 空块（`length == 0`）的偏移必须是 0（`_absolute()` 的约定）。
+
+    返回的 `bad` 只留前 10 条（真坏了的话，报告里不需要 7,616 行同样的错）。
+    """
+    blocks = bad = 0
+    checked = 0
+    gaps: list[str] = []
+    cursor = int(header.data_offset)
+    for entry in entries:
+        for what, offset, length, crc in (
+                ("日线块", int(entry.daily_offset), int(entry.daily_length),
+                 int(entry.daily_crc32)),
+                ("5 分钟块", int(entry.minute_offset), int(entry.minute_length),
+                 int(entry.minute_crc32))):
+            if not length:
+                if offset:
+                    bad += 1
+                    if len(gaps) < 10:
+                        gaps.append("%s 的%s空块却带偏移 %d" % (entry.code, what, offset))
+                continue
+            if offset != cursor and len(gaps) < 10:
+                gaps.append("%s 的%s从 %d 起，上一块停在 %d（%s %d B）"
+                            % (entry.code, what, offset, cursor,
+                               "重叠" if offset < cursor else "留洞", abs(offset - cursor)))
+            cursor = offset + length
+            got = block_crc32(out, offset, length)
+            blocks += 1
+            checked += length
+            if got != crc:
+                bad += 1
+                if len(gaps) < 10:
+                    gaps.append("%s 的%s CRC32 不符：索引 %#010x，实际 %#010x（offset=%d）"
+                                % (entry.code, what, crc, got, offset))
+    tail_ok = cursor == int(header.file_length)
+    return {"blocks": blocks, "bytes": checked, "bad": bad,
+            "contiguous": not gaps and tail_ok,
+            "problems": gaps,
+            "data_span": [int(header.data_offset), cursor],
+            "tail_ok": tail_ok}
+
+
+def check_pack(out: Path, *, blocks: bool = True) -> int:
+    """只校验不写：文件头 / 索引范围 / 整文件 sha256 / 逐块 CRC / `.sha256`（0 一致 / 1 不一致）。
+
+    `blocks=False`（`--quick`）只做前三件与侧车：那是「包还能不能打开」的判据，
+    全量包约 1 s；逐块 CRC 要把整个数据区读一遍（7.5 GB 约 20–40 s），但它是
+    「索引说这块是哪块」的唯一证据 —— 发版验收走缺省的深检。
+    """
     if not out.is_file():
         print("没有可比对的包：%s" % out)
         return EXIT_CHECK
@@ -840,6 +927,14 @@ def check_pack(out: Path) -> int:
         except (OSError, IndexError):
             claimed = None
     side_ok = claimed == sha
+    scan: dict[str, Any] | None = None
+    if blocks:
+        try:
+            scan = scan_blocks(out, header, entries)
+        except (OSError, PackFailed) as exc:
+            print("逐块校验读不动：%s" % exc)
+            scan = {"blocks": 0, "bytes": 0, "bad": 1, "contiguous": False,
+                    "problems": [str(exc)], "data_span": [0, 0], "tail_ok": False}
     print("- 数据包校验 --------------------------------------------")
     print("文件        %s" % out)
     print("票数        %d" % len(entries))
@@ -847,13 +942,30 @@ def check_pack(out: Path) -> int:
     print("覆盖        分钟 %s；日线 %s"
           % (_span_text(header.first_minute_date, header.last_minute_date),
              _span_text(header.first_daily_date, header.last_daily_date)))
+    if scan is not None:
+        megabytes = scan["bytes"] / (1024 * 1024)
+        print("逐块 CRC    %s 块 / %.1f MB：%s"
+              % (f"{scan['blocks']:,}", megabytes,
+                 "全对" if not scan["bad"] else "%d 块不符" % scan["bad"]))
+        first, last = scan["data_span"]
+        print("索引范围    数据区 [%s, %s) %s"
+              % (f"{first:,}", f"{last:,}",
+                 "被索引正好盖满（无洞 / 无重叠）" if scan["contiguous"]
+                 else "不连续 / 没盖到文件尾"))
+        for line in scan["problems"]:
+            print("            %s" % line)
+    else:
+        print("逐块 CRC    跳过（--quick）")
     print("file_digest %s（%s）" % (real.hex(), "与文件头一致" if digest_ok else "与文件头不符"))
     print("sha256      %s（%s）" % (sha, "与 .sha256 一致" if side_ok
                                    else "没有 .sha256" if claimed is None else "与 .sha256 不符"))
     if not length_ok:
         print("长度        盘上 %d B 与文件头的 file_length 不符" % size)
     print("--------------------------------------------------------")
-    return EXIT_OK if (digest_ok and side_ok and length_ok) else EXIT_CHECK
+    ok = digest_ok and side_ok and length_ok
+    if scan is not None:
+        ok = ok and not scan["bad"] and scan["contiguous"]
+    return EXIT_OK if ok else EXIT_CHECK
 
 
 # ---------------------------------------------------------------- 命令行
@@ -951,14 +1063,19 @@ def main(argv: list[str] | None = None) -> int:
                         help="接着 `<out>.part` 写（读 `<out>.part.state.json` 跳过已完成的票）")
     parser.add_argument("--chunk-size", type=int, default=filepack.CHUNK_SIZE,
                         help=f"每 chunk 名义根数（缺省 {filepack.CHUNK_SIZE}；只在日边界切）")
+    parser.add_argument("--checkpoint", type=int, default=CHECKPOINT,
+                        help=f"每写完这么多票落一次 state（缺省 {CHECKPOINT}；续写最多重做这么多票）")
     parser.add_argument("--check", action="store_true",
-                        help="只校验盘上的包（头 / 索引 / file_digest / .sha256），不读库不写盘")
+                        help="只校验盘上的包（头 / 索引范围 / file_digest / 逐块 CRC / .sha256），"
+                             "不读库不写盘")
+    parser.add_argument("--quick", action="store_true",
+                        help="与 --check 同用时跳过逐块 CRC（只给「包还能不能打开」的快速判据）")
     args = parser.parse_args(argv)
 
     out = (Path(args.out).expanduser() if args.out
            else paths.repo_root() / DEFAULT_DIR / DEFAULT_NAME)
     if args.check:
-        return check_pack(out)
+        return check_pack(out, blocks=not args.quick)
 
     lib = _find_lib(args.lib)
     if lib is None:
@@ -984,7 +1101,8 @@ def main(argv: list[str] | None = None) -> int:
         print("续写        读 %s" % out.with_name(out.name + STATE_SUFFIX).name)
     try:
         summary = build_pack(lib, codes, out, chunk_size=args.chunk_size, since=since,
-                             resume=args.resume, on_progress=_progress)
+                             resume=args.resume, checkpoint=args.checkpoint,
+                             on_progress=_progress)
     except PackRefused as exc:
         print(str(exc))
         return EXIT_NO_LIB

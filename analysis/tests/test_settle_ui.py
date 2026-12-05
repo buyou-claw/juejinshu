@@ -22,6 +22,8 @@ import pytest
 
 from analysis import uiapp
 
+from juejinshu.core import format as fmt
+
 from v1_golden import LIB_PATH, requires_lib
 
 pytestmark = pytest.mark.ui
@@ -214,7 +216,9 @@ def test_clicking_a_row_jumps_to_that_candle_on_the_live_screen(app, orders_read
         "游标没定位到那一根（{} != {}）".format(
             app.snapshot()["session"]["index"], target["index"])
     bar = app.snapshot()["session"]["bar"]
-    assert app.text("status.price") == "{:.2f}".format(bar["close"])
+    # 状态条价格照 `core/format.py` 取位（票 08：<1 元三位）
+    assert app.text("status.price") == str(bar.get("text", {}).get("close")
+                                           or fmt.price_text(bar["close"]))
 
 
 # ---------------------------------------------------------------- 底部三按钮

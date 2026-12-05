@@ -8,7 +8,8 @@
 2. 改一个训练字段 → 落到 `cache/config.json` → **重起内核**后还是新值；
 3. 切主题 + 改强调色 → CSS 变量变 → **重起内核**后 `body[data-theme]` 与变量都还在
    （浏览器的 localStorage 是新的，所以这只能来自内核的 `cache/theme.json`）；
-4. 数据包格式不认识 → 明确中文提示（不静默失败）；
+4. 数据包格式不认识 → 明确中文提示（不静默失败）；只验得了文件头时**不许**说「已校验」
+   （票 12：`adr/0017` 的两层校验，摘要没验过就不能报验过）；
 5. 关于页的 12 组键与版本号来自快照。
 """
 from __future__ import annotations
@@ -264,7 +265,12 @@ def test_theme_import_from_the_window_applies_new_tokens(tmp_path):
 
 
 def test_unsupported_pack_format_is_explicit_not_silent(tmp_path):
-    """不认识的包格式 → 中文提示（含「支持什么」），界面照它弹提示条。"""
+    """不认识的包格式 → 中文提示（含「支持什么」），界面照它弹提示条。
+
+    票 12 起判据从 `filepack` 来（`adr/0017`）：错误码是 `PACK_BAD_MAGIC`，
+    提示里写的是真格式名（`JJSPACK1`）。头**对**但只有头（浏览器文件选择器那条路）
+    也不许说「已校验」—— 索引与整文件摘要验不了，内核会把这条说清。
+    """
     base = tmp_path
     lib = _fake_resource_lib(base)
     with uiapp.App(root=base / "run", resource_lib=lib) as app:
@@ -281,15 +287,17 @@ def test_unsupported_pack_format_is_explicit_not_silent(tmp_path):
             ), timeout=5,
         ), "内核报错但界面没弹提示（静默失败）"
         text = app.text("toast.text")
-        assert "JJSDPACK" in text, "提示里没写支持哪种格式：%r" % text
+        assert "JJSPACK1" in text, "提示里没写支持哪种格式：%r" % text
 
-        # 合法头（文件选择器那条路）→ 提示条改口说「已校验」
-        head = b"JJSDPACK" + struct.pack("<HH", 1, 12)
-        good = base64.b64encode(head).decode("ascii")
-        data = app.command("data.import_pack", {"name": "minute-10y.pack", "head_b64": good,
-                                               "bytes": 8192})
-        assert data["ok"] is True
-        assert "已校验" in data["snapshot"]["settings"]["minute_pack"]
+        # 头是对的（160 字节头的前 12 字节 = magic + 版本）→ 仍然不许记「已校验」
+        head = b"JJSPACK1" + struct.pack(">I", 1)
+        data = app.command("data.import_pack", {"name": "minute-10y.pack",
+                                                "head_b64": base64.b64encode(head).decode("ascii"),
+                                                "bytes": 8192})
+        assert data["ok"] is False
+        assert "path" in data["error"]["text"]
+        assert data["snapshot"]["settings"]["minute_pack"] == "未导入", (
+            "只验了文件头，界面却显示已导入：%r" % data["snapshot"]["settings"]["minute_pack"])
 
 
 def test_pack_export_is_greyed_out_with_a_reason(tmp_path):
