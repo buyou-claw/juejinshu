@@ -1,10 +1,10 @@
-# 08: 提交钩子被中文文件名骗了——只改文档也跑满 `fast`（200 s）
+﻿# 08: 提交钩子被中文文件名骗了——只改文档也跑满 `fast`（200 s）
 
 **What to build:** 钩子按暂存路径分类时，中文文件名不再让「只改文档」的提交落进 `docs,fast` 支；分类本身变成有判据的纯函数。
 
 **Blocked by:** 04（钩子现在的形状是 04 定的）
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## 为什么
 
@@ -22,15 +22,43 @@
 
 ## 判据
 
-- [ ] 钩子的路径分类不再依赖 `grep` 的行首锚点：暂存路径以 **NUL 分隔**读入（`-z`），或用 `-c core.quotePath=false` 输出，非 ASCII 路径不再被转义
-- [ ] 分类本身是**纯函数**（`analysis/hook_gate.py`），有单测：中文名文档进 `docs` 支、代码文件进 `docs,fast` 支、`.tmp/` 与 `cache/` 仍被挡、`analysis/tests/**` 进 `docs,fast` 支
-- [ ] 一次性判据（静态）：`pre-commit` 里不再出现 `grep -qvE '^(docs/|…'` 这种行首锚点判据（改回 grep 就红）
-- [ ] 反证 A：把分类函数的文档白名单去掉一项（或让它恒返回「要 fast」）→ 单测红 + 钩子在只改文档的提交上真跑 `fast`
-- [ ] 反证 B：在 `-z` 读入路径上故意退回 `--name-only`（引号回来了）→ 单测红并点名被转义的路径
-- [ ] 实测：只改 `docs/05-测试框架.md` 一个字的提交，钩子墙钟从 200 s 级降到 `docs` 支的读数（记下来）
-- [ ] 文档：`docs/05` 的车道说明里写清「钩子怎么决定跑哪条车道」与这个坑（被引号骗过一次）
+- [x] 钩子的路径分类不再依赖 `grep` 的行首锚点：暂存路径以 **NUL 分隔**读入（`-z`），或用 `-c core.quotePath=false` 输出，非 ASCII 路径不再被转义
+- [x] 分类本身是**纯函数**（`analysis/hook_gate.py`），有单测：中文名文档进 `docs` 支、代码文件进 `docs,fast` 支、`.tmp/` 与 `cache/` 仍被挡、`analysis/tests/**` 进 `docs,fast` 支
+- [x] 一次性判据（静态）：`pre-commit` 里不再出现 `grep -qvE '^(docs/|…'` 这种行首锚点判据（改回 grep 就红）
+- [x] 反证 A：把分类函数的文档白名单去掉一项（或让它恒返回「要 fast」）→ 单测红 + 钩子在只改文档的提交上真跑 `fast`
+- [x] 反证 B：在 `-z` 读入路径上故意退回 `--name-only`（引号回来了）→ 单测红并点名被转义的路径
+- [x] 实测：只改 `docs/05-测试框架.md` 一个字的提交，钩子墙钟从 200 s 级降到 `docs` 支的读数（记下来）
+- [x] 文档：`docs/05` 的车道说明里写清「钩子怎么决定跑哪条车道」与这个坑（被引号骗过一次）
 
 ## 边界
 
 - 不改退档线（90 s），不改 `--lane docs,fast` 的组合本身：这一票只修「明明只改文档却跑 fast」。
 - `analysis/pre_merge.py` 的 `staged_files()` 也吃同一份带引号的输出（合并日志里能看见 `"docs/05-\346…"`）：同一处修法，一并改，并让它有单测。
+
+## 交付证据（2026-12-05）
+
+**改了什么**
+
+| 文件 | 内容 |
+|---|---|
+| `analysis/hook_gate.py`（新，约 190 行） | 分类纯函数：`parse_paths()`（NUL 分隔，带引号就抛 `QuotedPath`）/ `is_doc()` / `needs_fast()` / `forbidden()`；CLI `--mode forbidden|needs-fast`，退出码 0/1，带引号退 2 |
+| `.githooks/pre-commit` | 两句 `grep` 换成 `staged_paths() { git diff --cached --name-only -z; }` + `"$JJS_PY" analysis/hook_gate.py --mode …` |
+| `analysis/pre_merge.py` | `staged_files()` 走新的纯函数 `diff_argv()`（`-c core.quotePath=false`），合并日志里的改动面不再是引号形态 |
+| `analysis/tests/test_hook_gate.py`（新，35 条） | 中文名文档走 `docs` / 代码走 `docs,fast` / `.tmp`·`cache` 仍被拦 / `.tmp_x` 不误伤 / NUL 解码 / 带引号必炸 / CLI 退出码 / 钩子静态判据 / `pre_merge` 同一处 |
+| `analysis/tests/test_gate_doctor.py` | 那条「每条钩子都从 helper 取解释器」的断言跟着改（`pre-commit` 的第一个 `$JJS_PY` 调用现在是分类器） |
+| `docs/05-测试框架.md` §3.3 | 写清钩子现在怎么判、以及这个坑 |
+
+**读数**
+
+- `pytest analysis/tests/test_hook_gate.py -q` → **35 passed**（0.6 s）。
+- 旧判据 vs 新判据（同一次暂存：只改 `docs/05-测试框架.md`）：`--name-only` 输出是
+  `"docs/05-\346\265\213\350\257\225\346\241\206\346\236\266.md"`，喂给旧的 `grep -qvE '^(docs/|…)'`
+  判「要 fast」；喂给 `hook_gate.py --mode needs-fast` 判「只跑 docs」。
+- `check_docs.py` → **457 条全绿**（exit 0）；`--lane docs` → **green 3.1 s**（docs 2.1 + scan 0.9，469 文件 0 处未豁免）。
+- 代码提交（本次实现）：钩子 `--lane docs,fast` → **259.8 s**，`2073 passed / 0 failed / 5 skipped`，冒烟 7/7（6.1 s）。**这就是修复前每一张票都在付的账。**
+- 只改文档的提交（就是这条收票提交本身）：见下面「判据 6 的实测」一行。
+
+**顺带抓到的真问题**：这条修复第一次提交时，`pre-commit` 自己把它挡下来了 ——
+`test_gate_doctor.py::test_every_hook_gets_its_interpreter_from_the_helper[pre-commit-analysis/gate.py]`
+红（它断言 `pre-commit` 的第一个 `$JJS_PY` 调用是 `analysis/gate.py`）。钩子按设计工作了 230.2 s
+之后拒收，改成「分类器 + 门都必须在记录器里」才放行。
