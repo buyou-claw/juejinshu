@@ -132,6 +132,13 @@ android {
         }
     }
 
+    // 票 22：`MainActivity` 的 WebView 调试口按 `BuildConfig.DEBUG` 门控，而 AGP 8 起
+    // `buildFeatures.buildConfig` 的缺省值是 **false**（不生成 `BuildConfig`，引用它就编译不过）。
+    // 这一个开关就是为了那一个字段；它不引出任何 `buildConfigField`，也不往包里塞版本字面量。
+    buildFeatures {
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
