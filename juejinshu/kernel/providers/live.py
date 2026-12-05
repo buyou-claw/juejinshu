@@ -1581,12 +1581,12 @@ def _minute_index_of(trade: dict[str, Any], bars: list[Any]) -> int | None:
     return last
 
 
-def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str,
-                    base: int = 0) -> int | None:
+def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int | None:
     """这一笔成交在**当前周期**的 `chart.bars` 数组里是第几根（画标记用）。
 
     * 日线：`chart.bars` 是已揭示的日线（含左侧上下文），`trades[].index` 是**会话下标**
-      （绝对），所以要减掉 `base`（票 19：日线图不再从上市第一天起）；
+      （绝对）—— 票 19 起这个下标要经 `Frame.at()` 换算成图元下标（那里统一减 `base`），
+      所以这里原样返回，只在负值时给 `None`；
     * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`；
     * 分钟：按（日期, 时间）定位（票 03 起不再恒 `None`）——
       `trades[].bar_time` 是下单时视图游标那根的 `HHMM`，见 `_minute_index_of`。
@@ -1594,8 +1594,8 @@ def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str,
     if periods.is_minute(period):
         return _minute_index_of(trade, bars)
     if period == "1d":
-        position = int(trade.get("index") or 0) - int(base)
-        return position if 0 <= position < len(bars) else None
+        position = int(trade.get("index") or 0)
+        return position if position >= 0 else None
     target = int(trade.get("date") or 0)
     for position, bar in enumerate(bars):
         if int(getattr(bar, "date", 0)) >= target:
@@ -1627,8 +1627,7 @@ def _markers(ctx: Any, session: Any, bars: list[Any], period: str,
             continue
         seq = int(trade.get("seq") or 0)
         reason = str(trade.get("reason") or "")
-        position = _chart_index_of(trade, bars, period,
-                                   frame.base if frame is not None else 0)
+        position = _chart_index_of(trade, bars, period)
         rows.append({
             "seq": seq,
             "index": max(0, int(trade.get("index") or 0) - offset),
