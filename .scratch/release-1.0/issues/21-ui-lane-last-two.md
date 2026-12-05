@@ -76,9 +76,11 @@
     → **32 passed**（0 failed）
 - **收口门**：`python analysis\gate.py --lane ui --timeout 1800`
   （跑前 `Get-Process msedge | Stop-Process`，`edge=0`、无孤儿内核）
-  → **246 passed / 0 failed / 1 skipped，471.9 s，exit 0**（`HEAD=3cf0145`）
+  - 合并前 `HEAD=3cf0145` → **246 passed / 0 failed / 1 skipped，471.9 s，exit 0**
+  - **并入集成分支之后 `HEAD=994db85`（合并提交）→ 246 passed / 0 failed / 1 skipped，454.3 s，exit 0**
 - **`--lane docs,fast`**（每次提交的钩子实跑）→ `1901 passed / 0 failed / 3 skipped`，
   docs 1.9 s + fast 238.9 s，exit 0；`check_docs` **443 条**全过
+- **合并后定向复跑**（票面第 3 步四文件）→ **32 passed / 0 failed**（32.3 s）
 - **ui 车道在 `4ba2938` 上不只两条红**（票面按票 13 的旧账记的）：除票面两条外，同源的还有
   `test_draw_ui::test_four_kinds_undo_and_delete`（画线全 invisible）、
   `test_pack_chart_ui::test_eight_periods_draw_numbers_that_come_from_the_pack`（拿合并列的
@@ -89,4 +91,10 @@
   日线 1902 根 raw → **188.830 KB**、gzip → **63.0 KiB**（`GOLDEN_RAW_BYTES`/sha256 按实测重钉）。
   两条绝对预算（400 KiB / 100 KiB）没动。
 - 提交：`780d4fd`（实现）→ `52f85a3`（`docs/03` 契约）→ `3cf0145`（分钟全量用例 + 报告重测）
-  → 本票与 `docs/02` 随收票提交。
+  → `fa5d406`（收票 + `docs/02`）→ `994db85`（`merge: 21 …` 并把集成分支进展并入）
+  → 收尾提交（`docs/03` §9.1 关于 `bars == bar2−bar1` 的准确口径 + 本条证据）。
+- 已知偏差 / 留给集成的人：① `test_canvas_dpr::test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once`
+  的 `LayoutCount ≤3`（120 ms 窗）在本机**偶发 4**（实测 1 红 / 2 绿，与本票改动无关的计时判据，
+  两次收口门都是绿）；② `analysis/reports/minute_full_live.json` 是生成物，按现状重测后一并入库
+  （旧读数 23617 根是「整段未合并」时代的）；③ `kernel/api.py` 不在票面的改动面里，但
+  **舍入就写在那里**（`slim()`），不碰它无法让柱子全精度。
