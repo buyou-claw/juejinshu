@@ -25,16 +25,22 @@ cd "$(git rev-parse --show-toplevel)"
 # 以前这里写裸 `python`，本机解析到 3.14、仓库 pin 是 3.12 —— 钩子验的是另一个解释器。
 . "$(dirname "$0")/_python.sh"
 
-if git diff --cached --name-only | grep -qxE '\.tmp/.*|cache/.*'; then
-    echo "[pre-commit] .tmp/ 与 cache/ 不进库（AGENTS T4）：git rm --cached <文件>" >&2
-    git diff --cached --name-only | grep -E '\.tmp/|cache/' >&2
+# 暂存路径一律 `-z`（NUL 分隔）喂给 `analysis/hook_gate.py`：`--name-only` 默认会把非 ASCII
+# 路径**加引号并转成八进制**（`"docs/05-\346\265\213…"`），而行首锚点判据永远匹配不上以 `"`
+# 开头的行 —— 于是「只改了一个字的文档」也走 `docs,fast` 支，白等 200 s。2026-12-05 票 08 之前，
+# 这一批 8 张票的提交**没有一次**落到 `docs` 支（`core.quotePath` 的锅）。
+staged_paths() {
+    git diff --cached --name-only -z
+}
+
+if ! staged_paths | "$JJS_PY" analysis/hook_gate.py --mode forbidden; then
     exit 1
 fi
 
-# 只动了文档 / 票据 / 术语时，跑 `docs` 就够（1.6 s）；真代码进提交才跑 `fast`（≈95 s）。
+# 只动了文档 / 票据 / 术语时，跑 `docs` 就够；真代码进提交才跑 `fast`。
 # 判据是「暂存区里有没有非文档路径」——不猜、不用 `--changed`（那条对 `.scratch/` 没有映射，
 # 会推出空车道并退 2，把只改票的提交挡在门外）。
-if git diff --cached --name-only | grep -qvE '^(docs/|\.scratch/|\.audit/|skills/|tools/.*\.md$|[^/]+\.md$|AGENTS\.md$|GLOSSARY\.md$)'; then
+if staged_paths | "$JJS_PY" analysis/hook_gate.py --mode needs-fast; then
     "$JJS_PY" analysis/gate.py --lane docs,fast
 else
     "$JJS_PY" analysis/gate.py --lane docs

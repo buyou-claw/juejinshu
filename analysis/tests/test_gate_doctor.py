@@ -372,15 +372,17 @@ def test_every_hook_refuses_to_run_without_the_repo_interpreter(hook, tmp_path):
     assert "_python.sh" in done.stderr, "要说清是哪个文件在解析解释器：%s" % done.stderr
 
 
-@pytest.mark.parametrize("hook,script", [
-    ("pre-commit", "analysis/gate.py"),
-    ("pre-merge-commit", "analysis/pre_merge.py"),
+@pytest.mark.parametrize("hook,scripts", [
+    # 票 08 起 `pre-commit` 先问分类器（`hook_gate.py`：暂存路径 NUL 分隔读入），再跑门。
+    # 两个脚本都必须经 `$JJS_PY`——记录器只看得到「解释器那一格被它占住了」的那几次调用。
+    ("pre-commit", ("analysis/hook_gate.py", "analysis/gate.py")),
+    ("pre-merge-commit", ("analysis/pre_merge.py",)),
 ])
-def test_every_hook_gets_its_interpreter_from_the_helper(hook, script, tmp_path):
+def test_every_hook_gets_its_interpreter_from_the_helper(hook, scripts, tmp_path):
     """解释器由 `.githooks/_python.sh` 给：钩子真跑，`$JJS_PY` 必须是我们放进去的记录器。
 
-    记录器记下的 argv 只有两段（`<脚本> …`）：解释器那一格被记录器占住了，说明钩子调的
-    是 `"$JJS_PY"`，不是裸 `python`（裸 `python` 会把真门跑起来，记录器一个字都收不到）。
+    记录器记下的每一行是一个 argv 元素：解释器那一格被记录器占住了，说明钩子调的是
+    `"$JJS_PY"`，不是裸 `python`（裸 `python` 会把真门跑起来，记录器一个字都收不到）。
     """
     recorder = tmp_path / "recorder.sh"
     recorder.write_text(RECORDER, encoding="utf-8")
@@ -391,7 +393,9 @@ def test_every_hook_gets_its_interpreter_from_the_helper(hook, script, tmp_path)
     assert done.returncode == 0, (done.stdout, done.stderr)
     assert record.is_file(), "钩子没通过 $JJS_PY 调任何东西（裸 python？）\n%s" % done.stdout
     lines = record.read_text(encoding="utf-8").splitlines()
-    assert lines and lines[0] == script, lines
+    assert lines and lines[0] == scripts[0], lines
+    for script in scripts:
+        assert script in lines, "钩子没调 %s：%s" % (script, lines)
 
 
 def test_commit_msg_runs_no_python_at_all(tmp_path):
