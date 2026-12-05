@@ -62,3 +62,16 @@
 `test_gate_doctor.py::test_every_hook_gets_its_interpreter_from_the_helper[pre-commit-analysis/gate.py]`
 红（它断言 `pre-commit` 的第一个 `$JJS_PY` 调用是 `analysis/gate.py`）。钩子按设计工作了 230.2 s
 之后拒收，改成「分类器 + 门都必须在记录器里」才放行。
+**判据 6 的实测（这一票最值钱的读数）**：只改 `.scratch/…/08-*.md` 的提交 ——
+**钩子挂钟 `4.3 s`**，`lane=docs verdict=green`（docs 2.x + scan 1.0，一条 `fast` 都没跑）。
+同一个仓库、同一台机器上，改一行 `.py` 的提交是 **259.8 s**。**58 倍。**
+
+**反证（三刀都真红，改回各自复绿，工作树最后只剩生成物脏）**
+
+| 刀 | 改坏什么 | 红的读数 | 改回 |
+|---|---|---|---|
+| A | `hook_gate.DOC_PREFIXES` 去掉 `docs/` | `4 failed / 31 passed`：三条中文名文档用例 + `test_cli_needs_fast_exit_codes_drive_the_hook_branch` | 35 passed 0.6 s |
+| B | `parse_paths()` 去掉「带引号就抛 `QuotedPath`」 | `test_quoted_path_raises_instead_of_silently_misclassifying` 1 failed | 35 passed 0.7 s |
+| C | 钩子退回 `--name-only \| grep -qvE '^(docs/\|…'` | `test_hook_no_longer_anchors_on_grepped_paths` 1 failed（静态判据：改回 grep 就红） | 35 passed 0.6 s |
+
+三刀都没有改判据本身去迁就实现 —— A/B/C 各自对应一条**独立**的判据，谁把这条防线拆了都会红。
