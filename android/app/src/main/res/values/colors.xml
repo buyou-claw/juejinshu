@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 票 16：自适应图标的背景色 —— 全工程只有这一处写这个十六进制。
+         mipmap-anydpi-v26/ic_launcher.xml 与 ic_launcher_round.xml 都写 @color/ic_launcher_background，
+         谁都不抄第二遍（「背景色走一个色值来源」）。
+
+         取值 = 界面 token hero-a 的色值（juejinshu/ui/styles.css 日间主题「开始卡」那片深蓝，0b1b3a）：
+         鼠是金色的，深蓝底对比最强，与顶栏 / 关于页同一个色系。
+         analysis/tests/test_apk_brand_version_signing.py 拿 CSS 的 hero-a 与这里对账，
+         改了一边另一边就红 —— 这条就是「同一套视觉」的可执行版本。
+
+         注意：XML 注释里不能出现两个连续的连字符（资源合并器会当场报错），所以这里写 token 名
+         而不写它的 CSS 写法。 -->
+    <color name="ic_launcher_background">#0B1B3A</color>
+
+</resources>

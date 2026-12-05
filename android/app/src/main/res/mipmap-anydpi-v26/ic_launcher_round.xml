@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  票 16 · 圆形遮罩的那一份（`android:roundIcon`）。
+
+  与 `ic_launcher.xml` 的**内容逐层相同**：前景 / 背景 / 单色三层的资源引用一模一样，
+  唯一的区别是系统会拿哪个遮罩去裁。两份分开写是 Android 的约定，不是两套素材。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>

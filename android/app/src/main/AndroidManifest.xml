@@ -3,9 +3,12 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 票 16：图标是那只金色鼠（自适应三层：前景 / 背景 / 单色，见 res/mipmap-anydpi-v26/）。
+         从前这里是系统占位图标（小机器人），装上去手机上认不出是谁。 -->
     <application
         android:label="@string/app_name"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"

@@ -95,7 +95,13 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         ShellLog.init(this);                            // 未捕获异常先落文件，再做别的
-        WebView.setWebContentsDebuggingEnabled(true);   // 设备环接管的前提（只在 debug 壳里）
+        // 调试口只在 debug 壳里开（票 22）：`BuildConfig.DEBUG` 在 release 包里**恒 false**
+        // （AGP 不开 `application-debuggable`），于是签名包连 `webview_devtools_remote_<pid>`
+        // 这条本地抽象 socket 都不挂 —— `chrome://inspect` 与任何 adb 可达的人都接不上。
+        // debug 壳（设备环 / `tablet_lab --apk` / `tablet_journey --embedded`）照旧从这条
+        // socket 接管，`probe_device.py` 也照旧（`docs/05` §12.7 的「两条读数」）。
+        // 别改成常量 `true`：那正是票 22 修的那个口子。
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
 
         web = new WebView(this);
         web.setBackgroundColor(Color.BLACK);

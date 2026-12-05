@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  票 16 · 自适应图标（Android 8.0 / API 26 起；本项目 minSdk 31，所以「只有这一份」就够）。
+
+  三层各是什么：
+    * foreground —— 那只金色鼠（`android/tools/make_launcher_icons.py` 从界面同一张素材生成，
+                    内容全部落在中心 66dp 的安全圆里）；
+    * background —— 深蓝纯色，**只引 `@color/ic_launcher_background`**，不在这里写十六进制；
+    * monochrome —— Android 13+ 主题图标用的单色层（系统整体染色），同一只鼠的 alpha 剪影。
+
+  这是「方角」那一份；圆形遮罩的启动器读 `ic_launcher_round.xml`，两层内容完全一样。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
