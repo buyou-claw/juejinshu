@@ -171,17 +171,21 @@ def test_bar_counts_follow_the_aggregation_rule(ctx):
     """
     open_session(ctx, hide_date=False)
     session = live.current_session(ctx)
-    revealed = session.bars
+    revealed = live._revealed(session)          # 票 19：图上那一段（已揭示 + 左侧上下文）
     assert len(switch(ctx, "1d")["chart"]["bars"]) == len(revealed)
     for period, per_day in BARS_PER_DAY.items():
         got = switch(ctx, period)
         bars, view = got["chart"]["bars"], got["chart"]["view"]
         days = len({_bar_date(bar) for bar in bars})
+        frame = got["chart"]["frame"]
         assert view["index"] == 0, period
         assert view["bars_in_day"] == per_day, period
-        assert days == len(revealed), f"{period} 的交易日数 = 已揭示的日线根数（整段）"
-        assert len(bars) == per_day * (days - 1) + view["index"] + 1, period
-        assert len(bars) <= live.MINUTE_BARS_LIMIT, f"{period} 超出根数上限"
+        # 票 19：图元可能一列盖多根（`frame.every`），交易日数按**覆盖范围**算
+        assert days * frame["every"] >= len(revealed) - 1, \
+            f"{period} 的交易日数 = 已揭示的日线根数（整段）"
+        assert frame["total"] == per_day * (len(revealed) - 1) + view["index"] + 1, period
+        assert frame["total"] <= live.MINUTE_BARS_LIMIT, f"{period} 超出根数上限"
+        assert len(bars) <= live.FRAME_COLUMNS + 2, f"{period} 一帧的图元数超屏宽"
         assert _bar_date(bars[0]) == int(revealed[0].date), f"{period} 起点不是开局第一根"
         assert _bar_date(bars[-1]) == session.bar().date, f"{period} 末根不是游标日"
     weeks = len({_iso_week(bar.date) for bar in revealed})
@@ -193,16 +197,18 @@ def test_bar_counts_follow_the_aggregation_rule(ctx):
 def test_five_minute_keeps_the_whole_left_context(ctx):
     """票面判据 1：切到 5 分钟，游标左侧 ≥ 240 根上下文可往左翻。
 
-    票 01 之后这句话更强了：左侧上下文就是**已揭示的全部**（从开局第一根起），
-    不再有「最近 480 根」这种上限。
+    票 01 之后这句话更强了：左侧上下文就是**图上那一段**（开局第一根起）；
+    票 19 起「图上那一段」= 已揭示 + `CONTEXT_BARS` 根左侧上下文，一帧再按屏宽合并。
+    所以「≥240 根」按 `frame.total`（真根数）算，按图元数算的那一份见 `frame.bars`。
     """
     open_session(ctx, hide_date=False)
     got = switch(ctx, "5m")
     bars = got["chart"]["bars"]
+    frame = got["chart"]["frame"]
     cursor = cursor_date(ctx)
-    assert len(bars) >= 241
-    assert sum(1 for bar in bars if _bar_date(bar) < cursor) >= 240
-    assert _bar_date(bars[0]) == int(live.current_session(ctx).bars[0].date)
+    assert frame["total"] >= 241
+    assert sum(1 for bar in bars if _bar_date(bar) < cursor) * frame["every"] >= 240
+    assert _bar_date(bars[0]) == int(live._revealed(live.current_session(ctx))[0].date)
 
 
 def test_minute_bars_carry_hhmm_and_respect_the_blind_mask(ctx):

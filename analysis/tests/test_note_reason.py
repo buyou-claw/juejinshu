@@ -183,8 +183,13 @@ def test_chart_markers_carry_both_coordinate_sets(tmp_path):
     assert marker["price"] == pytest.approx(PRICE)
     assert session["index"] == 1, "推进过一根之后成交"
     assert marker["index"] == 1, "窗口相对 = 与 session.index / settlement.markers 同一套"
-    assert marker["chart_index"] == trade["index"] == start_index + 1, \
-        "chart.bars 从绝对 0 起（含左侧 warmup），数组下标 = 绝对下标（标注/尺子同一套）"
+    # 票 19：`chart.bars` 是这一帧的图元，`chart_index` 是**它**的下标（界面按
+    # `chart_index - windowInfo().from` 落笔）。判据不猜下标换算：直接验「指到的那根」
+    # 就是成交那一根（价格 = 那一根的收盘），并且落在帧里。
+    bars = snap["chart"]["bars"]
+    assert 0 <= marker["chart_index"] < len(bars)
+    assert bars[marker["chart_index"]]["c"] == pytest.approx(trade["price"])
+    assert snap["chart"]["frame"]["bars"] == len(bars)
     assert marker["reason"] == "" and marker["has_reason"] is False
     assert marker["collapsed"] is True
 

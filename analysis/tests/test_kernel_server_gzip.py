@@ -161,10 +161,16 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #:   多出 `"initial_cash": 100000.0` 这 27 字节。
 #: 两件都是「只增不改」：`bar` 的数值字段与 `account` 其余键一个没动。
 #:
-#: 合并后（12 + 08 都在树上）：271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783，
-#: 实测与这条算得一样；sha256 随内容换（两票各自记的那两个值都已作废，只认这条）。
-GOLDEN_RAW_BYTES = 271783
-GOLDEN_RAW_SHA256 = "8af45d6eadaa864c1b3b1b5ae0e2c41db14888df749ec43fe516d09ad2748f46"
+#: 12 + 08 在树上时是 271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783。
+#:
+#: 票 19（release-1.0）—— **帧窗口**（`chart.frame`）：`chart.bars` 从「已揭示整段」变成
+#: 「这一帧的图元」（一屏最多 `live.FRAME_COLUMNS = 1200` 个，超了按 `every = ceil(根数/1200)`
+#: 合并）。同一份夹具 1902 根 → 951 个图元（`every = 2`），原文 271783 → **142126** 字节。
+#: 这是**唯一**一次让 golden 变小的改动；字段集、精度、`frame` 之外的每个键一个没动
+#: （`test_kernel_api` 的键集断言照旧钉着），`gzip/raw` 比值也仍受下面两道护栏约束。
+#: 合并后（12 + 08 + 19 都在树上）实测就是这条；三票各自记过的旧值全部作废，只认这条。
+GOLDEN_RAW_BYTES = 142126
+GOLDEN_RAW_SHA256 = "830df4cbc016060ac0293c9177ec30f3a7d5d0cb5ff77881fdb93c7b793daebc"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -450,8 +456,15 @@ def test_the_worst_frame_compresses_under_the_gzip_budget_and_ratio(worst):
     """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（实测 0.2766）。"""
     raw = _wire(worst.port, None)
     got = _wire(worst.port, "gzip")
-    assert len(json.loads(raw.text())["chart"]["bars"]) == TOTAL_BARS, \
-        "夹具不是最长训练态：这条用例什么都没测到"
+    bars = json.loads(raw.text())["chart"]["bars"]
+    # 票 19 起 `chart.bars` 是**这一帧的图元**（≤ `FRAME_COLUMNS`，超出按列合并），
+    # 所以判据从「根数 == 夹具根数」改成两条：夹具本身要够长（否则窗口合并根本触发不到），
+    # 且帧里的图元数必须真的被压到预算内（去掉窗口合并就会红）。
+    assert TOTAL_BARS > live.FRAME_COLUMNS, \
+        f"夹具不够长（{TOTAL_BARS} 根 ≤ FRAME_COLUMNS={live.FRAME_COLUMNS}）：这条用例什么都没测到"
+    assert len(bars) <= live.FRAME_COLUMNS, (
+        f"帧窗口失效：{len(bars)} 个图元 > FRAME_COLUMNS={live.FRAME_COLUMNS}"
+        f"（夹具 {TOTAL_BARS} 根）")
     assert got.length <= GZIP_BUDGET_BYTES, (
         f"gzip {got.length} B（{got.length / 1024:.1f} KiB）超过预算 "
         f"{GZIP_BUDGET_BYTES} B（100 KiB）")

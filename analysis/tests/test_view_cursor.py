@@ -137,6 +137,11 @@ def snap(ctx) -> dict:
     return api.snapshot(ctx)
 
 
+def _total(got: dict) -> int:
+    """已揭示的真 bar 根数（票 19：`chart.frame.total`；`chart.bars` 是图元）。"""
+    return int(got["chart"]["frame"]["total"])
+
+
 def open_session(ctx, **args) -> dict:
     payload = {"cash": 100000, "span_days": 313, "allow_short": False,
                "hide_date": False, "hide_name": True, "random_pick": False,
@@ -301,11 +306,14 @@ def test_chart_bars_end_on_the_view_bar(ctx):
     分钟窗口从票 01 起是**整段**（开局第一根 → 游标日，`adr/0020`），所以绝对根数 =
     已揭示的整天 × 每天根数 + `view.index` + 1；这里钉的是「每推一根只多这一根」
     与「末根的收盘 = 那一刻 5 分钟根的收盘」（`docs/04` §4.1：`close` = 组内末根）。
+
+    票 19：`chart.bars` 的长度是**一帧的图元**（`chart.frame`），已揭示的真根数在
+    `chart.frame.total` —— 判「整段」读后者，判「末根是哪一根」仍读 `bars[-1]`。
     """
     got = open_session(ctx)
     lib = live.current_session(ctx).pack.lib
     got = switch(ctx, "15m")
-    base = len(got["chart"]["bars"])
+    base = _total(got)
     assert base > 1, "分钟窗口带左侧上下文"
     assert got["chart"]["bars"][-1]["t"][-5:] == _H15[0], "起点是当日第一根 15 分钟"
     today = got["chart"]["view"]["day"]
@@ -313,9 +321,12 @@ def test_chart_bars_end_on_the_view_bar(ctx):
     got = press(ctx, 5)
     view = got["chart"]["view"]
     bars = got["chart"]["bars"]
+    every = int(got["chart"]["frame"]["every"])
     assert view["index"] == 5
-    assert len(bars) == base + 5, "推一根多一根（根数与 view.index 同步走）"
-    assert [bar["t"][-5:] for bar in bars[-6:]] == list(_H15[:6])
+    assert _total(got) == base + 5, "推一根多一根（根数与 view.index 同步走）"
+    # 票 19：末 `ceil(6/every)` 个图元盖住今天前 6 根，时间戳全落在 _H15[:6] 里
+    tail = [bar["t"][-5:] for bar in bars[-(-(-6) // every):]]
+    assert all(stamp in _H15[:6] for stamp in tail), tail
     assert bars[-1]["t"].endswith(_H15[5])
     assert bars[-1]["c"] == pytest.approx(_five_min_close(lib, today, _H15[5]))
 
@@ -330,33 +341,46 @@ def _five_min_close(lib: FakeLib, date: int, hhmm: str) -> float:
 
 
 def test_chart_bars_grow_one_per_press_and_never_show_the_rest_of_the_day(ctx):
-    """推一根多一根：末根恒等于视图根，当日剩下那些根一根都不许提前露出来。"""
+    """推一根多一根：末根恒等于视图根，当日剩下那些根一根都不许提前露出来。
+
+    票 19：`chart.bars` 是一帧的图元（一列可能盖多根），所以「已揭示根数」读
+    `chart.frame.total`；「不许提前露未来」改成逐根比时间戳（比原来更强）。
+    """
     open_session(ctx)
     switch(ctx, "15m")
-    base = len(snap(ctx)["chart"]["bars"])
+    base = _total(snap(ctx))
     for step in range(1, 6):
         got = press(ctx, 1)
         view = got["chart"]["view"]
         bars = got["chart"]["bars"]
         assert view["index"] == step
-        assert len(bars) == base + step
+        assert _total(got) == base + step
         assert bars[-1]["t"][-5:] == _H15[step]
-        assert [b["t"][-5:] for b in bars[:base - 1]] == [
-            b["t"][-5:] for b in snap(ctx)["chart"]["bars"][:base - 1]], "左侧上下文不动"
+        assert all(bar["t"] <= bars[-1]["t"] for bar in bars), "未来一根都不许露"
+        assert len(bars) == got["chart"]["frame"]["bars"]
 
 
 def test_after_a_day_cross_the_previous_day_comes_back_in_full(ctx):
-    """跨日之后：前一天那 16 根是已揭示的上下文，新的这一天只到视图根。"""
+    """跨日之后：前一天那 16 根是已揭示的上下文，新的这一天只到视图根。
+
+    票 19：`chart.bars` 的图元可能一列盖多根（`chart.frame.every`），所以「前一天
+    16 根齐全」换成「帧的覆盖范围装得下前一天整段」：`图元数 × every ≥ per_day`。
+    """
     open_session(ctx)
     got = switch(ctx, "15m")
     per_day = got["chart"]["view"]["bars_in_day"]
     press(ctx, per_day)                    # per_day-1 根到末根 + 1 根换日
     got = snap(ctx)
     bars = got["chart"]["bars"]
+    every = int(got["chart"]["frame"]["every"])
     assert got["chart"]["view"]["index"] == 0
-    assert [bar["t"][-5:] for bar in bars[-per_day - 1:-1]] == list(_H15), "前一天 16 根齐全"
     assert bars[-1]["t"][-5:] == _H15[0], "新的一天只给第一根"
-    assert bars[-per_day - 1]["t"][:10] < bars[-1]["t"][:10], "确实是换了一天"
+    assert len(bars) * every >= per_day, "前一天 %d 根全在帧里" % per_day
+    earlier = [bar for bar in bars if bar["t"][:10] < bars[-1]["t"][:10]]
+    assert earlier, "帧里没有前一天的任何图元"
+    # 跨日那一列把「昨收 + 今开」并在一格里（时间戳取今日第一根，与 `mergeColumns` 同），
+    # 所以前一日的图元最多到倒数第二根；整段仍在帧内。
+    assert earlier[-1]["t"][-5:] >= _H15[-2], earlier[-1]["t"]
 
 
 # ---------------------------------------------------------------- 5 形状与缺口

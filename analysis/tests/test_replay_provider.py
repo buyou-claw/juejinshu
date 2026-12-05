@@ -137,7 +137,9 @@ def test_playing_stops_at_the_end_and_never_advances_past_it(ctx):
     assert got["session"]["playing"] is False, "到期自动暂停"
     assert got["session"]["index"] == got["session"]["total"] - 1
     session = live.current_session(ctx)
-    assert len(got["chart"]["bars"]) == session.cursor + 1, "快照里只有已揭示的 bar"
+    # 票 19：已揭示的真根数在 `chart.frame.total`（`chart.bars` 是一帧的图元）
+    assert got["chart"]["frame"]["total"] == min(
+        session.cursor + 1, got["session"]["index"] + 1 + live.CONTEXT_BARS)
     assert session.cursor == session.stop_index, "游标停在窗口终点，没有越到未来"
 
 
@@ -172,7 +174,11 @@ def test_chart_zoom_keeps_the_thirty_bar_floor_and_the_revealed_ceiling(ctx):
 
 
 def test_chart_zoom_never_exposes_future_bars(ctx):
-    """判据 5：`chart.bars.length == 已揭示根数`，且 `zoom.visible <= chart.bars.length`。"""
+    """判据 5：`chart.frame.total == 已揭示根数`，且 `zoom.visible <= frame.total`（票 19）。
+
+    `chart.bars` 从票 19 起是一帧的图元（`chart.frame`：一屏最多 `live.FRAME_COLUMNS`
+    个，超了按屏幕列合并），已揭示的真根数读 `chart.frame.total`。
+    """
     got = open_session(ctx, span_days=40)
     for _ in range(6):
         bridge.dispatch(ctx, "replay.next", {})
@@ -180,9 +186,11 @@ def test_chart_zoom_never_exposes_future_bars(ctx):
     got = snap(ctx)
     session = live.current_session(ctx)
     zoom = got["chart"]["zoom"]
-    assert len(got["chart"]["bars"]) == session.cursor + 1
-    assert zoom["total"] == len(got["chart"]["bars"])
-    assert zoom["visible"] <= len(got["chart"]["bars"])
+    frame = got["chart"]["frame"]
+    assert frame["total"] == min(session.cursor + 1,
+                                 got["session"]["index"] + 1 + live.CONTEXT_BARS)
+    assert zoom["total"] == frame["total"]
+    assert zoom["visible"] <= frame["total"]
     assert all(bar["t"] == "" for bar in got["chart"]["bars"])
 
 
