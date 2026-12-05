@@ -1865,11 +1865,19 @@ def step_trade_exrights(g: Gate) -> str:
 
     判据（票面三条 + `docs/04` §2）：状态条的 `change_pct` 是 +2.50% 而不是 −48.75%；
     除权日四向各下一笔都成交（开空不再被判跌停）；持仓跨过除权日的权益与真实收益率一致。
+
+    **环境隔离（票 12 补）**：这一步自己造夹具库、自己起宿主，所以必须把「读哪个数据源」的
+    环境变量一起摘干净 —— `adr/0017` §6 第 1/3 条是「`JJS_PACK` 有值就以包为准」，外层如果是
+    包模式（`JJS_PACK=full-1.0.0.jjspack`），这一步会读到 **3,789 只真包**、窗口 313 根而不是夹具的
+    278 根（实测 `session.total：期望 278，实际 313`）。`YF_RESOURCE_LIB` 是 v1 的旧名字、在
+    `paths.resource_lib_candidates()` 里**排在 `JJS_RESOURCE_LIB` 前面**，一并摘掉。
+    断言一个字没放宽：判的仍是同一份夹具上的除权日。
     """
     lib = exrights_lib.build(g.root.parent / (g.root.name + "-exrights-lib"))
     root = g.root.parent / (g.root.name + "-exrights-run")
     with uiapp.App(root=root, resource_lib=lib, seed=g.seed, window_size=(1440, 900),
-                   timeout=120.0, keep=g.app.keep) as app:
+                   timeout=120.0, keep=g.app.keep,
+                   env={"JJS_PACK": "", "YF_RESOURCE_LIB": ""}) as app:
         if not _home_ready(app, 120):                     # 起不来时才读现场（不提前读 DOM）
             raise StepFail("除权日夹具：120s 内首页没就绪（data.summary=%r，日志尾：%r）"
                            % (txt(app, "data.summary") if app.exists("data.summary") else "",
