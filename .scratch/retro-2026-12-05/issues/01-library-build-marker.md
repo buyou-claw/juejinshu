@@ -73,3 +73,25 @@ $py tools\patch_roundtrip.py export --out %TEMP%\jjs-break-marker.patch --path a
 **已知偏差**：`--lane fast` 在本机满载（三条车道并行）实测 **225.7 s**，与 `docs/05` §2 表里的
 100 s 不是一回事 —— 那是并行争用的读数，不是这张票带来的量（这张票新增 3 个用例文件、`fast` 里多约 8 s）。
 `docs/05` 表里的读数按 AGENTS「表里的数字只在收口提交里更新一次」留给收口那趟。
+
+## 合并后补测（集成分支 tip 已并入，HEAD `7449d03`）
+
+```
+$py -m pytest analysis/tests/test_build_marker.py analysis/tests/test_build_marker_lanes.py \
+        analysis/tests/test_build_marker_tools.py -q
+→ 34 passed / 9.04 s（合并后重跑，工作树干净 dirty=0）
+
+$py analysis\gate.py --lane teeth
+→ exit=0  verdict=green  336 passed / 0 failed  24.8 s（selfcheck 5.2 s + 19.5 s）HEAD=7449d03
+
+$py analysis\gate.py --lane docs
+→ exit=0  verdict=green  2.9 s  HEAD=7449d03
+
+# 合并门（.githooks/pre-merge-commit 按改动面选到 docs,fast）
+→ docs exit=0 3.3 s；fast 1970 passed / 0 failed / 5 skipped  246.5 s（HEAD=78f21f4）
+```
+
+**没动的两处（交代清楚，免得下一次考古）**：`tools/scan_lib.py`、`tools/pack_build.py` 一行没改
+—— 它们是只读的（`open_db(writable=False)`；`pack_build` 写的是 `--out` 的包），用例
+`test_scan_lib_does_not_register_a_marker` / `test_pack_build_does_not_register_a_marker`
+钉住「跑完之后状态目录是空的」。两个文件里**也没有**导入 `build_marker`：没有入口就没有标记。
