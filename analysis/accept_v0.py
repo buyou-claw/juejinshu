@@ -47,6 +47,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import juejinshu
+from analysis import build_marker  # noqa: E402  资源库「施工中」标记（票 01）
 from analysis import cdp, uiapp  # noqa: E402
 from analysis import exrights_lib  # noqa: E402
 from juejinshu.core import format as fmt  # noqa: E402
@@ -2207,6 +2208,17 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     """
     resolved_seed = int(seed) if seed is not None else random.SystemRandom().randint(1, 2 ** 31 - 1)
     lib = resolve_resource_lib(resource_lib)
+    if not build_marker.ensure_idle(title, lib):
+        # 库在被重写（回填 / 清洗 / 重建索引）：这一趟**一步都不跑**，退 2（票 01）。
+        # 判定与文案只有一处（`build_marker.ensure_idle`），`gate.py` 用的是同一个函数。
+        # **不写报告**：盘上那份 `accept_v0.json` 是发布证据之一，留一份「被挡住」的进去
+        # 会被当一次结论读 —— 而被挡住的一趟本来就不是结论。
+        return 2, {
+            "ok": False, "verdict": "env", "version": juejinshu.version(),
+            "resource_lib": str(lib), "seed": resolved_seed, "steps": [],
+            "env_reason": "库在施工（资源库正在被重写，一步都没跑）",
+            "coverage": {"covered": [], "missing": list(ALL_KEYS)},
+        }
     started_at = datetime.now().astimezone()
     started = time.perf_counter()
     root = Path(tempfile.mkdtemp(prefix="jjs-accept-"))
