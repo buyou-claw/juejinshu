@@ -496,17 +496,24 @@ def _cmd_mark_ruler(ctx: Any, args: dict[str, Any]) -> None:
 
 
 def _ruler_payload(ctx: Any, frame: Frame | None = None) -> dict[str, Any] | None:
-    """`chart.ruler`：`measure()` 的结果，下标换回**图元**（票 19）。
+    """`chart.ruler`：`measure()` 的结果，下标换回**图元**（票 19；换算口径票 21 收口）。
 
     两个点都在帧里才换算（`bar1/bar2/index1/index2` 一起换，`bars`/`trading_days` 那份
     **真 bar 距离**不动）；有一个不在帧里就原样给 —— 与「用户把窗口拖走了」同一处理，
     界面画不到窗口外的那一头，读数仍是这次的量度。
+
+    票 21 删掉了原来那句 `frame.every == 1 and not frame.from_index` 的短路：
+    `from == 0` 只说明「帧首 = 段首」，而 `at()` 要减掉的还有 `base`（1d 的左侧上下文
+    裁掉之后非 0）。短路留着的话，`base != 0` 时尺子把**真下标**当图元下标发出去，
+    `chart.js` 就按 1 700 多列去摆线（`test_menu_ui` 那条 `1764 == 241` 的红）。
+    换算只有 `Frame.at()` 一处：它本来就是恒等映射的兜底（`every == 1`/`from == 0`/`base == 0`），
+    少一个手写的短路条件，就少一处「判据和映射各说一套」。
     """
     got = getattr(ctx, RULER_ATTR, None)
     if not got:
         return None
     payload = dict(got)
-    if frame is None or frame.every == 1 and not frame.from_index:
+    if frame is None:
         return payload
     first, second = frame.at(payload.get("bar1")), frame.at(payload.get("bar2"))
     if first is None or second is None:
@@ -716,7 +723,10 @@ def _current_bars(ctx: Any) -> tuple[list[Any], str]:
         return [], period
     bars = _chart_bars(ctx, session, period)
     zoom = session.zoom_view(len(bars))
-    frame = _frame(bars, zoom["visible"], period)
+    # 票 21：`base` 与 `_chart_section()` 那一个必须同源 —— 这里只拿 `frame.bars`（图元）去
+    # 反查日期，但少传 `base` 就等于再造一张「换算表」，下一个用它的人一定会踩（`at()` 会
+    # 把段内位置当绝对下标）。表只有一张，参数也只有一处默认值。
+    frame = _frame(bars, zoom["visible"], period, _base_of(session, bars, period))
     return frame.bars, period
 
 
@@ -878,8 +888,15 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
     * 训练中（`hide_date`）不把真日期发给界面：双盲漏日期等于直接告诉受训者今天是哪天
       （`docs/04` §10 的遮罩名单同一条规矩）。
 
-    票 19：反查出来的下标是**真 bar** 的，发给界面前一律过 `frame.at()` 换成图元下标
-    （`chart.js` 只认 `chart.bars` 的下标）；换不出来（不在这一帧里）的顶点按「查不到」算。
+    票 19：反查出来的下标是**这一帧那一段**里的位置，发给界面前一律过 `frame.at()` 换成
+    图元下标（`chart.js` 只认 `chart.bars` 的下标）；换不出来（不在这一帧里）的顶点按
+    「查不到」算。
+
+    票 21：`at()` 收的是**会话绝对下标**（它要减 `base`），而 `enumerate(bars)` 数的是段内
+    位置 —— 所以先补 `index + frame.base`。1d 的左侧上下文裁过之后 `base` 非 0，漏掉它
+    这里一整张表都换不出来：所有画线 `index=null` / `visible=false`，图上一条都不画
+    （`test_draw_ui` 那条「图上只画出 0 条」的红）。分钟 / 周 / 月的 `base` 恒 0，两套下标
+    在那里本来就相等。
     """
     items = _visible_rows(ctx)
     total = len(items)
@@ -900,7 +917,7 @@ def _resolve_drawings(ctx: Any, bars: Sequence[Any], period: str,
     by_stamp: dict[int, int] = {}
     by_group: dict[Any, int] = {}
     for index, bar in enumerate(bars or ()):
-        position = frame.at(index) if frame is not None else index
+        position = frame.at(index + frame.base) if frame is not None else index
         if position is None:
             continue
         by_stamp.setdefault(_bar_stamp(bar, period), position)
@@ -1588,10 +1605,12 @@ def _minute_index_of(trade: dict[str, Any], bars: list[Any]) -> int | None:
 def _chart_index_of(trade: dict[str, Any], bars: list[Any], period: str) -> int | None:
     """这一笔成交在**当前周期**的 `chart.bars` 数组里是第几根（画标记用）。
 
+    返回值是**会话绝对下标**（`Frame.at()` 的口径）：
     * 日线：`chart.bars` 是已揭示的日线（含左侧上下文），`trades[].index` 是**会话下标**
       （绝对）—— 票 19 起这个下标要经 `Frame.at()` 换算成图元下标（那里统一减 `base`），
       所以这里原样返回，只在负值时给 `None`；
-    * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`；
+    * 周/月：聚合根的 `date` = 组内最后一个交易日，找第一根 `date >= 成交日`（聚合段与
+      会话同空间，且这几档 `Frame.base` 恒 0，段内位置就是绝对下标）；
     * 分钟：按（日期, 时间）定位（票 03 起不再恒 `None`）——
       `trades[].bar_time` 是下单时视图游标那根的 `HHMM`，见 `_minute_index_of`。
     """
@@ -1789,9 +1808,19 @@ class Frame:
         return len(self.bars) - 1 - back
 
     def payload(self) -> dict[str, int]:
-        """`chart.frame`（只增字段）：图元 ↔ 真 bar 的换算表。"""
+        """`chart.frame`（只增字段）：图元 ↔ 真 bar 的换算表。
+
+        票 21 **只增**一个 `base`：`from` / `total` / `bars` 都在「这一帧那一段」里数，
+        `base` 才是这一段 [0] 在**会话绝对下标**（`session.bars` / `trades[].index` /
+        `chart.ruler` 落盘那份）里的位置。1d 的左侧上下文被 `CONTEXT_BARS` 裁掉之后它才
+        非 0，分钟 / 周 / 月恒 0。
+
+        没有它这张表**换算不全**：`from == 0` 只说明「帧首 = 段首」，不说明「段首 = 第 0 根
+        真 bar」。票 19 的 `_ruler_payload` 正是把这两个不等价的事当成一件，于是 1d 里尺子
+        把**真下标**当图元下标发出去（1764 而不是 241）。
+        """
         return {"from": self.from_index, "every": self.every,
-                "bars": len(self.bars), "total": self.total}
+                "bars": len(self.bars), "total": self.total, "base": self.base}
 
     def real(self, index: Any) -> int | None:
         """图元下标 → 它**末根**的真 bar 下标（`at()` 的逆；越界给 `None`）。

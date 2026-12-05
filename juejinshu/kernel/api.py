@@ -138,11 +138,9 @@ def snapshot(ctx: KernelContext) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- 序列化前的瘦身（tablet-p1 票 02）
-#: 图形数据的小数位上限。只作用于 `chart.bars[].o/h/l/c/v` 与 `chart.indicators.*`；
-#: `account` / `trades` / `settlement` / `settings` / `session` 一个字节都不动（口径照 `docs/04`）。
+#: **派生曲线**（`chart.indicators.*`）的传输小数位上限。票 21 起只管这一处：
+#: `chart.bars[].o/h/l/c/v` 是**行情数值**，一律全精度发出去（见 `slim()` 的说明）。
 CHART_DECIMALS = 3
-#: `chart.bars[]` 行里要收敛的五个价位键（`t` 是时间戳，`docs/03` §7）
-BAR_VALUE_KEYS = ("o", "h", "l", "c", "v")
 
 
 def _chart_number(value: float, digits: int = CHART_DECIMALS) -> float:
@@ -166,39 +164,32 @@ def _slim_value(value: Any) -> Any:
     return value
 
 
-def _slim_bar(row: dict[str, Any]) -> dict[str, Any]:
-    """一行 `chart.bars`：只收敛那五个价位键，`t` 与将来加的键原样带过。"""
-    out = dict(row)
-    for key in BAR_VALUE_KEYS:
-        got = out.get(key)
-        if isinstance(got, float):
-            out[key] = _chart_number(got)
-    return out
-
-
 def slim(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """**序列化前的纯函数**：收敛 `chart` 里两处图形数据的小数位（`tablet-p1` 票 02）。
+    """**序列化前的纯函数**：只收敛 `chart.indicators.*` 的小数位（`tablet-p1` 票 02；票 21 收窄）。
 
-    为什么在组装之后、序列化之前：
+    票 21 把 `chart.bars[].o/h/l/c/v` **从这条路上拿掉了**。原因是口径不是体积：柱子的
+    `c` 就是成交价的来源，它一被按显示精度取整，同一根在图上（3.051）和账上
+    （3.0506341312481666）就是两个数 —— 用户点一根 K 线按默认价买入，成交价与那根的收盘
+    对不上（`test_minute_marker_ui` 那条红）。口径一句话：**数值全精度，只有文本按
+    `core/format.py` 取位**；传输层的取整只能落在「不参与任何数值判据的派生曲线」上。
 
-    * `domain` / `providers` 的返回值是**口径真值**（`docs/04` 的价位与指标），精度收敛只
-      属于「传输」这一层 —— 放在这里，`domain` 层单测的期望值一行都不用改；
-    * 只碰 `chart.bars[].o/h/l/c/v` 与 `chart.indicators.*`；其余分区（账目、成交、结算、
-      设置、会话）与 `chart` 的其它键**原样引用**（4 Hz 每帧都跑，不深拷贝不搬账目）；
-    * 纯函数：不就地改入参，返回新 dict（同一份快照再序列化还是原值）。
+    为什么指标还能收敛：`chart.indicators.*` 是**画线用的采样点**（一列一个读数），没有
+    任何成交 / 账目 / 判据从它取值；而日线最坏帧把指标也放成全精度会多出 ~50 KiB raw、
+    gzip 顶到 98.6 KiB（`test_snapshot_budget` 的夹具实测），400 KiB / 100 KiB 的硬指标就只剩
+    1.4 KiB 余量。这一处取舍写在 `docs/03` §4 与 §7，改它要连带改那份预算。
+
+    其余分区（账目、成交、结算、设置、会话）与 `chart` 的其它键**原样引用**
+    （4 Hz 每帧都跑，不深拷贝不搬账目）；纯函数：不就地改入参，返回新 dict。
 
     为什么不改 provider 的返回值：`live._bar_row()` / `indicators.compute()` 是双盲口径的
     唯一真值来源，也是「指标末值 == 只喂已揭示 bars 现算」那条判据的对照物；在那里取整
-    等于把口径改成了约数。
+    等于把口径改成了约数。要走传输这一层，也只能走「不改变数值语义」的那部分。
     """
     chart = snapshot.get("chart")
     if not isinstance(chart, dict):
         return snapshot
     out = dict(snapshot)
     trimmed = dict(chart)
-    bars = chart.get("bars")
-    if isinstance(bars, list):
-        trimmed["bars"] = [_slim_bar(row) if isinstance(row, dict) else row for row in bars]
     if "indicators" in chart:
         trimmed["indicators"] = _slim_value(chart["indicators"])
     out["chart"] = trimmed

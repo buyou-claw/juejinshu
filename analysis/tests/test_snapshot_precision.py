@@ -1,16 +1,19 @@
 # -*- coding: utf-8 -*-
-"""票 02 · 快照浮点收敛（`tablet-p1`）：图形数据 ≤3 位小数，其余分区一个字节都不动。
+"""票 02 · 快照浮点收敛（`tablet-p1`）：**派生曲线** ≤3 位小数，其余一个字节都不动。
 
-判据（`.scratch/tablet-p1/issues/02-快照浮点收敛.md` 的六条）：
+票 21 把 `chart.bars[].o/h/l/c/v` 从这条收敛里拿掉了（数值全精度，只有文本按
+`core/format.py` 取位）—— 所以本文件现在钉的是：柱子线上 == provider 原值、指标仍 ≤3 位。
 
-1. `chart.bars[*].o/h/l/c/v` 的**响应文本**里小数位 ≤3（允许整数）；
-2. `chart.indicators` 下所有数值同样 ≤3 位；
+判据（`.scratch/tablet-p1/issues/02-快照浮点收敛.md` 的六条，票 21 改第 1/2 条）：
+
+1. `chart.bars[*].o/h/l/c/v` 的**响应文本** == 组装结果（一位都不许少，票 21）；
+2. `chart.indicators` 下所有数值 ≤3 位（票 02 原样）；
 3. `account` / `trades` / `settlement` / `settings` / `session` 与瘦身前逐字段相等
    （数字按字面相等：两份都是 `json.dumps` 的 `repr`，一个字节都不许动）；
 4. 整数体量不写成多余小数位（`1000.0` 可以，`1000.000` / `1000.00` 不行）；
 5. 最坏情况（跨度填满资源库、MA + MACD）raw ≤400 KiB；
 6. 走的是「序列化前的纯函数」：`api.snapshot()`（provider 原值）仍是长浮点，只有线上字节收敛
-   —— 于是 `domain` 层单测的期望值一行都不用改。
+   —— 于是 `domain` 层单测的期望值一行都不用改（票 21 之后这句只对指标成立，柱子线上就是原值）。
 
 量尺只有一条：**真内核的线上字节**。这里起 `server.KernelServer`（同进程、不起浏览器），
 按「一个 `Accept-Encoding` 头都不带」拉 `/api/snapshot` —— 与
@@ -64,9 +67,10 @@ SEED = 20260101
 CODE = "sh600000"
 #: 最坏情况的 raw 预算（`spec.md`：最坏 ≤400 KiB 原始）
 RAW_BUDGET_BYTES = 400 * 1024
-#: 规格里的估算：3 位小数后约 48.7%（745 → 363 KiB）。实测按 0.60 留余量；
-#: 只增不减就是回退（这条同时挡住「瘦身悄悄失效」）。
-SIZE_RATIO_LIMIT = 0.60
+#: 规格里的估算：3 位小数后约 48.7%（745 → 363 KiB）。票 21 之前实测 0.36 上下，按 0.60 留余量；
+#: 票 21 把柱子从收敛里拿掉之后，这条比值只剩「指标那一段」（实测 64.0%），限值 0.72。
+#: 只增不减就是回退（这条同时挡住「收敛悄悄失效」）。
+SIZE_RATIO_LIMIT = 0.72
 #: 一张快照里只收敛这两处（`spec.md` 的「接口与契约」）
 PROTECTED_SECTIONS = ("account", "trades", "settlement", "settings", "session")
 BAR_KEYS = ("o", "h", "l", "c", "v")
@@ -285,11 +289,15 @@ def worst(tmp_path):
 
 # ---------------------------------------------------------------- 判据 1/2：小数位
 
-def test_provider_values_keep_full_precision_while_the_wire_carries_three(worst):
-    """瘦身只发生在序列化之前：`api.snapshot()` 仍是 provider 原值，线上字节才收敛。
+def test_bars_reach_the_wire_bit_for_bit_while_indicators_stay_rounded(worst):
+    """瘦身只发生在序列化之前，且**只落在派生曲线**上（票 02 立、票 21 收窄）。
 
-    这一条同时钉住判据 6（不改 provider 返回值 / `domain` 单测的期望值不用改）：
-    同一份状态的组装结果里图形数据还是 17 位浮点，而它的线上字节最多 3 位。
+    票 21 之前这条钉的是「图形数据线上 ≤3 位」；现在钉的是更硬的一件事：
+    **`chart.bars[]` 线上与组装结果逐字相等**（一位都不许少），`chart.indicators.*` 仍 ≤3。
+    为什么必须这样：柱子的 `c` 就是成交价的来源，一取整，「图上那根」与「账上那笔」就是
+    两个数（`test_minute_marker_ui` 的 3.0506341312481666 ≠ 3.051）。口径见 `docs/03` §4。
+
+    这一条同时钉住判据 6（不改 provider 返回值 / `domain` 单测的期望值不用改）。
     """
     local = _doc(json.dumps(api.snapshot(worst.ctx), ensure_ascii=False))
     assert _max_token_decimals(_graphic_tokens(local)) > DECIMALS, \
@@ -297,16 +305,22 @@ def test_provider_values_keep_full_precision_while_the_wire_carries_three(worst)
 
     text, _length = worst.wire()
     wire = _doc(text)
-    assert _max_token_decimals(_graphic_tokens(wire)) <= DECIMALS, (
-        f"线上字节的图形数据仍有 {_max_token_decimals(_graphic_tokens(wire))} 位小数"
-        f"（组装层 {_max_token_decimals(_graphic_tokens(local))} 位）")
+    for key in BAR_KEYS:
+        assert [row[key] for row in wire["chart"]["bars"]] == \
+               [row[key] for row in local["chart"]["bars"]], (
+            f"`chart.bars[].{key}` 在线上被改过：组装层与线上不是同一份数（票 21："
+            f"数值全精度，只有文本按 `core/format.py` 取位）")
+    indicator_tokens = [token for _path, token in _number_tokens(wire["chart"]["indicators"])]
+    assert _max_token_decimals(indicator_tokens) <= DECIMALS, (
+        f"线上指标仍有 {_max_token_decimals(indicator_tokens)} 位小数")
 
 
-def test_bar_ohlcv_tokens_carry_at_most_three_decimals(worst):
-    """`chart.bars[*].o/h/l/c/v`：JSON 文本里小数位 ≤3（允许整数）。
+def test_bar_ohlcv_tokens_are_the_provider_value_verbatim(worst):
+    """`chart.bars[*].o/h/l/c/v`：线上 token 就是 provider 那一个 float（不取整、不改写）。
 
     票 19：`chart.bars` 是一帧的图元（一列最多盖 `chart.frame.every` 根），
     所以「画面上的根数」读 `chart.frame.total`，`len(rows)` 读的是图元个数。
+    票 21：图元里的价位全精度 —— 判据从「小数位 ≤3」换成「线上 == provider 原值」。
     """
     text, _length = worst.wire()
     chart = _doc(text)["chart"]
@@ -318,17 +332,19 @@ def test_bar_ohlcv_tokens_carry_at_most_three_decimals(worst):
         [bar.close for bar in live.current_session(worst.ctx).bars], ensure_ascii=False)
     ) > DECIMALS, "夹具的收盘价本来就是短的：这条用例什么都没测到"
 
-    bad: list[tuple[str, str]] = []
-    for row in rows:
+    local = _doc(json.dumps(api.snapshot(worst.ctx), ensure_ascii=False))["chart"]["bars"]
+    for index, row in enumerate(rows):
         assert sorted(row) == ["c", "h", "l", "o", "t", "v"], "快照字段形状不许变"
         for key in BAR_KEYS:
-            if _decimals(row[key]) > DECIMALS:
-                bad.append((key, row[key]))
-    assert not bad, f"{len(bad)} 个 bars 数值超过 {DECIMALS} 位小数：{bad[:5]}"
+            assert row[key] == local[index][key], (
+                f"第 {index} 个图元的 {key} 被改写了：线上 {row[key]!r}、"
+                f"组装层 {local[index][key]!r}")
 
     typed = json.loads(text)["chart"]["bars"]        # 类型单独判：小数位只认 token
     assert all(isinstance(row[key], (int, float)) for row in typed for key in BAR_KEYS), \
         "图形数据的类型变成了字符串：字段类型不许变"
+    assert _max_decimals(json.dumps([row["c"] for row in typed])) > DECIMALS, \
+        "线上收盘价又变回短小数了：`slim()` 是不是把柱子又收回去了？"
 
 
 def test_indicator_numbers_carry_at_most_three_decimals(worst):
@@ -423,9 +439,13 @@ def test_worst_case_raw_bytes_stay_within_the_budget(worst):
     assert length <= RAW_BUDGET_BYTES, (
         f"最坏情况 raw {length} B（{length / 1024:.1f} KiB）超过预算 "
         f"{RAW_BUDGET_BYTES} B（400 KiB）")
+    # 票 21：柱子不再走收敛，这条比值量的是**指标那一段**省下来的字节
+    # （收敛前 = 全精度柱子 + 全精度指标；收敛后 = 全精度柱子 + 3 位指标）。
+    # 实测 189474 / 295835 = 64.0%，限值放到 72%（=「指标收敛至少省 28%」）。
+    # 它仍然有牙齿：把 `slim()` 整条删掉 → 比值 100%，这里当场红。
     assert length <= before * SIZE_RATIO_LIMIT, (
         f"只从 {before} B 收到 {length} B（{length / before:.1%}），"
-        f"没到规格估算的量级（≤{SIZE_RATIO_LIMIT:.0%}）")
+        f"没到实测的量级（≤{SIZE_RATIO_LIMIT:.0%}：指标收敛那一段还在不在？）")
 
 
 # ---------------------------------------------------------------- 报告（不在 pytest 里跑）

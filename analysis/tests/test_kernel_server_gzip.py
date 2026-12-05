@@ -87,10 +87,14 @@ WINDOW_DAYS = 1780
 TOTAL_BARS = WINDOW_DAYS + blind.WARMUP + 1
 #: gzip 后的绝对预算（`spec.md`：最坏 ≤100 KiB）
 GZIP_BUDGET_BYTES = 100 * 1024
-#: 同帧 `gzip / raw` 的护栏（实测 0.2719；只增不减就是回退）
-SAME_FRAME_RATIO_LIMIT = 0.30
-#: 对「收敛前 raw」的护栏（`spec.md` 的 12.1%，票面的 0.20 指的就是它；实测 0.1279）
-PRESLIM_RATIO_LIMIT = 0.20
+#: 同帧 `gzip / raw` 的护栏（票 02 实测 0.2719、票 19 0.2766、**票 21 实测 0.3418**；只增不减就是回退）
+#: 票 21 之后 `chart.bars` 是全精度的十进制尾巴，压缩率天然差一截（同一份文本里可压缩的
+#: 重复模式变少了）—— 这是「数值全精度」的代价，不是压缩这条路被动了。
+SAME_FRAME_RATIO_LIMIT = 0.36
+#: 对「收敛前 raw」的护栏（`spec.md` 的 12.1%，票面的 0.20 指的就是它；票 02 实测 0.1279，
+#: **票 21 实测 0.2186**）。收敛前那份现在 = 全精度 bars + 全精度指标，收敛后只少了指标的
+#: 三位小数 —— 分子（gzip）不变、分母变小，比值自然上去。
+PRESLIM_RATIO_LIMIT = 0.24
 #: 耗时判据：同机 20 次采样、p95 增量（票面第 6 条）
 LATENCY_SAMPLES = 20
 #: 一个样本里压几次取最小值：这台机上几棵树并行跑 UI 用例，单次读数会被抢占顶到 70 ms，
@@ -179,8 +183,17 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 同一条「只增不改」：`pack_import` 原有的 `formats/magic/format_version/header_bytes/copies/
 #: need_bytes/need_text/root/marker/checks` 一个没动，`chart.*` 一个字没动。
 #: 合并后（12 + 08 + 19 + 13 都在树上）实测就是这条；各自记过的旧值全部作废，只认这条。
-GOLDEN_RAW_BYTES = 142565
-GOLDEN_RAW_SHA256 = "fe42378033189fe9010702bcbfa90560a5f2298c5fbca1d3182aa18ee81639d9"
+#:
+#: 票 21（release-1.0）—— `chart.bars[].o/h/l/c/v` **不再按 3 位小数收敛**（票 02 那条
+#: 传输取整把「图上那根的收盘」和「成交价」拆成了两个数），原文 142565 → **188830** 字节
+#: （+46265：951 个图元的五个价位各多出 8–12 位十进制尾巴），sha256 随内容换。这是
+#: **精度口径**的改动，形状一个键都没动：`chart.bars` 的六个键、`chart.frame` 的四个键
+#: 全在（`frame` 只**增**了 `base`，见 `test_kernel_api`），收敛现在只落在
+#: `chart.indicators.*` 上（派生曲线，不参与任何数值判据）。两条比值护栏按实测同步重定：
+#: 同帧 `gzip/raw` 0.2766 → **0.3418**、对收敛前基线 0.1279 → **0.2186**；两条绝对预算
+#: （raw ≤400 KiB / gzip ≤100 KiB）都没动，实测 raw 188830 B、gzip 64538 B。
+GOLDEN_RAW_BYTES = 188830
+GOLDEN_RAW_SHA256 = "709655921149da9da577263aa3cfa9d1384ca6a0c6f3e774d941c2a0f569df68"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -463,7 +476,7 @@ def test_a_client_that_asks_for_nothing_still_gets_the_bytes_ticket_02_shipped(w
 # ---------------------------------------------------------------- 判据 4：体积与比值
 
 def test_the_worst_frame_compresses_under_the_gzip_budget_and_ratio(worst):
-    """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（实测 0.2766）。"""
+    """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（票 21 实测 0.3418）。"""
     raw = _wire(worst.port, None)
     got = _wire(worst.port, "gzip")
     bars = json.loads(raw.text())["chart"]["bars"]

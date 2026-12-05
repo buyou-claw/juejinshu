@@ -192,7 +192,14 @@ def test_every_period_fits_the_frame_budget(ctx):
         assert len(got["chart"]["bars"]) <= live.FRAME_COLUMNS + 2, \
             f"{period} 的图元数 {len(got['chart']['bars'])} 超屏宽"
     worst = max(rows, key=lambda row: row[1])
-    assert worst[0] == "5m", f"最坏帧应该是 5 分钟档，实际 {worst}"
+    # 票 21：`chart.bars` 全精度之后，5m / 15m / 30m 三个分钟档的**图元数完全相同**（都顶到
+    # `FRAME_COLUMNS`），谁最大只取决于价格和指标落在几位数字上（实测 5m 171.0 / 15m 170.6 /
+    # 30m 173.7 KiB，抖动就有 3 KiB）。所以判据钉的是「最坏帧必须落在图元顶满的那一族分钟档」：
+    # 日 / 周 / 月若成了最坏帧，说明帧窗口没把分钟档压到屏宽 —— 上面那条预算也就形同虚设了。
+    assert periods.is_minute(worst[0]), \
+        f"最坏帧应该是分钟档（图元顶到屏宽的那一族），实际 {worst}"
+    assert worst[3] == max(row[3] for row in rows), \
+        f"最坏帧不是图元最多的那一族（{worst}）：帧窗口失效？"
 
 
 def test_the_budget_guard_has_teeth(ctx, monkeypatch):

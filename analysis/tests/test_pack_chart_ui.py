@@ -29,7 +29,6 @@ import pytest
 from juejinshu.data import filepack
 from juejinshu.data.pack import Bar
 from juejinshu.domain import periods
-from juejinshu.kernel import api
 
 from analysis import uiapp
 
@@ -111,26 +110,34 @@ def pack_path(tmp_path_factory) -> Path:
 
 # ---------------------------------------------------------------- 工具
 
-def _chart3(value: float) -> float:
-    """快照出图前的那一次收敛（`kernel/api.slim`：`chart.bars[].o/h/l/c/v` 到 3 位）。"""
-    got = round(float(value), api.CHART_DECIMALS)
-    return 0.0 if got == 0 else got
+def _pack_cell(packed, period: str, stamp: str, every: int) -> tuple[float, ...] | None:
+    """包里与快照 `t` 同一时间戳那一**列**：按 `every` 根合并（同 `live._merge_cells`）。
 
-
-def _pack_bar(packed, period: str, stamp: str) -> Bar | None:
-    """包里与快照 `t` 同一时间戳的那根（`t` 的两种形状：`YYYY-MM-DD` / `… HH:MM`）。
-
-    先按游标日把包里的序列**裁一遍**再找：训练中切到周/月时，最后一根是「只用
-    `date <= 游标日` 的日线重采样」出来的那根（`docs/04` §4.2 的双盲泄漏点），
-    它的 `date` 是游标日，而整段聚合的那一周写的是周内最后一个交易日。
+    票 19 起 `chart.bars` 是这一帧的**图元**：一列盖 `chart.frame.every` 根真 bar，
+    `o` = 组内首开、`h`/`l` = 极值、`c` = 末收、`v` = 求和（`docs/03` §7）。所以对照物
+    不能只取「那个时间戳的那一根」—— 得取**这一列覆盖的那几根**再按同一规矩合成
+    （分组从末根往前对齐，`every == 1` 时就是那一根本身）。
+    票 21 起柱子全精度（`api.slim()` 不再动它），所以这里是**逐位相等**，不带容差。
     """
     date, _, clock = str(stamp).partition(" ")
     day = int(date.replace("-", ""))
     moment = int(clock.replace(":", "")) if clock else 0
-    for bar in packed.bars(CODE, period, None, date):
+    series = list(packed.bars(CODE, period, None, date))
+    end = None
+    for index, bar in enumerate(series):
         if bar.date == day and bar.time == moment:
-            return bar
-    return None
+            end = index
+    if end is None:
+        return None
+    start = max(0, end - int(every) + 1)
+    group = series[start: end + 1]
+    if not group:
+        return None
+    return (float(group[0].open),
+            max(float(bar.high) for bar in group),
+            min(float(bar.low) for bar in group),
+            float(group[-1].close),
+            sum(float(bar.volume) for bar in group))
 
 
 def _start(app: uiapp.App) -> dict:
@@ -194,13 +201,13 @@ def test_eight_periods_draw_numbers_that_come_from_the_pack(tmp_path, monkeypatc
             assert bars, "%s 图上没有读数（包里有数据，说明读数不是从包来的）" % period
 
             last = bars[-1]
-            want = _pack_bar(packed, period, last["t"])
+            every = max(1, int(chart["frame"]["every"]))
+            want = _pack_cell(packed, period, last["t"], every)
             assert want is not None, "%s 的末根 %r 在包里找不到对应那根" % (period, last["t"])
-            assert (last["o"], last["h"], last["l"], last["c"], last["v"]) == (
-                _chart3(want.open), _chart3(want.high), _chart3(want.low),
-                _chart3(want.close), _chart3(want.volume)), \
-                "%s 的末根与包里那根不是同一根：图上 %r / 包里 %r" % (
-                    period, last, tuple(want))
+            assert (last["o"], last["h"], last["l"], last["c"], last["v"]) == want, \
+                "%s 的末列与包里那 %d 根合出来的不是同一份数：图上 %r / 包里 %r" % (
+                    period, every,
+                    (last["o"], last["h"], last["l"], last["c"], last["v"]), want)
 
         # 每一次切换都还是同一个数据源（没有中途退回目录）
         assert app.snapshot()["data"]["source"] == "pack"
