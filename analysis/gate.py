@@ -1106,6 +1106,10 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
                               skipped=readings["skipped"],
                               failed_ids=readings["failed_ids"],
                               failure_details=readings["failure_details"])
+                # 报告在，它就是权威读数：`exp.py` 的退出 2 只是它自己的三态说法
+                # （「这台机器起不来内核」），门这一侧看到的是**具体哪几个场景**没起来 ——
+                # 那要按红报（票 04 判据：内核起不来 → 快速车道红），不许被环境码吞掉。
+                result["env_reason"] = None
                 if readings["skipped"]:
                     result.update(ok=True, exit=EXIT_OK, env_reason=None)
                     notes.append("冒烟跳过：%s" % readings["skipped_note"])

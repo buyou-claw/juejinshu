@@ -126,9 +126,12 @@ ARTIFACT_RE = re.compile(
 #: 私人绝对路径：盘符与 `home`/`Users` 目录。
 #: 盘符那条不用再看冒号后面是不是 `//`：`http://` 的冒号前面是字母 `p`，已经被
 #: 反向断言挡住；反过来，源码里的盘符加双反斜杠也必须算命中。
+#: **盘符之后一路吃到「像路径的字符」为止**（票 04）：只报出「盘符 + 一个斜杠」三个字符时，
+#: 读报告的人还得自己去那一行找是哪个路径 —— 红的文案要能直接照着处理。
+#: 所以字符类把空白与中英标点/引号都排掉（真路径里不会出现它们）。
 ABS_PATH_RE = re.compile(
     r"""(?x)
-      (?<![A-Za-z0-9_])[A-Za-z]:[\\/]
+      (?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s"'`<>|()（）【】「」，。；：、]*
     | (?<![\w.-])/(?:home|Users)/[A-Za-z0-9._-]+(?:/|$)
     """
 )
@@ -579,6 +582,14 @@ def _self_check() -> int:
         got = bool(hits)
         if got != expected:
             failures.append(f"文本分类错误：{rel} {text!r} 期望 {expected} 实际 {got}")
+
+    # 报出来的**那一整段**要是能照着处理的东西（票 04：红了别只回一个盘符）
+    shown = [match for _line, match in scan_text("见 " + fake_drive + " 里的文件。")]
+    if shown != [fake_drive]:
+        failures.append(f"命中文案不完整：{shown!r} 期望 {[fake_drive]!r}")
+    tail_fix = [match for _line, match in scan_text("路径 " + fake_drive + "）后面跟着标点")]
+    if tail_fix != [fake_drive]:
+        failures.append(f"命中把标点也吃进去了：{tail_fix!r}")
 
     path_cases: list[tuple[str, str, bool]] = [
         ("bars/sh600000.bin.z", KIND_DATA, True),

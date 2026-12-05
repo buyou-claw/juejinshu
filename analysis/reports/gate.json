@@ -1,17 +1,17 @@
 {
  "version": "1.0",
- "lane": "teeth",
+ "lane": "docs,fast",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-12-05T17:34:43+08:00",
- "finished_at": "2026-12-05T17:35:10+08:00",
- "duration_ms": 26264,
+ "started_at": "2026-12-05T17:49:11+08:00",
+ "finished_at": "2026-12-05T17:53:05+08:00",
+ "duration_ms": 233740,
  "git": {
   "branch": "ticket/04-wire-up-fast-checks",
-  "head": "62cde73",
+  "head": "3b0dd82",
   "dirty": "1",
-  "head_after": "62cde73"
+  "head_after": "3b0dd82"
  },
  "stale": false,
  "seed": 20261205,
@@ -31,39 +31,77 @@
  },
  "lanes": [
   {
-   "name": "teeth",
-   "kind": "selfcheck",
+   "name": "docs",
+   "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 4716,
+   "duration_ms": 2353,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "selfcheck",
+   "selector": "docs",
    "report": null,
    "env_reason": null,
-   "output_tail": "[selfcheck] 把 status.price 的期望改成「末根收盘 +1」，门必须变红、退出码 1\n[selfcheck] seed=1 资源库=E:\\ai_project\\trader-pratice\\resource_lib 临时根=C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\jjs-accept-mmvcoqkp\n  ✓ start.entry              521 ms  首页就绪，唯一入口 train.start 可点（资源库就绪 · 正在读取行情清单…）\n  ✓ start.params              75 ms  资金 500000 生效；高级设置可展开（5 项 chip 就位）\n  ✓ start.span               262 ms  跨度 334 个交易日（300–500 自定义，≥300 判据成立）\n  ✓ start.blind              351 ms  双盲两开关独立可关可开（'日期 · 名称' → '名称' → 回来）；做空已开启\n  ✓ shell.route              118 ms  四屏路由：home→settings→home / archive / tools（首页收起 nav.home，设置屏出现）\n  ✓ flow.random_start        340 ms  随机开局 134 ms：跨度 334 交易日、假名 GP97796189、正文无日期/代码\n  ✗ chart.daily               31 ms  status.price：期望 23.76（末根收盘+1，selfcheck 故意改坏），实际 '22.76'（真值 22.76）\n[selfcheck] 红：chart.daily、chart.periods、chart.indicators、trade.four_way、live.position、replay.play、chart.zoom、session.expiry…｜失败 34 步｜覆盖 6/40｜4089 ms｜seed=1｜HEAD=62cde73｜报告 C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\jjs-selfcheck.json\n[selfcheck] 退出码 1，失败 1 步：chart.daily\n[selfcheck] ✓ 门有牙齿：一条断言改坏就红\n"
+   "output_tail": "[ok] 文档与代码对齐（456 条检查）\n"
   },
   {
-   "name": "teeth",
-   "kind": "pytest",
+   "name": "scan",
+   "kind": "scan",
    "ok": true,
    "exit": 0,
-   "duration_ms": 21437,
-   "passed": 394,
+   "duration_ms": 976,
+   "passed": 1,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tests -q --tb=short -m gate and not slow",
+   "selector": "analysis/tools_scan_public.py（465 个文件）",
    "report": null,
    "env_reason": null,
    "failed_ids": [],
-   "output_tail": "........................................................................ [ 18%]\n........................................................................ [ 36%]\n........................................................................ [ 54%]\n........................................................................ [ 73%]\n........................................................................ [ 91%]\n..................................                                       [100%]\n394 passed, 1892 deselected in 20.79s\n"
+   "failure_details": {},
+   "output_tail": "[scan] 仓库：E:\\ai_project\\juejinshu-wt\\t04\n[scan] 扫描文件：465 个（已跟踪 + 未被忽略的新文件）\n[scan] 原始命中：绝对路径 151\n[scan] 已登记豁免：151 处（理由见 --list-policy）\n  - 绝对路径：151 处\n[scan] 未豁免命中：0 处\n[scan] 结论：0 处未豁免（退出 0）\n"
+  },
+  {
+   "name": "smoke",
+   "kind": "smoke",
+   "ok": true,
+   "exit": 0,
+   "duration_ms": 5547,
+   "passed": 7,
+   "failed": 0,
+   "skipped": 0,
+   "errors": 0,
+   "retries": null,
+   "instances": null,
+   "selector": "smoke",
+   "report": "cache/.gate/smoke.json",
+   "env_reason": null,
+   "output_tail": "- 体验自检 · 7 个场景（seed=42） -----------------------------------\n场景      数据                  主题     阶段        结论\nonboard   3789 只               day      idle        PASS  OK  (0.82s)\ntrain     3789 只 / 313 根      day      training    PASS  OK  (0.84s)\nnight     3789 只 / 313 根      night    training    PASS  OK  (0.83s)\npro       3789 只 / 120 根      day      training    PASS  OK  (0.81s)\nlong      3789 只 / 1897 根     day      training    PASS  OK  (0.82s)\nquick     3789 只 / 40 根       day      training    PASS  OK  (0.83s)\nempty     -                     day      idle        PASS  OK  (0.34s)\n- 合计 7/7 通过（5.3 s） -------------------------------------------\n",
+   "failed_ids": [],
+   "failure_details": {}
+  },
+  {
+   "name": "fast",
+   "kind": "pytest",
+   "ok": true,
+   "exit": 0,
+   "duration_ms": 224729,
+   "passed": 2030,
+   "failed": 0,
+   "skipped": 5,
+   "errors": 0,
+   "retries": null,
+   "instances": null,
+   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
+   "report": null,
+   "env_reason": null,
+   "failed_ids": [],
+   "output_tail": "............ [ 17%]\n........................................................................ [ 21%]\n........................................................................ [ 24%]\n........................................................................ [ 28%]\n........................................................................ [ 31%]\n........................................................................ [ 35%]\n........................................................................ [ 38%]\n........................................................................ [ 42%]\n........................................................................ [ 45%]\n........................................................................ [ 49%]\n........................................................................ [ 53%]\n........................................................................ [ 56%]\n........................................................................ [ 60%]\n........................................................................ [ 63%]\n.......................s................................................ [ 67%]\n..................................................................s..... [ 70%]\n.......................................................................s [ 74%]\ns....................................................................... [ 77%]\n........................................................................ [ 81%]\n........................................................................ [ 84%]\n........................................................................ [ 88%]\n........................................................................ [ 91%]\n........................................................................ [ 95%]\n........................................................................ [ 99%]\n...................                                                      [100%]\n2030 passed, 5 skipped, 251 deselected in 223.65s (0:03:43)\n"
   }
  ],
  "failures": [],
@@ -74,6 +112,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "teeth"
+  "lane_env": "docs,fast"
  }
 }
