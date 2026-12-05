@@ -46,13 +46,27 @@ def test_a_line_marked_as_historical_is_skipped(tmp_path, marker):
     assert check_docs.pool_findings(tmp_path, 2632) == []
 
 
+def _artifact(root, pool: int, excluded: int) -> None:
+    """造一份入库生成物（`analysis/pool-counts.json`）—— 第 12 条的真值只认这一份。"""
+    path = root / "analysis"
+    path.mkdir(parents=True, exist_ok=True)
+    items = {"sh%06d" % (600000 + index): "minute_truncated" for index in range(excluded)}
+    (path / "pool-counts.json").write_text(
+        json.dumps({"pool": {"count": pool},
+                    "excluded": {"count": excluded, "items": items}},
+                   ensure_ascii=False), encoding="utf-8")
+
+
 def test_current_pool_size_is_read_from_the_generated_file(tmp_path):
+    """只数只认入库生成物：运行期 `cache/pool.json` 不是真值（票 02）。"""
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "pool.json").write_text(
         json.dumps({"codes": [{"code": "sh600004"}, {"code": "sz000001"}]}, ensure_ascii=False),
         encoding="utf-8")
-    assert check_docs.pool_size(tmp_path) == 2
+    assert check_docs.pool_size(tmp_path) is None, "读不到生成物就是 None（由第 12 条报红指路）"
+    _artifact(tmp_path, pool=3546, excluded=243)
+    assert check_docs.pool_size(tmp_path) == 3546
 
 
 def test_the_real_tree_agrees_with_the_real_pool():
@@ -64,13 +78,8 @@ def test_the_real_tree_agrees_with_the_real_pool():
 
 
 def test_a_wrong_excluded_number_is_a_finding(tmp_path):
-    """「排除 N 只」对着 `pool.json` 的 `excluded` 条数查：它现算不出来，只能读生成物。"""
-    cache = tmp_path / "cache"
-    cache.mkdir()
-    (cache / "pool.json").write_text(
-        json.dumps({"codes": [{"code": "sh600004"}],
-                    "excluded": [{"code": "sh600000"}, {"code": "sz000002"}]},
-                   ensure_ascii=False), encoding="utf-8")
+    """「排除 N 只」对着生成物的 `excluded.count` 查（活库算不出这个数，只认生成物）。"""
+    _artifact(tmp_path, pool=3546, excluded=2)
     _docs(tmp_path, "被排除的 1147 只不是坏了，是分钟不全；\n")
     assert check_docs.pool_excluded(tmp_path) == 2
     assert check_docs.pool_excluded_claims(tmp_path) == [("docs/08-规格.md", 1, 1147)]

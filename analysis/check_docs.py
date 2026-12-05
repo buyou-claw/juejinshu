@@ -25,7 +25,9 @@ python analysis\\check_docs.py          # 全绿退出 0；任何一条对不上
 另加两条卫生检查：T1（会打印的脚本必须把 stdout 设成 utf-8）、仓库卫生（`.tmp/` `cache/`
 `__pycache__` 不进库）。
 第 11 条（`docs/05` §4）：调真门的测试必须带 `slow`，防「快车道悄悄变慢」。
-第 12 条：文档里的池子数字与生成物 `pool.json` 一致（没有生成物就跳过，不制造假红）。
+第 12 条：文档里的池子数字只跟**入库生成物** `analysis/pool-counts.json` 比
+（`tools/pool_build.py` 写，随代码提交）。不读活库、也不读运行期 `cache/pool.json` ——
+「门读环境」正是这一条以前的病（票 02）；生成物不在 / 坏了就**红并指路**，不降级成跳过。
 第 13 条（`docs/agents/issue-tracker.md` 生命周期）：`.scratch/<批次>/` 下 `spec.md` 与
 `issues/` 必须成对出现 —— 只有一半就是「批次入库入了一半」；`.scratch/gate/` 这类运行期
 目录不是批次，两个都没有时这条空转并在输出里说明跳过。
@@ -65,60 +67,82 @@ POOL_CLAIMS = (
     re.compile(r"训练池[^。\n|]{0,14}?([0-9][0-9,]{2,5})\s*只"),
     re.compile(r"当前\s*([0-9][0-9,]{2,5})\s*只"),
 )
-#: 「排除了几只」的说法。它只在 `pool.json` 存在时才查（`excluded` 现算不出来）。
+#: 「排除了几只」的说法。
 POOL_EXCLUDED = re.compile(r"(?:被)?排除的?\s*([0-9][0-9,]{2,5})\s*只")
 POOL_SKIP = ("作废", "粗测", "校正", "对不上", "→")
 
+#: 池子数的**唯一真值**：入库生成物（`tools/pool_build.py` 写、随代码提交）。
+#:
+#: 2026-12-05（票 02）：以前这里读的是运行期 `cache/pool.json`，读不到就 `pool.codes(ResourceLibrary(...))`
+#: 现算活库。1.0.0 回填期池子从 2,632 涨到 3,546，于是第 12 条对**每一棵树**都红，
+#: 全队的提交被它堵住，只能靠「只在这一条上 `--no-verify`」的临时授权过去 —— 门变成了环境。
+#: 现在「这份数对应哪一版库」写在生成物里（`library` 段），库怎么变都不影响门；
+#: 要更新数字就重跑 `python tools\pool_build.py` 并把生成物一起提交（`docs/09` §7）。
+#: **不能**放 `analysis/reports/`：那里 `.gitattributes` 标了 `merge=ours`，并行树合并时会静默取旧那份。
+COUNTS_REL = "analysis/pool-counts.json"
 
-def pool_size(root: Path) -> int | None:
-    """训练池的真实只数：先读生成物 `pool.json`，没有就现算（0.3 s）；资源库不在则 None。
 
-    为什么允许现算：`pool.json` 是运行期生成物（`cache/`，不进库），每个 worktree 第一次跑
-    之前都没有它。只读生成物的话，这条判据在大多数树上会静默跳过 —— 跳过等于没有。
+def pool_counts_path(root: Path) -> Path:
+    """生成物在树里的位置（`root` 是参数而不是模块级 `ROOT`：用例在 `tmp_path` 里造）。"""
+    return Path(root) / COUNTS_REL
+
+
+def _artifact_problem(payload: object) -> str | None:
+    """生成物的形状判据：缺键 / 类型不对 / 自相矛盾 → 一句人能照着修的话。"""
+    if not isinstance(payload, dict):
+        return "%s 的顶层不是 JSON 对象" % COUNTS_REL
+    block = payload.get("pool")
+    if not isinstance(block, dict) or not isinstance(block.get("count"), int):
+        return "%s 缺 `pool.count`（或不是整数）" % COUNTS_REL
+    excluded = payload.get("excluded")
+    if not isinstance(excluded, dict) or not isinstance(excluded.get("count"), int):
+        return "%s 缺 `excluded.count`（或不是整数）" % COUNTS_REL
+    items = excluded.get("items")
+    if isinstance(items, (dict, list)) and len(items) != excluded["count"]:
+        return ("%s 的 `excluded.count`=%d 与清单 %d 条不一致（生成物被手改过？）"
+                % (COUNTS_REL, excluded["count"], len(items)))
+    return None
+
+
+def pool_counts_artifact(root: Path) -> tuple[dict | None, str | None]:
+    """读入库生成物：`(载荷, None)` 或 `(None, 为什么不能用)`。
+
+    「不能用」也要能说清是哪一种 —— 不在、坏了、形状不对的修法各不相同，糊成一句
+    「没有生成物」会把人指错方向。
     """
     import json
 
-    from juejinshu.core import paths
-
-    candidates = [root / "cache" / "pool.json", paths.pool_path()]
-    for path in candidates:
-        try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        codes = payload.get("codes")
-        if isinstance(codes, list):
-            return len(codes)
+    path = pool_counts_path(root)
     try:
-        from analysis.accept_v0 import resolve_resource_lib   # noqa: PLC0415 - 四跳探测的单一真源
-        from juejinshu.data.resource import ResourceLibrary
-        from juejinshu.domain import pool as pool_mod
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, "%s 不在仓库里" % COUNTS_REL
+    except OSError as exc:
+        return None, "%s 读不动（%s）" % (COUNTS_REL, exc)
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
+        return None, "%s 不是合法 JSON（%s）" % (COUNTS_REL, exc)
+    problem = _artifact_problem(payload)
+    if problem:
+        return None, problem
+    return payload, None
 
-        lib = resolve_resource_lib(None)
-        if lib is None:
-            return None
-        return len(pool_mod.codes(ResourceLibrary(lib)))
-    except (Exception, SystemExit):                          # noqa: BLE001 - 没库时那条路会 sys.exit
-        # `resolve_resource_lib` 在四条路都不通时是 `SystemExit`，不是 Exception；
-        # 只捕 Exception 的话，没装资源库的机器上整个 docs 车道会崩、提交钩子会把每次提交拒掉。
-        return None
+
+def pool_size(root: Path) -> int | None:
+    """训练池的只数：**只认入库生成物** `analysis/pool-counts.json`（不在/坏了 → None）。
+
+    不读 `cache/pool.json`、不现算活库：前者是运行期副本（每个 worktree、每个数据根都不同），
+    后者让门跟着资源库的进度红绿。资源库怎么变都不该影响文档门（票 02）。
+    """
+    payload, _problem = pool_counts_artifact(root)
+    return payload["pool"]["count"] if payload is not None else None
 
 
 def pool_excluded(root: Path) -> int | None:
-    """`pool.json` 里被排除的只数；没有生成物就是 None（现算不出来，只能读文件）。"""
-    import json
-
-    from juejinshu.core import paths
-
-    for path in (root / "cache" / "pool.json", paths.pool_path()):
-        try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        excluded = payload.get("excluded")
-        if isinstance(excluded, list):
-            return len(excluded)
-    return None
+    """被排除的只数：同一个生成物的 `excluded.count`；没有生成物就是 None。"""
+    payload, _problem = pool_counts_artifact(root)
+    return payload["excluded"]["count"] if payload is not None else None
 
 
 def pool_claims(root: Path) -> list[tuple[str, int, int]]:
@@ -353,6 +377,55 @@ def scan_gate_calls(text: str) -> tuple[list[str], list[str]]:
 def pool_findings(root: Path, expected: int) -> list[tuple[str, int, int]]:
     """文档里与真实池子数不一致的说法：(相对路径, 行号, 错的那个数)。"""
     return [item for item in pool_claims(root) if item[2] != expected]
+
+
+# --------------------------------------------------------------------------- 第 12 条：池子数只认生成物
+
+# 2026-11-28：`2641` 从票 03 一路写进 `docs/08`，真实是 `2632`；ADR 的校正表也留着旧数。
+# 三处互相矛盾，最后靠评审逐份读文档才发现。数字有唯一真值就该机械查 —— 但真值**不能是环境**：
+# 1.0.0 回填期池子从 2,632 涨到 3,546，凡是「读不到 `pool.json` 就现算活库」的那一版，
+# 第 12 条对每一棵树都红，全队的提交被它堵住（票 02 的来历）。
+#
+# 所以判据落成三句：
+# 1. 真值是**入库的生成物** `analysis/pool-counts.json`（`tools/pool_build.py` 写、随代码提交）；
+# 2. 文档里的「训练池 N 只 / 当前 N 只 / 排除 N 只」只跟它比 —— 资源库怎么变都不影响门；
+# 3. 生成物不在 / 坏了 → 红，并在修法里写清「先跑生成器、再把生成的那份提交」，不降级成跳过。
+
+def check_pool_counts(root: Path) -> None:
+    """第 12 条落地：池子说法与生成物一致；生成物不在就是红（并指路）。"""
+    payload, problem = pool_counts_artifact(root)
+    if payload is None:
+        check("第12条 池子生成物 %s 可用" % COUNTS_REL, False,
+              "%s → 先跑 python tools\\pool_build.py 并把生成的那份提交"
+              "（git add %s）；门只跟这份生成物比，不再现算活库（docs/09 §7）"
+              % (problem, COUNTS_REL))
+        return
+
+    expected_pool = payload["pool"]["count"]
+    claims = pool_claims(root)
+    wrong = pool_findings(root, expected_pool)
+    for rel, line, value in wrong:
+        check(f"第12条 {rel}:{line} 的池子数字 = {expected_pool}", False,
+              f"把这一行的 {value} 改成 {expected_pool}"
+              f"（{COUNTS_REL} 的实数；历史粗测要标「作废/粗测」才跳过）")
+    pool_fix = ("一条池子说法都没扫到，这条防线已经空转（写法变了？）"
+                " → 先确认文档里的口径句，再回来看 POOL_CLAIMS") if not claims else (
+                "%d 处与生成物的池子数 %d 不一致，见上面逐条" % (len(wrong), expected_pool))
+    check(f"第12条 %d 处池子说法都是 {expected_pool} 只" % len(claims),
+          bool(claims) and not wrong, pool_fix)
+
+    # 「排除了几只」同一个生成物：`excluded.count`（生成物里连清单一起落着）。
+    expected_excluded = payload["excluded"]["count"]
+    out_claims = pool_excluded_claims(root)
+    out_wrong = [item for item in out_claims if item[2] != expected_excluded]
+    for rel, line, value in out_wrong:
+        check(f"第12条 {rel}:{line} 的排除数 = {expected_excluded}", False,
+              f"把这一行的 {value} 改成 {expected_excluded}"
+              f"（{COUNTS_REL} 的 `excluded.count`；历史粗测要标「作废/粗测」才跳过）")
+    check(f"第12条 %d 处排除数说法都是 {expected_excluded} 只" % len(out_claims),
+          not out_wrong,
+          "%d 处与生成物的 `excluded.count` 不一致" % len(out_wrong) if out_wrong
+          else "")
 
 
 # --------------------------------------------------------------------------- 第 13 条：批次票据成对
@@ -682,38 +755,9 @@ def main() -> int:
     check("第11条 调真门的 %d 条用例都带 slow" % len(called), bool(called) and not unslow, fix)
 
     # ---- 12 池子数字与生成物一致 -------------------------------------------
-    # 2026-11-28：`2641` 从票 03 一路写进 `docs/08`，真实是 `2632`；ADR 的校正表也留着旧数。
-    # 三处互相矛盾，最后靠评审逐份读文档才发现。数字有唯一真值（`pool.json`），就该机械查。
-    # `pool.json` 是运行期生成物，干净 clone 上还没有 —— 那时这条跳过，不制造假红。
-    expected_pool = pool_size(ROOT)
-    if expected_pool is None:
-        check("第12条 池子数字（无 pool.json，跳过）", True, "")
-    else:
-        claims = pool_claims(ROOT)
-        wrong = pool_findings(ROOT, expected_pool)
-        for rel, line, value in wrong:
-            check(f"第12条 {rel}:{line} 的池子数字 = {expected_pool}", False,
-                  f"把这一行的 {value} 改成 {expected_pool}"
-                  "（`python tools\\pool_build.py` 的实数；历史粗测要标「作废/粗测」才跳过）")
-        pool_fix = ("一条池子说法都没扫到，这条防线已经空转（写法变了？）"
-                    " → 先确认文档里的口径句，再回来看 POOL_CLAIMS") if not claims else (
-                    "%d 处与真实池子数 %d 不一致，见上面逐条" % (len(wrong), expected_pool))
-        check(f"第12条 %d 处池子说法都是 %d 只" % (len(claims), expected_pool),
-              bool(claims) and not wrong, pool_fix)
-
-        # 「排除了几只」只在有 `pool.json` 时查：`excluded` 名单现算不出来。
-        expected_excluded = pool_excluded(ROOT)
-        if expected_excluded is not None:
-            out_claims = pool_excluded_claims(ROOT)
-            out_wrong = [item for item in out_claims if item[2] != expected_excluded]
-            for rel, line, value in out_wrong:
-                check(f"第12条 {rel}:{line} 的排除数 = {expected_excluded}", False,
-                      f"把这一行的 {value} 改成 {expected_excluded}"
-                      "（`pool.json` 的 `excluded` 条数；历史粗测要标「作废/粗测」才跳过）")
-            check(f"第12条 %d 处排除数说法都是 %d 只" % (len(out_claims), expected_excluded),
-                  not out_wrong,
-                  "%d 处与 `pool.json` 的 excluded 条数不一致" % len(out_wrong) if out_wrong
-                  else "")
+    # 真值是入库生成物 `analysis/pool-counts.json`：不读活库、不读 `cache/pool.json`；
+    # 生成物不在就是红并指路。口径与来历见 `check_pool_counts()` 上面那段注释。
+    check_pool_counts(ROOT)
 
     # ---- 13 批次票据：spec.md 与 issues/ 成对出现（issue-tracker 生命周期）------
     # 票据「进行中入库」之后，`git ls-files` 里能看见的合格批次一定是一对：规格 + 票。
