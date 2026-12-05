@@ -104,6 +104,23 @@ def _pct(text: str) -> float:
     return float(body)
 
 
+def _dom_matches_kernel(app: uiapp.App) -> bool:
+    """DOM 那一格与**内核当前的 `account`** 对得上吗（按口径当场复算）。
+
+    只读 `JJS.state.snap` 会漏掉「命令已落地、界面还差一拍」的那一帧（T5）：先比内核
+    真值，等 DOM 追上它，之后读到的才是稳定值。
+    """
+    acc = app.snapshot().get("account") or {}
+    text = _cell(app)
+    if not FORMAT.match(text):
+        return False
+    initial = float(acc.get("initial_cash") or 0.0)
+    want = float(acc.get("equity") or 0.0) - initial
+    pct = (want / initial * 100.0) if initial else 0.0
+    return (abs(_amount(text) - want) <= 0.005
+            and abs(_pct(text) - pct) <= 0.01)
+
+
 # ---------------------------------------------------------------- 空仓 / 格式
 
 
@@ -136,22 +153,18 @@ def test_pnl_is_equity_minus_initial_cash_and_does_not_drift(app):
     assert app.wait_until(
         lambda: int(app.snapshot()["account"]["long"]["qty"]) == 100, timeout=10)
 
-    def _agrees() -> bool:
-        got = _shown(app)
-        if not FORMAT.match(got["text"]):
-            return False
-        want = float(got["equity"]) - float(got["initial"])
-        return (abs(_amount(got["text"]) - want) <= 0.005
-                and abs(_pct(got["text"]) - (want / got["initial"] * 100)) <= 0.01)
-
-    assert app.wait_until(_agrees, timeout=15), \
-        "状态条那个数不是 equity − initial_cash：%r" % (_shown(app),)
+    # 先等界面追上内核（最后一条 `replay.next` 的响应可能比上一帧晚一拍到 DOM）
+    assert app.wait_until(lambda: _dom_matches_kernel(app), timeout=15), \
+        "状态条那个数不是 equity − initial_cash：%r / %r" % (
+            _cell(app), app.snapshot().get("account"))
     before = _shown(app)
     assert before["initial"] == 1_000_000
 
     # 设置里改「初始资金」= 下一局的默认值：本局的分母与账本都不许动
     _cmd(app, "settings.update",
          {"section": "training", "values": {"initial_cash": 50000}})
+    assert app.wait_until(lambda: _dom_matches_kernel(app), timeout=10), \
+        "改设置后状态条与内核对不上：%r" % (_cell(app),)
     assert app.wait_until(
         lambda: abs(float(_shown(app)["initial"]) - 1_000_000) < 1e-9, timeout=10), \
         "局中改设置把本局初始资金带漂了：%r" % (_shown(app),)
@@ -177,6 +190,11 @@ def test_review_shows_the_final_value_equal_to_the_settlement_sheet(app):
     _cmd(app, "train.finish", {"choice": "settle"})
     assert app.wait_until(
         lambda: app.snapshot().get("phase") == "reviewing", timeout=30), "没进复盘态"
+    # 相位先到、路由下一拍才换屏（4 Hz；T5）：等结算屏真的可见再点它的按钮
+    assert app.wait_until(
+        lambda: app.eval_js("document.body.dataset.screen") == "settle", timeout=20), \
+        "结算屏没出来（phase=reviewing 但屏还在 %r）" % app.eval_js(
+            "document.body.dataset.screen")
 
     full = app.snapshot()["settlement"]["full"]
     assert full["account_pnl"] != 0, "这一局没有盈亏，分不出「同值」"
@@ -187,22 +205,26 @@ def test_review_shows_the_final_value_equal_to_the_settlement_sheet(app):
         "回看 K 线没回实战屏"
 
     def _agrees() -> bool:
-        got = _shown(app)
-        if not FORMAT.match(got["text"]):
+        got = _cell(app)
+        if not FORMAT.match(got):
             return False
-        return (abs(_amount(got["text"]) - float(full["account_pnl"])) <= 0.005
-                and abs(_pct(got["text"]) - float(full["pnl_ratio"])) <= 0.01)
+        return (abs(_amount(got) - float(full["account_pnl"])) <= 0.005
+                and abs(_pct(got) - float(full["pnl_ratio"])) <= 0.01)
 
     assert app.wait_until(_agrees, timeout=15), \
-        "复盘态状态条 %r 与结算页「帐户盈亏」%r 不同值" % (_shown(app)["text"],
+        "复盘态状态条 %r 与结算页「帐户盈亏」%r 不同值" % (_cell(app),
                                                          full["account_pnl"])
 
     # 复盘里跳到更早的一根：账已强平，终值不随 K 线位置变
     markers = app.snapshot()["settlement"]["markers"]
     if markers:
+        want_index = int(markers[0]["index"])
         _cmd(app, "settle.jump", {"seq": markers[0]["seq"]})
-        assert app.wait_until(lambda: _agrees(), timeout=10), \
-            "跳到更早的一根之后终值变了：%r" % _shown(app)
+        assert app.wait_until(
+            lambda: int(app.snapshot()["session"]["index"]) == want_index, timeout=10), \
+            "settle.jump 没把游标挪到第 %d 根" % want_index
+        assert app.wait_until(_agrees, timeout=10), \
+            "跳到更早的一根之后终值变了：%r" % _cell(app)
 
 
 # ---------------------------------------------------------------- 720p 几何
