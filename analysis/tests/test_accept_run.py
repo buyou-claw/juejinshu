@@ -128,11 +128,11 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path, monkeypatch)
         assert step["detail"].strip(), "%s 的 detail 是空的" % step["key"]
         assert int(step["ms"]) >= 0
 
-    # 覆盖：39 个键一个不缺，pass/fail 都要有（判据 2）
+    # 覆盖：40 个键一个不缺，pass/fail 都要有（判据 2）
     covered, missing = saved["coverage"]["covered"], saved["coverage"]["missing"]
     assert sorted(covered + missing) == sorted(accept_v0.ALL_KEYS), "覆盖清单与花名册不一致"
     assert not (set(covered) & set(missing)), "同一个键既 covered 又 missing"
-    assert saved["total_keys"] == 39
+    assert saved["total_keys"] == 40
 
     # 退出码即结论
     assert saved["ok"] is (not missing)
@@ -145,7 +145,7 @@ def test_gate_report_has_every_key_and_matching_exit_code(tmp_path, monkeypatch)
         if key in missing:
             assert statuses[key] == "fail"
 
-    print("[accept_v0] 退出码 %d｜覆盖 %d/39｜耗时 %d ms｜seed %d" % (
+    print("[accept_v0] 退出码 %d｜覆盖 %d/40｜耗时 %d ms｜seed %d" % (
         code, len(covered), saved["duration_ms"], saved["seed"]), file=sys.stderr)
     if missing:
         print("[accept_v0] 还红着：%s" % "、".join(missing), file=sys.stderr)

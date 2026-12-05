@@ -47,10 +47,10 @@ def test_unknown_key_is_a_usage_error():
 
 
 def test_every_doc_key_is_accepted():
-    """39 个键全部可解析（唯一来源 accept_v0.ALL_KEYS，不抄第二份）。"""
+    """40 个键全部可解析（唯一来源 accept_v0.ALL_KEYS，不抄第二份）。"""
     from analysis.accept_v0 import ALL_KEYS        # 唯一来源；gate 里是迟到导入（钩子不为它付 0.43 s）
     sel = gate.selection_of("fast", keys=list(ALL_KEYS))
-    assert len(sel.keys) == 39 == len(set(ALL_KEYS))
+    assert len(sel.keys) == 40 == len(set(ALL_KEYS))
 
 
 # --------------------------------------------------------------------------- 选：--changed（八条映射）
