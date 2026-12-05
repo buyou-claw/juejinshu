@@ -34,8 +34,6 @@
   `juejinshu/domain/archive.py`、`analysis/tests/test_draw_persist.py`。
 - **`docs/08-小规模双盲跑通-规格.md` 是上一批的历史规格**：仍写"分钟视图懒加载"
   "画线持久化下一轮"。历史文档不追改；要改需单独一批并说明理由。
-- **`AGENTS.md` 的旅程读数未刷新**：`drawings_touch 36 步`、`journey 243 步 / 409 击`
-  是 2026-12-01 的读数（现状 48 步 / 430 击），`--lane journey` 行还写着"第六条"。
 - **`test_settle_ui::test_csv_button_exports_and_reports_the_path` 满载 flake**：
   满车道连发 `train.finish` 12 条全 `ok` 却没开出三选一；单跑 3.62 s 绿，基线同样红。
   不是本批引入，值得单独一张票找出等待条件。
