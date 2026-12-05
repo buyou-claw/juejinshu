@@ -201,8 +201,14 @@ def main(root: str, fixture: str | None) -> int:
               "_notes" in body and "BRIEF.md" in body)
         judge("P3 这一节写了为什么不进仓库",
               ("不进 git" in body) or ("不进仓库" in body))
-        judge("P4 这一节写了「派单只给指针、不复述事实」",
-              all(word in body for word in ("派单", "指针", "复述")))
+        paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+        dispatch = [p for p in paras if "票号" in p and "BRIEF.md" in p and "验收" in p]
+        signal = [p for p in paras if "复述" in p and "补 brief" in p]
+        judge("P4 派单 = 指针 + 验收，且把「复述」判成 brief 缺一节的信号",
+              bool(dispatch) and bool(signal),
+              ("缺「只写三样」那一句" if not dispatch else "")
+              + ("；" if not dispatch and not signal else "")
+              + ("缺「复述 = 该去补 brief」那一句" if not signal else ""))
         missing = [name for name in SECTIONS if name not in body]
         judge("P5 九节都点了名", not missing, "缺 " + " ".join(missing) if missing else "")
         judge("P6 写了谁在什么时候更新（开工前 + 当场追加）",
