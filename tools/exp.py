@@ -612,6 +612,22 @@ def write_report(summary: dict[str, Any], path: str | Path) -> None:
     target.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _cleanup_check_root(root: Path, attempts: int = 20, pause: float = 0.1) -> bool:
+    """把 `--check` 的运行根删干净；删不掉就重试几拍，返回最后是否真没了。
+
+    为什么要重试（AGENTS T6 的同一条）：刚收掉的那个内核进程还没完全放手
+    `logs/check-*.log`，`shutil.rmtree(..., ignore_errors=True)` 会在**最后一次**上静默失败
+    —— 实测每次都留下 `.check/empty/logs/check-empty.log`（47 B），于是「默认清掉」这句话
+    只对前六个场景成立。`--keep-check` 才是「留着」，别让清理失败冒充满意。
+    """
+    for _ in range(max(1, attempts)):
+        shutil.rmtree(root, ignore_errors=True)
+        if not root.exists():
+            return True
+        time.sleep(pause)
+    return not root.exists()
+
+
 def run_check(args: argparse.Namespace) -> int:
     names = list(SCENARIOS) if args.all else [args.scenario]
     seed = 42 if args.seed is None else args.seed
@@ -653,8 +669,9 @@ def run_check(args: argparse.Namespace) -> int:
 
     if args.keep_check:
         say(f"检查用的运行根保留在：{base_root / '.check'}")
-    else:
-        shutil.rmtree(base_root / ".check", ignore_errors=True)
+    elif not _cleanup_check_root(base_root / ".check"):
+        # 删不掉不判红（那是环境，不是产品），但**不许静默**：说清哪一份留下了。
+        say(f"[冒烟] 运行根没删干净，下次可以手动删：{base_root / '.check'}")
 
     if args.report:
         write_report(summary, args.report)

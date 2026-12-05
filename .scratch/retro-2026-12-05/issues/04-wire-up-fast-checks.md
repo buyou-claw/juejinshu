@@ -172,7 +172,7 @@ $py analysis\gate.py --lane fast --k test_default_lane_is_fast
   （含「生效标记 → `gate --lane fast` 退 2 + 打印谁在施工」「`--lane docs,doctor` 照挡」）。
   缺库是另一码事：那是「这台机器没有资源库」，跳过 + 说明。
 
-### 7 顺手的两件事（都在本票写作用域内，逐条交代）
+### 7 顺手的三件事（都在本票写作用域内，逐条交代）
 
 1. **公开面扫描的命中要可读**（判据 4 的文案要求）：每条命中行尾加 `← 怎么处理`，红的段末追加
    一段 `[scan] 怎么处理：① 删掉 … ② 登记豁免 …`；命中的那段文本从「盘符 + 一个斜杠」
@@ -186,6 +186,12 @@ $py analysis\gate.py --lane fast --k test_default_lane_is_fast
    **没有放宽任何一条 glob**，`--self-check` 新增一条「豁免按类别生效」：
    同一条登记的路径上出现凭据 / 行情数据仍然要红（防止一条「路径示例」的豁免顺手放走一个 `.pem`）。
    它们能改成相对路径的，由各自的票清理（清完把这一条删掉）。
+3. **冒烟真的清掉 `.check`**（判据 5 的一半，之前是假的）：接线之后每次跑都会剩
+   `.check/empty/logs/check-empty.log`（46–47 B）—— 刚收掉的那个内核还没完全放手日志文件，
+   `shutil.rmtree(ignore_errors=True)` 在**最后一次**上静默失败，于是「默认清掉」只对前六个场景成立。
+   改成 `_cleanup_check_root()`（删不掉重试 20 拍 × 0.1 s，仍不行就打印留下的是哪一份）：
+   连跑两次 `.check 还在吗 = False`（5.6 s / 5.6 s，7/7），`git status` 干净，
+   `cache/.gate/smoke.json` 由 `.gitignore` 第 2 行（`cache/`）挡住，不进库。
 
 ### 8 已知偏差
 
