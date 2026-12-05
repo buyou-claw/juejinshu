@@ -492,6 +492,10 @@ body[data-touch="true"] kbd.key{ display: none; }
 .acct-cell{ display: flex; flex-direction: column; line-height: 1.15; white-space: nowrap; }
 .acct-cell i{ font-style: normal; font-size: 10.5px; color: var(--muted); }
 .acct-cell b{ font-size: calc(13.5px * var(--fs)); font-weight: 600; }
+/* 票 08：右上角的「账户盈亏」一格。字号/间距与前四格同一套（`.acct-cell`），
+   这里只声明「不参与收缩」—— 720p 下不许把现有四格挤窄，压缩交给行情那一行
+   （`.quote-row` 已经有 `min-width:0; overflow:hidden`）。 */
+.acct-pnl{ flex: 0 0 auto; }
 .acct .ghost{ padding: 4px 9px; font-size: 12px; }
 
 .chart-toolbar{

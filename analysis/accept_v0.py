@@ -49,6 +49,7 @@ if str(ROOT) not in sys.path:
 import juejinshu
 from analysis import cdp, uiapp  # noqa: E402
 from analysis import exrights_lib  # noqa: E402
+from juejinshu.core import format as fmt  # noqa: E402
 from juejinshu.domain import archive as archive_mod  # noqa: E402
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
@@ -404,8 +405,11 @@ def step_chart_daily(g: Gate) -> str:
     expect(candles > 20 and lines > 20,
            "svg.chart-svg：期望蜡烛/影线各 >20，实际 rect=%d line=%d" % (candles, lines))
     bars = str(app.snapshot()["chart"]["bars"][-1]["c"])
-    expect(txt(app, "status.price") == "%.2f" % float(bars),
-           "status.price：期望 %.2f（末根收盘），实际 %r" % (float(bars), txt(app, "status.price")))
+    # 价格显示口径只有 `core/format.py` 一份（票 05；票 08 起状态条也照它印，<1 元三位）
+    want_price = fmt.price_text(float(bars))
+    expect(txt(app, "status.price") == want_price,
+           "status.price：期望 %s（末根收盘，按 format.py 取位），实际 %r"
+           % (want_price, txt(app, "status.price")))
     return "%s｜MA+MACD｜%s｜蜡烛 %d 根" % (T(got, "chart.period_label"), T(got, "chart.bars"), candles)
 
 
@@ -1224,7 +1228,8 @@ def step_settle_jump(g: Gate) -> str:
     ok = app.wait_until(lambda: int(app.snapshot()["session"]["index"]) == want, timeout=30)
     expect(ok, "settle.jump：期望 session.index=%d（markers[].index，窗口相对），实际 %d"
            % (want, int(app.snapshot()["session"]["index"])))
-    price = "%.2f" % float(target["price"])
+    # 价格显示串照 `core/format.py`（票 08）：<1 元是三位，别拿 `%.2f` 去找
+    price = str(target.get("price_text") or fmt.price_text(float(target["price"])))
     expect(price in body_text(app),
            "跳过去之后正文里找不到这一笔的价格 %s（跳错根了？）" % price)
     return "点第 %s 行 → 第 %d 根（session.index 与 markers[].index 同套）" % (seq, want)
@@ -2080,10 +2085,10 @@ def selfcheck() -> int:
         expect(T(got, "chart.period_label") == "日", "period")
         close = float(app.snapshot()["chart"]["bars"][-1]["c"])
         shown = txt(app, "status.price")
-        want = "%.2f" % (close + 1.0)          # ← 故意错一位（selfcheck 的「改坏」）
+        want = fmt.price_text(close + 1.0)     # ← 故意错一位（selfcheck 的「改坏」）
         expect(shown == want,
-               "status.price：期望 %s（末根收盘+1，selfcheck 故意改坏），实际 %r（真值 %.2f）"
-               % (want, shown, close))
+               "status.price：期望 %s（末根收盘+1，selfcheck 故意改坏），实际 %r（真值 %s）"
+               % (want, shown, fmt.price_text(close)))
         return "不该跑到这里"
 
     globals()["step_chart_daily"] = broken

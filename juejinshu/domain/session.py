@@ -76,6 +76,7 @@ import math
 import random
 from typing import Any, Sequence
 
+from ..core import format as fmt
 from ..core.config import Settings
 from ..core.errors import KernelError
 from ..data.pack import Bar
@@ -159,6 +160,12 @@ class Session:
         self.game_id = 0
         # -- 交易状态（票 06）：一局的钱、两本账、成交与权益曲线 --------------
         self.cash: float = float(getattr(self.settings, "initial_cash", 100000.0))
+        #: 本局初始资金（票 08 / release-1.0）：开局抓一次，进快照 `account.initial_cash`。
+        #: 设置里的 `initial_cash` 是「**下一局**默认值」，局中可改 —— 拿它当这一局的分母会漂。
+        self._initial_cash: float = float(self.cash)
+        #: 抓上面那个数时的那份 `Settings` 对象。读档（`archive.restore_session`）会把
+        #: `settings` 整份换成存档里那一份：对象不再是这一份 → `initial_cash` 改取存档的值。
+        self._initial_settings: Any = self.settings
         self.long: trading.Leg = trading.Leg()
         self.short: trading.Leg = trading.Leg()
         self.realized: float = 0.0
@@ -326,6 +333,9 @@ class Session:
     def _reset_book(self) -> None:
         """把一局的钱与账本恢复成初始状态（开新局 / 放弃这一局都走这里）。"""
         self.cash = float(getattr(self.settings, "initial_cash", 100000.0))
+        # 票 08：**这一局**的初始资金 = 开局这一刻的钱；`settings.initial_cash` 只是下一局的默认值
+        self._initial_cash = float(self.cash)
+        self._initial_settings = self.settings
         self.long = trading.Leg()
         self.short = trading.Leg()
         self.realized = 0.0
@@ -356,6 +366,22 @@ class Session:
         """总资产 = 现金 + 多头市值 − 空头市值（`docs/04` §2.3）。"""
         price = self.price()
         return float(self.cash) + self.long.qty * price - self.short.qty * price
+
+    @property
+    def initial_cash(self) -> float:
+        """本局初始资金（票 08 / release-1.0）：`open()` 那一刻抓的资金，**不是**设置里那个下一局默认值。
+
+        设置页改的 `initial_cash` 只对**下一局**生效（`docs/02` §6）；这一局的钱在
+        `_reset_book()` 里抓一次，之后 `settings` 再换对象也不动它 —— 状态条据此算
+        「总资产 − 初始资金」，与结算页第 4 项同一个分母。
+
+        读档（`archive.restore_session`）会把 `settings` 整份换成**存档里那一份**
+        （存档写的就是开局时的 `session.settings`），所以这时取它的 `initial_cash`：
+        这也是「复盘态从存档里读得到本局初始资金」的那条路。
+        """
+        if self.settings is not self._initial_settings:
+            return float(getattr(self.settings, "initial_cash", 100000.0))
+        return float(self._initial_cash)
 
     def account(self) -> dict[str, Any]:
         """`account` 分区（`docs/03` §7）：现金 / 总资产 / 两本账 / 冻结。"""
@@ -1082,10 +1108,17 @@ class Session:
 
     def _empty_bar(self) -> dict[str, Any]:
         return {"time": "", "open": 0.0, "high": 0.0, "low": 0.0, "close": 0.0,
-                "volume": 0.0, "prev_close": 0.0, "change": 0.0, "change_pct": 0.0}
+                "volume": 0.0, "prev_close": 0.0, "change": 0.0, "change_pct": 0.0,
+                # 票 08（只增）：价格显示串的口袋；没开局时是空的（界面按「—」显示）
+                "text": {}}
 
     def _bar_payload(self, hide_date: bool) -> dict[str, Any]:
-        """状态条要的 9 个值；真实收盘/涨跌由上一根收盘算（`docs/04` §2.5）。"""
+        """状态条要的 9 个值；真实收盘/涨跌由上一根收盘算（`docs/04` §2.5）。
+
+        票 08（只增）：`text` 里给四个**价格**的显示串 —— 口径只有 `core/format.py`
+        一份（≥1 元两位、<1 元三位），界面照印、不再自己 `toFixed(2)`。涨跌/涨幅不在里面：
+        它们是差值与百分比，仍按两位（v1 的 `.2f`）。
+        """
         bar = self._bars[self._cursor]
         prev_close = self._prev_close()
         change = float(bar.close) - prev_close
@@ -1100,6 +1133,12 @@ class Session:
             "prev_close": prev_close,
             "change": change,
             "change_pct": pct,
+            "text": {
+                "open": fmt.price_text(bar.open),
+                "high": fmt.price_text(bar.high),
+                "low": fmt.price_text(bar.low),
+                "close": fmt.price_text(bar.close),
+            },
         }
 
     def _prev_close(self) -> float:

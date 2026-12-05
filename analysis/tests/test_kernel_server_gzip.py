@@ -145,8 +145,15 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: 这份夹具是**目录模式 + 没有因子表**，于是原文多出
 #: `"adjust": {"basis": "raw", "schema": "", "base_date": null, "codes": 0}` 这 73 字节
 #: （270991 → 271064），sha256 随内容换。同一条「只增不改」：`session` 其余键与语义一个没动。
-GOLDEN_RAW_BYTES = 271064
-GOLDEN_RAW_SHA256 = "a04a238b189a4d4fb2f7f461701c999211c9551609c174cdeb4f6f6912be95f1"
+#:
+#: 票 08（release-1.0）—— 两个**只增**字段，合计 +100 字节（271064 → 271164），sha256 随内容换：
+#: * `session.bar.text`（四个价格的显示串，口径只有 `core/format.py` 一份）：这份夹具是
+#:   训练态、有真实收盘价，于是多出 `"text": {"open": …, "high": …, "low": …, "close": …}`；
+#: * `account.initial_cash`（本局开局时抓的资金；状态条「账户盈亏」的分母）：空仓也是这个数，
+#:   多出 `"initial_cash": 100000.0` 这 27 字节。
+#: 两件都是「只增不改」：`bar` 的数值字段与 `account` 其余键一个没动。
+GOLDEN_RAW_BYTES = 271164
+GOLDEN_RAW_SHA256 = "c66c71556c4b4e15c56c86ce42b7921f6169615fac0ffce7c250f602b0249f6e"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度

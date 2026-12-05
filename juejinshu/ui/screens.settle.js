@@ -168,7 +168,12 @@
         cells[1].textContent = marker.action || "—";
         cells[1].className = "tag " + (/买/.test(marker.action || "") ? "b" : "s");
       }
-      if (cells[2]) cells[2].textContent = fixed(marker.price, 2);
+      /* 成交价的显示串由内核按 `core/format.py` 给（票 08 顺带：≥1 元两位、<1 元三位）；
+         老快照没有 `price_text` 时退回两位，只影响显示。 */
+      if (cells[2]) {
+        cells[2].textContent = marker.price_text != null
+          ? String(marker.price_text) : fixed(marker.price, 2);
+      }
       if (cells[3]) cells[3].textContent = String(marker.reason || "");
       if (cells[4]) {
         cells[4].textContent = OPENING_ACTIONS[marker.action]

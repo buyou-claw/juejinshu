@@ -91,18 +91,61 @@
 
   /* ── 状态条（docs/02 §4 顶部 + §6 的 data-test）─────────────────────── */
 
+  /* 价格的显示串（票 08 顺带 / 票 05 的 UI 侧遗留）：内核在 `session.bar.text` 里按
+     `core/format.py` 算好了（≥1 元两位、<1 元三位），界面照印、不再 `toFixed(2)`。
+     老快照没有 `text` 时退回两位 —— 只读显示，不动任何数。 */
+  function priceText(bar, key) {
+    var text = (bar && bar.text) || {};
+    return text[key] || fixed(bar ? bar[key] : null);
+  }
+
+  /* 账户盈亏（票 08 / release-1.0）：总资产 − **本局初始资金**（`account.initial_cash`，
+     开局抓一次、局中改设置不漂）。式子与结算页第 4 项「帐户盈亏」同一条
+     （`equity − initial_cash`）；界面只做减法与排版，数据全来自快照。
+     格式：`+1,234.56（+1.23%）`；零是 `0.00（+0.00%）`（不是空白、不是横杠）。 */
+  function accountPnl(account) {
+    var initial = Number(account && account.initial_cash);
+    var equity = Number(account && account.equity);
+    if (!isFinite(initial) || !isFinite(equity)) return null;
+    return { amount: equity - initial, pct: initial ? (equity - initial) / initial * 100 : 0 };
+  }
+
+  function signedAmount(v) {
+    var text = Math.abs(v).toLocaleString("zh-CN", {
+      minimumFractionDigits: 2, maximumFractionDigits: 2
+    });
+    return (v > 0 ? "+" : v < 0 ? "-" : "") + text;
+  }
+
+  function signedPctText(v) {
+    return (v < 0 ? "-" : "+") + Math.abs(v).toFixed(2) + "%";
+  }
+
+  function renderAccountPnl(account) {
+    var node = document.querySelector('[data-test="status.account_pnl"]');
+    if (!node) return;
+    var got = accountPnl(account);
+    if (!got) return;
+    /* 显示到分：|x| < 0.005 一律当 0（不显示 `-0.00`），符号与颜色也按 0 走 */
+    var amount = Math.abs(got.amount) < 0.005 ? 0 : got.amount;
+    var pct = Math.abs(got.pct) < 0.005 ? 0 : got.pct;
+    var text = signedAmount(amount) + "（" + signedPctText(pct) + "）";
+    if (node.textContent !== text) node.textContent = text;
+    tint(node, amount);
+  }
+
   function renderStatus(snapshot) {
     var s = (snapshot && snapshot.session) || {};
     var bar = s.bar || {};
     var hasBar = !!bar && Number(bar.close) !== 0;
 
     setText('[data-test="session.symbol_label"]', s.symbol_label || "—");
-    setText('[data-test="status.price"]', hasBar ? fixed(bar.close) : "—");
+    setText('[data-test="status.price"]', hasBar ? priceText(bar, "close") : "—");
     setText('[data-test="status.change"]', hasBar ? signed(bar.change) : "—");
     setText('[data-test="status.change_pct"]', hasBar ? pct(bar.change_pct) : "—");
-    setText('[data-test="status.open"]', hasBar ? fixed(bar.open) : "—");
-    setText('[data-test="status.high"]', hasBar ? fixed(bar.high) : "—");
-    setText('[data-test="status.low"]', hasBar ? fixed(bar.low) : "—");
+    setText('[data-test="status.open"]', hasBar ? priceText(bar, "open") : "—");
+    setText('[data-test="status.high"]', hasBar ? priceText(bar, "high") : "—");
+    setText('[data-test="status.low"]', hasBar ? priceText(bar, "low") : "—");
 
     /* 涨跌用主题的 up/down 语义色（红涨绿跌，不在可调范围） */
     tint(byId("status.price"), hasBar ? bar.change : 0);
@@ -121,6 +164,9 @@
 
     var expired = byId("status.expired");
     if (expired) expired.hidden = !s.expired;
+
+    /* 票 08：右上角「账户盈亏」—— 空仓 / 零成交也是 `0.00（+0.00%）`，不是空白 */
+    renderAccountPnl(snapshot && snapshot.account);
   }
 
   /* ── 播放（定时器在这里，`docs/03` §4）────────────────────────────── */

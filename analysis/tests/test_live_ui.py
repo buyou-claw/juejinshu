@@ -24,6 +24,8 @@ import pytest
 
 from analysis import uiapp
 
+from juejinshu.core import format as fmt
+
 from v1_golden import LIB_PATH, requires_lib
 
 pytestmark = pytest.mark.ui
@@ -134,7 +136,8 @@ def test_next_bar_adds_one_candle_and_one_day_of_progress(app):
         "document.querySelector('svg.chart-svg').getAttribute('data-count')")),
         lambda value: value == count + 1, what="chart data-count")
     assert drawn == count + 1, "SVG 里画的根数与快照不一致"
-    want_price = "{:.2f}".format(after["chart"]["bars"][-1]["c"])
+    # 显示串照 `core/format.py`（票 08 起状态条也照它：<1 元三位）
+    want_price = fmt.price_text(after["chart"]["bars"][-1]["c"])
     shown = app.expect(lambda: app.text("status.price"), lambda value: value == want_price,
                        what="status.price")
     assert shown == want_price
