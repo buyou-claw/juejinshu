@@ -6,7 +6,8 @@ python analysis\gate.py --lane docs          # 提交前（0.7 s）
 python analysis\gate.py --lane fast          # 默认迭代门（今天 69 s）
 python analysis\gate.py --lane pytest        # 只问「全量用例绿不绿」（两步：not heavy + heavy，10–11 min）
 python analysis\gate.py --lane ui            # 改了界面
-python analysis\gate.py --lane e2e           # 只问 39 键（约 75 s）
+python analysis\gate.py --lane e2e           # 只问 39 键（约 75 s；seed 钉死，见 docs/05 §3.1）
+python analysis\gate.py --lane seeds         # 种子矩阵：8 只固定 seed 各开一局（7 s，只走内核路径）
 python analysis\gate.py --lane teeth         # 证明门有牙齿
 python analysis\gate.py --lane doctor        # 环境体检：解释器/依赖/hooksPath/资源库（1 s）
 python analysis\gate.py --lane full          # 收工（约 6 min）
@@ -77,13 +78,16 @@ CHECKS = "analysis/check_docs.py"
 GATE = "analysis/accept_v0.py"
 JOURNEY = "analysis/journey.py"
 TABLET_JOURNEY = "analysis/tablet_journey.py"
+SEED_MATRIX = "analysis/seed_matrix.py"
+#: 种子矩阵的报告：**入库**（`docs/05` §2 的车道表点着它），与本文件一起提交。
+SEED_MATRIX_JSON = "analysis/reports/seed-matrix.json"
 #: 780 那一档的平板旅程报告：与 909 的 sim 报告分开落盘，两条档位互不覆盖。
 TABLET_780_JSON = "analysis/reports/tablet-journey-780.json"
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
 VALID_LANES = ("docs", "fast", "pytest", "ui", "e2e", "teeth", "journey", "full", "soak",
-               "doctor")
+               "seeds", "doctor")
 
 #: `heavy`：满载下会抖的两条（票 05）—— `test_accept_run` 里真跑整局 39 步的那条、
 #: `test_cdp_smoke` 里数进程树的那条。它们**不是不重要**，而是量大：一条自带一整套浏览器，
@@ -249,6 +253,10 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     if "full" in lanes or sel.forced == "full":
         return Plan(sel, (
             PlannedStep("docs", "docs", 120),
+            # 种子矩阵排在 docs 后面（票 03）：整条 `full` 里**最便宜的一条判据**
+            # （7 s、只起内核），它红就意味着「门钉的那一局开不起来了」—— 那种红不该
+            # 等到 8 分钟后的 accept 才露面。收口时它必须跑，所以放在车道里，不靠人记得手补。
+            PlannedStep("seeds", "seeds", timeout_s),
             # 1619 条拆成「全量减 heavy」+「heavy」两步（票 05）：合起来一条不少，
             # 但满载敏感的那两条不再和整局抢 CPU —— 它们单列一步，红的时候只怪它们自己。
             *whole_suite_steps("full", timeout_s),
@@ -284,6 +292,11 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         steps.append(PlannedStep("pytest", "ui", timeout_s, expr="ui and not slow", k=sel.k))
     if "e2e" in lanes:
         steps.append(PlannedStep("accept", "e2e", 300))
+    if "seeds" in lanes:
+        # 种子矩阵（票 03）：N 个固定 seed 各开一局，**只走内核路径**（不起 Edge、不做 CDP）。
+        # 它是「随机性」唯一被允许存在的地方 —— 门本身钉一个 seed，覆盖交给这条车道。
+        # 一条命令跑完整个矩阵；红了点名 seed，不重跑（`analysis/seed_matrix.py` 的判据）。
+        steps.append(PlannedStep("seeds", "seeds", timeout_s))
     if "journey" in lanes:
         # 体验旅程：真人路径 + 探针，判红只看 high。和 e2e 分开成一条车道，
         # 因为「功能在不在」与「顺不顺手」是两件事（docs/07）。
@@ -479,6 +492,49 @@ def _marker_lib() -> Path | None:
     return None if hit is None else Path(hit[1])
 
 
+# --------------------------------------------------------------------------- 种子（票 03）
+#
+# 2026-12-05 之前：`--seed` 只被塞进子进程的 `JJS_SEED`，而 `accept_v0` **不读**它 ——
+# 于是「`gate --seed 42 --lane e2e` 钉住这一局」是个假象，门照样掷骰子（合并钩子被随机
+# 撞红两次，其中一次把合并堵死）。现在链子是：`effective_seed()` → `env["JJS_SEED"]`
+# → `accept_v0.resolve_seed()` → 内核 `Context.seed`，报告里记的是**真正用的那个数**。
+#
+# 钉的数只有一个落点（`accept_v0.DEFAULT_SEED`）：本文件与合并钩子
+# （`analysis/pre_merge.py`）都读它，`analysis/tests/test_seed_pin.py` 钉着「不许第二份」。
+
+def effective_seed(explicit: int | None = None,
+                   env: Mapping[str, str] | None = None) -> tuple[int, str]:
+    """这一跑用哪个 seed，以及它是从哪来的（纯函数）。
+
+    顺序与门那边**同一个口径**（`accept_v0.resolve_seed`）：`--seed` > `$JJS_SEED` >
+    钉死的常量。返回 `(seed, 来源)`，来源是 `--seed` / `$JJS_SEED` / `pinned` 之一 ——
+    报告里要写清「这一跑是被人钉的，还是按默认值走的」。
+    """
+    if explicit is not None:
+        return int(explicit), "--seed"
+    raw = str(((os.environ if env is None else env).get("JJS_SEED") or "")).strip()
+    if raw:
+        try:
+            return int(raw), "$JJS_SEED"
+        except ValueError:
+            pass
+    return int(_accept_v0().DEFAULT_SEED), "pinned"
+
+
+def seed_fields(plan_obj: Plan, seed: int | None = None,
+                env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """`gate.json` 的三个 seed 字段（纯函数，票 03）。
+
+    * `seed`：真正传下去的那个数（不是「命令行写了什么」）；
+    * `seed_source`：它从哪来（`--seed` / `$JJS_SEED` / `pinned`）；
+    * `seed_applied`：这一跑里有没有步**真的用到**它（今天只有 `accept` 吃掉它；
+      `--lane docs` 记着 seed 但标明没用上，免得有人以为文档门也在掷骰子）。
+    """
+    value, source = effective_seed(seed, env)
+    applied = any(step.kind == "accept" for step in plan_obj.steps)
+    return {"seed": value, "seed_source": source, "seed_applied": applied}
+
+
 def doctor_checks(root: Path | None = None, *,
                   env: Mapping[str, str] | None = None,
                   version: tuple[int, int, int] | None = None,
@@ -652,6 +708,10 @@ def _step_argv(step: PlannedStep) -> tuple[str, ...]:
         return (PY, GATE)
     if step.kind == "selfcheck":
         return (PY, GATE, "--selfcheck")
+    if step.kind == "seeds":
+        # 种子矩阵（票 03）：N 个固定 seed 各开一局，**只走内核路径**（不起 Edge、不做 CDP）。
+        # 报告落一份入库的 `seed-matrix.json` —— 车道绿/红的读数在它里面，不在 gate.json 里。
+        return (PY, SEED_MATRIX, "--json", SEED_MATRIX_JSON)
     if step.kind == "journey":
         return (PY, JOURNEY)
     if step.kind == "tablet_journey":
@@ -710,6 +770,13 @@ def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
         elif code == EXIT_ENV:
             result.update(env_reason="selfcheck 环境失败")
         result["failed"] = 0 if code == EXIT_OK else 1
+    elif step.kind == "seeds":
+        # 计数与「红的是哪个 seed」由 `run()` 按矩阵自己的报告填（报告里有逐 seed 一行）；
+        # 这里只把两种退出码翻译成红/环境，**不补跑**（矩阵自己也没有重试分支）。
+        if code == EXIT_ENV:
+            result.update(env_reason="种子矩阵判为环境失败（退出 2）")
+        elif code != EXIT_OK:
+            result["failed"] = 1
     else:
         if code == EXIT_ENV:
             result.update(env_reason="check_docs / accept_v0 判为环境失败")
@@ -775,6 +842,21 @@ def _run_journey_report(since: float | None = None) -> dict[str, Any] | None:
         return None
 
 
+def _run_seed_report(since: float | None = None) -> dict[str, Any] | None:
+    """读种子矩阵刚写的那份报告（`analysis/reports/seed-matrix.json`，票 03）。
+
+    `since` 与 `_run_journey_report` 同一个道理：比这一步还老的文件是上一轮留下的，
+    把它的红绿当成这一轮的结论，等于替矩阵「重跑一次看看」。
+    """
+    path = ROOT / SEED_MATRIX_JSON
+    try:
+        if since is not None and path.stat().st_mtime + 0.5 < since:
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:                                            # noqa: BLE001
+        return None
+
+
 def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = False,
         quiet: bool = False, seed: int | None = None) -> dict[str, Any]:
     """按 plan 跑，写 `gate.json`，返回整份报告（`report["exit"]` 是结论）。"""
@@ -782,9 +864,18 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
     git = dict(_accept_v0().git_info())
     env = dict(os.environ)
     env["JJS_LANE"] = ",".join(sorted(plan_obj.selection.lanes))
-    if seed is not None:
-        env["JJS_SEED"] = str(seed)
+    # 钉 seed（票 03）：**每一条车道**都把解析后的那个数交给子进程（`accept` / 内核 /
+    # 起内核的用例都读它）。以前只在显式 `--seed` 时才塞 —— 于是默认值一路落到
+    # `accept_v0` 的 `SystemRandom()`，同一条命令每一跑都是另一局。
+    seeds = seed_fields(plan_obj, seed, env)
+    env["JJS_SEED"] = str(seeds["seed"])
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    if not quiet:
+        print("[gate] seed=%d（来源 %s；%s）"
+              % (seeds["seed"], seeds["seed_source"],
+                 "这一跑里有 accept 步，它就用这个数" if seeds["seed_applied"]
+                 else "这一跑没有 accept 步，没有步掷骰子（seeds 车道用自己的那 8 只）"),
+              flush=True)
 
     notes = list(plan_obj.notes)
 
@@ -818,6 +909,14 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
                     result["env_reason"] = "accept_v0 报告 stale（跑的过程中工作树被改写）"
                 result["passed"] = len((report.get("coverage") or {}).get("covered") or [])
                 result["skipped"] = len((report.get("coverage") or {}).get("missing") or [])
+            if result["failed"]:
+                # 红了要能复现那一局（票 03）：失败行点名**红的那几个键 + 这一局的 seed**。
+                missing = list(((report or {}).get("coverage") or {}).get("missing") or [])
+                ids = ["accept_v0::%s" % key for key in (missing or ["?"])][:8]
+                why = ("39 键里这一步红｜这一局的 seed=%d｜复现：python analysis\\accept_v0.py"
+                       " --seed %d" % (seeds["seed"], seeds["seed"]))
+                result["failed_ids"] = ids
+                result["failure_details"] = {name: why for name in ids}
         elif step.kind == "journey":
             report = _run_journey_report(step_wall)
             result["report"] = "analysis/reports/journey.json"
@@ -830,32 +929,68 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
                 result["passed"] = int(summary.get("passed") or 0)
                 result["skipped"] = int(summary.get("journeys") or 0) - result["passed"]
                 result["high"] = int(summary.get("high") or 0)
+        elif step.kind == "seeds":
+            # 种子矩阵（票 03）：逐 seed 的读数在它自己的报告里，这里只抄计数与**点名的 seed**
+            # —— `failures[]` 里因此有一行 `seed=<N>`，人能照着它 `--seed` 复现那一局。
+            matrix = _run_seed_report(step_wall)
+            result["report"] = SEED_MATRIX_JSON
+            if matrix is None:
+                # 子进程跑了却没写出报告：这是环境问题（写盘 / 落点被改），不是产品红。
+                result.update(env_reason="种子矩阵没写出报告（%s）" % SEED_MATRIX_JSON)
+            else:
+                summary = matrix.get("summary") or {}
+                result["passed"] = int(summary.get("passed") or 0)
+                result["failed"] = int(summary.get("failed") or 0)
+                result["skipped"] = 1 if matrix.get("skipped") else 0
+                red = [row for row in (matrix.get("cases") or []) if not row.get("ok")]
+                result["failed_ids"] = ["seed=%s" % row.get("seed") for row in red]
+                result["failure_details"] = {
+                    "seed=%s" % row.get("seed"):
+                        "%s｜%s" % (row.get("band"), row.get("detail")) for row in red}
+                if matrix.get("skipped"):
+                    # 缺资源库按票面口径「跳过 + 说明」：不制造假红，但也别装成跑过
+                    # （`passed`/`failed` 是 0，`notes` 里写明为什么）。
+                    result.update(ok=True, exit=EXIT_OK, env_reason=None,
+                                  passed=0, failed=0, skipped=1)
+                    notes.append("种子矩阵跳过：%s" % (matrix.get("reason") or "缺资源库"))
         lanes.append(result)
         if result["exit"] > EXIT_RED and result["kind"] == "pytest":
             fatal = "pytest 无法完成（退出码 %d）：%s" % (result["exit"], result["selector"])
         failed_ids = list(result.get("failed_ids") or [])
+        details = dict(result.get("failure_details") or {})
         for test_id in failed_ids:
-            bundle = _collect_bundle(bundle_at, test_id, result)
+            # 种子矩阵的「失败项」是 seed 而不是用例：它没有浏览器现场，`detail` 就是那句话
+            # （`seed=1876｜ge1000｜内核抽到的假名 …≠ 清单 …`）。只有 pytest 才去找现场。
+            bundle = None if test_id in details else _collect_bundle(bundle_at, test_id, result)
             if bundle is not None:
                 if bundle_at not in created_bundles:
                     created_bundles.append(bundle_at)
                 if not list(bundle.glob("shot-*.png")):
                     artifacts_failed += 1        # 截图失败只记账，不判红（docs/05 §6）
+            detail = details.get(test_id)
+            if detail is None:
+                detail = ("见该 bundle 的 step.txt / pytest.txt" if bundle
+                          else "没有浏览器现场（纯逻辑失败）：见该车道输出尾")
             failures.append({"lane": result["name"], "test": test_id, "key": None,
                              "status": "fail", "retries": 0,
-                             "bundle": _rel(bundle),
-                             "detail": ("见该 bundle 的 step.txt / pytest.txt" if bundle
-                                        else "没有浏览器现场（纯逻辑失败）：见该车道输出尾")})
+                             "bundle": _rel(bundle), "detail": detail,
+                             # accept 步的失败带上这一局的 seed（票 03）：报告即复现命令。
+                             **({"seed": seeds["seed"]} if result["kind"] == "accept" else {})})
         if not quiet:
             print("[gate] %-9s %-7s exit=%d %5.1fs  %s" % (
                 result["name"], result["kind"], result["exit"],
                 result["duration_ms"] / 1000.0, result["selector"][:90]), flush=True)
             # 红的时候把人话尾巴带出来：`check_docs` 的「修法：改哪个文件」全在这几行里，
             # 钩子只跑 `--lane docs` 时不许把它扣在 gate.json 里（提交的人看不到报告）。
+            tail = [line for line in (result.get("output_tail") or "").splitlines()
+                    if line.strip()]
             if result["exit"] != EXIT_OK:
-                tail = [line for line in (result.get("output_tail") or "").splitlines()
-                        if line.strip()][-12:]
-                for line in tail:
+                for line in tail[-12:]:
+                    print("[gate]   | " + line[:160], flush=True)
+            elif step.kind == "seeds":
+                # 种子矩阵的读数**就是**每一只 seed 那一行：绿的时候也把它带出来，
+                # 否则「8/8 绿」只是一句没有分母的话（要读数得另外去翻 seed-matrix.json）。
+                for line in tail[-10:]:
                     print("[gate]   | " + line[:160], flush=True)
 
     head_after = _accept_v0().git_info().get("head")
@@ -875,7 +1010,9 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
         "duration_ms": int((time.perf_counter() - clock) * 1000),
         "git": {**git, "head_after": head_after},
         "stale": stale,
-        "seed": seed,
+        # 票 03：这三个字段回答「这一跑是哪一局、那个数从哪来、有没有步真的用到它」。
+        # `seed` 记的是**真正传下去的那个**（以前记的是命令行写了什么，缺省时是 null）。
+        **seeds,
         "repeat": plan_obj.selection.repeat,
         "timeout_s": max((step.timeout_s for step in plan_obj.steps), default=0),
         "filters": {
@@ -963,10 +1100,16 @@ def tail_line(report: dict[str, Any]) -> str:
     failed = sum(int(lane.get("failed") or 0) for lane in report.get("lanes", []))
     skipped = sum(int(lane.get("skipped") or 0) for lane in report.get("lanes", []))
     git = report.get("git") or {}
-    return "[gate] lane=%s verdict=%s ok=%d exit=%d %d passed %d failed %d skipped %.1fs HEAD=%s dirty=%s%s" % (
+    # `seed=` 在这一行上（票 03）：红了以后最先要回答的问题就是「哪一局」，
+    # 而这一行是钩子、人、`git log` 唯一都会读到的那一行。
+    seed = report.get("seed")
+    seed_bit = "" if seed is None else " seed=%d" % int(seed)
+    return ("[gate] lane=%s verdict=%s ok=%d exit=%d %d passed %d failed %d skipped "
+            "%.1fs%s HEAD=%s dirty=%s%s") % (
         report.get("lane"), report.get("verdict"), 1 if report.get("ok") else 0,
         int(report.get("exit", 2)), passed, failed, skipped,
-        int(report.get("duration_ms", 0)) / 1000.0, git.get("head"), git.get("dirty"),
+        int(report.get("duration_ms", 0)) / 1000.0, seed_bit,
+        git.get("head"), git.get("dirty"),
         "  [stale]" if report.get("stale") else "")
 
 
@@ -976,14 +1119,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="gate", description="车道入口：选 → 跑 → 判 → 写 analysis/reports/gate.json")
     parser.add_argument("--lane", default=None,
-                        help="docs / fast / pytest / ui / e2e / teeth / journey / full / soak /"
-                             " doctor，逗号并列")
+                        help="docs / fast / pytest / ui / e2e / seeds / teeth / journey / full /"
+                             " soak / doctor，逗号并列")
     parser.add_argument("--changed", action="store_true", help="按 git diff 选车道（docs/05 §7）")
     parser.add_argument("--key", action="append", default=[],
                         help="按 docs/03 §14 的覆盖键选用例（2c 未落地，现在会拒绝）")
     parser.add_argument("--repeat", type=int, default=3, help="soak 连跑次数")
     parser.add_argument("--k", default="", help="pytest -k 表达式（造一次失败只要几秒）")
-    parser.add_argument("--seed", type=int, default=None, help="透传 JJS_SEED")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="透传 JJS_SEED（缺省 = $JJS_SEED，再缺省 = 门钉死的那个数）")
     parser.add_argument("--json", default=str(REPORT_DEFAULT), help="报告落点")
     parser.add_argument("--keep", action="store_true", help="保留全部诊断包（第 3 步）")
     parser.add_argument("--timeout", type=int, default=600, help="单步卡死兜底秒数")

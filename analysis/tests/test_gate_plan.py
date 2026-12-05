@@ -139,15 +139,16 @@ def test_plan_fast_narrows_by_markers_from_changed():
 
 def test_plan_full_expands_to_docs_all_tests_and_gate():
     steps = gate.plan(gate.selection_of("full")).steps
-    assert [step.kind for step in steps] == ["docs", "pytest", "pytest", "accept", "journey",
-                                             "tablet_journey"], (
+    assert [step.kind for step in steps] == ["docs", "seeds", "pytest", "pytest", "accept",
+                                             "journey", "tablet_journey"], (
         "full 收工前还要过体验旅程（docs/07）：功能在不在问 accept，顺不顺手问 journey；"
         "平板 780 那一档的画线旅程也是 full 的一部分（909 的 sim 环会把它挡住）；"
-        "两条 pytest 步是票 05 的拆分：全量减 heavy + heavy（合起来一条不少）")
-    assert (steps[1].expr, steps[2].expr) == (gate.FULL_EXPR, gate.HEAVY_EXPR)
+        "两条 pytest 步是票 05 的拆分：全量减 heavy + heavy（合起来一条不少）；"
+        "seeds 是票 03 的种子矩阵：排在 docs 后面，整条车道里最便宜的一条判据（7 s、只起内核）")
+    assert (steps[2].expr, steps[3].expr) == (gate.FULL_EXPR, gate.HEAVY_EXPR)
     assert (gate.FULL_EXPR, gate.HEAVY_EXPR) == ("not heavy", "heavy"), (
         "重的一条不许被拆丢：两个表达式必须是同一个 marker 的正反两面")
-    assert steps[1].lane != steps[2].lane, "两步同名会把 gate.json 与诊断包目录混成一份"
+    assert steps[2].lane != steps[3].lane, "两步同名会把 gate.json 与诊断包目录混成一份"
 
 
 def test_plan_pytest_lane_is_the_whole_suite_and_nothing_else():

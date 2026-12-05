@@ -3,10 +3,15 @@
 
 ```powershell
 python analysis\\accept_v0.py                 # 跑一遍，报告落 analysis/reports/accept_v0.json
-python analysis\\accept_v0.py --seed 42 --keep  # 固定随机种子、保留临时 JJS_ROOT 与截图
+python analysis\\accept_v0.py --seed 42 --keep  # 指定 seed（探索用）、保留临时 JJS_ROOT 与截图
+python analysis\\accept_v0.py --random-seed    # 人工探索：显式掷一个随机 seed（默认不再掷骰子）
 python analysis\\accept_v0.py --json out.json  # 报告换个落点
 python analysis\\accept_v0.py --selfcheck      # 证明门有牙齿：故意改坏一条断言，必须变红
 ```
+
+**这一局开在哪只票上是钉住的（票 03）**：`--seed` > `$JJS_SEED` > :data:`DEFAULT_SEED`
+（常量）。所以「同一条命令跑两次」是同一局，红了也复现得出来；`gate.py --lane e2e`
+与合并钩子都走这条链（`analysis/pre_merge.py` 会显式带 `--seed`）。
 
 判据（`docs/00` §6 七条 + 票 14 五条）：
 
@@ -40,7 +45,7 @@ import traceback
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -51,6 +56,7 @@ from analysis import build_marker  # noqa: E402  资源库「施工中」标记�
 from analysis import cdp, uiapp  # noqa: E402
 from analysis import exrights_lib  # noqa: E402
 from juejinshu.core import format as fmt  # noqa: E402
+from juejinshu.core import paths as paths_mod  # noqa: E402
 from juejinshu.domain import archive as archive_mod  # noqa: E402
 
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
@@ -60,6 +66,22 @@ REPORT_DEFAULT = ROOT / "analysis" / "reports" / "accept_v0.json"
 #: （谁后跑谁盖掉，还得每次 `git checkout -- analysis/reports` 清脏）。`e2e` 步会把这个变量
 #: 从子进程环境里摘掉，所以它只影响「显式设了它的那一次」。
 ENV_REPORT_JSON = "JJS_ACCEPT_JSON"
+
+#: **门自己钉的那个 seed**（票 03：「护栏加固」批次的日子）。
+#:
+#: 2026-12-05 之前这里缺省走 `random.SystemRandom()`：同一份代码、同一条命令，每一跑都是
+#: 另一局 —— 1.0.0 期间合并钩子被随机撞红两次（其中一次把合并堵死，要人裁决），收口时
+#: 界面门跑了 5 次才绿。随机抓到的两个真缺陷（ST 档位套错年、取 3 位传输副本）不是问题，
+#: 问题是那两局**复现不出来**：红的那一跑只留一句「某一局红了」。
+#:
+#: 所以默认值改成这个常量，随机降级成显式选项（`--random-seed`，人工探索用）。
+#: 真值只有这一处：`gate.effective_seed()` 与 `analysis/pre_merge.py` 都读它，
+#: `analysis/tests/test_seed_pin.py` 钉着「不许第二份」。
+DEFAULT_SEED = 20261205
+#: `JJS_SEED` 的环境变量名 —— 与内核（`paths.ENV_SEED`）**同一个字面量**，不另写一份。
+ENV_SEED = paths_mod.ENV_SEED
+SEED_RANDOM_MAX = 2 ** 31 - 1
+
 TABLET_WINDOW = (1200, 800)          # `docs/02` §2 平板最小窗口
 DATE_RE = re.compile(r"20\d\d-\d\d-\d\d")
 CODE_RE = re.compile(r"(?:sh|sz)\d{6}")
@@ -2190,6 +2212,39 @@ def report_target(explicit: str | Path | None = None) -> Path:
     return Path(raw) if raw else REPORT_DEFAULT
 
 
+def resolve_seed(seed: int | None, env: Mapping[str, str] | None = None) -> int:
+    """这一局用哪个 seed：`--seed` > `$JJS_SEED` > :data:`DEFAULT_SEED`（纯函数，票 03）。
+
+    以前这里只有 `seed or SystemRandom().randint(...)` 一条路，于是
+    `gate --seed 42 --lane e2e` **钉不住那一局**：`gate.py` 只把 `42` 塞进子进程的
+    `JJS_SEED`，而门自己不读它，照样掷骰子。三段顺序就是修法：
+
+    * 显式 `--seed`（含 `gate --seed` 塞进来的那个）：人说了算；
+    * `$JJS_SEED`：**门是被别人钉住的**（合并钩子 / 种子矩阵 / `--lane soak --seed`）；
+    * 都没有 → 钉死的常量。坏值（`JJS_SEED=abc`）按「没设」处理，与内核 `_env_seed()`
+      同一口径（`api.py`：`int()` 失败就当没给）。
+    """
+    if seed is not None:
+        return int(seed)
+    raw = str(((os.environ if env is None else env).get(ENV_SEED) or "")).strip()
+    if raw:
+        try:
+            return int(raw)
+        except ValueError:
+            pass
+    return DEFAULT_SEED
+
+
+def random_seed() -> int:
+    """人工探索用的随机 seed（**只有显式 `--random-seed` 才走到这里**）。
+
+    为什么还留着随机：2026-12-05 之前的两只真缺陷（历史 ST 档位套错年、取 3 位传输副本）
+    都是随机局撞出来的。随机不是坏东西，坏的是「红了的那一局复现不出来」——
+    所以它从默认值降级成一个选项，跑出来的 seed 会打在第一行与报告里。
+    """
+    return random.SystemRandom().randint(1, SEED_RANDOM_MAX)
+
+
 def run_gate(seed: int | None, keep: bool, json_path: str | None,
              quiet: bool = False, title: str = "accept_v0",
              resource_lib: str | None = None,
@@ -2203,10 +2258,13 @@ def run_gate(seed: int | None, keep: bool, json_path: str | None,
     selfcheck 用 `mutate` 把一条断言故意改坏、用 `only_until` 跑到那里就收工 ——
     机制一模一样（同一条 `run_gate`、同一份报告、同一个退出码），只是省两分钟。
 
+    `seed` 是**建议值**：走 :func:`resolve_seed`（显式 > `$JJS_SEED` > `DEFAULT_SEED`），
+    报告里记的是解析之后的那个数 —— `gate.json` 的 `seed` 也是照它抄的（票 03）。
+
     `device` 给了就在平板的调试壳里跑（P3b 票 07）：同一条 40 步、同一份断言，
     只是宿主换成了「WebView + 内嵌 CPython」（`device_app.DeviceApp`）。
     """
-    resolved_seed = int(seed) if seed is not None else random.SystemRandom().randint(1, 2 ** 31 - 1)
+    resolved_seed = resolve_seed(seed)
     lib = resolve_resource_lib(resource_lib)
     if not build_marker.ensure_idle(title, lib):
         # 库在被重写（回填 / 清洗 / 重建索引）：这一趟**一步都不跑**，退 2（票 01）。
@@ -2350,7 +2408,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001 — 非 TTY 时可能不给改
             pass
     parser = argparse.ArgumentParser(prog="accept_v0", description="v0 端到端门")
-    parser.add_argument("--seed", type=int, default=None, help="随机种子（默认随机）")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="固定种子（缺省 = $JJS_SEED，再缺省 = 钉死的 %d）" % DEFAULT_SEED)
+    parser.add_argument("--random-seed", action="store_true",
+                        help="人工探索用：显式掷一个随机 seed（跑出来的数会打在第一行与报告里）")
     parser.add_argument("--keep", action="store_true", help="保留临时 JJS_ROOT 与截图")
     parser.add_argument("--json", dest="json_path", default=None, help="报告落点")
     parser.add_argument("--resource-lib", default=None, help="行情资源库路径（默认四跳探测）")
@@ -2366,11 +2427,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.selfcheck:
         return selfcheck()
     device = {"adb": args.adb, "serial": args.serial} if args.device else None
+    seed = random_seed() if args.random_seed else args.seed
+    if args.random_seed:
+        print("[accept_v0] --random-seed：这一局的 seed=%d（人工探索；复现就带 --seed %d）"
+              % (seed, seed), flush=True)
     json_path = args.json_path
     if device is not None and not json_path:
         # 设备跑的结果**不许**盖掉 PC 门那份 `accept_v0.json`：两份证据各落各的。
         json_path = str(REPORT_DEFAULT.with_name("accept_v0-embedded.json"))
-    code, _report = run_gate(seed=args.seed, keep=args.keep, json_path=json_path, device=device)
+    code, _report = run_gate(seed=seed, keep=args.keep, json_path=json_path, device=device)
     return code
 
 

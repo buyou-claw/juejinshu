@@ -1,22 +1,24 @@
 {
  "version": "1.0",
- "lane": "docs",
+ "lane": "seeds",
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-12-05T14:20:15+08:00",
- "finished_at": "2026-12-05T14:20:18+08:00",
- "duration_ms": 2286,
+ "started_at": "2026-12-05T16:54:58+08:00",
+ "finished_at": "2026-12-05T16:55:05+08:00",
+ "duration_ms": 6948,
  "git": {
-  "branch": "ticket/18-release-closeout",
-  "head": "a62911b",
+  "branch": "ticket/03-pin-seeds",
+  "head": "eda103d",
   "dirty": "1",
-  "head_after": "a62911b"
+  "head_after": "eda103d"
  },
  "stale": false,
- "seed": null,
+ "seed": 20261205,
+ "seed_source": "pinned",
+ "seed_applied": false,
  "repeat": 3,
- "timeout_s": 120,
+ "timeout_s": 600,
  "filters": {
   "lane_spec": "显式 --lane",
   "markers": [],
@@ -29,21 +31,23 @@
  },
  "lanes": [
   {
-   "name": "docs",
-   "kind": "docs",
+   "name": "seeds",
+   "kind": "seeds",
    "ok": true,
    "exit": 0,
-   "duration_ms": 2167,
-   "passed": 0,
+   "duration_ms": 6822,
+   "passed": 8,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "docs",
-   "report": null,
+   "selector": "seeds",
+   "report": "analysis/reports/seed-matrix.json",
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（444 条检查）\n"
+   "output_tail": "[seeds] seed=20261205 b10_100   long    313 根  sh603777  ✓  0.93s  seed=20261205 钉住了：GP84055473｜b10_100｜long 313 根｜14.5 元｜窗口内跨除权 0 次\n[seeds] seed=248  lt1       shallow  60 根  sh600261  ✓  0.81s  seed=248 钉住了：GP46275504｜lt1｜shallow 60 根｜0.48 元｜窗口内跨除权 0 次\n[seeds] seed=317  lt1       long    313 根  sz300237  ✓  0.79s  seed=317 钉住了：GP97823082｜lt1｜long 313 根｜0.95 元｜窗口内跨除权 2 次\n[seeds] seed=6    b1_10     shallow  60 根  sz000026  ✓  0.79s  seed=6 钉住了：GP49255033｜b1_10｜shallow 60 根｜6.2 元｜窗口内跨除权 1 次\n[seeds] seed=7    b1_10     long    313 根  sz002247  ✓  0.77s  seed=7 钉住了：GP59479338｜b1_10｜long 313 根｜1.97 元｜窗口内跨除权 1 次\n[seeds] seed=55   b100_1000 long    313 根  sh688202  ✓  0.76s  seed=55 钉住了：GP51039798｜b100_1000｜long 313 根｜180.44 元｜窗口内跨除权 1 次\n[seeds] seed=212  b100_1000 shallow  60 根  sz000596  ✓  0.78s  seed=212 钉住了：GP04444245｜b100_1000｜shallow 60 根｜239.91 元｜窗口内跨除权 0 次\n[seeds] seed=1876 ge1000    long    313 根  sh600519  ✓  0.79s  seed=1876 钉住了：GP31801846｜ge1000｜long 313 根｜1655.28 元｜窗口内跨除权 2 次\n[seeds] 8/8 绿（8 个 seed、5 档价位、含除权 5 只、浅窗口 3 / 长窗口 5）｜6.4s\n",
+   "failed_ids": [],
+   "failure_details": {}
   }
  ],
  "failures": [],
@@ -54,6 +58,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "docs"
+  "lane_env": "seeds"
  }
 }
