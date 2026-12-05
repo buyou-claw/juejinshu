@@ -61,7 +61,7 @@ import time
 import zlib
 from array import array
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.dirname(_HERE)
@@ -69,6 +69,7 @@ for _path in (_REPO, _HERE):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from analysis import build_marker                                # noqa: E402 票 01：施工标记
 from juejinshu.core.store import replace_with_retry                # noqa: E402
 from juejinshu.data.yifeipack import (Expect, PackFormatError,     # noqa: E402
                                       PackSource, ShareCapital, float_shares,
@@ -1872,6 +1873,16 @@ def _write_quality_doc(path: str, quality: dict) -> None:
 
 # ---------------------------------------------------------------- 入口
 
+def _building(label: str, lib: str, body: Callable[[], int]) -> int:
+    """写库的那段裹一层「施工中」标记（票 01）：另一棵树的车道撞上会退 2，不跑假红。
+
+    标记落在机器级状态目录（`analysis/build_marker.py`，按库绝对路径做 key），**不进库**、
+    也不进任何一棵工作树；`Ctrl-C` / 异常 / 正常结束都删，pid 不在了则由判据兜底。
+    """
+    with build_marker.claim(label, build_marker.command_line(), lib):
+        return body()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rebuild_lib.py",
@@ -1921,12 +1932,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.check:
             print("--clean-quality 与 --check 不能同时用（清洗是写操作）", file=sys.stderr)
             return EXIT_USAGE
-        return clean_quality(lib, pack_root, backup=args.backup,
-                             report_path=args.quality_report,
-                             doc_path=args.quality_doc, dry_run=args.dry_run)
+
+        def cleaning() -> int:
+            return clean_quality(lib, pack_root, backup=args.backup,
+                                 report_path=args.quality_report,
+                                 doc_path=args.quality_doc, dry_run=args.dry_run)
+
+        # 清洗是真写库（备份 → 改 bars → 重算索引）：只有 dry-run 才不登记标记。
+        return cleaning() if args.dry_run else _building("rebuild_lib --clean-quality",
+                                                         lib, cleaning)
     if args.stop_after and (args.check or args.dry_run):
         print("--stop-after 只在写模式下有意义", file=sys.stderr)
         return EXIT_USAGE
+    if args.check or args.dry_run:
+        return _run(args, lib, pack_root)      # 只读：库里一个字节不动，也就不登记标记
+    return _building("rebuild_lib", lib, lambda: _run(args, lib, pack_root))
+
+
+def _run(args: argparse.Namespace, lib: str, pack_root: str) -> int:
+    """一次跑的全部（写模式与只读模式共用）。写模式那一趟由 `main` 裹着施工标记。"""
     if not os.path.isdir(lib):
         if args.check or args.dry_run:
             print(f"资源库目录不在：{lib}", file=sys.stderr)

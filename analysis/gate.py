@@ -59,6 +59,7 @@ sys.stdout.reconfigure(encoding="utf-8")          # AGENTS T1：控制台是 GBK
 from juejinshu.core.store import write_json_atomic  # noqa: E402  T6：替换要重试
 
 from analysis import bundles                        # noqa: E402  诊断包目录规则（与 conftest 共用）
+from analysis import build_marker                   # noqa: E402  资源库「施工中」标记（票 01）
 
 
 def _accept_v0():
@@ -465,6 +466,17 @@ def _live_lib() -> Path | None:
         return None
     except Exception:                                        # noqa: BLE001
         return None
+
+
+def _marker_lib() -> Path | None:
+    """「施工中」标记按哪个库判：四跳里第一条能用的（与体检第 5 条同一份 hop 表）。
+
+    刻意**不**走 `_live_lib()`：那一条会拖进 `accept_v0`（连带 `uiapp` + `cdp`，实测 0.43 s），
+    而这条判据在**每条车道**上都要过一遍 —— `--lane docs` 现在是 1.6 s，不该为它涨 25%。
+    两份解析万一分叉，体检第 5 条会把「两处解析分叉了」直接说出来（doctor 是人的出口）。
+    """
+    hit = first_usable_lib(resource_lib_hops())
+    return None if hit is None else Path(hit[1])
 
 
 def doctor_checks(root: Path | None = None, *,
@@ -999,6 +1011,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not plan_obj.steps:
         print("[gate] 退出 2：选择为空（--lane 与 --changed 没有交集）。")
         return EXIT_ENV
+
+    # 库在施工 → 退 2、**一条用例都不跑**（票 01）：施工期跑出来的红是环境的产物，
+    # 而它长得跟产品缺陷一模一样（2026-12-01 那次 338 s 就白在这里）。
+    # 判定只有一处（`build_marker.ensure_idle`），`accept_v0` 用的是同一个函数。
+    # 豁免只给「整条选择只有体检」：`doctor` 是「环境不合格」的出口，施工期更需要它，挡了人就没法自查。
+    only_doctor = bool(plan_obj.steps) and all(step.kind == "doctor" for step in plan_obj.steps)
+    if not only_doctor and not build_marker.ensure_idle("gate", _marker_lib()):
+        return EXIT_ENV
+
     report = run(plan_obj, json_path=args.json, keep=args.keep,
                  quiet=args.quiet, seed=args.seed)
     return int(report["exit"])

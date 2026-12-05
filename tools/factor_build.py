@@ -60,6 +60,7 @@ for _path in (_REPO, _HERE):
         sys.path.insert(0, _path)
 
 from juejinshu.core import paths                                   # noqa: E402
+from analysis import build_marker                                 # noqa: E402 票 01：施工标记
 from juejinshu.core.store import write_text_atomic                 # noqa: E402
 from juejinshu.data import rights as rt                           # noqa: E402
 from juejinshu.data import yifeipack as yp                        # noqa: E402
@@ -661,6 +662,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if pack_root is None:
         return _fail("找不到原版离线包根（--pack-root / $YF_DATA_ROOT）")
 
+    # 从这里往下会写 `<库>/adjust/factors.json`：登记「施工中」标记（票 01），
+    # 别的车道撞上就退 2 —— 它们看到的红是这张表正在被换掉，不是产品缺陷。
+    with build_marker.claim("factor_build", build_marker.command_line(), lib.path):
+        return _build(args, lib, rights_table, rights_root, pack_root, base_date, table_path)
+
+
+def _build(args: argparse.Namespace, lib, rights_table: rt.RightsTable, rights_root: str,
+           pack_root: str, base_date: int, table_path: Path) -> int:
+    """算表 → 落盘 → 判决。写模式的施工标记在 `main` 里裹着这一段。"""
     universe = sorted(lib.daily_ranges())
     codes = [code.strip() for code in args.codes.split(",") if code.strip()] or universe
     if args.codes:
