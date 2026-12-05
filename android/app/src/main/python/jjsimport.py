@@ -50,12 +50,17 @@ def first_pack(root: Any) -> str:
 def space_plan(root: Any, size: Any) -> dict[str, Any]:
     """动手之前的空间计划（`ok` / `need` / `free` / `short` / `text`）—— 全部来自内核那一个函数。
 
-    `size` 由 Java 从 `OpenableColumns.SIZE` 读到；读不到时传 0（内核按「要 0 字节」算，
+    `size` 由 Java 从 `OpenableColumns.SIZE` 读到；读不到时传 -1/0（内核按「要 0 字节」算，
     `ok` 恒真：不因为量不到就挡人，但也不编一个剩余空间出来）。
+
+    **`text` 一律是 `str`**（不是 `None`）：壳那边只会 `toString()`（Chaquopy 的 `PyObject`
+    没有 `isNone()`，2026-12-05 真机上编译期就撞了这一条）。
     """
     from juejinshu.kernel.providers import settings      # noqa: PLC0415
 
-    return settings.pack_import_plan(int(size or 0), settings.pack_home(Path(str(root))))
+    plan = dict(settings.pack_import_plan(int(size or 0), settings.pack_home(Path(str(root)))))
+    plan["text"] = str(plan.get("text") or "")
+    return plan
 
 
 def facts(pack_path: Any, out_path: Any = None, sample: int = DEFAULT_SAMPLE) -> dict[str, Any]:

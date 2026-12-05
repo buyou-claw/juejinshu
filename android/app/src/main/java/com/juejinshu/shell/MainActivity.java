@@ -34,7 +34,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.Map;
+
 
 /**
  * 调试壳（P3a）+ **内嵌内核**（P3b 票 06）。
@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private String pendingImport;
     /** 竖屏提示只说一次（`strings.xml` 的 `portrait_hint`；不引第二套布局，硬规矩 5）。 */
     private boolean portraitHinted;
+    /** 等着投递给页面的「副本已就绪」（`{"path":…,"name":…,"bytes":…}`；`null` = 没有）。 */
+    private String pendingPack;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -367,15 +369,19 @@ public class MainActivity extends Activity {
         if (!home.isDirectory() && !home.mkdirs()) {
             throw new IOException("建不出包目录：" + home);
         }
-        // ① 动手之前问空间（内核那一个函数算的差额，不是壳里再写一套）
-        PyObject planObj = module.callAttr("space_plan", root.getAbsolutePath(), size);
-        Map<?, ?> plan = planObj == null ? null : planObj.toJava(Map.class);
-        Object text = plan == null ? null : plan.get("text");
-        Object ok = plan == null ? null : plan.get("ok");
+        // ① 动手之前问空间（内核那一个函数算的差额，不是壳里再写一套）。
+        // 注意：Chaquopy 的 `PyObject.toJava(Map.class)` 不认 Python dict（真机上当场
+        // `ClassCastException: Cannot convert dict object to java.util.Map`，2026-12-05 实测），
+        // 所以按 key 取值，不整只转换。
+        PyObject plan = module.callAttr("space_plan", root.getAbsolutePath(), size);
+        PyObject okObj = plan == null ? null : plan.callAttr("get", "ok");
+        PyObject textObj = plan == null ? null : plan.callAttr("get", "text");
+        boolean fits = okObj != null && okObj.toBoolean();
+        String text = textObj == null ? "" : textObj.toString();
         ShellLog.info("pack", "空间预检：" + text);
-        if (!Boolean.TRUE.equals(ok)) {
+        if (!fits) {
             dialogLater(getString(R.string.pack_space_title),
-                    text == null ? "空间不够" : String.valueOf(text));
+                    text.isEmpty() ? "空间不够" : text);
             return;
         }
         // ② 拷副本（进度只写日志：7.41 GB 的进度条会挡住整屏，用户能从系统通知看到 IO）
@@ -403,13 +409,30 @@ public class MainActivity extends Activity {
         long seconds = Math.max(1L, (System.currentTimeMillis() - started) / 1000L);
         ShellLog.info("pack", "副本落盘：" + part.getName() + "（" + copied + " B / "
                 + seconds + " s）→ 交给内核验");
-        // ③ 交给页面送 path（票 12 留的口子：只送 12 字节头验不了索引与摘要）
+        // ③ 交给页面送 path（票 12 留的口子：只送 12 字节头验不了索引与摘要）。
+        // **页面可能还没就绪**：内核刚起、`load(url)` 刚发出去的那一刻 `window.JJS` 还不存在
+        // （2026-12-05 真机实测：`evaluateJavascript` 照样回 'ok' —— `&&` 短路骗了自己，
+        // 结果副本躺在 `pack/` 里、内核一条命令都没收到）。所以按「'late' 就重试」投递。
         final String json = "{\"path\":" + quote(part.getAbsolutePath())
                 + ",\"name\":" + quote(part.getName()) + ",\"bytes\":" + copied + "}";
-        ui.post(() -> web.evaluateJavascript(
-                "(function(){try{window.JJS&&JJS.onPackCopied&&JJS.onPackCopied(" + json
-                        + ");return 'ok';}catch(e){return String(e);}})()",
-                value -> ShellLog.info("pack", "交给页面： " + value)));
+        pendingPack = json;
+        ui.post(() -> deliverPack(0));
+    }
+
+    /** 把「副本已就绪」这件事交给页面（重试到 `JJS.onPackCopied` 真的接住为止）。 */
+    private void deliverPack(int attempt) {
+        final String json = pendingPack;
+        if (json == null || attempt > 50) return;                 // 50 × 400 ms ≈ 20 s
+        String js = "(function(){if(!window.JJS||typeof JJS.onPackCopied!=='function') return 'late';"
+                + "try{JJS.onPackCopied(" + json + ");return 'ok';}catch(e){return String(e);}})()";
+        web.evaluateJavascript(js, value -> {
+            if ("\"ok\"".equals(value)) {
+                pendingPack = null;
+                ShellLog.info("pack", "页面已收到副本（第 " + (attempt + 1) + " 次投递）");
+            } else {
+                ui.postDelayed(() -> deliverPack(attempt + 1), 400);
+            }
+        });
     }
 
     /** 换包 = 重启内核（`adr/0017` §6 第 4 条：`JJS_PACK` 只在进程启动时读一次）。 */

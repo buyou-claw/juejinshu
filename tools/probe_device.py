@@ -562,9 +562,9 @@ def open_device_session(opts: Options, adb: Any, mirror: Path) -> Session:
         # 不是环境不合格：空态本身也是能问的问题（`embedded_evidence --counter-proof` 就问它）。
         # 但要把「怎么把包装上去」说清楚，否则下一个人会以为是产物坏了。
         session.notes.append(
-            "设备上没有数据包（`files/pack/*.jjspack` 空）：界面停在 05 空态、`data.source` 会是 "
+            "设备上没有数据包（`files/jjs-root/pack/*.jjspack` 空）：界面停在 05 空态、`data.source` 会是 "
             "`none`。要装包：`adb push <包> /data/local/tmp/x.jjspack` + "
-            "`adb shell run-as %s cp /data/local/tmp/x.jjspack files/pack/`" % lab.APK_PKG)
+            "`adb shell run-as %s cp /data/local/tmp/x.jjspack files/jjs-root/pack/`" % lab.APK_PKG)
     return session
 
 

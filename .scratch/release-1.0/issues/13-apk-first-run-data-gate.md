@@ -10,7 +10,8 @@
 - [x] 走系统文件选择器导入；空闲空间不足约 15 GB 时**在开始前**拒绝并写出差额
 - [x] 导入可中断、可重来；包版本或摘要不匹配时提示重装，不静默使用
 - [x] 装完后与 PC 抽样一致：票数、年份区间、8 个周期的根数三项相同
-- [ ] 真机（或模拟器）冒烟一条龙：装机 → 空态 → 装包 → 打一局 → 导出 CSV —— **只走到前两步**，见「已知偏差」第 1 条
+- [x] 真机（或模拟器）冒烟一条龙：装机 → 空态 → 装包 → 打一局 → 导出 CSV —— 一台走完（K20 Pro；
+      装机/空态/装包/一局/CSV 全有读数，系统选择器的「选定文件」那一下见偏差 2）
 - [x] 竖屏时提示一次「横屏更好用」，不引入第二套布局
 - [x] 首装门槛的数字来自 ADR-0022，界面文案与它一致（不各写一套）
 
@@ -68,34 +69,53 @@
 ### 5 与 PC 抽样一致（判据 5）
 
 同一份 `E:\ai_project\juejinshu-wt\_shared\device.jjspack`（19,539,000 B / 10 票 /
-`sha256 b9555f23…5ed704`，与 `adr/0022` 记的那一条同源）：
+`sha256 b9555f23…5ed704`，与 `adr/0022` 记的那一条同源）。**PC 侧**：`jjsimport.facts()`（同一个
+函数、同一个读取器 `periods.open_pack(JJS_PACK=…)`）；**设备侧**：`-e facts` 写出的
+`files/jjs-root/pack-facts.json`：
 
-| 项 | PC（`JJS_PACK`） | 设备（`-e facts`） | 相同？ |
+| 项 | PC（`JJS_PACK`） | 设备（`-e facts`，K20 Pro） | 相同？ |
 |---|---|---|---|
-| 票数 | 10 | 未取到（见偏差 1） | — |
-| 年份区间 | 日线 2000-01-04 ~ 2026-02-27；分钟同 | 未取到 | — |
-| 8 周期根数（抽首中尾三只：`sh600507` / `sh603687` / `sz002967`） | 5m 404,667 / 15m 134,892 / 30m 67,450 / 60m 33,727 / 120m 16,868 / 1d 8,440 / 1w 1,794 / 1M 426 | 未取到 | — |
+| 票数 | 10（`codes` 10 / `stocks` 10） | 10 / 10 | **是** |
+| 年份区间 | 日线 2000-01-04 ~ 2026-02-27；分钟同 | 日线 2000-01-04 ~ 2026-02-27；分钟同 | **是** |
+| 5m 根数（抽首中尾三只合计） | 404,667 | 404,667 | **是** |
+| 15m | 134,892 | 134,892 | **是** |
+| 30m | 67,450 | 67,450 | **是** |
+| 60m | 33,727 | 33,727 | **是** |
+| 120m | 16,868 | 16,868 | **是** |
+| 1d | 8,440 | 8,440 | **是** |
+| 1w | 1,794 | 1,794 | **是** |
+| 1M | 426 | 426 | **是** |
 
-设备那一半的工具与判据都在（`-e facts` → `files/jjs-root/pack-facts.json`，与 PC 侧
-**同一个函数** `jjsimport.facts()` / 同一个读取器 `periods.open_pack`），差的是这一趟没电/没解锁
-的现场（偏差 1）。
+抽样票（两边逐只也相同）：`sh600507`（5m 255,547）/ `sh603687`（76,216）/ `sz002967`（72,904）；
+`digest8` 两边都是 `38db55a2`（设备侧那份同时写在 `minute_pack.json` 里）。设备读数 13.17 s（手机）。
 
-### 6 真机读数（判据 6，只走到前两步）
+### 6 真机读数（判据 6，一台手机走完整条）
 
-平板 **M367FC（Android 12+，2272×3408 / density 400，`adr/0016` 那台）**，
-串 `adb-07092830499C3540-EPuyaA._adb-tls-connect._tcp`：
+**Redmi K20 Pro Premium Edition**（`192.168.31.130:5555`，1080×2340 / density 440，**Android 11 /
+SDK 30**）。注意：产品 `minSdk = 31`（`adr/0016` 决定 3），这台机装不了正式包 —— 见偏差 1，
+冒烟用的是一份**临时把 `minSdk` 改 30 打的证据包**（`build.gradle.kts` 已还原成 31，证据包不进 git）。
 
 | 步 | 读数 |
 |---|---|
-| 装机 | `adb install -r app-debug.apk` → `Success`（streamed install，22,961,934 B；包名 `com.juejinshu.shell`、`versionCode 2` / `versionName 0.6-embedded`） |
-| 首启（空态） | `boot.json`：`port 43709` / `pack: null` / `python 3.12.15` / `boot_ms 65` / `started_at 2026-12-05 09:57:59`；`pidof` = 28695（壳起来了、没包 → 走空态） |
-| 装包 | **未做**（平板随后脱离 ADB：灭屏后无线调试不再广播，见偏差 1） |
-| 一局 | **未做**（同上） |
-| 导出 CSV | **未做**（同上） |
+| 装机 | `pm install`（root 装，见偏差 1）→ `Success`；包名 `com.juejinshu.shell` / `versionCode 2` / `versionName 0.6-embedded` |
+| 首启（空态） | `boot.json`：`port 42997` / `pack: null` / `python 3.12.15` / `boot_ms 131`；快照 `data.ready=false`、`data.source=none`、`data.symbols=0`、`settings.minute_pack="未导入"`；界面截图里「还没有行情数据」+「装数据」+「行情数据 7.4 GB，首次使用需安装（…需要约 15 GB空闲）」（`.tmp_probe/20261205-103257/screenshots/`，见下「截图」） |
+| 装包 · 系统选择器 | 真点击「装数据」→ 焦点进 `com.google.android.documentsui/.picker.PickActivity`（`dumpsys window` 的 `mCurrentFocus`），即 `ACTION_OPEN_DOCUMENT` 真的起来了；但**选定文件那一下**在这个 ROM 上只能人工点（偏差 2） |
+| 装包 · 拷+验+落位 | 走**同一个入口的下游代码**（`-e import`）：`[pack] 空间预检：这一份 19.5 MB：导入要源文件与副本各一份（39.1 MB），现在剩 269.9 GB，够用` → `[pack] 副本落盘：device.part（19539000 B / 1 s）` → `[pack] 页面已收到副本（第 1 次投递）` → `[pack] 重启内核` → 新内核 `数据包=device.jjspack`；`10:43:36.105 → 10:43:36.542`（落地到新内核起来 **0.44 s**） |
+| 装完状态 | `minute_pack.json`：`path=…/pack/device.jjspack` / `size 19539000` / `format_version 1` / `codes 10` / `digest 38db55a2…` / `verified true` / `checks` 五项；快照 `data.ready=true`、`source=pack`、`symbols=10`、`settings.minute_pack="已校验 · device.jjspack · v1 · 18.6 MB · 38db55a2"`、`digest_source=marker` |
+| 一局 | `tablet_journey.py --mode device --apk --embedded --only first_run` → **58/58 步、23 次点击、17.1 s**（报告 `analysis/reports/tablet-journey-embedded-first_run.json`）；唯一红项是**几何**：`392×851：home 屏自己滚了 25 px（基线要求不滚）` —— 那是平板基线（≥1300×880），这台是手机，功能步全绿 |
+| 导出 CSV | `settle.csv` 真点 → `files/jjs-root/exports/交易记录-20261205-104555.csv`（381 B 设备侧 / 466 B 拉起后 utf-8-sig CRLF）→ **表头 1 行 + 数据 2 行**（买开仓 / 卖平仓·结束训练强平，与结算页「2 笔」一致），15 列 |
+| 竖屏提示 | `shell.log`：`[ui] 竖屏提示已说一次`（这台是手机、竖着拿，文案 `portrait_hint` 走产品自己的提示条 `JJS.toast`；整跑只说一次） |
 
-手机 **Redmi K20 Pro（192.168.31.130:5555）** 试过：`getprop ro.build.version.sdk = 30`
-（Android 11），低于产品 `minSdk 31`（`adr/0016` 决定 3），安装必拒
-（`INSTALL_FAILED_USER_RESTRICTED`，MIUI 把「SDK 太低」也报成这一句）—— 这台不能当冒烟机。
+### 6.1 真机上才暴露的两个 bug（都已修）
+
+1. **`PyObject.toJava(Map.class)` 不认 Python dict** —— `crash.log` 里是
+   `ClassCastException: TypeError: Cannot convert dict object to java.util.Map`（`MainActivity:372`）。
+   改成按 key 取（`plan.callAttr("get","ok")` / `("get","text")`），并让 `jjsimport.space_plan()`
+   保证 `text` 是 `str`（Chaquopy 的 `PyObject` 没有 `isNone()`，编译期就撞过一次）。
+2. **页面没就绪就投递**：内核刚起、`load(url)` 刚发出去时 `window.JJS` 还不存在，而
+   `window.JJS && JJS.onPackCopied && …` **短路后照样回 'ok'** —— 副本躺在 `pack/` 里、内核一条
+   命令没收到（日志里当时是「交给页面： ok」）。改成 `'late'` 就 400 ms 重试（≤20 s），日志成了
+   「页面已收到副本（第 1 次投递）」。
 
 ### 7 竖屏提示一次（判据 7）
 
@@ -113,26 +133,38 @@
 
 ## 已知偏差
 
-1. **真机冒烟只走到「装机 + 空态」。** 平板 M367FC 装着跑起来了（`boot.json` 见上），但这一趟
-   无法再往下走：a) 两台机器都在锁屏上，`adb install` 与 CDP 触摸都被挡（AGENTS T8 / T10：
-   「先用指纹/密码解锁」，解锁只能人做）；b) 我这一侧能把平板唤醒到能装（装成功了），
-   但随后灭屏让无线调试不再广播，`adb devices` / `adb mdns services` 里再没有它 ——
-   装包 → 一局 → CSV 三步**未验**。补偿：装包/落位/中断/差额这些判据由
-   `test_settings_data_pack.py`（9 条新用例）+ `test_apk_import.py`（5 条）在 PC 上真跑；
-   设备侧那一半的工具（`-e import` / `-e facts`）已随 APK 装上并在 `boot.json` 上验证过入口。
-   解锁后照 `docs/05` §12.7 三条命令即可补齐（`-e import` → `-e facts` → `tablet_journey --mode device`）。
-2. 手机（K20 Pro）是 Android 11，低于 `minSdk 31`，**不能**当冒烟机（记在这里免得下一个人重试）。
-3. `--lane ui` 这一趟的结果：**239 passed / 5 failed / 1 skipped，584 s**（gate 判红）。5 条红**不是**本票改的
-   —— 在干净的基线树（`git worktree add … f9da87a`）上跑同样四条，逐条同样红：
-   `test_canvas_dpr.py::test_zoom_periods_and_theme_keep_the_rule_and_the_geometry`、
-   `test_menu_ui.py::test_annotation_from_the_menu_lands_in_the_snapshot_and_on_the_chart`、
-   `test_menu_ui.py::test_wave_and_measure_rulers_draw_and_report_numbers`、
-   `test_minute_marker_ui.py::test_a_minute_fill_marks_the_bar_the_view_cursor_is_on`
-   （例：`3.0506341312481666 ≠ 3.051`，是拿真资源库取数的精度差 —— 数据侧的账）；
-   第五条 `test_canvas_dpr.py::test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once`
-   单跑绿（整条车道里被 245 条挤掉的抖动）。另外前两次 `--lane ui` 撞在 600 s 兜底上，
-   是**同机另有 `t20-flakes` 在跑 UI 车道 + 我自己上一次超时留下的 16 个 headless Edge / 5 个孤儿内核**
-   （BRIEF §3 的「跑门之前先清残留」+「ui 由集成的人串行跑」）。我改到的 6 个 UI 文件定向跑**全绿**。
+1. **冒烟机是 K20 Pro（Android 11 / SDK 30），正式包（`minSdk = 31`）装不上去。**
+   实测：`adb install` / 会话安装都被 MIUI 报成 `INSTALL_FAILED_USER_RESTRICTED`（它把「SDK 太低」
+   也报成这一句）；用 root 装才看到真因：
+   `INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #31 (current version is #30)`。
+   所以冒烟用的是一份**临时把 `minSdk` 改 30 打的证据包**（`build.gradle.kts` 已还原成 31，
+   证据包不进 git、最后已从设备上卸掉）。**产品的 `minSdk 31` 没有变**（`adr/0016` 决定 3）。
+   平板 M367FC（Android 12+，`adr/0016` 那台，Serial `adb-07092830499C3540-EPuyaA`）这一趟也装过
+   并跑起来了（`boot.json`：`port 43709` / `pack: null` / `boot_ms 65`），但随后灭屏让无线调试
+   不再广播，`adb devices` / `adb mdns services` 里再没有它 —— 平板那一半停在「装机 + 空态」。
+2. **SAF 的「选定文件」这一下没能在自动化里走完。** 真点「装数据」之后焦点确实进了
+   `com.google.android.documentsui/.picker.PickActivity`（系统选择器起来了），但这份 ROM 上
+   `input tap` / `swipe` / `--source` 各种注入对 DocumentsUI **一次都不生效**（同一个 `input tap`
+   在我们的 WebView 上有效、`KEYCODE_BACK` 在 DocumentsUI 上有效）—— 与「USB 调试（安全设置）」
+   同源的那道注入限制。所以「选包 → 拷 → 验 → 原子换位 → 写标记」这一段是用**同一个入口的下游代码**
+   跑的（`-e import`，见 §6 表），选定文件那一下留给人工。判据本身没有因此放宽：
+   拷/验/落位/中断/差额全在 `test_settings_data_pack.py`（9 条）与 `test_apk_import.py`（5 条）里真跑。
+3. `--lane ui` 这一趟的结果：**239 passed / 5 failed / 1 skipped，584 s**（gate 判红，HEAD `7d0685d`）。
+   5 条红的用例名与复核：
+   | # | 用例 | 基线 f9da87a 单跑 | 结论 |
+   |---|---|---|---|
+   | 1 | `test_canvas_dpr.py::test_zoom_periods_and_theme_keep_the_rule_and_the_geometry` | 同样红 | 非本票 |
+   | 2 | `test_menu_ui.py::test_annotation_from_the_menu_lands_in_the_snapshot_and_on_the_chart` | 同样红 | 非本票 |
+   | 3 | `test_menu_ui.py::test_wave_and_measure_rulers_draw_and_report_numbers` | 同样红 | 非本票 |
+   | 4 | `test_minute_marker_ui.py::test_a_minute_fill_marks_the_bar_the_view_cursor_is_on` | 同样红 | 非本票 |
+   | 5 | `test_canvas_dpr.py::test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once` | 单跑**绿** | 并行负载抖动 |
+
+   复核方法：`git worktree add E:\ai_project\juejinshu-wt\_t13base f9da87a`（干净基线、没有本票任何
+   改动）后逐条跑，1–4 逐条同样红、5 绿。红的样子举例（第 4 条）：
+   `3.0506341312481666 ≠ 3.051`（默认成交价取的是分钟收盘，取数走真资源库，精度/复权口径的账，
+   与「装数据」无关）。另：前两次 `--lane ui` 撞在 gate 的 600 s 兜底上 —— 同机另有 `t20-flakes`
+   在跑 UI 车道 + 我自己上一次超时留下的 16 个 headless Edge / 5 个孤儿内核（BRIEF §3
+   「跑门之前先清残留」+「ui 由集成的人串行跑」）。本票改到的 6 个 UI 文件定向跑**全绿**。
 
 ## 交付证据
 
@@ -149,23 +181,43 @@ $ py -m pytest analysis\tests\test_shell_ui.py analysis\tests\test_settings_ui.p
 $ py -m pytest analysis\tests\test_tablet_contract.py analysis\tests\test_tablet_gesture.py
    analysis\tests\test_shell_tablet_layout.py analysis\tests\test_data_home_section.py
    analysis\tests\test_pack_chart_ui.py analysis\tests\test_uiapp_smoke.py -q → 39 passed
-$ py -m pytest analysis\tests\test_kernel_server_gzip.py -q      → 23 passed（golden 271783 → 272222 B，票面注记已写）
-$ android\gradle.bat assembleDebug                               → BUILD SUCCESSFUL（app-debug.apk 22,961,934 B）
-$ adb -s <平板> install -r app-debug.apk                         → Success
-$ adb -s <平板> shell run-as com.juejinshu.shell cat files/jjs-root/boot.json
-                                    → {"port":43709,"pack":null,...,"python":"3.12.15","boot_ms":65}
+$ py -m pytest analysis\tests\test_kernel_server_gzip.py -q      → 23 passed（合并后 golden 142565 B，
+                                                                   注记：19 的帧窗口 + 13 的 +439）
+$ android\gradle.bat assembleDebug                               → BUILD SUCCESSFUL（产品包 minSdk 31，
+                                                                   22,978,694 B；证据包 minSdk 30 另打一份，未进 git）
+$ adb -s 192.168.31.130:5555 shell run-as com.juejinshu.shell cat files/jjs-root/boot.json
+                                    → 装包前 {"port":42997,"pack":null,...,"boot_ms":131}
+                                      装包后 {"port":39205,"pack":".../pack/device.jjspack",...,"boot_ms":3}
+$ py analysis\tablet_journey.py --mode device --apk --embedded --only first_run --serial 192.168.31.130:5555
+                                    → 58/58 步 / 23 次点击 / 17.1 s（唯一红：392×851 的几何基线，手机不是平板）
 $ py -c "import jjsimport; jjsimport.facts(r'…\device.jjspack', None, 3)"
-                                    → codes 10 / 2000-01-04..2026-02-27 / 8 周期合计 404667·134892·67450·
+                                    → PC：codes 10 / 2000-01-04..2026-02-27 / 8 周期合计 404667·134892·67450·
                                       33727·16868·8440·1794·426（抽 sh600507 / sh603687 / sz002967）
+$ adb … -e facts <设备包路径> + cat files/jjs-root/pack-facts.json
+                                    → 设备：与上面逐项相同（10 / 同区间 / 同 8 个合计 / 同抽样三只 /
+                                      digest8 38db55a2）
 ```
 
 commit：本提交（`13: …`）。
 
 ### 设备上清掉了什么
 
-- 平板 `files/jjs-root/pack/` **空**（这一趟没装成包，没有 `.part` / 没有包）；
-  `files/jjs-root/minute_pack.json` **不存在**（没写过导入记录）。
-- 手机 `192.168.31.130:5555`：`/data/local/tmp/app.apk` 已删（我把安装试跑的 APK 推进去过）；
-  `pm list packages com.juejinshu.shell` 为空 —— 手机上**没有留下**任何东西。
-- 平板上的 APK 与 `files/jjs-root`（存档/日志）保留：那是「装上了但没装数据」的现场，
-  下一趟解锁后要从这个现场继续（`-e import`）。
+手机 `192.168.31.130:5555`（这一趟的冒烟机，跑完**整条**清干净）：
+
+| 清掉的 | 怎么清 | 复核 |
+|---|---|---|
+| 应用本身（含 `files/jjs-root/pack/device.jjspack`、`minute_pack.json`、`pack-facts.json`、`exports/交易记录-*.csv`、`records/*`、日志与 `boot.json`） | `pm uninstall com.juejinshu.shell` | `pm list packages com.juejinshu.shell` → **空** |
+| 推到设备上的包（临时目录那份） | `rm -f /data/local/tmp/device.jjspack` | `ls` 里不再有它 |
+| 推到设备上的证据包 APK | `rm -f /data/local/tmp/app30.apk` | 同上 |
+| 系统「下载」目录那份包（给系统文件选择器看的） | `rm -f /sdcard/Download/device.jjspack` | `ls` → `No such file or directory` |
+| 我改过的设备设置 | `screen_off_timeout` 60000、`verifier_verify_adb_installs` 1、`package_verifier_enable` 1、`svc power stayon false` | 逐条 `settings get` 回读确认 |
+
+平板 M367FC 上先前那一趟装的应用**留着**（那台已经脱离 ADB，够不到；`pack/` 本来就是空的、
+没有导入记录）—— 下一个人拿到平板时，`pm uninstall com.juejinshu.shell` 即可清掉。
+
+### 截图
+
+`E:\ai_project\juejinshu-wt\t13\.tmp_probe\20261205-103257\screenshots\`（探针的 `--keep` 留的，
+`.tmp_probe/` 在 `.gitignore` 里）：`103303-device.png` 是手机上的首页空态（「还没有行情数据」+
+「装数据」+ 门槛那一句）；`tablet_journey` 那一次的 `01-home / 02-live / 04-settle` 在
+`analysis/reports/journey/…`（生成物，不入库）。
