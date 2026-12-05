@@ -81,13 +81,18 @@ python -m pytest analysis\tests\test_account_pnl_ui.py -q  → 6 passed（6.7 s�
 python analysis\gate.py --lane docs  → exit=0（2.5 s）
 python analysis\gate.py --lane fast  → exit=0（224.4 s，1866 passed / 0 failed / 3 skipped）
 python analysis\accept_v0.py --seed 43 → exit=0，全绿 40/40，69,098 ms，HEAD=9868f3d
+python analysis\accept_v0.py --seed 43 → exit=0，全绿 40/40，70,127 ms，HEAD=c85bb65（终跑）
 ```
 
 `accept_v0` 第一次跑在 `replay.play` 被别的树的“清残留”杀掉了 headless Edge
-（`ConnectionClosedError`，28 步连红），清残留后重跑 **40/40 全绿**；这不是产品红。
+（`ConnectionClosedError`，28 步连红）；清残留后两次重跑都是 **40/40 全绿**，
+其中 c85bb65 这一跑之后产品代码一个字节没再动（只改票/证据）。这不是产品红。
 `chart.periods` 在 seed 43 上 1.9–2.7 s，没有撞票 19 的超时。
 
 ### 提交
 
 - `9868f3d` `08: 状态条账户盈亏（快照 initial_cash / 价格三位显示 / 720p 不挤压）`
   —— 钩子 `docs,fast` 绿（1866 passed）。
+- `b0dc2d0`、`94c31bd` `08: 收票…` —— 勾选 / `Status: resolved` / 交付证据 / 实测文本样例。
+- `c85bb65` `08: 用例时序…` —— 等结算屏可见再点「回看 K 线」、DOM 与内核同帧比；
+  钩子 `docs,fast` 绿（1866 passed），随后 `accept_v0` 40/40 终跑。
