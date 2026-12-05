@@ -48,7 +48,7 @@ import struct
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Mapping, Sequence
+from typing import Iterator, Mapping, Sequence
 
 import pytest
 
@@ -371,9 +371,6 @@ class Dex:
         self._debug_field: int | None = self._find_debug_field()
 
     # -- 基础读 ------------------------------------------------------
-    def _u16(self, offset: int) -> int:
-        return struct.unpack_from("<H", self.blob, offset)[0]
-
     def _u32(self, offset: int) -> int:
         return struct.unpack_from("<I", self.blob, offset)[0]
 
@@ -437,7 +434,7 @@ class Dex:
             return []
         cursor = class_data_off
         static_count, cursor = self._uleb(cursor)
-        instance_count, cursor = self._uleb(cursor)
+        _instance_count, cursor = self._uleb(cursor)
         _direct, cursor = self._uleb(cursor)
         _virtual, cursor = self._uleb(cursor)
         names: list[str] = []
@@ -449,7 +446,6 @@ class Dex:
             _flags, cursor = self._uleb(cursor)
             field_index += diff
             names.append(self._field_ref(field_index)[1])
-        del instance_count                       # 读到这里已经够了，剩下的不解析
         return names
 
     def _static_values(self, offset: int) -> list[object]:
