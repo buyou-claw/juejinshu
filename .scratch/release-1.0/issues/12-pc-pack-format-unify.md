@@ -75,20 +75,20 @@
   档位只剩 `data.minute_pack` 一处（`adr/0017` §8）。
 - 幂等只读：`_pack_status()` 只在有标记时读 160 B 头（按 `(mtime,size)` 缓存），快照不吃盘。
 
-### 6 门
+### 6 门（终值在合并 06 / 08 之后的 `9017fd3` 上）
 
 | 命令 | 结果 |
 |---|---|
 | `analysis\gate.py --lane docs` | exit 0（文档↔代码全绿） |
-| `analysis\gate.py --lane docs,fast` | **1869 passed / 0 failed / 3 skipped**，exit 0（211.6 s @`dd1019b`，合并 06 之后） |
+| `analysis\gate.py --lane docs,fast` | **1878 passed / 0 failed / 3 skipped**，exit 0（188.6 s，合并门那次） |
 | `pytest analysis\tests\test_settings_data_pack.py` | 33 passed |
 | `pytest analysis\tests\test_pack_periods.py` | 39 passed |
 | `pytest analysis\tests\test_settings_ui.py test_pack_chart_ui.py` | 8 passed（真浏览器：设置页那行读的是包自己的读数） |
-| `analysis\accept_v0.py --seed 43`（目录模式） | **全绿 40/40，exit 0**（64.9 s @`dd1019b`） |
+| `analysis\accept_v0.py --seed 43`（目录模式） | **全绿 40/40，exit 0**（64.1 s @`9017fd3`） |
 | `JJS_PACK=full-1.0.0.jjspack analysis\accept_v0.py --seed 43` | **39/40，exit 1** —— 唯一红是 06 的 `trade.exrights`，详见下 |
 
-新包那一跑（`seed=43`）：`start.entry` … `theme.persist` 与 39 步里的 `ui.tablet_buttons` **全过**
-（`chart.periods` 1.9 s、`session.expiry` 38.7 s、`settings.four` 385 ms、`archive.*` 全过），
+新包那一跑（`seed=43`，`9017fd3`）：`start.entry` … `theme.persist` 与 `ui.tablet_buttons` **全过**
+（`chart.periods` 1.9 s、`session.expiry` 38.7 s、`settings.four` 382 ms、`archive.*` 全过），
 只有 06 新加的第 40 步 `trade.exrights` 红在 `session.total：期望 278，实际 313`。
 
 **这一条不是包格式的红，是 06 那一步没清 `JJS_PACK`**，实测证据：按 06 的写法起一个内核
