@@ -6,8 +6,10 @@
   **不出现**「找不到行情资源库」那种错误块（`state.error` 那一层留给「连不上内核」）；
 * `train.start` 置灰；置灰原因写在页面上一行固定提示里（不是只有 `title` 悬停提示）；
 * 那一句是设备中性的一行中文：`还没有行情数据`（没有环境变量名、没有「资源库」这种开发词）；
-* 「装数据」按钮位置留出但**不渲染**（DOM 里没有点了没用的按钮）；
-* 数据就位后（**同一个内核、不重启**）提示消失、训练可点，点下去真的开出一局。
+* 票 13：那一行下面**有**「装数据」入口（`start.install`）与一句门槛
+  （`start.pack_gate`，文字 = 内核 `settings.pack_import.gate.text`：7.4 GB / 约 15 GB
+  这一份数字只在内核里写一次，`adr/0022`）；
+* 数据就位后（**同一个内核、不重启**）提示与入口一起消失、训练可点，点下去真的开出一局。
 
 ## 怎么造「没有数据」
 
@@ -50,6 +52,8 @@ _PROBE = """(() => {
   const btn = q('[data-id="train.start"]');
   const hint = q('[data-test="start.hint"]');
   const err = q('[data-id="state.error"]');
+  const install = q('[data-id="start.install"]');
+  const gate = q('[data-test="start.pack_gate"]');
   const chips = ["cash", "span", "short", "hide", "random"].filter(
     (name) => vis(q('[data-id="train.chip.' + name + '"]'))).length;
   return {
@@ -66,6 +70,10 @@ _PROBE = """(() => {
     install_buttons: document.querySelectorAll(
       '[data-test="start.install"], [data-id="start.install"], [data-test="start.install.slot"]'
     ).length,
+    install_visible: vis(install),
+    install_text: install ? (install.textContent || "").trim() : null,
+    gate_visible: vis(gate),
+    gate_text: gate ? (gate.textContent || "").trim() : null,
     body: document.body.innerText || ""
   };
 })()"""
@@ -144,10 +152,23 @@ def test_no_data_keeps_home_and_lifts_the_hint_when_data_lands(tmp_path, monkeyp
         assert empty["hint_text"] == HINT
         assert empty["start_title"] == HINT, "置灰原因只在 title 里不够：%r" % (empty["start_title"],)
 
-        # ④ 「装数据」位置留出但不渲染：DOM 里没有那个按钮
-        assert empty["install_buttons"] == 0, "装数据按钮本批不渲染（P4 才接）"
+        # ④ 装数据入口就在这一行：按钮 + 门槛一句，文字来自内核（`adr/0022`，票 13）
+        gate = app.snapshot()["settings"]["pack_import"]["gate"]
+        assert empty["install_buttons"] == 1, "空态没有「装数据」入口（首装三步的第二步走不通）"
+        assert empty["install_visible"] is True, "入口在 DOM 里但没显示出来"
+        assert empty["install_text"] == "装数据"
+        assert empty["gate_visible"] is True, "门槛那一句没显示"
+        assert empty["gate_text"] == gate["text"], (
+            "界面上的门槛不是内核那一句：%r vs %r" % (empty["gate_text"], gate["text"]))
+        assert gate["full_text"] in empty["gate_text"] and gate["free_text"] in empty["gate_text"]
+        assert "7.4 GB" in empty["gate_text"] and "15 GB" in empty["gate_text"]
 
-        # ⑤ 数据就位：提示消失、训练可点（同一个内核，不重启）
+        # ④b PC 上没有系统文件选择器：点了要说明走哪条路（不是点了没反应）
+        app.click("start.install")
+        assert app.wait_until(lambda: "JJS_PACK" in app.text("toast.text"), timeout=8), (
+            "PC 上点「装数据」没有任何交代：%r" % (app.text("toast.text"),))
+
+        # ⑤ 数据就位：提示消失、入口一起消失、训练可点（同一个内核，不重启）
         _write_lib(lib_dir, bars)
         ready = app.expect(
             lambda: app.eval_js(_PROBE),
@@ -156,6 +177,8 @@ def test_no_data_keeps_home_and_lifts_the_hint_when_data_lands(tmp_path, monkeyp
             timeout=30, what="数据就位后的首页（提示消失 + 可点）")
         assert ready["bar_visible"] is True, "有数据时数据条照常报数"
         assert ready["hint_text"] == HINT, "提示行只是藏起来，文案不变"
+        assert ready["install_visible"] is False, "有数据了「装数据」入口还在"
+        assert ready["gate_visible"] is False, "有数据了门槛那一句还在"
 
         # ⑥ 真点击：这一局真的开出来（不是「点了没反应」）
         app.click("train.start")

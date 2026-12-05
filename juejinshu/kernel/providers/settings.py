@@ -14,6 +14,13 @@
 三态 = 未导入 / 已校验 / 版本不符，判据是「内核此刻读的包」（`JJS_PACK`）与导入记录
 （`<data_root>\\minute_pack.json`）；格式校验一律走 `data/filepack.py`（`adr/0017`），
 本次包导入**不复制整包**（7.41 GB 的包两端读同一个文件，`adr/0022` 决定 7）。
+
+票 13 在这四条之上只加了两件事，都不改三态的判据：
+
+* **首装门槛的单一真值**（`pack_gate()` / `pack_import_plan()`）：7.41 GB、约 15 GB 空闲、
+  「还差 N GB」全部在这里算，界面与设备侧只印不算（`adr/0022` 决定 1/2/5）；
+* **设备侧落位**（`data.import_pack {adopt: true}`）：暂存副本 → 验 → 原子换位 → 写标记，
+  顺序即「断电不留半个已安装」的机制（`adr/0017` §10 第 1/3 条）。
 """
 from __future__ import annotations
 
@@ -21,6 +28,7 @@ import base64
 import binascii
 import datetime as _dt
 import inspect
+import math
 import os
 import shutil
 from pathlib import Path
@@ -54,6 +62,18 @@ IMPORT_RESERVE_BYTES = 8 * 1024 * 1024
 #: 设置·数据段的三个状态（票 12）。`text` 与 `minute_pack_view` 的字段由 `_pack_status()`
 #: 一处拼出来 —— 界面只负责把 `settings.minute_pack` 原样印出来（`docs/02` §6）。
 PACK_NONE, PACK_VERIFIED, PACK_MISMATCH = "none", "verified", "mismatch"
+
+#: **首装门槛的单一真值**（`adr/0022` 决定 1 / 2 / 5）：包体积是票 11 实测的那一个数，
+#: 需要留的空闲 = 2 × 体积（源 + 副本）。界面（首页空态 / 关于页 / 设置·数据段 / SAF 前的
+#: 拒绝框）与设备侧的预检全部从这里取 —— 谁再写一个「7.4 GB」「15 GB」就是第二份真值。
+FULL_PACK_BYTES = 7_406_493_766          # `adr/0022`：票 11 实测 7,406,493,766 B（7.41 GB / 6.90 GiB）
+
+#: 包落在运行期数据根的哪个子目录（设备侧的导入目标）。`adr/0022` 决定 2：导入 = 源 + 副本。
+PACK_HOME = "pack"
+
+#: 设备侧拷进来的暂存后缀：**不做完不叫 `.jjspack`**，于是断电/被杀之后 `first_pack()`
+#: 永远看不见半个包（重进就是「未导入」，不是「半个已安装」）。
+PART_SUFFIX = ".part"
 
 
 # ---------------------------------------------------------------- 小工具
@@ -213,6 +233,121 @@ def _preflight_space(directory: Path, need: int, *, what: str = "导入") -> int
             f"空间不够：{what}要在 {directory} 留 {_fmt_size(need)}，现在只剩 "
             f"{_fmt_size(free)}，还差 {_fmt_size(need - free)}")
     return free
+
+
+def _human(num: int | None) -> str:
+    """十进制人读体积（GB = 10⁹）：与发版说明、`adr/0022` 的 7.4 GB / 约 15 GB **同一口径**。
+
+    为什么不是 `_fmt_size()`：那个是二进制（1024³）口径，给「已装包的体积」那一行用
+    （7,406,493,766 B → 6.9 GB）。门槛与差额必须与文档、与用户下载时看到的 7.41 GB 对得上，
+    所以另有一个十进制格式化 —— 两个函数各管一件事，**同一个数字不各写一份**。
+    """
+    if num is None:
+        return "—"
+    size = int(num)
+    if size >= 10 ** 9:
+        return f"{size / 1e9:.1f} GB"
+    if size >= 10 ** 6:
+        return f"{size / 1e6:.1f} MB"
+    if size >= 10 ** 3:
+        return f"{size / 1e3:.1f} KB"
+    return f"{size} B"
+
+
+def pack_gate() -> dict[str, Any]:
+    """首装门槛那几句话与几个数（`adr/0022` 决定 1 / 2 / 5）：**界面只印它，不自己拼**。
+
+    `text` 是完整一句（首页空态那行、设置·数据段的说明），`short` 是 `adr/0022` 决定 5
+    点名的「关于页一句」。`free_text` 的「约 N GB」是按 2 倍门槛**算**出来的整数（14.8 → 15），
+    所以文档里那句「约 15 GB」与这里永远同源。
+    """
+    need = import_need(FULL_PACK_BYTES, copies=True)
+    free_text = f"约 {math.ceil(need / 10 ** 9)} GB"
+    full_text = _human(FULL_PACK_BYTES)
+    return {
+        "full_bytes": int(FULL_PACK_BYTES),
+        "full_text": full_text,
+        "need_bytes": int(need),
+        "need_text": _human(need),
+        "free_text": free_text,
+        "short": f"行情数据 {full_text}，首次使用需安装",
+        "text": (f"行情数据 {full_text}，首次使用需安装"
+                 f"（导入要源文件与副本各一份，需要{free_text}空闲）"),
+        #: 关于页那一行的值（`adr/0022` 决定 5 点名的「一句」）：行名已经是「行情数据」，
+        #: 所以这里不再重复那三个字。
+        "about": f"{full_text}，首次使用需安装（首次导入要{free_text}空闲）",
+    }
+
+
+def pack_home(root: Path | str) -> Path:
+    """包落在哪个目录：`<data_root>/pack`（设备侧导入的目标；`jjsboot` 也从这里找包）。"""
+    return Path(root) / PACK_HOME
+
+
+def _inside(target: Path, home: Path) -> bool:
+    """`target` 是不是 `home` 里的那一份（`adopt` 只搬自己拷进来的副本，不搬用户目录里的文件）。"""
+    try:
+        target.resolve().relative_to(home.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def find_pack(root: Path | str) -> Path | None:
+    """`<data_root>/pack` 里那一个 `.jjspack`（按名字排序取第一个，选择可复现）。
+
+    **只认 `.jjspack`**：`x.jjspack.part` 不是包 —— 导入没做完的那份在断电之后必须看不见
+    （否则下次启动会拿半个文件去开局）。
+    """
+    home = pack_home(root)
+    try:
+        packs = sorted(p for p in home.iterdir() if p.name.endswith(".jjspack") and p.is_file())
+    except OSError:
+        return None
+    return packs[0] if packs else None
+
+
+def pack_import_plan(size: int, directory: Path | str) -> dict[str, Any]:
+    """设备侧导入的**动手前**计划（`adr/0022` 决定 2）：要留多少、现在剩多少、**还差多少**。
+
+    差额是现算的（`need - free`），不是写死的一句话；`free` 读不到时 `ok=True`、`short=None`
+    —— 不能因为量不到就把人挡住，但也不编一个剩余空间出来。
+    """
+    size = int(size)
+    need = import_need(size, copies=True)
+    free = free_bytes(directory)
+    short = None if free is None else max(0, need - free)
+    ok = short in (None, 0)
+    full_text, need_text = _human(size), _human(need)
+    free_text = "读不到剩余空间" if free is None else _human(free)
+    if ok:
+        text = (f"这一份 {full_text}：导入要源文件与副本各一份（{need_text}），"
+                f"现在剩 {free_text}，够用")
+    else:
+        text = (f"空间不够：这一份 {full_text}，导入要在 {directory} 留 {need_text}，"
+                f"现在只剩 {free_text}，还差 {_human(short)}"
+                f"（{pack_gate()['short']}：全量包需要{pack_gate()['free_text']}空闲）")
+    return {
+        "ok": ok,
+        "size": size,
+        "size_text": full_text,
+        "need": need,
+        "need_text": need_text,
+        "free": free,
+        "free_text": free_text,
+        "short": short,
+        "short_text": _human(short) if short else None,
+        "text": text,
+        "directory": str(directory),
+    }
+
+
+def _adopt_final(part: Path) -> Path:
+    """暂存副本 → 落位名：去掉 `PART_SUFFIX`；名字里没有 `.jjspack` 就补上。"""
+    name = part.name[: -len(PART_SUFFIX)] if part.name.endswith(PART_SUFFIX) else part.name
+    if not name.endswith(".jjspack"):
+        name += ".jjspack"
+    return part.with_name(name)
 
 
 def inspect_pack(path: Path | str) -> dict[str, Any]:
@@ -480,8 +615,12 @@ def _pack_import_capability(ctx: Any) -> dict[str, Any]:
         "need_bytes": need,
         "need_text": _fmt_size(need),
         "root": str(directory),
+        "home": str(pack_home(directory)),
         "marker": str(marker_path(ctx)),
         "checks": ["magic", "version", "header", "index", "digest"],
+        # 首装门槛（`adr/0022` 决定 1/2/5）：首页空态、关于页、设置·数据段、SAF 前的拒绝框
+        # 都印这一份，界面里不许再出现第二个 7.4 GB / 15 GB。
+        "gate": pack_gate(),
     }
 
 
@@ -632,17 +771,72 @@ def _probe_head(head_b64: str) -> tuple[bytes, int]:
     return filepack.head_facts(head)
 
 
+def _write_marker(ctx: Any, facts: dict[str, Any]) -> dict[str, Any]:
+    """导入记录落盘（`<data_root>/minute_pack.json`）：读数全部来自 `filepack`，谁都不许自己拼。"""
+    marker = dict(facts)
+    marker.update({"checked_at": _now(), "verified": True,
+                   "checks": ["magic", "version", "header", "index", "digest"]})
+    write_json_atomic(marker_path(ctx), marker)
+    return marker
+
+
+def _adopt(ctx: Any, target: Path, directory: Path) -> dict[str, Any]:
+    """设备侧：把**已经拷进本机暂存区**的副本验一遍、原子落位、写标记（票 13 判据 4）。
+
+    三步的顺序就是「不留下半个已安装」的全部机制：
+
+    1. **先验**（`inspect_pack`：头 → 索引 → 整文件摘要）—— 验不过就删掉这份副本再抛：
+       暂存区里的东西是我们自己拷的，留着只会在下一次启动时被误当成包；
+    2. **再原子换位**（`os.replace`，同一目录内）—— 断电在这里，盘上要么是旧的、
+       要么是完整的新包，没有第三种；`.part` 名字让 `find_pack()` 在换位之前看不见它；
+    3. **最后写标记** —— 标记声明「这只包验过了」。顺序是「先落包、后声明」：
+       断电留在两者之间时，设置页说的是「已校验 · …（这只包是 JJS_PACK 给的，没走过导入记录）」
+       （`_pack_status` ③），不会凭空多出一笔「验过」。
+    """
+    home = pack_home(directory)
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise KernelError("PACK_INVALID", f"建不了包目录 {home}：{exc}") from None
+    _preflight_space(home, IMPORT_RESERVE_BYTES, what="落位")
+    try:
+        facts = inspect_pack(target)
+    except KernelError:
+        try:
+            target.unlink()                       # 自己拷进来的副本：验不过就别留在盘上
+        except OSError:
+            pass
+        raise
+    final = _adopt_final(target)
+    try:
+        os.replace(target, final)                 # 原子换位：旧包被覆盖，不留两份 4 GB
+    except OSError as exc:
+        raise KernelError("PACK_INVALID", f"包放不进去（{final}）：{exc}") from None
+    for other in sorted(home.glob("*.jjspack")):
+        if other != final:
+            try:
+                other.unlink()                    # `adr/0017` §10 第 3 条：换包之后旧包自动删
+                append_log(f"[INFO] 旧包已删：{other.name}")
+            except OSError:
+                pass
+    facts = dict(facts)
+    facts.update({"path": str(final), "name": final.name,
+                  "size": int(final.stat().st_size)})
+    return facts
+
+
 def cmd_data_import_pack(ctx: Any, args: dict[str, Any]) -> None:
-    """`data.import_pack {path}`：验整包（头 → 索引 → 整文件摘要）→ 预检空间 → 写标记。
+    """`data.import_pack {path, adopt?}`：验整包（头 → 索引 → 整文件摘要）→ 预检空间 → 写标记。
 
     三条口径（票面判据 2/3，`adr/0017` §3 与 `adr/0022` 决定 7）：
 
-    1. **不复制整包**：标记只记路径与校验读数，PC 与设备读同一个文件；
+    1. **PC 不复制整包**：标记只记路径与校验读数，PC 与设备读同一个文件；
+       **设备侧 `adopt: true`** 才把拷进 `<data_root>/pack` 的暂存副本验完落位（票 13）；
     2. **空间与版本都在动手之前问**：不够报差额（`PACK_NO_SPACE`）、版本不认识报
        `PACK_BAD_VERSION`（不必把 7.41 GB 验完才发现读不了）；
     3. **浏览器文件选择器只送得上来文件头**（`head_b64`）：magic 与版本能判，
        索引与整文件摘要判不了 —— 于是这里**不给「已校验」**，直接说清要用 `path`。
-       假装验过就是票面要删掉的那种假格式。
+       假装验过就是票面要删掉的那种假格式。界面（`screens.settings.js`）走的是 `path`。
     """
     path_arg = args.get("path")
     if isinstance(path_arg, str) and path_arg.strip():
@@ -654,14 +848,23 @@ def cmd_data_import_pack(ctx: Any, args: dict[str, Any]) -> None:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise KernelError("PACK_INVALID", f"建不了数据根 {directory}：{exc}") from None
+        adopt = bool(args.get("adopt"))
+        if adopt:
+            home = pack_home(directory)
+            if not _inside(target, home):
+                raise _pack_error(
+                    f"`adopt` 只搬拷进 {home} 的暂存副本（MVP：不搬用户目录里的文件）：{target}")
+            facts = _adopt(ctx, target, directory)
+            marker = _write_marker(ctx, facts)
+            append_log(f"[INFO] data.import_pack 落位：{marker['name']}"
+                       f"（v{marker['format_version']}，{_fmt_size(marker['size'])}，"
+                       f"摘要 {marker['digest8']}）")
+            return
         size = target.stat().st_size
         # 先问空间（余量 + 不复制整包），再读那 7 GB 的摘要
         _preflight_space(directory, import_need(size))
         facts = inspect_pack(target)            # 坏包在这里按 filepack 的错误码抛，不写标记
-        marker = dict(facts)
-        marker.update({"checked_at": _now(), "verified": True,
-                       "checks": ["magic", "version", "header", "index", "digest"]})
-        write_json_atomic(marker_path(ctx), marker)
+        marker = _write_marker(ctx, facts)
         append_log(f"[INFO] data.import_pack 校验通过：{marker['name']}"
                    f"（v{marker['format_version']}，{_fmt_size(marker['size'])}，"
                    f"摘要 {marker['digest8']}）")

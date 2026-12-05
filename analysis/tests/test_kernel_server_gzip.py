@@ -163,8 +163,17 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #:
 #: 合并后（12 + 08 都在树上）：271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783，
 #: 实测与这条算得一样；sha256 随内容换（两票各自记的那两个值都已作废，只认这条）。
-GOLDEN_RAW_BYTES = 271783
-GOLDEN_RAW_SHA256 = "8af45d6eadaa864c1b3b1b5ae0e2c41db14888df749ec43fe516d09ad2748f46"
+#:
+#: 票 13（release-1.0）—— `settings.pack_import` 里**只增**两个键，+439 字节（271783 → 272222）：
+#: * `home`（包落位目录 `<data_root>/pack`，设备侧导入的目标）：这份夹具的根是钉死的
+#:   `C:/jjs-tablet-p1/worst`，所以路径串是稳定长度；
+#: * `gate`（首装门槛的单一真值，`adr/0022` 决定 1/2/5）：`full_bytes/full_text/need_bytes/
+#:   need_text/free_text/short/text/about` 八个键 —— 首页空态、关于页、设置·数据段都印它，
+#:   界面里不再写第二个 7.4 GB / 15 GB。
+#: 同一条「只增不改」：`pack_import` 原有的 `formats/magic/format_version/header_bytes/copies/
+#: need_bytes/need_text/root/marker/checks` 一个没动，其余分区一个字没动。
+GOLDEN_RAW_BYTES = 272222
+GOLDEN_RAW_SHA256 = "17ee8cc9381d562b126cca0a7e122fdbc243b2c92c423daa3c6478733b707ea7"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度

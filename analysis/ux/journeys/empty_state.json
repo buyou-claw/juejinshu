@@ -1,13 +1,15 @@
 {
   "name": "empty_state",
-  "title": "没有行情数据时：首页照常、训练置灰、一行提示说清",
-  "why": "「第一次装完还没装数据」是最常见的首跑现场。死路、白屏、给开发看的话（设置某个环境变量）、点了没用的按钮都不许出现 —— 平板用户看不懂悬停提示，原因必须印在页面上。",
+  "title": "没有行情数据时：首页照常、训练置灰、一行提示说清、装数据入口就在那一行",
+  "why": "「第一次装完还没装数据」是最常见的首跑现场。死路、白屏、给开发看的话（设置某个环境变量）、点了没用的按钮都不许出现 —— 平板用户看不懂悬停提示，原因必须印在页面上。票 13 起那一行下面还有一个「装数据」入口与一句门槛（7.4 GB / 约 15 GB，数字来自内核的 `settings.pack_import.gate`，不是界面自己写的）。",
   "budget": {"clicks": 3, "seconds": 60},
   "lib": "none",
   "steps": [
     {"op": "wait_screen", "screen": "home", "ms": 30000},
     {"op": "expect_eval", "js": "(() => { const el = document.querySelector('[data-test=\"start.hint\"]'); if (!el) return 'missing'; const r = el.getBoundingClientRect(); return (!el.hidden && r.width > 0 && r.height > 0) ? 'shown' : 'hidden'; })()", "equals": "shown", "ms": 20000},
-    {"op": "expect_eval", "js": "(() => { const n = document.querySelectorAll('[data-test=\"start.install\"], [data-id=\"start.install\"]').length; return n === 0 ? 'none' : String(n); })()", "equals": "none", "ms": 3000},
+    {"op": "expect_eval", "js": "(() => { const el = document.querySelector('[data-id=\"start.install\"]'); if (!el) return 'missing'; const r = el.getBoundingClientRect(); return (!el.hidden && r.width > 0 && r.height > 0) ? el.textContent.trim() : 'hidden'; })()", "equals": "装数据", "ms": 8000},
+    {"op": "expect_eval", "js": "(() => { const el = document.querySelector('[data-test=\"start.pack_gate\"]'); if (!el) return 'missing'; const r = el.getBoundingClientRect(); return (!el.hidden && r.width > 0) ? el.textContent.trim() : 'hidden'; })()", "contains": "7.4 GB", "ms": 8000},
+    {"op": "expect_eval", "js": "(() => { const el = document.querySelector('[data-test=\"start.pack_gate\"]'); return el ? el.textContent.trim() : ''; })()", "contains": "约 15 GB", "ms": 3000},
     {"op": "expect_disabled", "id": "train.start"},
     {"op": "expect_text", "test": "start.cash", "contains": "100,000"},
     {"op": "shot", "name": "01-empty"},
