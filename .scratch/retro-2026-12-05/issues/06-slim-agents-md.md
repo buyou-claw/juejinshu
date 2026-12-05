@@ -49,7 +49,9 @@
 [ok] AGENTS.md 只剩不变量与指针（12 条判据）
 ```
 
-12 条判据（逐条可判，脚本在交付说明里贴了路径；不进仓库，因为本票的写作用域不含 `analysis/**`）：
+12 条判据（逐条可判；**判据脚本随票入库**：`.scratch/retro-2026-12-05/issues/06-check_agents.py`，
+用法 `python .scratch\retro-2026-12-05\issues\06-check_agents.py .` —— 放票据目录而不是 `analysis/tests`，
+因为本票写作用域不含 `analysis/**`，而且它判的是**文档形态**不是产品行为，配不上一条 pytest）：
 A1 无 ISO 日期 / A2 无「N 条」/ A3 无「N s·秒·分钟」/ A4 P1–P4 只作指针且带 adr / A5 行数上限 /
 A6 `docs/05` + `§2` 与 `analysis/reports/` 两个指针在 / A7 十一条车道名都在 / A8 硬规矩 1–10 编号没挪 /
 A9 陷阱 T1–T12 编号没挪且标题不带日期 / A10 冷启动链（见 §3）。
@@ -107,6 +109,7 @@ A8、A9 的意义：这些**编号被别处引用**（`docs/05` §1/§8 → 硬�
 ### 5 门（本票真的跑了）
 
 ```
+python .scratch\retro-2026-12-05\issues\06-check_agents.py .   # 12 条，exit 0
 python analysis\check_docs.py            → [ok] 文档与代码对齐（456 条检查）                        exit 0
 python analysis\gate.py --lane docs      → lane=docs verdict=green 1 passed 0 failed 0 skipped 3.0s  exit 0
                                             （docs 2.0 s + scan 0.9 s，465 个文件、0 处未豁免）
