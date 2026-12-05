@@ -114,5 +114,5 @@
   `.agents/skills/verify-juejinshu/SKILL.md`，功能地图在同目录 `features/`。本仓库的 harness 只认 `.agents/skills/`
   这个根（`.cursor/skills`、`.claude/skills`、仓库内 `skills/` 都不加载）；要在别的仓库里 `/` 出来就 junction 到
   `~\.agents\skills\verify-juejinshu`。
-- **多棵树并行**：worktree / 分支 / 生成物 `merge=ours` / `--no-verify` 的时点 / 清残留 / 收票，见
-  `docs/agents/worktree-protocol.md`。
+- **多棵树并行**：worktree / 分支 / 生成物 `merge=ours` / `--no-verify` 的时点 / 清残留 / 收票 / **一批票一张
+  brief**、进度行（派单只给指针），见 `docs/agents/worktree-protocol.md`。
