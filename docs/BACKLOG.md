@@ -26,6 +26,23 @@
 
 ## 测试与文档
 
+- **`gate.py` 的步骤类型改成表驱动**：`plan()` / `_step_argv()` / `_run_step()` 三处各有一段
+  `if step.kind == …` 级联（`doctor` / `docs` / `scan` / `smoke` / `pytest` / `accept` /
+  `selfcheck` / `seeds` / `journey` / `tablet_journey`），**加一类步要改五处**（本批的 `seeds` /
+  `smoke` / `scan` 三类各自撞过一次：漏一处就是 argv 与读数各说一套）。做法：一张
+  `{kind: (argv 构造, 读数解析, 车道集合)}` 的表，加步只加一行；`test_gate_wiring.py` 按表遍历
+  每类步断言形状。落点：`analysis/gate.py` 的 `plan()` / `_step_argv()` / `_run_step()`。
+- **`parse_scan_findings()` 改成读扫描的 `--json` 报告**：它现在用正则吃
+  `tools_scan_public.py` 的人读 stdout（`[类别] 文件:行 命中 ← 怎么处理`），而**同一批**的冒烟
+  已经走 `--report` 拿结构化读数 —— 两条口径不一致，改一句人话文案就能让门读不到命中。
+  做法：`scan` 步带 `--json --report cache/.gate/scan.json`，门读 JSON 的
+  `errors[]`（path / line / kind / match）。落点：`analysis/gate.py::_run_step`、
+  `analysis/tools_scan_public.py` 的 `--report`。
+- **公开面扫描的整树 glob 豁免会把新命中默认吞掉**：`POLICY` 里 `.scratch/*`、`analysis/tests/*`、
+  `android/*` 是按整棵树登记的，那三棵树里**新**出现的私人路径会默认为「已豁免」—— 读数只打
+  「0 处未豁免」，看不出有几处是被吞掉的。做法二选一：收紧成逐条登记；或在读数里**恒定**打出
+  「命中 / 已豁免 / 未豁免」三个分母（现在只有第一个与第三个，中间那个只在 `--show-exempt` 里）。
+  落点：`analysis/tools_scan_public.py` 的 `POLICY` 与 `print_report()`。
 - **提交钩子该跑哪几步（90 s 退档线的结构性治理）**：钩子现在跑 `--lane docs,fast`，实测
   改代码的提交 259.8 s、只改文档的提交 4.3 s（`retro-2026-12-05` 票 08 修掉
   `core.quotePath` 那个坑之后）。超线的是 `fast` 自己（2,073 条），不是票 04 加的扫描/冒烟

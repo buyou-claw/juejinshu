@@ -1,6 +1,8 @@
-﻿# 08: 提交钩子被中文文件名骗了——只改文档也跑满 `fast`（200 s）
+# 08: 提交钩子被中文文件名骗了——只改文档也跑满 `fast`（200 s）
 
 **What to build:** 钩子按暂存路径分类时，中文文件名不再让「只改文档」的提交落进 `docs,fast` 支；分类本身变成有判据的纯函数。
+
+**Touches:** `analysis/hook_gate.py`（新建）、`.githooks/pre-commit`、`analysis/pre_merge.py`、`analysis/tests/test_hook_gate.py`（新建）、`analysis/tests/test_gate_doctor.py`、`docs/05-测试框架.md`
 
 **Blocked by:** 04（钩子现在的形状是 04 定的）
 
