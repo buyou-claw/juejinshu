@@ -27,6 +27,9 @@ python tools\\exp.py train                 # 直接进训练屏
 python tools\\exp.py night --fresh         # 夜间 + 清掉 config/theme/records 重来
 python tools\\exp.py quick --root .tmp\\q  # 40 天短局，运行期数据落在隔离目录
 python tools\\exp.py --check --all         # 7 个场景逐个起一遍，一张表给结论
+python tools\\exp.py --check --all --skip-missing-lib --report cache\\.gate\\smoke.json
+                                           # 接线用法（`gate.py --lane fast` 的第一步）：
+                                           # 缺库时跳过并说明（退 0），结论落一份给门读
 python tools\\exp.py --print-plan          # 只看探测结果与将要做的事，不起进程
 ```
 
@@ -568,6 +571,63 @@ def check_one(scenario: Scenario, root: Path, seed: int | None, lib_override: st
         kernel.stop()
 
 
+def summarize(rows: list[dict[str, Any]], elapsed: float, *,
+              skipped_reason: str | None = None,
+              planned: int | None = None) -> dict[str, Any]:
+    """一次自检的**机器可读结论**（`--json` 打印、`--report` 落盘、门的读数都读这一份）。
+
+    「跳过」与「绿」在 `ok` 上都是真，但 `skipped` 分开记：缺资源库那一趟一个场景都没验过，
+    把它读成绿就是拿「没跑」冒充「跑过且对」。`planned` 是本来要跑的个数（跳过时 `rows` 是空的，
+    没有它就读不出「跳过了几个」）。
+    """
+    passed = sum(1 for row in rows if row.get("ok"))
+    skipped = skipped_reason is not None
+    return {
+        "version": VERSION,
+        # 缺库跳过时 `ok` 也是真（与 `seed_matrix` 的 `_empty_report` 同一个约定），
+        # 但 `skipped: true` 是给读者的唯一提醒：这一份**没验过任何场景**。
+        "ok": skipped or passed == len(rows),
+        "skipped": skipped,
+        "reason": skipped_reason,
+        "elapsed": round(elapsed, 1),
+        "planned": len(rows) if planned is None else planned,
+        "scenarios": len(rows),
+        "passed": passed,
+        "failed": 0 if skipped else len(rows) - passed,
+        "rows": list(rows),
+    }
+
+
+def exit_code(summary: dict[str, Any]) -> int:
+    """`0` 可用（含「缺库跳过」）/ `1` 产品问题 / `2` 环境问题 —— 与整族的退出码同口径。"""
+    if summary["skipped"] or summary["failed"] == 0:
+        return 0
+    return 2 if any(row.get("code") == 2 for row in summary["rows"]) else 1
+
+
+def write_report(summary: dict[str, Any], path: str | Path) -> None:
+    """把结论落一份（门的接线读它；`cache/` 下这类运行期读数不进库）。"""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _cleanup_check_root(root: Path, attempts: int = 20, pause: float = 0.1) -> bool:
+    """把 `--check` 的运行根删干净；删不掉就重试几拍，返回最后是否真没了。
+
+    为什么要重试（AGENTS T6 的同一条）：刚收掉的那个内核进程还没完全放手
+    `logs/check-*.log`，`shutil.rmtree(..., ignore_errors=True)` 会在**最后一次**上静默失败
+    —— 实测每次都留下 `.check/empty/logs/check-empty.log`（47 B），于是「默认清掉」这句话
+    只对前六个场景成立。`--keep-check` 才是「留着」，别让清理失败冒充满意。
+    """
+    for _ in range(max(1, attempts)):
+        shutil.rmtree(root, ignore_errors=True)
+        if not root.exists():
+            return True
+        time.sleep(pause)
+    return not root.exists()
+
+
 def run_check(args: argparse.Namespace) -> int:
     names = list(SCENARIOS) if args.all else [args.scenario]
     seed = 42 if args.seed is None else args.seed
@@ -576,6 +636,25 @@ def run_check(args: argparse.Namespace) -> int:
     started = time.time()
 
     rule(f"体验自检 · {len(names)} 个场景（seed={seed}）")
+
+    # 缺资源库 → 跳过（票 04 判据 4）：`--skip-missing-lib` 只给**接线**用（门 / 钩子）。
+    # 拿不到库时六个场景必然报「资源库没就绪」，那不是产品缺陷 —— 但也不许装成跑过：
+    # 报告 `skipped: true` + 一句原因、退出 0。人手动跑（不带这个开关）仍看到逐行 FAIL，
+    # 那才是他想要的排查起点。**显式 `--lib` 指错不算缺库**：人打错了路径要给环境错（见下）。
+    if args.skip_missing_lib:
+        lib, lib_from = find_lib(base_root, args.lib)
+        explicit = bool(args.lib and str(args.lib).strip())
+        if lib is None and not explicit:
+            reason = f"没有资源库（{lib_from}）：{len(names)} 个场景都没跑"
+            say(f"[冒烟] 没有资源库，冒烟跳过：{reason}")
+            summary = summarize([], time.time() - started,
+                                skipped_reason=reason, planned=len(names))
+            if args.report:
+                write_report(summary, args.report)
+            if args.json:
+                say(json.dumps(summary, ensure_ascii=False, indent=2))
+            return exit_code(summary)
+
     say(f"{pad('场景', 9)} {pad('数据', 22)}{pad('主题', 8)} {pad('阶段', 12)}结论")
     for name in names:
         scenario = SCENARIOS[name]
@@ -585,21 +664,20 @@ def run_check(args: argparse.Namespace) -> int:
         say(f"{pad(name, 9)} {pad(row['data'], 22)}{pad(row['theme'], 8)} "
             f"{pad(row['phase'], 12)}{'PASS' if row['ok'] else 'FAIL'}  {row['detail']}"
             f"  ({row['seconds']}s)")
-    elapsed = round(time.time() - started, 1)
-    passed = sum(1 for row in rows if row["ok"])
-    rule(f"合计 {passed}/{len(rows)} 通过（{elapsed} s）")
+    summary = summarize(rows, time.time() - started, planned=len(names))
+    rule(f"合计 {summary['passed']}/{len(rows)} 通过（{summary['elapsed']} s）")
 
     if args.keep_check:
         say(f"检查用的运行根保留在：{base_root / '.check'}")
-    else:
-        shutil.rmtree(base_root / ".check", ignore_errors=True)
+    elif not _cleanup_check_root(base_root / ".check"):
+        # 删不掉不判红（那是环境，不是产品），但**不许静默**：说清哪一份留下了。
+        say(f"[冒烟] 运行根没删干净，下次可以手动删：{base_root / '.check'}")
 
+    if args.report:
+        write_report(summary, args.report)
     if args.json:
-        say(json.dumps({"ok": passed == len(rows), "elapsed": elapsed,
-                        "rows": rows}, ensure_ascii=False, indent=2))
-    if passed == len(rows):
-        return 0
-    return 2 if any(row["code"] == 2 for row in rows) else 1
+        say(json.dumps(summary, ensure_ascii=False, indent=2))
+    return exit_code(summary)
 
 
 # --------------------------------------------------------------------- 入口
@@ -626,6 +704,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="自检：起内核 → 快照 → 开局 → 结论")
     parser.add_argument("--all", action="store_true", help="配合 --check：全部场景逐个跑")
     parser.add_argument("--json", action="store_true", help="配合 --check：额外打印 JSON 结论")
+    parser.add_argument("--report", default=None,
+                        help="配合 --check：把同一份结论写进这个文件（门的接线读它）")
+    parser.add_argument("--skip-missing-lib", action="store_true",
+                        help="配合 --check：找不到资源库时跳过并说明（退 0），不制造假红")
     parser.add_argument("--keep-check", action="store_true", help="配合 --check：保留 .check 运行根")
     parser.add_argument("--version", action="version", version=f"exp.py {VERSION}")
     args = parser.parse_args(argv)

@@ -124,10 +124,14 @@ def test_changed_reads_untracked_files(tmp_path):
 
 # --------------------------------------------------------------------------- plan
 
-def test_plan_fast_is_one_pytest_step_with_the_lane_expression():
+def test_plan_fast_is_the_smoke_then_one_pytest_step_with_the_lane_expression():
+    """`fast` = 体验冒烟 + 一条 pytest（票 04 把 7 个场景的冒烟接进来了）。
+
+    冒烟排在前：它是最便宜的一条判据（4–5 s），红的意思是「内核起不来」。
+    """
     steps = gate.plan(gate.selection_of("fast")).steps
-    assert [step.kind for step in steps] == ["pytest"]
-    assert steps[0].expr == gate.FAST_EXPR
+    assert [step.kind for step in steps] == ["smoke", "pytest"]
+    assert steps[-1].expr == gate.FAST_EXPR
 
 
 def test_plan_fast_narrows_by_markers_from_changed():
@@ -139,16 +143,17 @@ def test_plan_fast_narrows_by_markers_from_changed():
 
 def test_plan_full_expands_to_docs_all_tests_and_gate():
     steps = gate.plan(gate.selection_of("full")).steps
-    assert [step.kind for step in steps] == ["docs", "seeds", "pytest", "pytest", "accept",
-                                             "journey", "tablet_journey"], (
+    assert [step.kind for step in steps] == ["docs", "scan", "smoke", "seeds", "pytest",
+                                             "pytest", "accept", "journey", "tablet_journey"], (
         "full 收工前还要过体验旅程（docs/07）：功能在不在问 accept，顺不顺手问 journey；"
         "平板 780 那一档的画线旅程也是 full 的一部分（909 的 sim 环会把它挡住）；"
         "两条 pytest 步是票 05 的拆分：全量减 heavy + heavy（合起来一条不少）；"
-        "seeds 是票 03 的种子矩阵：排在 docs 后面，整条车道里最便宜的一条判据（7 s、只起内核）")
-    assert (steps[2].expr, steps[3].expr) == (gate.FULL_EXPR, gate.HEAVY_EXPR)
+        "seeds 是票 03 的种子矩阵：排在 docs 后面，整条车道里最便宜的一条判据（7 s、只起内核）；"
+        "scan / smoke 是票 04 接进来的两条高速检查 —— 钩子跑的两条车道它一条不许少")
+    assert (steps[4].expr, steps[5].expr) == (gate.FULL_EXPR, gate.HEAVY_EXPR)
     assert (gate.FULL_EXPR, gate.HEAVY_EXPR) == ("not heavy", "heavy"), (
         "重的一条不许被拆丢：两个表达式必须是同一个 marker 的正反两面")
-    assert steps[2].lane != steps[3].lane, "两步同名会把 gate.json 与诊断包目录混成一份"
+    assert steps[4].lane != steps[5].lane, "两步同名会把 gate.json 与诊断包目录混成一份"
 
 
 def test_plan_pytest_lane_is_the_whole_suite_and_nothing_else():
@@ -212,7 +217,8 @@ def test_plan_doctor_is_its_own_lane_and_never_rides_along():
         assert "doctor" not in kinds, "`--lane %s` 把体检带上了：每次迭代都白付一次" % lane
 
     combined = gate.plan(gate.selection_of("doctor,docs")).steps
-    assert [step.kind for step in combined] == ["doctor", "docs"], "体检排在最前（环境先看）"
+    assert [step.kind for step in combined] == ["doctor", "docs", "scan"], (
+        "体检排在最前（环境先看）；后面是文档车道的两步（`check_docs` + 公开面扫描）")
 
 
 def test_plan_soak_repeats_inner_lane():
@@ -223,8 +229,11 @@ def test_plan_soak_repeats_inner_lane():
 
 def test_plan_docs_only():
     steps = gate.plan(gate.selection_of("docs")).steps
-    assert len(steps) == 1 and steps[0].kind == "docs"
+    assert [step.kind for step in steps] == ["docs", "scan"], (
+        "文档车道两步：`check_docs`（文档↔代码）+ 公开面扫描（会进仓库的文件里有没有"
+        "行情数据 / 凭据 / 私人绝对路径）")
     assert gate._step_argv(steps[0]) == (sys.executable, gate.CHECKS)
+    assert gate._step_argv(steps[1]) == (sys.executable, gate.SCAN_PUBLIC)
 
 
 def test_plan_accept_and_teeth_argv():
@@ -294,9 +303,10 @@ def test_lane_docs_end_to_end_writes_a_report(tmp_path):
     assert docs_lane["kind"] == "docs"
     assert docs_lane["retries"] is None, "docs 车道不产重试计数，必须是 null 不是 0"
     assert set(saved["git"]) >= {"branch", "head", "dirty", "head_after"}
-    # 门只如实转述 check_docs：它绿则绿，它红则红（现在 docs 领先代码，红是正常的）
-    assert saved["exit"] == (0 if docs_lane["exit"] == 0 else 1)
-    assert saved["verdict"] == ("green" if docs_lane["exit"] == 0 else "red")
+    # 门只如实转述它自己的每一步：`docs` 之后还有公开面扫描（票 04），
+    # 所以整趟的结论由**所有步**合起来判（`verdict` 是唯一口径），不是拿 docs 一步代表。
+    assert [lane["kind"] for lane in saved["lanes"]] == ["docs", "scan"]
+    assert (saved["ok"], saved["exit"], saved["verdict"]) == gate.verdict(saved["lanes"])
     assert report["exit"] == saved["exit"]
 
 
@@ -377,12 +387,13 @@ def test_gate_selects_by_marker_only():
     """降级路径删掉之后（设计 3a-1），gate 只剩 `-m` 一套选择口径。
 
     钉三件事：`PlannedStep` 没有 `fallback`/`ignores` 字段；`_step_argv` 不产出 `--ignore`；
-    `--lane fast` 的命令行以 `-m <表达式>` 收尾（`-k` 只是在它后面追一条过滤）。"""
+    `--lane fast` 的 **pytest 那一步**以 `-m <表达式>` 收尾（`-k` 只是在它后面追一条过滤）。
+    冒烟是另一个步（票 04），它自己不带 marker —— 所以看的是最后一步。"""
     assert set(gate.PlannedStep.__dataclass_fields__) == {"kind", "lane", "timeout_s",
                                                           "expr", "files", "k"}
-    argv = gate._step_argv(gate.plan(gate.selection_of("fast")).steps[0])
+    argv = gate._step_argv(gate.plan(gate.selection_of("fast")).steps[-1])
     assert "--ignore" not in argv, "还有第二套选择口径：%r" % (argv,)
     assert argv[-2:] == ("-m", gate.FAST_EXPR), "fast 车道该以 `-m <表达式>` 收尾"
 
-    narrowed = gate._step_argv(gate.plan(gate.selection_of("fast", k="bundle")).steps[0])
+    narrowed = gate._step_argv(gate.plan(gate.selection_of("fast", k="bundle")).steps[-1])
     assert narrowed[-4:] == ("-m", gate.FAST_EXPR, "-k", "bundle"), "--k 只追一条 -k"
