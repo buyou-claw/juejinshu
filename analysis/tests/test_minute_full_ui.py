@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """票 01 · 分钟档全量（界面半边，真内核 + 真 headless Edge + 真资源库）。
 
 判据（票面 1–4 里跟界面有关的那几条，全部真点击 / 真读 DOM）：
@@ -159,31 +159,52 @@ def test_eight_periods_draw_the_same_range_and_never_blank(app):
 
 
 def test_full_zoom_starts_on_the_first_bar_of_the_game(app):
-    """判据 2：5 分档 100% 时最左一根 = 开局第一根（不是「最近十来个交易日」）。"""
+    """判据 2：5 分档 100% 时最左一列 = 开局第一根所在的那一天（不是「最近十来个交易日」）。
+
+    票 19 起「100%」说的是**已揭示的真根数**（`zoom.total` / `chart.frame.total`），
+    而 `chart.bars` 是这一帧的**图元**（一列最多盖 `frame.every` 根）：`len(bars) ==
+    frame.bars`，真根数读 `frame.total`。所以「最左一根」判的是日期 —— 图元的时间戳是
+    组内末根，同一天里仍落在**开局第一天**。
+    """
     open_ticket(app, FULL_CODE)
     first = day_of(app.snapshot()["chart"]["bars"][0]["t"])
     span = to_period(app, "5m")
-    zoom, bars = span["chart"]["zoom"], span["chart"]["bars"]
-    assert zoom["visible"] == zoom["total"] == len(bars), "100% = 开局至今全部已揭示"
-    assert day_of(bars[0]["t"]) == first, "最左一根不是开局第一根"
-    assert len(bars) > 20_000, "整段应有 2 万根以上（实际 %d 根）" % len(bars)
+    chart = span["chart"]
+    zoom, frame, bars = chart["zoom"], chart["frame"], chart["bars"]
+    assert zoom["visible"] == zoom["total"] == frame["total"], "100% = 开局至今全部已揭示"
+    assert len(bars) == frame["bars"], "`chart.bars` 的条数是图元数（票 19）"
+    assert day_of(bars[0]["t"]) == first, "最左一列不是开局第一根那一天"
+    assert frame["total"] > 10_000, (
+        "整段应有上万根（票 19 的左侧上下文封顶 `CONTEXT_BARS` 300 天 → 5 分钟约 1.4 万根；"
+        "实际 %d 根）" % frame["total"])
+    assert frame["every"] * len(bars) >= frame["total"], "图元盖不住整段"
     # 缩到最左之后再按一次缩小：范围不变（没有「再往左拉一屏」）
     app.click("chart.zoom.out")
-    assert wait(app, lambda: app.snapshot()["chart"]["zoom"]["visible"] == len(bars), 20)
-    after = app.snapshot()["chart"]["bars"]
-    assert len(after) == len(bars) and after[0]["t"] == bars[0]["t"], "按缩小改了数据范围"
+    assert wait(app, lambda: app.snapshot()["chart"]["zoom"]["visible"] == frame["total"], 20)
+    after = app.snapshot()["chart"]
+    assert after["frame"] == frame and after["bars"][0]["t"] == bars[0]["t"], \
+        "按缩小改了数据范围"
 
 
 def test_a_dense_minute_chart_paints_columns_not_bars(app):
-    """判据 3：步长 < 1px 时按屏幕列合并 —— 节点数跟列数走，不跟根数走。"""
+    """判据 3：步长 < 1px 时按屏幕列合并 —— 节点数跟列数走，不跟根数走。
+
+    票 19 之后合并点在**内核**：14 401 根真 bar 先并成 ≤`FRAME_COLUMNS` 个图元
+    （`chart.frame.every` = 13），界面一格一根地画（步长回到 ≥1px，`compact` 走不到）。
+    所以「根数 → 列数」这条判据读 `frame.total / frame.bars`：节点数不跟真根数走，
+    而是跟一屏的列数走。
+    """
     open_ticket(app, FULL_CODE)
     span = to_period(app, "5m")
+    chart = span["chart"]
+    frame = chart["frame"]
     drawn = painted(app)
-    assert drawn["count"] == len(span["chart"]["bars"]), "`data-count` 应是根数"
+    assert drawn["count"] == len(chart["bars"]) == frame["bars"], "`data-count` 应是图元数"
     assert drawn["columns"] > 0 and drawn["columns"] < 2000, \
-        "屏幕列数应在一屏的量级（实际 %r）" % drawn["columns"]
-    assert drawn["columns"] * 4 < drawn["count"], \
-        "一根不到 1px 却没按列合并：%d 根画了 %d 列" % (drawn["count"], drawn["columns"])
+        "几何列数应在一屏的量级（实际 %r）" % drawn["columns"]
+    assert frame["bars"] * 4 < frame["total"], (
+        "一根不到 1px 却没按列合并：%d 根真 bar 画了 %d 个图元"
+        % (frame["total"], frame["bars"]))
     assert drawn["rects"] <= drawn["columns"] + 40, \
         "蜡烛节点数应当 ≈ 列数（%d），实际 %d —— 还在逐根建节点" % (
             drawn["columns"], drawn["rects"])
