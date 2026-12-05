@@ -122,6 +122,18 @@ def git_env(base: dict[str, str] | None = None) -> dict[str, str]:
 GitRun = Callable[[list[str], Path], "subprocess.CompletedProcess[str]"]
 
 
+def diff_argv(rev_range: str | None = None) -> list[str]:
+    """`staged_files` 用的 `git diff` 参数。抽成纯函数只为让「别把引号带回来」可判。
+
+    `-c core.quotePath=false`：默认开着时非 ASCII 路径会被加引号并转成八进制
+    （`"docs/05-\\346\\265\\213…"`），`pick_lanes()` 的 `prefix in text` 与合并日志里那句
+    「改动面 N 个文件」都会读出引号 —— 与 `.githooks/pre-commit` 那个坑是同一个
+    （`retro-2026-12-05` 票 08）。
+    """
+    base = ["-c", "core.quotePath=false", "diff", "--name-only"]
+    return base + ([rev_range] if rev_range else ["--cached"])
+
+
 def staged_files(rev_range: str | None = None) -> list[str]:
     """这次合并要落进去的文件（相对第一父）。
 
@@ -132,18 +144,15 @@ def staged_files(rev_range: str | None = None) -> list[str]:
     同一个函数里两套口径，钩子里（`GIT_DIR` 指向真实仓库）就会读出**别人仓库**的改动面，
     于是「合并门该跑哪几条车道」按另一个仓库的改动算。
     """
-    if rev_range:
-        cmd = ["git", "diff", "--name-only", rev_range]
-    else:
-        cmd = ["git", "diff", "--cached", "--name-only"]
+    cmd = ["git", *diff_argv(rev_range)]
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=git_env())
     files = [line.strip() for line in (out.stdout or "").splitlines() if line.strip()]
     if files:
         return files
     if rev_range:
         return []
-    fallback = subprocess.run(["git", "diff", "--name-only", "HEAD"], cwd=ROOT,
-                              capture_output=True, text=True, env=git_env())
+    fallback = subprocess.run(["git", *diff_argv(None)[:-1], "HEAD"],
+                              cwd=ROOT, capture_output=True, text=True, env=git_env())
     return [line.strip() for line in (fallback.stdout or "").splitlines() if line.strip()]
 
 
