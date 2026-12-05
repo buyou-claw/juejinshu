@@ -2,8 +2,8 @@
 r"""`analysis/gate.py` —— 唯一入口：**选 → 跑 → 判 → 写报告**。
 
 ```powershell
-python analysis\gate.py --lane docs          # 提交前（0.7 s）
-python analysis\gate.py --lane fast          # 默认迭代门（今天 69 s）
+python analysis\gate.py --lane docs          # 提交前（0.7 s + 公开面扫描 2 s）
+python analysis\gate.py --lane fast          # 默认迭代门（今天 69 s，含体验冒烟 5 s）
 python analysis\gate.py --lane pytest        # 只问「全量用例绿不绿」（两步：not heavy + heavy，10–11 min）
 python analysis\gate.py --lane ui            # 改了界面
 python analysis\gate.py --lane e2e           # 只问 39 键（约 75 s；seed 钉死，见 docs/05 §3.1）
@@ -14,6 +14,12 @@ python analysis\gate.py --lane full          # 收工（约 6 min）
 python analysis\gate.py --lane soak --repeat 3
 python analysis\gate.py --changed            # 按 git diff 选车道
 ```
+
+**两条已建好、以前只在有人想起时才跑的高速检查，现在都是车道里的一步**（票 04）：
+文档车道的第二步是**公开面扫描**（`analysis/tools_scan_public.py`，约 2 s：行情数据 / 凭据 /
+私人绝对路径有没有混进会进仓库的文件），快速车道的第一步是**体验冒烟**
+（`tools/exp.py --check --all`，7 个场景各起一次内核 → 快照 → 需要的再开局，约 5 s）。
+两条都不依赖资源库：冒烟缺库时**跳过并说明**（退 0，不是假红），扫描只读 git 清单与文件。
 
 退出码只有三种：`0` 全绿 / `1` 产品红 / `2` 环境或用法错误（重跑 / 改命令）。
 口径见 `docs/05-测试框架.md` §1，设计见 `.scratch/gate/design.md`。
@@ -79,6 +85,12 @@ GATE = "analysis/accept_v0.py"
 JOURNEY = "analysis/journey.py"
 TABLET_JOURNEY = "analysis/tablet_journey.py"
 SEED_MATRIX = "analysis/seed_matrix.py"
+#: 两条「已建好但没接线」的高速检查（票 04）：一个起 7 次内核（约 5 s），一个扫公开面（约 2 s）。
+EXP = "tools/exp.py"
+SCAN_PUBLIC = "analysis/tools_scan_public.py"
+#: 冒烟的报告：**不进库**。它是这一步的读数，不是发布证据（`cache/` 已忽略，AGENTS T4）——
+#: 与 `seed-matrix.json` 的区别就在这里：那份是收口要入库存档的证据，这份每跑一次就变。
+SMOKE_REPORT = "cache/.gate/smoke.json"
 #: 种子矩阵的报告：**入库**（`docs/05` §2 的车道表点着它），与本文件一起提交。
 SEED_MATRIX_JSON = "analysis/reports/seed-matrix.json"
 #: 780 那一档的平板旅程报告：与 909 的 sim 报告分开落盘，两条档位互不覆盖。
@@ -113,6 +125,13 @@ JOURNEY_TIMEOUT_S = 600
 #: 排掉它们只是让 fast 少验一块；真正要几分钟的那几条自己带 `slow`（`test_accept_run.py` 里真跑
 #: 门与 selfcheck 的两条），排的仍是它们。`teeth` 跑的是同一层里**不带 slow** 的那一半。
 FAST_EXPR = "not ui and not slow"
+
+#: 体验冒烟的卡死兜底（不是性能判据：7 个场景实测 4–5 s）。每个场景自己还有 25 s 的
+#: 起内核上限（`tools/exp.py` 的 `READY_TIMEOUT`），七次串起来最坏约 175 s —— 300 s 只用来
+#: 区分「慢」和「卡死」。
+SMOKE_TIMEOUT_S = 300
+#: 公开面扫描的兜底：381–464 个文件实测 1.1–2 s，60 s 足够；它只读 git 清单与文本。
+SCAN_TIMEOUT_S = 60
 
 
 # --------------------------------------------------------------------------- 值对象
@@ -253,6 +272,10 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
     if "full" in lanes or sel.forced == "full":
         return Plan(sel, (
             PlannedStep("docs", "docs", 120),
+            # 两条高速检查也在收口那一趟里（票 04）：`full` 不许比一次提交验得少。
+            # 排在 pytest 前面 —— 两条合计约 7 s，红了不必等 8 分钟后的 accept 才露面。
+            PlannedStep("scan", "scan", SCAN_TIMEOUT_S),
+            PlannedStep("smoke", "smoke", SMOKE_TIMEOUT_S),
             # 种子矩阵排在 docs 后面（票 03）：整条 `full` 里**最便宜的一条判据**
             # （7 s、只起内核），它红就意味着「门钉的那一局开不起来了」—— 那种红不该
             # 等到 8 分钟后的 accept 才露面。收口时它必须跑，所以放在车道里，不靠人记得手补。
@@ -272,6 +295,10 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         steps.append(PlannedStep("doctor", "doctor", 120))
     if "docs" in lanes:
         steps.append(PlannedStep("docs", "docs", 120))
+        # 公开面扫描（票 04）：查「会进仓库的文件」里有没有行情数据 / 凭据 / 私人绝对路径。
+        # 它和 `check_docs` 是同一批读者（提交前那一次），所以进文档车道而不是快速车道：
+        # 2 s 的代价，换来「误提交一次私人路径」这种不可逆事故在钩子上就被挡住。
+        steps.append(PlannedStep("scan", "scan", SCAN_TIMEOUT_S))
     if "pytest" in lanes:
         # 「只想知道全量用例绿不绿」：`analysis/tests` 一条不落（`not heavy` + `heavy` 合起来
         # 就是全量，含 slow），不跑 docs / e2e / journey / tablet780。退出码与门同口径（票 05）。
@@ -280,6 +307,11 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         steps.extend(whole_suite_steps("pytest", max(int(timeout_s), PYTEST_LANE_TIMEOUT_S),
                                        sel.k))
     if "fast" in lanes:
+        # 体验冒烟（票 04）：7 个场景各起一次内核 → `/api/snapshot` → 需要的再 `train.start`，
+        # **不开窗口**，实测 4–5 s。排在 pytest **前面**：它是整条车道里最便宜的一条判据，
+        # 而它红的意思是「内核起不来」—— 那种红让 1600 条用例各自失败一次要读十分钟才看得出来。
+        # 缺资源库时它自己跳过（退 0 + 说明），不制造假红（`--skip-missing-lib`）。
+        steps.append(PlannedStep("smoke", "smoke", SMOKE_TIMEOUT_S))
         expr = FAST_EXPR
         if sel.markers:
             expr += " and (%s)" % " or ".join(sorted(sel.markers))
@@ -712,6 +744,14 @@ def _step_argv(step: PlannedStep) -> tuple[str, ...]:
         # 种子矩阵（票 03）：N 个固定 seed 各开一局，**只走内核路径**（不起 Edge、不做 CDP）。
         # 报告落一份入库的 `seed-matrix.json` —— 车道绿/红的读数在它里面，不在 gate.json 里。
         return (PY, SEED_MATRIX, "--json", SEED_MATRIX_JSON)
+    if step.kind == "smoke":
+        # 体验冒烟（票 04）：7 个场景各起一次内核。`--skip-missing-lib` 是接线专用的开关
+        # —— 缺库时跳过并说明（退 0），人手动跑时不带它，仍能看到逐行 FAIL 的排查起点。
+        # `--report` 把结论落一份给 `smoke_readings()` 读（报告不进库，见 SMOKE_REPORT）。
+        return (PY, EXP, "--check", "--all", "--skip-missing-lib", "--report", SMOKE_REPORT)
+    if step.kind == "scan":
+        # 公开面扫描（票 04）：默认输出就是给人读的报告（哪个文件哪一行、什么类别、怎么处理）。
+        return (PY, SCAN_PUBLIC)
     if step.kind == "journey":
         return (PY, JOURNEY)
     if step.kind == "tablet_journey":
@@ -726,6 +766,62 @@ def _step_argv(step: PlannedStep) -> tuple[str, ...]:
     if step.k:
         argv += ["-k", step.k]
     return tuple(argv)
+
+
+_SCAN_FINDING = re.compile(r"^\s+\[(?P<kind>[^\]]+)\]\s+(?P<id>\S+)\s+(?P<match>.*?)\s*←\s*(?P<fix>.+)$")
+_SCAN_COUNT = re.compile(r"扫描文件：(\d+) 个")
+
+
+def parse_scan_findings(text: str) -> list[dict[str, str]]:
+    """`tools_scan_public.py` 的输出 → 一条一条命中（`{id, kind, match, fix}`）。
+
+    只读「未豁免命中」那一段（`  [类别] 路径:行  命中 ← 怎么处理`）：
+    豁免那一段是 `  - 绝对路径：129 处` 形状，不该被当成命中 —— 扫到「结论：」就收手。
+    退出 1 却一条都解析不出来，是**文案形状变了**，由调用方报成「解析断链」而不是「0 处」。
+    """
+    inside = False
+    found: list[dict[str, str]] = []
+    for line in text.splitlines():
+        if "未豁免命中：" in line:
+            inside = True
+            continue
+        if line.startswith("[scan] 结论"):
+            inside = False
+            continue
+        if not inside:
+            continue
+        hit = _SCAN_FINDING.match(line)
+        if hit:
+            found.append(hit.groupdict())
+    return found
+
+
+def smoke_readings(report: Mapping[str, Any]) -> dict[str, Any]:
+    """体验冒烟的报告 → 这一步的读数（`run()` 抄进 `gate.json`）。
+
+    三种结论分开记，不互相冒充：
+
+    * **绿**：`passed` = 起了几个场景（7/7 才是绿）；
+    * **红**：`failed_ids` 是 `exp:<场景>`，`failure_details` 里带那句 detail 与单跑复现命令；
+    * **跳过**（缺资源库）：`skipped=1` + `skipped_note`，`passed`/`failed` 都是 0 ——
+      跳过既不是绿（一个场景都没验）也不是红（不是产品缺陷）。
+    """
+    if report.get("skipped"):
+        return {"passed": 0, "failed": 0, "skipped": 1, "failed_ids": [],
+                "failure_details": {}, "scenarios": 0,
+                "skipped_note": str(report.get("reason") or "缺资源库（报告没写原因）")}
+    rows = list(report.get("rows") or [])
+    red = [row for row in rows if not row.get("ok")]
+    return {
+        "passed": len(rows) - len(red), "failed": len(red), "skipped": 0,
+        "failed_ids": ["exp:%s" % row.get("scenario") for row in red],
+        "failure_details": {
+            "exp:%s" % row.get("scenario"):
+                "场景 %s 没起来：%s｜单跑复现：python tools\\exp.py --check %s"
+                % (row.get("scenario"), row.get("detail") or "?", row.get("scenario"))
+            for row in red},
+        "skipped_note": None, "scenarios": len(rows),
+    }
 
 
 def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
@@ -777,6 +873,33 @@ def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
             result.update(env_reason="种子矩阵判为环境失败（退出 2）")
         elif code != EXIT_OK:
             result["failed"] = 1
+    elif step.kind == "smoke":
+        # 冒烟（票 04）：计数只从它自己的报告里来（`smoke_readings`）—— 这里**绝不**读 stdout
+        # 里的 pytest 汇总行，也不重跑。跳过的情形由 `run()` 从报告里认出来。
+        if code == EXIT_ENV:
+            result.update(env_reason="体验冒烟判为环境失败（退出 2）：看输出里的 [冒烟] 行")
+        elif code != EXIT_OK:
+            result["failed"] = 1
+    elif step.kind == "scan":
+        # 公开面扫描（票 04）：红要能点名「哪个文件哪一行、命中什么类别、怎么处理」
+        # （报告里每行都带 `← 怎么处理`）；绿也要有读数（扫了多少个文件）。
+        missing = _SCAN_COUNT.search(text)
+        result["selector"] = SCAN_PUBLIC + ("（%s 个文件）" % missing.group(1) if missing else "")
+        if code == EXIT_ENV:
+            result.update(env_reason="公开面扫描判为环境失败（退出 2）：不是 git 仓库 / git 不可用")
+        else:
+            findings = parse_scan_findings(text)
+            result["passed"] = 0 if code != EXIT_OK else 1
+            result["failed"] = 0 if code == EXIT_OK else max(1, len(findings))
+            result["failed_ids"] = [item["id"] for item in findings]
+            result["failure_details"] = {
+                item["id"]: "%s｜%s" % (item["kind"], item["fix"]) for item in findings}
+            if code != EXIT_OK and not findings:
+                # 退出 1 却一条都没解析出来：那是**文案形状变了**，不是「0 处命中」。
+                result["failed_ids"] = ["tools_scan_public.py::未豁免命中"]
+                result["failure_details"] = {"tools_scan_public.py::未豁免命中":
+                                             "退出 1 但没解析出命中行（输出格式变了？）："
+                                             "看 output_tail，别把 0 条当干净"}
     else:
         if code == EXIT_ENV:
             result.update(env_reason="check_docs / accept_v0 判为环境失败")
@@ -849,6 +972,21 @@ def _run_seed_report(since: float | None = None) -> dict[str, Any] | None:
     把它的红绿当成这一轮的结论，等于替矩阵「重跑一次看看」。
     """
     path = ROOT / SEED_MATRIX_JSON
+    try:
+        if since is not None and path.stat().st_mtime + 0.5 < since:
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:                                            # noqa: BLE001
+        return None
+
+
+def _run_smoke_report(since: float | None = None) -> dict[str, Any] | None:
+    """读体验冒烟刚写的那份报告（`cache/.gate/smoke.json`，票 04）。
+
+    `since` 与另外两份同一个道理：比这一步还老的文件是上一轮留下的 —— 上一轮的 7/7
+    不许被当成这一轮的结论（`cache/` 是运行期目录，跨跑残留是常态）。
+    """
+    path = ROOT / SMOKE_REPORT
     try:
         if since is not None and path.stat().st_mtime + 0.5 < since:
             return None
@@ -953,6 +1091,24 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
                     result.update(ok=True, exit=EXIT_OK, env_reason=None,
                                   passed=0, failed=0, skipped=1)
                     notes.append("种子矩阵跳过：%s" % (matrix.get("reason") or "缺资源库"))
+        elif step.kind == "smoke":
+            # 体验冒烟（票 04）：读数全在它自己的报告里（7 个场景各一行），这里只抄。
+            # 与种子矩阵同一个形状，两种「没跑成」分开：
+            #   * 缺库 → 跳过（`skipped` + 一句原因，退 0）：不制造假红；
+            #   * 报告该在却不在 → 环境（写盘 / 落点被改），不是产品红。
+            smoke = _run_smoke_report(step_wall)
+            result["report"] = SMOKE_REPORT
+            if smoke is None:
+                result.update(env_reason="体验冒烟没写出报告（%s）" % SMOKE_REPORT)
+            else:
+                readings = smoke_readings(smoke)
+                result.update(passed=readings["passed"], failed=readings["failed"],
+                              skipped=readings["skipped"],
+                              failed_ids=readings["failed_ids"],
+                              failure_details=readings["failure_details"])
+                if readings["skipped"]:
+                    result.update(ok=True, exit=EXIT_OK, env_reason=None)
+                    notes.append("冒烟跳过：%s" % readings["skipped_note"])
         lanes.append(result)
         if result["exit"] > EXIT_RED and result["kind"] == "pytest":
             fatal = "pytest 无法完成（退出码 %d）：%s" % (result["exit"], result["selector"])
@@ -982,14 +1138,17 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
                 result["duration_ms"] / 1000.0, result["selector"][:90]), flush=True)
             # 红的时候把人话尾巴带出来：`check_docs` 的「修法：改哪个文件」全在这几行里，
             # 钩子只跑 `--lane docs` 时不许把它扣在 gate.json 里（提交的人看不到报告）。
+            # 公开面扫描多给几行（票 04）：它的红是一串「文件:行 + 类别 + 怎么处理」，
+            # 12 行只够看见半张单子。
             tail = [line for line in (result.get("output_tail") or "").splitlines()
                     if line.strip()]
             if result["exit"] != EXIT_OK:
-                for line in tail[-12:]:
+                for line in tail[-(24 if step.kind == "scan" else 12):]:
                     print("[gate]   | " + line[:160], flush=True)
-            elif step.kind == "seeds":
-                # 种子矩阵的读数**就是**每一只 seed 那一行：绿的时候也把它带出来，
-                # 否则「8/8 绿」只是一句没有分母的话（要读数得另外去翻 seed-matrix.json）。
+            elif step.kind in ("seeds", "smoke", "scan"):
+                # 这三步的读数**就是**它们自己那几行（种子一局一行 / 冒烟一场景一行 /
+                # 扫描「多少个文件、多少处未豁免」）：绿的时候也带出来，
+                # 否则「绿」只是一句没有分母的话（要读数得另外去翻各自的报告）。
                 for line in tail[-10:]:
                     print("[gate]   | " + line[:160], flush=True)
 

@@ -66,6 +66,16 @@ KIND_LABEL = {
     KIND_IGNORE_GAP: "忽略规则缺口",
 }
 
+#: 每类命中的「怎么处理」：红了要能照着做，不许只回一句「有未豁免命中」。
+#: 判据是「这条凭什么是缺陷」——删得掉的删掉，删不掉的进 `POLICY` 并写理由。
+KIND_FIX = {
+    KIND_DATA: "删掉它（行情数据不进库）",
+    KIND_ARTIFACT: "删掉它（运行期产物不进库）",
+    KIND_CREDENTIAL: "立刻删掉它（凭据绝不入库）",
+    KIND_ABS_PATH: "改成相对路径 / 环境变量；改不动就进 POLICY 并写理由",
+    KIND_IGNORE_GAP: ".gitignore 补回这条规则",
+}
+
 #: 行情数据文件的后缀（大小写不敏感；`.part.state.json` 单独判）
 DATA_SUFFIXES = (
     ".bin.z",
@@ -224,6 +234,63 @@ POLICY: tuple[Policy, ...] = (
         "docs/adr/0017-*",
         (KIND_ABS_PATH,),
         "ADR 是不可变记录；§11.1 的落点是当时的交付路径",
+    ),
+    # ---- 票 04 接线时暴露的既有命中 -------------------------------------------
+    # 这几处一直存在，但**在这张表被接进 `--lane docs` 之前没人跑过它**，所以没人登记。
+    # 它们都在票 04 的写作用域之外（票 01 / 02 的文件、产品代码本批只读、不可变 ADR），
+    # 改一行就是合并冲突 —— 按「改不动（生成物 / 不可变记录 / 本票禁改）才登记」的口径逐条登记。
+    # **逐条登记、不放宽 `tools/*` 那条 glob**：放宽一条就等于放走真正该抓的私人路径。
+    # 能改成相对路径的地方由各自那张票清理（清理完把这一条删掉）。
+    Policy(
+        "tools/factor_build.py",
+        (KIND_ABS_PATH,),
+        "票 01 的工具：`DEFAULT_V1_ROOT` / `DEFAULT_PACK_ROOT` 是本机兜底（`JJS_V1_ROOT` 可覆盖），"
+        "模块头那段是本机运行命令示例",
+    ),
+    Policy(
+        "tools/rebuild_lib.py",
+        (KIND_ABS_PATH,),
+        "票 01 的工具：`docs/09` 的**生成器**，命中的是它写进文档的「复跑」命令"
+        "（与入库的 docs/09 必须逐字一致）",
+    ),
+    Policy(
+        "tools/scan_adjust.py",
+        (KIND_ABS_PATH,),
+        "`JJS_V1_ROOT` 的本机兜底 + 模块头的运行命令示例；票 01 之后新增的工具脚本",
+    ),
+    Policy(
+        "tools/snapshot_budget.py",
+        (KIND_ABS_PATH,),
+        "`DEFAULT_V1_ROOT` 是本机兜底（`JJS_V1_ROOT` 可覆盖），与 `tools/pack_build.py` 同一形状",
+    ),
+    Policy(
+        "analysis/pool-counts.json",
+        (KIND_ABS_PATH,),
+        "票 02 的**生成物**：`path` 记录的是建池那台机器的资源库位置（与 `analysis/reports/*` 同一性质），"
+        "不是源码也不是凭据；真源在 `tools/pool_build.py`",
+    ),
+    Policy(
+        "docs/09-数据质量.md",
+        (KIND_ABS_PATH,),
+        "票 02 的文档：§「复跑」那段是本机命令示例，由 `tools/rebuild_lib.py` 生成"
+        "（改它要同时改生成器）",
+    ),
+    Policy(
+        "docs/adr/0022-*",
+        (KIND_ABS_PATH,),
+        "ADR 是不可变记录（adr/0017 的口径）；§ 里点的包路径是当时的交付落点",
+    ),
+    Policy(
+        "docs/adr/0023-*",
+        (KIND_ABS_PATH,),
+        "ADR 是不可变记录；命中的是解释「厂商空闲区残字不是字段」的那个盘符路径例子"
+        "（`T0002` 那一段），不是本机路径",
+    ),
+    Policy(
+        "juejinshu/data/rights.py",
+        (KIND_ABS_PATH,),
+        "产品代码本批只读（BRIEF §2）；命中是 docstring 里解释厂商空闲区残字的同一个例子，"
+        "不是本机路径",
     ),
 )
 
@@ -431,9 +498,25 @@ def scan(root: Path, max_per_file: int = DEFAULT_MAX_PER_FILE) -> dict:
 
 
 def _print_finding(finding: Finding) -> None:
+    """一条未豁免命中：**哪个文件哪一行、什么类别、怎么处理**（三样缺一不可）。
+
+    行尾的 `← 怎么处理` 不只是给人看的：`gate.py --lane docs` 的这一步按同一行解析
+    （`gate.parse_scan_findings`），红了它要点名到 `failures[]` 里去。
+    """
     where = finding.path if not finding.line else f"{finding.path}:{finding.line}"
     label = KIND_LABEL.get(finding.kind, finding.kind)
-    print(f"  [{label}] {where}  {finding.match}")
+    fix = KIND_FIX.get(finding.kind, "看这条命中，处理好再提交")
+    print(f"  [{label}] {where}  {finding.match}  ← {fix}")
+
+
+#: 红了之后的「怎么办」：这段是给**读钩子输出的人**看的，排在结论前面（尾巴一定读得到）。
+FIX_HINT = (
+    "[scan] 怎么处理：① 删掉命中的内容（私人路径能改就改：相对路径 / 环境变量 / tmp_path）；\n"
+    "[scan]           ② 确实拆不掉的（生成物 / 冻结面 / 不归这张票管的文件）就加进 "
+    "analysis/tools_scan_public.py 的 POLICY，\n"
+    "[scan]              写清「为什么它必须留在这里」—— `--list-policy` 可逐条复核。"
+    "改豁免必须在 POLICY 里写理由，不许靠改扫描逻辑让它消失。"
+)
 
 
 def print_report(result: dict, show_exempt: bool = False) -> None:
@@ -465,6 +548,7 @@ def print_report(result: dict, show_exempt: bool = False) -> None:
         print(f"[scan] 未豁免命中：{len(errors)} 处")
         for raw in errors:
             _print_finding(Finding(**{k: raw[k] for k in ("path", "line", "kind", "match", "detail")}))
+        print(FIX_HINT)
     else:
         print("[scan] 未豁免命中：0 处")
 
@@ -517,6 +601,13 @@ def _self_check() -> int:
         failures.append("豁免表失效：analysis/reports/* 应该被登记")
     if policy_for("juejinshu/ui/app.js", KIND_ABS_PATH) is not None:
         failures.append("豁免表过宽：juejinshu/ui/app.js 不该被豁免")
+    # 豁免是**按类别**生效的（票 04 加了 9 条只针对绝对路径的登记）：同一条登记的路径上
+    # 出现凭据 / 行情数据仍然要红 —— 否则一条「路径示例」的豁免就顺手放走了一个 .pem。
+    for path in ("tools/snapshot_budget.py", "analysis/pool-counts.json",
+                 "docs/09-数据质量.md", "juejinshu/data/rights.py"):
+        for kind in (KIND_DATA, KIND_CREDENTIAL):
+            if policy_for(path, kind) is not None:
+                failures.append(f"豁免表过宽：{path} 只该豁免绝对路径一类，不该放走 {kind}")
 
     if failures:
         for line in failures:
