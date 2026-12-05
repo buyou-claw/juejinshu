@@ -161,19 +161,26 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #:   多出 `"initial_cash": 100000.0` 这 27 字节。
 #: 两件都是「只增不改」：`bar` 的数值字段与 `account` 其余键一个没动。
 #:
-#: 合并后（12 + 08 都在树上）：271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783，
-#: 实测与这条算得一样；sha256 随内容换（两票各自记的那两个值都已作废，只认这条）。
+#: 12 + 08 在树上时是 271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783。
 #:
-#: 票 13（release-1.0）—— `settings.pack_import` 里**只增**两个键，+439 字节（271783 → 272222）：
+#: 票 19（release-1.0）—— **帧窗口**（`chart.frame`）：`chart.bars` 从「已揭示整段」变成
+#: 「这一帧的图元」（一屏最多 `live.FRAME_COLUMNS = 1200` 个，超了按 `every = ceil(根数/1200)`
+#: 合并）。同一份夹具 1902 根 → 951 个图元（`every = 2`），原文 271783 → **142126** 字节。
+#: 这是**唯一**一次让 golden 变小的改动；字段集、精度、`frame` 之外的每个键一个没动
+#: （`test_kernel_api` 的键集断言照旧钉着），`gzip/raw` 比值也仍受下面两道护栏约束。
+#:
+#: 票 13（release-1.0）—— `settings.pack_import` 里**只增**两个键，在 19 那份 142126 B 之上
+#: **+439 字节**（同一段文字在 19 落地前实测过 271783 → 272222，两个数差的就是这 439）：
 #: * `home`（包落位目录 `<data_root>/pack`，设备侧导入的目标）：这份夹具的根是钉死的
 #:   `C:/jjs-tablet-p1/worst`，所以路径串是稳定长度；
 #: * `gate`（首装门槛的单一真值，`adr/0022` 决定 1/2/5）：`full_bytes/full_text/need_bytes/
 #:   need_text/free_text/short/text/about` 八个键 —— 首页空态、关于页、设置·数据段都印它，
 #:   界面里不再写第二个 7.4 GB / 15 GB。
 #: 同一条「只增不改」：`pack_import` 原有的 `formats/magic/format_version/header_bytes/copies/
-#: need_bytes/need_text/root/marker/checks` 一个没动，其余分区一个字没动。
-GOLDEN_RAW_BYTES = 272222
-GOLDEN_RAW_SHA256 = "17ee8cc9381d562b126cca0a7e122fdbc243b2c92c423daa3c6478733b707ea7"
+#: need_bytes/need_text/root/marker/checks` 一个没动，`chart.*` 一个字没动。
+#: 合并后（12 + 08 + 19 + 13 都在树上）实测就是这条；各自记过的旧值全部作废，只认这条。
+GOLDEN_RAW_BYTES = 142565
+GOLDEN_RAW_SHA256 = "fe42378033189fe9010702bcbfa90560a5f2298c5fbca1d3182aa18ee81639d9"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
@@ -459,8 +466,15 @@ def test_the_worst_frame_compresses_under_the_gzip_budget_and_ratio(worst):
     """最长训练态：gzip ≤100 KiB，且同帧 `gzip / raw` 不高于护栏（实测 0.2766）。"""
     raw = _wire(worst.port, None)
     got = _wire(worst.port, "gzip")
-    assert len(json.loads(raw.text())["chart"]["bars"]) == TOTAL_BARS, \
-        "夹具不是最长训练态：这条用例什么都没测到"
+    bars = json.loads(raw.text())["chart"]["bars"]
+    # 票 19 起 `chart.bars` 是**这一帧的图元**（≤ `FRAME_COLUMNS`，超出按列合并），
+    # 所以判据从「根数 == 夹具根数」改成两条：夹具本身要够长（否则窗口合并根本触发不到），
+    # 且帧里的图元数必须真的被压到预算内（去掉窗口合并就会红）。
+    assert TOTAL_BARS > live.FRAME_COLUMNS, \
+        f"夹具不够长（{TOTAL_BARS} 根 ≤ FRAME_COLUMNS={live.FRAME_COLUMNS}）：这条用例什么都没测到"
+    assert len(bars) <= live.FRAME_COLUMNS, (
+        f"帧窗口失效：{len(bars)} 个图元 > FRAME_COLUMNS={live.FRAME_COLUMNS}"
+        f"（夹具 {TOTAL_BARS} 根）")
     assert got.length <= GZIP_BUDGET_BYTES, (
         f"gzip {got.length} B（{got.length / 1024:.1f} KiB）超过预算 "
         f"{GZIP_BUDGET_BYTES} B（100 KiB）")

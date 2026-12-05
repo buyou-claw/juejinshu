@@ -55,6 +55,13 @@ def snap(ctx: KernelContext) -> dict:
     return kernel_api.snapshot(ctx)
 
 
+def _base(ctx: KernelContext) -> int:
+    """图元下标 → 会话下标（票 19）的偏移：帧首在 `session.bars` 里的位置。"""
+    session = live.current_session(ctx)
+    frame = snap(ctx)["chart"]["frame"]
+    return max(0, len(session.bars) - (frame["from"] + frame["total"]))
+
+
 # ---------------------------------------------------------------- 文字标注
 
 def test_annotation_is_written_to_disk_and_read_back_by_a_fresh_kernel(tmp_path):
@@ -68,7 +75,9 @@ def test_annotation_is_written_to_disk_and_read_back_by_a_fresh_kernel(tmp_path)
     assert path.is_file(), "标注没落到 <JJS_ROOT>/annotations.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["version"] >= 1
-    assert any(note["text"] == "放量突破前高" and note["index"] == 3
+    # 票 19：盘上存的是**会话下标**（绝对，`session.bars` 里第几根）—— 帧窗口会随推进滑动，
+    # 存相对下标隔一根就指错；快照那一侧的 `index` 仍是 `chart.bars` 的下标（界面语义）。
+    assert any(note["text"] == "放量突破前高" and note["index"] == 3 + _base(ctx)
                for note in payload["notes"]), payload
 
     # 重起内核：同一个 root、同一个 seed → 同一只票同一段窗口 → 标注还在原位

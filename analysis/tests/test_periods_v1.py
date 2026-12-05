@@ -84,22 +84,30 @@ def _snapshot_bars(ctx, period: str) -> list[dict]:
     return api.snapshot(ctx)["chart"]["bars"]
 
 
+def _real_bars(ctx, period: str) -> list:
+    """**真 bar** 的那一串（票 19：`chart.bars` 是一帧的图元，v1 对账要比聚合后的真序列）。
+
+    口径不变：还是「开局第一根 → 游标日」按该周期聚合出来的那一段，只是不再经过
+    `Frame` 的按列合并 —— 与 v1 的逐根对账本来就不该比合并之后的东西。
+    """
+    _snapshot_bars(ctx, period)
+    return live._chart_bars(ctx, live.current_session(ctx), period)
+
+
 @pytest.mark.parametrize("period,width", [("15m", 15), ("30m", 30), ("60m", 60), ("120m", 120)])
 @requires_v1
 @requires_lib
 def test_minute_periods_match_v1_on_the_same_window(ctx, code, period, width):
-    got = _snapshot_bars(ctx, period)
+    got = _real_bars(ctx, period)
     assert got, period
-    lo = int(str(got[0]["t"]).replace("-", "")[:8])
-    hi = int(str(got[-1]["t"]).replace("-", "")[:8])
+    lo, hi = int(got[0].date), int(got[-1].date)
     golden = [bar for bar in v1_merge_minutes(code, width) if lo <= bar.date <= hi]
     assert len(got) == len(golden), f"{period}：v2 {len(got)} 根 vs v1 {len(golden)} 根"
     for mine, want in zip(got, golden):
-        assert int(str(mine["t"]).replace("-", "").replace(":", "").replace(" ", "")[:8]) \
-            == want.date
-        assert mine["t"].endswith(f"{want.time // 100:02d}:{want.time % 100:02d}"), period
-        assert (round(mine["o"], 6), round(mine["h"], 6), round(mine["l"], 6),
-                round(mine["c"], 6), round(mine["v"], 6)) == (
+        assert int(mine.date) == want.date
+        assert int(mine.time) == want.time, period
+        assert (round(mine.open, 6), round(mine.high, 6), round(mine.low, 6),
+                round(mine.close, 6), round(mine.volume, 6)) == (
             round(float(want.open), 6), round(float(want.high), 6),
             round(float(want.low), 6), round(float(want.close), 6),
             round(float(want.volume), 6)), f"{period} {want.date} {want.time}"
@@ -110,34 +118,38 @@ def test_minute_periods_match_v1_on_the_same_window(ctx, code, period, width):
 @requires_lib
 def test_week_and_month_match_v1_resampled_on_the_revealed_daily(ctx, code, period):
     """已走完的组逐字段与 v1 `resample()` 相同；**最后一组是未完成的**（截止重采样）。"""
-    got = _snapshot_bars(ctx, period)
+    got = _real_bars(ctx, period)
     session = live.current_session(ctx)
-    revealed = session.bars
+    revealed = live._revealed(session)
     source = v1_week(code) if period == "1w" else v1_month(code)
-    assert len(got) >= 3, period
-    body, last = got[:-1], got[-1]
-    limit = int(str(body[-1]["t"]).replace("-", ""))
-    golden = [bar for bar in source if bar.date <= limit]
+    assert len(got) >= 4, period
+    # 票 19：图上的第一组可能被「左侧上下文」切在组中间（不是自然周/月的开头），
+    # 它的 o/h/l/c 必然与 v1 的整组不同 —— 对账从第二组算起（最后一组本来就不比）。
+    body, last = got[1:-1], got[-1]
+    limit = int(body[-1].date)
+    # 票 19：图上那一段从「已揭示 + 左侧上下文」的第一根起，golden 也要按同一段收口
+    floor = int(body[0].date)
+    golden = [bar for bar in source if floor <= bar.date <= limit]
     assert len(body) == len(golden), f"{period}：v2 {len(body)} 根 vs v1 {len(golden)} 根"
     for mine, want in zip(body, golden):
-        assert mine["t"] == f"{str(want.date)[:4]}-{str(want.date)[4:6]}-{str(want.date)[6:]}"
-        assert (round(mine["o"], 6), round(mine["h"], 6), round(mine["l"], 6),
-                round(mine["c"], 6), round(mine["v"], 6)) == (
+        assert int(mine.date) == want.date
+        assert (round(mine.open, 6), round(mine.high, 6), round(mine.low, 6),
+                round(mine.close, 6), round(mine.volume, 6)) == (
             round(float(want.open), 6), round(float(want.high), 6),
             round(float(want.low), 6), round(float(want.close), 6),
             round(float(want.volume), 6)), f"{period} {want.date}"
 
     # 未完成组：date = 游标日（组内最后一个交易日），价格只来自已揭示的那几天
     today = session.bar().date
-    assert int(str(last["t"]).replace("-", "")) == today
-    assert round(last["c"], 6) == round(session.bar().close, 6)
+    assert int(last.date) == today
+    assert round(last.close, 6) == round(session.bar().close, 6)
     same_group = [bar for bar in revealed
                   if (period == "1M" and bar.date // 100 == today // 100)
                   or (period == "1w" and _iso_week(bar.date) == _iso_week(today))]
-    assert round(last["o"], 6) == round(same_group[0].open, 6)
-    assert last["h"] == pytest.approx(max(bar.high for bar in same_group))
-    assert last["l"] == pytest.approx(min(bar.low for bar in same_group))
-    assert last["v"] == pytest.approx(sum(bar.volume for bar in same_group))
+    assert round(last.open, 6) == round(same_group[0].open, 6)
+    assert last.high == pytest.approx(max(bar.high for bar in same_group))
+    assert last.low == pytest.approx(min(bar.low for bar in same_group))
+    assert last.volume == pytest.approx(sum(bar.volume for bar in same_group))
 
 
 def _iso_week(date: int) -> tuple[int, int]:
@@ -150,13 +162,17 @@ def _iso_week(date: int) -> tuple[int, int]:
 @requires_v1
 @requires_lib
 def test_daily_period_is_the_plain_revealed_daily(ctx, code):
-    """`1d` 不许绕路：图表上的日线就是 `Session.bars`（双盲的唯一裁剪点）。"""
-    got = _snapshot_bars(ctx, "1d")
+    """`1d` 不许绕路：图表上的日线就是已揭示的日线（双盲的唯一裁剪点）。
+
+    票 19：日线图那一段 = 已揭示 + `live.CONTEXT_BARS` 根左侧上下文（`live._revealed`），
+    不再是「上市至今」—— 与 v1 的对账按同一段比。
+    """
+    got = _real_bars(ctx, "1d")
     session = live.current_session(ctx)
-    assert len(got) == len(session.bars)
+    assert len(got) == len(live._revealed(session))
     golden = [bar for bar in v1_daily(code) if bar.date <= session.bar().date]
     assert golden[-1].date == session.bar().date
-    assert round(got[-1]["c"], 6) == round(float(golden[-1].close), 6)
+    assert round(got[-1].close, 6) == round(float(golden[-1].close), 6)
 
 
 @requires_v1

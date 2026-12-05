@@ -136,11 +136,14 @@ def test_train_start_switches_to_training_and_fills_the_sections(ctx):
     assert got["session"]["index"] == 0
     assert got["session"]["total"] == 313
     # 已揭示 = 左侧上下文（warmup）+ 窗口第 1 根；末根就是当前根
-    assert len(got["chart"]["bars"]) == session.cursor + 1
+    # 票 19：`chart.bars` 是一帧的图元，已揭示的真根数在 `chart.frame.total`；
+    # 左侧上下文上限 `live.CONTEXT_BARS`（`docs/03` §10 的「左侧历史窗口」）
+    assert got["chart"]["frame"]["total"] == min(
+        session.cursor + 1, got["session"]["index"] + 1 + live.CONTEXT_BARS)
     assert session.cursor > blind.WARMUP, "开局那一刻左侧已经有上下文"
     assert got["chart"]["bars"][-1]["t"] == "", "隐藏日期时 t 置空（docs/03 §10）"
     assert got["chart"]["bars"][-1]["c"] == pytest.approx(got["session"]["bar"]["close"])
-    assert got["chart"]["zoom"]["total"] == len(got["chart"]["bars"])
+    assert got["chart"]["zoom"]["total"] == got["chart"]["frame"]["total"]
     assert got["chart"]["zoom"]["pct"] == 100.0
     assert got["chart"]["period"] == "1d"
 
@@ -262,7 +265,11 @@ def test_hidden_date_keeps_the_chart_axis_free_of_months(ctx):
 
 
 def test_unhidden_dates_never_exceed_the_cursor(ctx):
-    """不许有任何未来时间戳：不隐藏时，全部 t 都 <= 当前根日期，且末根 = 当前根。"""
+    """不许有任何未来时间戳：不隐藏时，全部 t 都 <= 当前根日期，且末根 = 当前根。
+
+    票 19：`chart.bars` 是一帧的图元（一列可能盖多根），覆盖的真根数在 `chart.frame.total`；
+    「图上那一段」= 已揭示窗口 + 至多 `live.CONTEXT_BARS` 根左侧上下文。
+    """
     got = open_session(ctx, hide_date=False, hide_name=False)
     for _ in range(7):
         bridge.dispatch(ctx, "replay.next", {})
@@ -272,7 +279,8 @@ def test_unhidden_dates_never_exceed_the_cursor(ctx):
     dates = [int(bar["t"].replace("-", "")) for bar in got["chart"]["bars"]]
     assert dates == sorted(dates)
     assert max(dates) == current
-    assert len(dates) == session.cursor + 1
+    assert got["chart"]["frame"]["total"] == min(
+        session.cursor + 1, session.snapshot()["index"] + 1 + live.CONTEXT_BARS)
 
 
 def test_chart_has_no_bar_beyond_the_stop_index(ctx):
@@ -282,7 +290,11 @@ def test_chart_has_no_bar_beyond_the_stop_index(ctx):
     got = snap(ctx)
     session = live.current_session(ctx)
     assert got["session"]["expired"] is True
-    assert len(got["chart"]["bars"]) == session.cursor + 1
+    # 票 19：`chart.bars` 是一帧的图元，覆盖的真根数在 `chart.frame.total`；
+    # 末根正好是游标那根（一根不多），起点 = 已揭示窗口 − `CONTEXT_BARS` 根上下文
+    assert got["chart"]["frame"]["total"] == min(
+        session.cursor + 1, session.snapshot()["index"] + 1 + live.CONTEXT_BARS)
+    assert got["chart"]["frame"]["total"] <= session.cursor + 1, "图上不许有超过终点的根"
     assert got["session"]["index"] == got["session"]["total"] - 1
 
 
@@ -291,15 +303,16 @@ def test_chart_has_no_bar_beyond_the_stop_index(ctx):
 def test_replay_next_reveals_one_more_bar_and_bumps_progress(ctx):
     got = open_session(ctx, span_days=10)
     session = live.current_session(ctx)
-    base = len(got["chart"]["bars"])
+    base = got["chart"]["frame"]["total"]
     assert got["session"]["index"] == 0
     for step in range(1, 4):
         bridge.dispatch(ctx, "replay.next", {})
         got = snap(ctx)
         assert got["session"]["index"] == step
-        assert len(got["chart"]["bars"]) == base + step, "每推一根图上一根"
+        assert got["chart"]["frame"]["total"] == base + step, "每推一根图上一根"
         assert got["chart"]["zoom"]["total"] == base + step
-        assert len(got["chart"]["bars"]) == session.cursor + 1
+        assert got["chart"]["frame"]["total"] == min(
+            session.cursor + 1, got["session"]["index"] + 1 + live.CONTEXT_BARS)
 
 
 def test_replay_next_before_open_is_a_phase_error(ctx):

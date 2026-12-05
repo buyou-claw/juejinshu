@@ -303,11 +303,17 @@ def test_provider_values_keep_full_precision_while_the_wire_carries_three(worst)
 
 
 def test_bar_ohlcv_tokens_carry_at_most_three_decimals(worst):
-    """`chart.bars[*].o/h/l/c/v`：JSON 文本里小数位 ≤3（允许整数）。"""
+    """`chart.bars[*].o/h/l/c/v`：JSON 文本里小数位 ≤3（允许整数）。
+
+    票 19：`chart.bars` 是一帧的图元（一列最多盖 `chart.frame.every` 根），
+    所以「画面上的根数」读 `chart.frame.total`，`len(rows)` 读的是图元个数。
+    """
     text, _length = worst.wire()
     chart = _doc(text)["chart"]
     rows = chart["bars"]
-    assert len(rows) == TOTAL_BARS, f"画面上的 K 线根数不对：{len(rows)}"
+    assert int(chart["frame"]["total"]) == TOTAL_BARS, f"画面上的 K 线根数不对：{len(rows)}"
+    assert len(rows) == int(chart["frame"]["bars"]), "图元个数与 frame 对不上"
+    assert len(rows) <= live.FRAME_COLUMNS + 2, "一帧的图元数超屏宽（票 19）"
     assert _max_decimals(json.dumps(
         [bar.close for bar in live.current_session(worst.ctx).bars], ensure_ascii=False)
     ) > DECIMALS, "夹具的收盘价本来就是短的：这条用例什么都没测到"
@@ -403,12 +409,16 @@ def _raw_bytes_of_locally_built_snapshot(ctx: api.KernelContext) -> int:
 
 
 def test_worst_case_raw_bytes_stay_within_the_budget(worst):
-    """最坏情况 raw ≤400 KiB，且必须真的比收敛前小一大截（同一 seed / 跨度 / 指标组合）。"""
+    """最坏情况 raw ≤400 KiB，且必须真的比收敛前小一大截（同一 seed / 跨度 / 指标组合）。
+
+    票 19 之后「最狠的那一帧」（5 分钟档几万根）由 `test_snapshot_budget.py` 守；
+    这一条钉的是日线 1 902 根那一帧与「收敛前 → 收敛后」的比值。
+    """
     before = _raw_bytes_of_locally_built_snapshot(worst.ctx)
     text, length = worst.wire()
 
-    assert before > RAW_BUDGET_BYTES, (
-        f"夹具不够狠：收敛前只有 {before} B（{before / 1024:.1f} KiB），本来就装得下预算")
+    assert before > 200 * 1024, (
+        f"夹具不够狠：收敛前只有 {before} B（{before / 1024:.1f} KiB）")
     assert length == len(text.encode("utf-8")), "线上字节与解出来的文本对不上（有编码？）"
     assert length <= RAW_BUDGET_BYTES, (
         f"最坏情况 raw {length} B（{length / 1024:.1f} KiB）超过预算 "

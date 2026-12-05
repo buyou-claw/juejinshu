@@ -3,16 +3,22 @@
    （内核已按已揭示根数裁好，`docs/03` §10），本文件不算任何指标、不造任何数据：
    指标的序列是内核算好递进来的（`chart.indicators.main_lines / sub_lines`）。
 
+   **内核已经做过窗口化（票 19）**：`chart.bars` 是「这一帧要画的那一段」——
+   左侧上下文最多 `CONTEXT_BARS` 根，可见根数超过一屏列数时按屏幕列合并，
+   换算表在 `chart.frame = {from, every, bars, total}`（`docs/03` §7）。
+   所以这里**不再对数据做第二刀裁剪**：`opts.visible` 只用来截「可往左翻的余量」
+   （内核多带 `PAN_MARGIN` 根），`mergeColumns` 只在窗口密到一根不到 1px 时才跑。
+
    opts（全部可选，为后面几票留的钩子）：
      hideDate   隐藏日期时横轴只给 `T-N`（`docs/04` §8 的 ORIGIN_TICK）
-     visible    只看尾部 N 根（05 的缩放；缺省 = 全部已揭示）。**裁剪只在这里**：
-                内核给的 `chart.bars` 永远是全量已揭示，别在两边都裁。
+     visible    只看尾部 N 根（05 的缩放；缺省 = 全部）。**取尾部的那一刀在这里**，
+                但它只吃内核多带的余量（`chart.frame` 的 `total` 是已揭示真根数，
+                `bars` 是图元数）—— 100% 时 `visible` ≥ 图元数，`from` 恒为 0。
                  票 01（`adr/0020` 决定 4）：8 个级别都是「开局第一根 → 当前游标」的整段，
-                 所以 100% 在 5 分钟档上是上万根。窗口仍然只画视口里的那些根，且当
-                 **一根不到 1px** 时按屏幕列合并（一列一根 1px 蜡烛，见 `mergeColumns`），
-                 节点数跟列数走而不是跟根数走 —— 缩放只改清晰度，不改数据范围。
-     lines      [{key,color,kind,data:[v|null,…]}]，主图叠加（MA/BOLL/KTN…）；08 递进来。
-                长度可以给整段已揭示（按可见窗口取尾部对齐），也可以只给可见段 —— 两种都认
+                 于是 100% 在 5 分钟档上是上万根；票 19 起内核按屏宽合并成 ≤1200 个图元，
+                 当一根不到 1px 时再按屏幕列合并（`mergeColumns`，一列一根 1px 蜡烛）。
+      lines      [{key,color,kind,data:[v|null,…]}]，主图叠加（MA/BOLL/KTN…）；08 递进来。
+                 长度 = 图元数（与 `chart.bars` 等长）；已放大到 `every == 1` 时就是真 bar
 
    可见窗口边界：`JJS.chart.windowInfo()` → `{from, visible, total}`（08/13 按 index
    摆线/摆标记时用它换算横坐标，`index < from` 的内容不在窗口里）。
@@ -253,8 +259,8 @@
     return { hi: hi, lo: lo };
   }
 
-  /* 一条线的可见段：给的是整段已揭示就按可见窗口取尾巴（票 05 的 `opts.visible` 裁剪），
-     已经只有可见段（长度 ≤ 窗口）就原样用 —— 两种都认，界面别自己再裁一遍 */
+  /* 一条线的可见段：内核已按帧裁好（票 19），长度 ≤ 窗口就原样用；只有内核多带的
+     `PAN_MARGIN` 根余量需要在这里取尾部。界面别自己再裁一遍数据。 */
   function visibleSlice(values, from, count) {
     var list = Array.isArray(values) ? values : [];
     if (list.length <= count) return list;
@@ -274,7 +280,9 @@
     });
   }
 
-  /* 把一段「一根不到 1px」的 bars 按**屏幕列**合并（票 01 / `adr/0020` 决定 4）。
+  /* 把一段「一根不到 1px」的 bars 按**屏幕列**合并（票 01 / `adr/0020` 决定 4；
+     票 19 起内核已按 `FRAME_COLUMNS` 粗合并过一层，这里只在窗口仍密到 sub-pixel
+     时补最后一刀）。
 
      `xOf(i)` 是第 i 根的中心 x；`Math.round(x)` 相同的根算同一列。合并结果一列一个：
 
@@ -354,8 +362,9 @@
     var data = all.slice(from, from + visible);
     /* 可见窗口的边界：08/13 要按 index 摆放线条/标记时读这一份（别自己再算一遍） */
     lastWindow = { from: from, visible: visible, total: all.length };
-    /* 08 递进来的线：整段已揭示就给整段，这里取尾部与可见窗口对齐；已经只给可见段也认
-       （票 05 的缩放是唯一裁剪点，08/13 别自己再裁一遍） */
+    /* 08 递进来的线：长度 = 图元数（与 `chart.bars` 等长，票 19）。这里按 `from` 取尾部
+       只是吃掉内核多带的「可往左翻」余量，不是对数据做第二刀裁剪；已经只给可见段也认
+       （`visibleSlice` 里 `length <= count` 那条分支，票 05 的缩放是唯一的裁剪语义） */
     var lines = sliceLines(o.lines, from, data.length);
     var subLines = sliceLines(o.subLines, from, data.length);
     var colors = {
