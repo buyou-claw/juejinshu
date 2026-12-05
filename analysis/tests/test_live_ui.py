@@ -136,8 +136,10 @@ def test_next_bar_adds_one_candle_and_one_day_of_progress(app):
         "document.querySelector('svg.chart-svg').getAttribute('data-count')")),
         lambda value: value == count + 1, what="chart data-count")
     assert drawn == count + 1, "SVG 里画的根数与快照不一致"
-    # 显示串照 `core/format.py`（票 08 起状态条也照它：<1 元三位）
-    want_price = fmt.price_text(after["chart"]["bars"][-1]["c"])
+    # 显示串照 `core/format.py`（票 08 起状态条也照它：<1 元三位）。
+    # 参考值取全精度的 `session.bar.close`：`chart.bars[]` 是 3 位小数的传输副本，
+    # 拿它取位会在「第 4 位正好是 5」时把 6.98 判成 6.99（票 20）。
+    want_price = fmt.price_text(after["session"]["bar"]["close"])
     shown = app.expect(lambda: app.text("status.price"), lambda value: value == want_price,
                        what="status.price")
     assert shown == want_price

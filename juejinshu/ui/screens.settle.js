@@ -169,10 +169,10 @@
         cells[1].className = "tag " + (/买/.test(marker.action || "") ? "b" : "s");
       }
       /* 成交价的显示串由内核按 `core/format.py` 给（票 08 顺带：≥1 元两位、<1 元三位）；
-         老快照没有 `price_text` 时退回两位，只影响显示。 */
+         老快照没有 `price_text` 时退回界面唯一那份价格格式器（`JJS.priceText`）。 */
       if (cells[2]) {
         cells[2].textContent = marker.price_text != null
-          ? String(marker.price_text) : fixed(marker.price, 2);
+          ? String(marker.price_text) : JJS.priceText(marker.price);
       }
       if (cells[3]) cells[3].textContent = String(marker.reason || "");
       if (cells[4]) {

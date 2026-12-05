@@ -106,6 +106,47 @@ def limit_prices(prev_close: float, pct: float) -> tuple[float, float]:
     return (round(base * (1 + pct) + 1e-9, 2), round(base * (1 - pct) + 1e-9, 2))
 
 
+#: 涨跌停价按「分」四舍五入：一根真跌停 K 的「收盘 ÷ 前收」最多比档位多出半个分位
+#: （`0.005 / prev_close`）。判「这根 K 自己越过了 5% 档」时要把这点噪声让掉。
+LIMIT_ROUND_STEP = 0.005
+#: 档位阶梯（由小到大）：5% 档被这根 K 自己的涨跌幅否定时，取能装下它的最小档。
+LIMIT_TIERS = (ST_LIMIT_PCT, 0.10, 0.20, 0.30)
+
+
+def limit_pct_for_bar(pct: float, prev_close: float, close: float) -> float:
+    """这一根 K **实际适用**的涨跌停档位（票 20：`order.short` 的根因）。
+
+    `stocks.json` 只有**当期**名字。`sh600234` 现在叫「ST山水」，2015 年它还不是 ST
+    （主板当时 ±10%）：只按当期名字判，2015-05-05 那根 −5.85% 的正常 K 会被算出
+    「跌停价 15.26」，而收盘 15.12 在它下面 —— 开空被误判成「已至跌停价」拒掉
+    （`accept_v0 --seed 1297748210` 的 `order.short` 就是这么红的）。
+
+    规则：**只有 5% 这档需要看历史**（10/20/30 是板块属性，不随名字变）。这根 K
+    自己的涨跌幅超过 5%（超过按分四舍五入能解释的那点）→ 那天不可能是 ST 的 5% 档，
+    取能装下这个涨跌幅的**最小**档。真跌停那根（−5.00% ± 半个分位）仍按 5% 判，
+    开空照样被拦 —— 档位只会因为数据证据放宽，不会被这根 K 收紧。
+
+    `limit_prices` 一个字不改：改的只是递进去的档位。`prev_close <= 0`（序列首根
+    没有昨收）或非数时原样返回 —— 没有比值就无从判断。
+    """
+    base = float(pct or 0.0)
+    if abs(base - ST_LIMIT_PCT) > 1e-12:
+        return base
+    try:
+        prev = float(prev_close or 0.0)
+        last = float(close or 0.0)
+    except (TypeError, ValueError):
+        return base
+    if prev <= 0.0 or last <= 0.0:
+        return base
+    move = abs(last / prev - 1.0)
+    tolerance = LIMIT_ROUND_STEP / prev + 1e-9
+    for tier in LIMIT_TIERS:
+        if move <= tier + tolerance:
+            return tier
+    return LIMIT_TIERS[-1]
+
+
 # ---------------------------------------------------------------- 费用与数量
 
 def calc_fees(amount: float, side: str = "buy",

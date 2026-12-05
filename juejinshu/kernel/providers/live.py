@@ -1204,6 +1204,10 @@ def _order_payload(ctx: Any, side: str, *, qty: Any, price: Any, max_qty: Any,
         setattr(ctx, ORDER_SEQ_ATTR, seq)
     return {"seq": int(seq), "side": side, "label": ORDER_LABELS.get(side, ""),
             "qty": int(qty or 0), "price": float(price or 0.0),
+            # 票 20（只增）：框里的默认价**显示串**。价格显示口径只有 `core/format.py`
+            # 一份（≥1 元两位、<1 元三位）；界面拿它填输入框、也拿它判「用户有没有改价」，
+            # 不再自己 `toFixed(2)`（<1 元的票会被框里的两位小数误导）。
+            "price_text": fmt.price_text(price),
             "max_qty": int(max_qty or 0), "error": dict(error) if error else None,
             "blocked": bool(blocked), "bar_time": bar_time}
 
