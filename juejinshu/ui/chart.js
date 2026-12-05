@@ -197,6 +197,14 @@
     return n.toFixed(digits == null ? 2 : digits);
   }
 
+  /* 价格标签（票 20）：价格轴 / 末价 / 止损 / 黄金分割上的数都是**价格**，
+     照 `core/format.py` 的量级口径（≥1 元两位、<1 元三位）印；界面侧只有
+     `JJS.priceText` 一个出口（app.js），本文件不另写 `toFixed(2)`。 */
+  function priceLabel(v) {
+    if (window.JJS && JJS.priceText) return JJS.priceText(v);
+    return num(v, 2);
+  }
+
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -471,7 +479,7 @@
       out.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (w - padR) + '" y2="' + y +
         '" stroke="' + colors.line + '" stroke-width="1" stroke-dasharray="3 5" opacity=".75"/>');
       out.push('<text x="' + (w - padR + 7) + '" y="' + (y + 3.5) + '" fill="' + colors.muted +
-        '" font-size="10.5" font-family="Bahnschrift,sans-serif">' + num(v, digits) + "</text>");
+        '" font-size="10.5" font-family="Bahnschrift,sans-serif">' + priceLabel(v) + "</text>");
     }
     var cols = Math.min(6, data.length);
     for (g = 1; g <= cols; g++) {
@@ -568,13 +576,13 @@
     if (stop != null && isFinite(stop) && stop > 0) {
       var sy = yP(stop);
       if (sy >= padT - 1 && sy <= padT + innerH + 1) {
-        out.push('<g data-role="stop" data-price="' + num(stop, digits) + '">' +
+        out.push('<g data-role="stop" data-price="' + priceLabel(stop) + '">' +
           '<line x1="' + padL + '" y1="' + sy + '" x2="' + (w - padR) + '" y2="' + sy +
           '" stroke="' + colors.down + '" stroke-width="' + (1.2 * lw) +
           '" stroke-dasharray="6 4" opacity=".95"/>' +
           '<text x="' + (padL + 4) + '" y="' + (sy - 4) + '" fill="' + colors.down +
           '" font-size="10.5" font-family="Bahnschrift,sans-serif">止损 ' +
-          num(stop, digits) + "</text></g>");
+          priceLabel(stop) + "</text></g>");
       }
     }
 
@@ -625,7 +633,7 @@
     out.push('<rect x="' + (w - padR + 2) + '" y="' + (lastY - 9) + '" width="54" height="18" rx="4" fill="' +
       colors.accent + '"/>');
     out.push('<text x="' + (w - padR + 29) + '" y="' + (lastY + 3.5) + '" fill="#fff" font-size="10.5" ' +
-      'text-anchor="middle" font-family="Bahnschrift,sans-serif">' + num(last.c, digits) + "</text>");
+      'text-anchor="middle" font-family="Bahnschrift,sans-serif">' + priceLabel(last.c) + "</text>");
 
     /* ── 量窗（13%）：成交量柱 + 均量线 ───────────────────────────────────── */
     /* 票 01：`compact` 时柱子跟着蜡烛按列并（一列一根柱、体积取该列之和），
@@ -750,7 +758,7 @@
     /* 票 01：真画出来的几何个数（`compact` 时 = 屏幕列数，不是根数）—— 判「别逐根建节点」的读数 */
     svg.setAttribute("data-columns", String(compact ? columns.length : data.length));
     svg.setAttribute("data-visible", String(visible));
-    svg.setAttribute("data-last", num(last.c, digits));
+    svg.setAttribute("data-last", priceLabel(last.c));
     svg.setAttribute("data-period", String(o.period || "1d"));
     svg.setAttribute("data-main", String(o.mainKey || ""));
     svg.setAttribute("data-sub", String(o.subKey || ""));
@@ -1032,7 +1040,7 @@
         var y = geo.yP(Number(level.price));
         if (!isFinite(y)) return;
         segs.push([left, y, right, y]);
-        labels.push({ y: y, text: String(level.ratio) + " " + num(level.price, geo.digits) });
+        labels.push({ y: y, text: String(level.ratio) + " " + priceLabel(level.price) });
       });
       /* 五档挨得近时字会叠成一团：按 y 排好后每行至少让出 11px（线仍在真价位上，
          只有标签往下让一点）；越过绘图区底边就整体上移。 */

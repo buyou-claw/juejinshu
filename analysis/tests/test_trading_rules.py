@@ -120,6 +120,29 @@ def test_st_only_lowers_the_main_board_tier():
     assert trading.limit_pct_for("bj920005", name="ST某某") == pytest.approx(0.30)
 
 
+def test_st_tier_follows_the_bar_when_the_name_is_only_a_today_label():
+    """票 20：5% 档被这根 K 自己的涨跌幅否定时，取能装下它的最小档；真跌停仍按 5%。
+
+    `stocks.json` 只有当期名字：`sh600234` 今天叫「ST山水」，2015 年主板是 ±10%。
+    2015-05-05 那根 −5.85% 的收盘 15.12 被算成「跌停价 15.26」下面的价 —— 开空被误杀。
+    """
+    st = trading.ST_LIMIT_PCT
+    # 真跌停（−5.00%）与它的四舍五入噪声：仍是 5%
+    assert trading.limit_pct_for_bar(st, 20.0, 19.0) == pytest.approx(st)
+    assert trading.limit_pct_for_bar(st, 20.01, 19.01) == pytest.approx(st)
+    assert trading.limit_pct_for_bar(st, 20.0, 19.10) == pytest.approx(st)
+    # 历史那天不是 ST：−5.85% → 10%；−15% → 20%；−50% → 30%（仍会被 30% 的跌停挡住）
+    assert trading.limit_pct_for_bar(st, 16.06, 15.12) == pytest.approx(0.10)
+    assert trading.limit_pct_for_bar(st, 20.0, 17.0) == pytest.approx(0.20)
+    assert trading.limit_pct_for_bar(st, 20.0, 10.0) == pytest.approx(0.30)
+    # 非 5% 档不参与：板块档位是代码属性，不随名字/历史变
+    assert trading.limit_pct_for_bar(0.10, 10.0, 8.0) == pytest.approx(0.10)
+    assert trading.limit_pct_for_bar(0.20, 10.0, 8.0) == pytest.approx(0.20)
+    # 没有昨收 / 非数：原样返回（没有比值就无从判断）
+    assert trading.limit_pct_for_bar(st, 0.0, 15.12) == pytest.approx(st)
+    assert trading.limit_pct_for_bar(st, None, 15.12) == pytest.approx(st)
+
+
 # ---------------------------------------------------------------- 动作名
 
 def test_four_way_actions_are_the_v1_four_character_words():

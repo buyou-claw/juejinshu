@@ -404,12 +404,25 @@ def step_chart_daily(g: Gate) -> str:
     lines = int(app.eval_js("document.querySelectorAll('svg.chart-svg line').length") or 0)
     expect(candles > 20 and lines > 20,
            "svg.chart-svg：期望蜡烛/影线各 >20，实际 rect=%d line=%d" % (candles, lines))
-    bars = str(app.snapshot()["chart"]["bars"][-1]["c"])
-    # 价格显示口径只有 `core/format.py` 一份（票 05；票 08 起状态条也照它印，<1 元三位）
-    want_price = fmt.price_text(float(bars))
-    expect(txt(app, "status.price") == want_price,
-           "status.price：期望 %s（末根收盘，按 format.py 取位），实际 %r"
-           % (want_price, txt(app, "status.price")))
+    snap = app.snapshot()
+    bar = snap["session"]["bar"]
+    close = float(bar["close"])
+    chart_close = float(snap["chart"]["bars"][-1]["c"])
+    # 价格显示口径只有 `core/format.py` 一份（票 05；票 08 起状态条也照它印，<1 元三位）。
+    # 参考值取**全精度**的 `session.bar.close` —— `chart.bars[]` 是传输精度（`api.CHART_DECIMALS`
+    # = 3）的图元：6.984752 在线上是 6.985，拿它取位会把 6.98 判成 6.99（票 20 的
+    # `chart.daily` 随机 seed 红）。图上那根与状态条那根仍钉在一起（下面第二条断言）。
+    want_price = fmt.price_text(close)
+    got = read(app, tests=("status.price",))
+    expect(T(got, "status.price") == want_price,
+           "status.price：期望 %s（末根收盘 %r，按 format.py 取位），实际 %r"
+           % (want_price, close, T(got, "status.price")))
+    expect(str((bar.get("text") or {}).get("close")) == want_price,
+           "session.bar.text.close：期望 %s（format.py 按全精度 %r 取位），实际 %r"
+           % (want_price, close, (bar.get("text") or {}).get("close")))
+    expect(abs(chart_close - close) <= 0.0005 + 1e-9,
+           "chart.bars[-1].c：期望是末根收盘 %r 的 3 位小数副本（差 ≤0.0005），实际 %r"
+           % (close, chart_close))
     return "%s｜MA+MACD｜%s｜蜡烛 %d 根" % (T(got, "chart.period_label"), T(got, "chart.bars"), candles)
 
 
@@ -1481,6 +1494,10 @@ def step_archive_pack(g: Gate) -> str:
     expect(app.wait_until(
         lambda: len(app.snapshot()["home"]["archives"]) == 0, timeout=30),
         "删完之后期望 0 条存档，实际 %d" % len(app.snapshot()["home"]["archives"]))
+    # 内核的条数已经是 0，但 `confirm.dialog` 的 `hidden` 要等界面下一拍才写（4 Hz）：
+    # 不等它收起就点 `archive.close`，那一发会落在框上（2026-12-05 seed 1685919905 实测）。
+    expect(app.wait_until(lambda: not app.visible("confirm.dialog"), timeout=30),
+           "删档确认后 confirm.dialog 没收起（下一帧没画完就点 archive.close）")
     app.click("archive.close")
 
     # 导入：点按钮 → 给文件选择框塞真文件 → 界面 FileReader → archive.import
@@ -1527,6 +1544,9 @@ def step_archive_delete(g: Gate) -> str:
         lambda: len(app.snapshot()["home"]["archives"]) == before - 1, timeout=30)
     expect(ok, "确认删除后：期望 %d 条，实际 %d" % (before - 1,
                                                      len(app.snapshot()["home"]["archives"])))
+    # 同 `archive.pack`：条数先到、`hidden` 后到；不等框收起点 `archive.close` 会点空
+    expect(app.wait_until(lambda: not app.visible("confirm.dialog"), timeout=30),
+           "删档确认后 confirm.dialog 没收起")
     app.click("archive.close")
     return "取消不动、确认才删（%d → %d）" % (before, before - 1)
 
@@ -2091,7 +2111,7 @@ def selfcheck() -> int:
         app = gate.app
         got = read(app, tests=("chart.period_label",))
         expect(T(got, "chart.period_label") == "日", "period")
-        close = float(app.snapshot()["chart"]["bars"][-1]["c"])
+        close = float(app.snapshot()["session"]["bar"]["close"])
         shown = txt(app, "status.price")
         want = fmt.price_text(close + 1.0)     # ← 故意错一位（selfcheck 的「改坏」）
         expect(shown == want,

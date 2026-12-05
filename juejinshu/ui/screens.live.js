@@ -60,11 +60,6 @@
     var el = $(sel);
     if (el) el.textContent = text;
   }
-  function fixed(v, digits) {
-    var n = Number(v);
-    if (!isFinite(n)) return "—";
-    return n.toFixed(digits == null ? 2 : digits);
-  }
   function signed(v, digits) {
     var n = Number(v);
     if (!isFinite(n)) return "—";
@@ -96,7 +91,8 @@
      老快照没有 `text` 时退回两位 —— 只读显示，不动任何数。 */
   function priceText(bar, key) {
     var text = (bar && bar.text) || {};
-    return text[key] || fixed(bar ? bar[key] : null);
+    // 老快照没有 `text`：退回界面唯一那份价格格式器（`JJS.priceText`，口径同 `core/format.py`）
+    return text[key] || JJS.priceText(bar ? bar[key] : null);
   }
 
   /* 账户盈亏（票 08 / release-1.0）：总资产 − **本局初始资金**（`account.initial_cash`，

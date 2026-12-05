@@ -119,6 +119,14 @@
     return n.toFixed(digits == null ? 2 : digits);
   }
   function round2(v) { return Math.round(Number(v) * 100) / 100; }
+
+  /* 下单框里的默认价（票 20）：内核在 `dialogs.order.price_text` 里按 `core/format.py`
+     算好了（≥1 元两位、<1 元三位）；界面照印，也照它判「用户有没有改价」。
+     老快照没有 `price_text` 才退回两位（只影响显示，不动数）。 */
+  function orderPriceText(payload) {
+    if (payload && payload.price_text != null) return String(payload.price_text);
+    return fixed(payload ? payload.price : null);
+  }
   /** 焦点在输入框里：这时 `1/2/3/4` 是打字，不是选档（票 10）。 */
   function isTyping(ev) {
     var tag = (ev && ev.target && ev.target.tagName ? ev.target.tagName : "").toUpperCase();
@@ -656,7 +664,7 @@
     list.forEach(function (row) {
       var fees = row.fees || {};
       var fee = row.fee_total == null ? fees.total : row.fee_total;
-      var cells = [row.time || "—", row.action || "—", fixed(row.price),
+      var cells = [row.time || "—", row.action || "—", JJS.priceText(row.price),
                    row.qty == null ? "—" : String(row.qty),
                    fixed(row.amount), fixed(fee), row.reason || ""];
       var tr = document.createElement("tr");
@@ -681,7 +689,7 @@
     table($('[data-role="journal"]'), ["序号", "时间", "动作", "价格", "理由"],
       list.map(function (row) {
         return [row.seq == null ? "—" : String(row.seq), row.time || "—",
-                row.action || "—", fixed(row.price), row.reason || ""];
+                row.action || "—", JJS.priceText(row.price), row.reason || ""];
       }));
   }
 
@@ -780,7 +788,7 @@
     var payload = orderPayload() || {};
     var input = byId("order.price");
     var typed = input ? String(input.value == null ? "" : input.value).trim() : "";
-    if (typed && typed === fixed(payload.price)) return Number(payload.price);
+    if (typed && typed === orderPriceText(payload)) return Number(payload.price);
     var unit = Number(typed);
     return isFinite(unit) && unit > 0 ? unit : null;
   }
@@ -905,7 +913,7 @@
       var price = byId("order.price");
       if (qty) qty.value = payload.qty == null ? "" : String(payload.qty);
       if (price) {
-        price.value = payload.price == null ? "" : fixed(payload.price);
+        price.value = payload.price == null ? "" : orderPriceText(payload);
       }
       /* 开框就按「全」算一次预估：框上的股数从此由 `dialogs.plan` 说话。
          不自动聚焦数量框 —— 焦点留在输入框里，`1/2/3/4` 就成了打字而不是选档。 */
@@ -942,7 +950,7 @@
       var typed = String(price.value == null ? "" : price.value).trim();
       /* 价格没动过 → 交回 `bar.close` 的原值（框里只显示 2 位小数，口径照 v1：
          缺省价 = 当前收盘，不因为我们显示成了 37.16 就少付那 0.0000001） */
-      args.price = (typed === fixed(payload.price)) ? payload.price : typed;
+      args.price = (typed === orderPriceText(payload)) ? payload.price : typed;
     }
     return send("order.submit", args, { quiet: true }).then(function (res) {
       if (res && res.ok) return res;
@@ -985,7 +993,7 @@
     if (!row) return;
     if (!stopPrompt) { row.hidden = true; return; }
     setText('[data-test="stop.hint"]',
-      "已按「买入时设止损」把止损设在 " + fixed(stopPrompt.price) +
+      "已按「买入时设止损」把止损设在 " + JJS.priceText(stopPrompt.price) +
       "；成交后图上会画出止损线");
     row.hidden = false;
   }
@@ -1025,7 +1033,8 @@
     var account = (snap && snap.account) || {};
     setText('[data-test="chart.ruler"]', chart.ruler ? String(chart.ruler.label || "") : "");
     var stop = Number(account.stop_price);
-    setText('[data-test="chart.stop"]', isFinite(stop) && stop > 0 ? "止损 " + fixed(stop) : "");
+    setText('[data-test="chart.stop"]', isFinite(stop) && stop > 0
+      ? "止损 " + JJS.priceText(stop) : "");
     setText('[data-test="chart.overlay"]', overlayLegend(chart.overlay));
     /* 票 11：几条线 + 撤销栈深度（都从快照读；没有线就整条空着，图例不占地方） */
     var drawings = chart.drawings || [];

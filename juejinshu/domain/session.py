@@ -413,8 +413,14 @@ class Session:
         return self._meta
 
     def _limit_pct(self) -> float:
+        """这一根适用的涨跌停档位：板块/当期名判一次，再让这根 K 自己的涨跌幅兜底。
+
+        为什么要兜底：`stocks.json` 只有**当期**名字，`ST` 是「今天」的属性；把今天的
+        ±5% 套到十年前 ±10% 的 K 线上，会把一根正常的 −5.85% 误判成跌停（票 20）。
+        """
         name, market = self._symbol_meta()
-        return trading.limit_pct_for(self.code or "", name, market)
+        pct = trading.limit_pct_for(self.code or "", name, market)
+        return trading.limit_pct_for_bar(pct, self._prev_close(), self.price())
 
     def _snapshot_equity(self) -> None:
         """把当前总资产记进权益曲线：同一天只更新末点，新的一天追加（`docs/04` §6.1）。
