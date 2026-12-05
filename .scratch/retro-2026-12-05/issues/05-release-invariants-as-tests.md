@@ -72,8 +72,23 @@ pytest analysis\tests\test_release_invariants.py -q
 # ③ 进不进快车道
 python analysis\gate.py --lane fast
  → 1936 passed / 0 failed / 5 skipped / 202.8 s（其中本文件 2.3 s；5 skipped 里有 1 条是产物那半边）
+python analysis\gate.py --lane fast --k release_invariants   # 只留本文件，证明它收在 fast 的选择器里
+ → 6 passed / 0 failed / 0 skipped / 4.8 s（`-m not ui and not slow` 与 `-k` 都放行）
 python analysis\gate.py --lane docs   → green 2.0–2.4 s（check_docs 445 条全绿）
 ```
+
+### 提交
+
+| sha | 内容 |
+|---|---|
+| `bf9f3f0` | `05: 发布不变量断言化（调试口门控 + 包魔数单源）+ docs/12 发布检查单` |
+| `400131b` | `05: 票收口（判据逐条打勾 + 交付证据）` |
+| `3603aa6` | `05: 自查清理（去掉未用的 import 与 _u16、字段计数改用 _ 前缀）` |
+| 本条提交 | `05: 交付证据补 commit sha 与本条读数` |
+
+三次提交的 `pre-commit`（`--lane docs,fast`）全绿：`1936 passed / 0 failed / 5 skipped`（202.8 s / 208.0 s /
+267.2 s，同机三条车道并行，读数会抖）。集成分支 `v1.0-integration` 的 tip（`0f2d09e`）已在本分支的祖先里
+（`git merge v1.0-integration` → `Already up to date.`），无需解冲突。
 
 ### 反证（各一次，都是「改坏 → 红 → 改回 → 绿」）
 
