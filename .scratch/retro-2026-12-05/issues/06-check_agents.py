@@ -27,7 +27,7 @@ RULES = range(1, 11)
 TRAPS = range(1, 13)
 
 DATE = re.compile(r"20\d\d-\d\d-\d\d")
-COUNT = re.compile(r"\d[\d,]*\s*条")
+COUNT = re.compile(r"\d[\d,]*\s*(?:条|步|击)")
 DURATION = re.compile(r"\d+(?:\.\d+)?\s*(?:s\b|秒|分钟|min\b)")
 STAGES = re.compile(r"\bP[1-4][ab]?\b")
 LANE_TABLE_POINTER = re.compile(r"docs/05-测试框架\.md")
@@ -54,7 +54,7 @@ def main(root: str) -> int:
 
     # ---- A2 条数即读数 -----------------------------------------------------
     hits = [(no, line.strip()[:60]) for no, line in enumerate(lines, 1) if COUNT.search(line)]
-    judge("A2 没有「N 条」这种会变的条数", not hits,
+    judge("A2 没有「N 条 / N 步 / N 击」这种会变的条数", not hits,
           "%d 处，第一处 L%d：%s" % (len(hits), hits[0][0], hits[0][1]) if hits else "")
 
     # ---- A3 耗时即读数 -----------------------------------------------------

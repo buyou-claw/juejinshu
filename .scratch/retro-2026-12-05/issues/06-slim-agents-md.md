@@ -52,7 +52,7 @@
 12 条判据（逐条可判；**判据脚本随票入库**：`.scratch/retro-2026-12-05/issues/06-check_agents.py`，
 用法 `python .scratch\retro-2026-12-05\issues\06-check_agents.py .` —— 放票据目录而不是 `analysis/tests`，
 因为本票写作用域不含 `analysis/**`，而且它判的是**文档形态**不是产品行为，配不上一条 pytest）：
-A1 无 ISO 日期 / A2 无「N 条」/ A3 无「N s·秒·分钟」/ A4 P1–P4 只作指针且带 adr / A5 行数上限 /
+A1 无 ISO 日期 / A2 无「N 条 / 步 / 击」/ A3 无「N s·秒·分钟」/ A4 P1–P4 只作指针且带 adr / A5 行数上限 /
 A6 `docs/05` + `§2` 与 `analysis/reports/` 两个指针在 / A7 十一条车道名都在 / A8 硬规矩 1–10 编号没挪 /
 A9 陷阱 T1–T12 编号没挪且标题不带日期 / A10 冷启动链（见 §3）。
 A8、A9 的意义：这些**编号被别处引用**（`docs/05` §1/§8 → 硬规矩 7；`adr/0015` → 9；`adr/0024` → 8；

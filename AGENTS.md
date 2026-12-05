@@ -56,8 +56,8 @@
 
 - `pre-commit`：只动了文档 / 票据 / 术语就跑 `--lane docs`，暂存区里还有别的路径才加跑 `--lane fast`。
 - `pre-merge-commit` → `analysis\pre_merge.py`：按改动面选车道（改了 `juejinshu/ui/**` 补 `--lane e2e`，
-  因为 `fast` 是 `-m "not ui and not slow"`、39 步验收不在里面）。**快进合并不造提交、不经过它** ——
-  一批票里有走快进的，收口那趟就补一条 `--lane full`。
+  因为 `fast` 是 `-m "not ui and not slow"`、整局验收（`accept_v0`）不在里面）。**快进合并不造提交、
+  不经过它** —— 一批票里有走快进的，收口那趟就补一条 `--lane full`。
 - `commit-msg`：校验提交前缀（五种，见 `docs/agents/issue-tracker.md`）。
 - 解释器由 `.githooks/_python.sh` 解析：`$JJS_PYTHON` → 树内 `.venv\Scripts\python.exe` → 树内
   `.venv/bin/python`；三跳都不通就打印怎么装（`uv sync`）并**退 2**，绝不退回 PATH 上的 `python`
