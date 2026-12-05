@@ -1603,12 +1603,17 @@ def _account_section(ctx: Any) -> dict[str, Any]:
     没开局时给默认值：现金取**当前** `Settings`（设置页改的是「下一局」的默认参数，
     给它的正是这份预览）；`stop_price` 由票 13 的 `mark.stop` 管，两处都带上。
     `float_pnl_pct` 由票 08 增补（只增不改）：浮盈 ÷ 持仓总市值，空仓为 `None`。
+
+    `initial_cash`（票 08 / release-1.0，只增不改）：**本局**开局时抓的资金（`Session.initial_cash`），
+    状态条用它算「总资产 − 初始资金」。设置里的 `initial_cash` 是下一局默认值、局中可改，
+    所以这里**开局后不许**回头读 `ctx.settings`；没开局时才给当前设置的预览值。
     """
     session = current_session(ctx)
     if session.opened:
         payload = dict(session.account())
         payload["stop_price"] = stop_price(ctx)
         payload["float_pnl_pct"] = _float_pnl_pct(payload, session.price())
+        payload["initial_cash"] = float(session.initial_cash)
         return payload
     settings = getattr(ctx, "settings", None)
     cash = float(getattr(settings, "initial_cash", 100000.0))
@@ -1619,6 +1624,8 @@ def _account_section(ctx: Any) -> dict[str, Any]:
         "short": {"qty": 0, "cost": 0.0},
         "stop_price": stop_price(ctx),
         "float_pnl_pct": None,
+        # 没开局：这份是「下一局」的预览（与 `cash` 同一个数）
+        "initial_cash": cash,
     }
 
 

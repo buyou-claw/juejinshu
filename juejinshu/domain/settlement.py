@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
+from ..core import format as fmt
 from . import statistics
 
 # 结算页左卡摘要（6 项指标 + 收益率 + 空仓天数）
@@ -75,6 +76,9 @@ def markers_of(trades: Sequence[Any], start_index: int = 0) -> list[dict[str, An
     盈亏比率、开仓笔 0）、`index`（点行跳转要用 —— `docs/03` §8 的 markers 形状上
     **只增不改**地加了这一个键）。
 
+    `price_text`（票 08 / release-1.0，只增不改）：成交价的**显示串**，口径只有
+    `core/format.py` 一份（≥1 元两位、<1 元三位）。结算屏照印，不再自己 `toFixed(2)`。
+
     `index` 用**与 `session.index` 相同的坐标**（0 = 窗口起点、逐根 +1）：
     `trades[].index` 是它在整条日线里的绝对下标（票 06 的定义），减去窗口起点
     才能和 `session.index`／`settle.jump` 对上。结算屏的判据就是
@@ -93,11 +97,13 @@ def markers_of(trades: Sequence[Any], start_index: int = 0) -> list[dict[str, An
             index = int(trade.get("index") or 0) - offset
         except (TypeError, ValueError):
             index = 0
+        price = float(trade.get("price") or 0.0)
         rows.append({
             "seq": int(trade.get("seq") or len(rows) + 1),
             "time": str(trade.get("time") or ""),
             "action": str(trade.get("action") or ""),
-            "price": float(trade.get("price") or 0.0),
+            "price": price,
+            "price_text": fmt.price_text(price),
             "reason": str(trade.get("reason") or ""),
             "return_pct": pnl_pct * 100.0,
             "index": max(0, index),

@@ -151,10 +151,20 @@ FIXTURE_ROOT = Path("C:/jjs-tablet-p1/worst")
 #: （未导入 / 已校验 / 版本不符 → 这份夹具没有包，仍是「未导入」），`minute_pack_view` 补上
 #: `state/text/path/name/format_version/size/size_text/digest8/digest_source/codes/checked_at/
 #: hint/live_path/live_source`，`pack_import` 从「12 字节伪头」换成真格式自述
-#: （`JJSPACK1` / 160 B / `copies:false` / 五项校验）。原文 271064 → 271683 B（+619），
+#: （`JJSPACK1` / 160 B / `copies:false` / 五项校验）。这一份 +619 字节（271064 → 271683），
 #: sha256 随内容换；`data` 分区一个字没动，「近 10 年」那一档已从设置里删掉（票 12）。
-GOLDEN_RAW_BYTES = 271683
-GOLDEN_RAW_SHA256 = "3b5392781993c6a74ffc56936fd006dbe68aa60424065cd64c883841d3e0d822"
+#:
+#: 票 08（release-1.0）—— 两个**只增**字段，合计 +100 字节，sha256 随内容换：
+#: * `session.bar.text`（四个价格的显示串，口径只有 `core/format.py` 一份）：这份夹具是
+#:   训练态、有真实收盘价，于是多出 `"text": {"open": …, "high": …, "low": …, "close": …}`；
+#: * `account.initial_cash`（本局开局时抓的资金；状态条「账户盈亏」的分母）：空仓也是这个数，
+#:   多出 `"initial_cash": 100000.0` 这 27 字节。
+#: 两件都是「只增不改」：`bar` 的数值字段与 `account` 其余键一个没动。
+#:
+#: 合并后（12 + 08 都在树上）：271064 + 619（12 的 settings 段）+ 100（08 的两字段）= 271783，
+#: 实测与这条算得一样；sha256 随内容换（两票各自记的那两个值都已作废，只认这条）。
+GOLDEN_RAW_BYTES = 271783
+GOLDEN_RAW_SHA256 = "8af45d6eadaa864c1b3b1b5ae0e2c41db14888df749ec43fe516d09ad2748f46"
 
 
 # ---------------------------------------------------------------- 夹具：真资源库的精度
