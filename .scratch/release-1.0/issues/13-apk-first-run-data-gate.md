@@ -99,7 +99,7 @@ SDK 30**）。注意：产品 `minSdk = 31`（`adr/0016` 决定 3），这台机
 |---|---|
 | 装机 | `pm install`（root 装，见偏差 1）→ `Success`；包名 `com.juejinshu.shell` / `versionCode 2` / `versionName 0.6-embedded` |
 | 首启（空态） | `boot.json`：`port 42997` / `pack: null` / `python 3.12.15` / `boot_ms 131`；快照 `data.ready=false`、`data.source=none`、`data.symbols=0`、`settings.minute_pack="未导入"`；界面截图里「还没有行情数据」+「装数据」+「行情数据 7.4 GB，首次使用需安装（…需要约 15 GB空闲）」（`.tmp_probe/20261205-103257/screenshots/`，见下「截图」） |
-| 装包 · 系统选择器 | 真点击「装数据」→ 焦点进 `com.google.android.documentsui/.picker.PickActivity`（`dumpsys window` 的 `mCurrentFocus`），即 `ACTION_OPEN_DOCUMENT` 真的起来了；但**选定文件那一下**在这个 ROM 上只能人工点（偏差 2） |
+| 装包 · 系统选择器 | 真点击「装数据」→ 焦点进 `com.google.android.documentsui/.picker.PickActivity`（`dumpsys window` 的 `mCurrentFocus`），且选择器**直接开在「下载」**（壳给了 `EXTRA_INITIAL_URI=primary:Download`，列表里看得到 `device.jjspack / 19.54 MB / 上午7:09`）；但**选定文件那一下**在这个 ROM 上只能人工点（偏差 2） |
 | 装包 · 拷+验+落位 | 走**同一个入口的下游代码**（`-e import`）：`[pack] 空间预检：这一份 19.5 MB：导入要源文件与副本各一份（39.1 MB），现在剩 269.9 GB，够用` → `[pack] 副本落盘：device.part（19539000 B / 1 s）` → `[pack] 页面已收到副本（第 1 次投递）` → `[pack] 重启内核` → 新内核 `数据包=device.jjspack`；`10:43:36.105 → 10:43:36.542`（落地到新内核起来 **0.44 s**） |
 | 装完状态 | `minute_pack.json`：`path=…/pack/device.jjspack` / `size 19539000` / `format_version 1` / `codes 10` / `digest 38db55a2…` / `verified true` / `checks` 五项；快照 `data.ready=true`、`source=pack`、`symbols=10`、`settings.minute_pack="已校验 · device.jjspack · v1 · 18.6 MB · 38db55a2"`、`digest_source=marker` |
 | 一局 | `tablet_journey.py --mode device --apk --embedded --only first_run` → **58/58 步、23 次点击、17.1 s**（报告 `analysis/reports/tablet-journey-embedded-first_run.json`）；唯一红项是**几何**：`392×851：home 屏自己滚了 25 px（基线要求不滚）` —— 那是平板基线（≥1300×880），这台是手机，功能步全绿 |
@@ -143,11 +143,13 @@ SDK 30**）。注意：产品 `minSdk = 31`（`adr/0016` 决定 3），这台机
    并跑起来了（`boot.json`：`port 43709` / `pack: null` / `boot_ms 65`），但随后灭屏让无线调试
    不再广播，`adb devices` / `adb mdns services` 里再没有它 —— 平板那一半停在「装机 + 空态」。
 2. **SAF 的「选定文件」这一下没能在自动化里走完。** 真点「装数据」之后焦点确实进了
-   `com.google.android.documentsui/.picker.PickActivity`（系统选择器起来了），但这份 ROM 上
-   `input tap` / `swipe` / `--source` 各种注入对 DocumentsUI **一次都不生效**（同一个 `input tap`
-   在我们的 WebView 上有效、`KEYCODE_BACK` 在 DocumentsUI 上有效）—— 与「USB 调试（安全设置）」
-   同源的那道注入限制。所以「选包 → 拷 → 验 → 原子换位 → 写标记」这一段是用**同一个入口的下游代码**
-   跑的（`-e import`，见 §6 表），选定文件那一下留给人工。判据本身没有因此放宽：
+   `com.google.android.documentsui/.picker.PickActivity`，而且选择器**直接开在「下载」**（壳给
+   `EXTRA_INITIAL_URI=primary:Download`，`device.jjspack` 就在列表里，滚动后 `uiautomator dump`
+   能读到 `device.jjspack / 19.54 MB / 上午7:09`）；但这份 ROM 上 `input tap` 对 DocumentsUI
+   **一次都不生效**（同一个 `input tap` 在我们的 WebView 上有效、`input swipe` 能把选择器列表
+   滚起来、`KEYCODE_BACK` / `KEYCODE_DPAD_DOWN` 也有效）—— 与「USB 调试（安全设置）」同源的
+   那道注入限制。所以「选包 → 拷 → 验 → 原子换位 → 写标记」这一段是用**同一个入口的下游代码**
+   跑的（`-e import`，见 §6 表），选定文件那一下留给人工（一次点击）。判据本身没有因此放宽：
    拷/验/落位/中断/差额全在 `test_settings_data_pack.py`（9 条）与 `test_apk_import.py`（5 条）里真跑。
 3. `--lane ui` 这一趟的结果：**239 passed / 5 failed / 1 skipped，584 s**（gate 判红，HEAD `7d0685d`）。
    5 条红的用例名与复核：

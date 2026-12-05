@@ -302,6 +302,15 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        // 打开就落在「下载」：用户拿到的 `.jjspack` 几乎都在那儿（发版说明也这么写）。
+        // 只给初始目录，不加任何过滤器 —— 选错文件由内核的 `inspect_pack` 说清坏在哪。
+        try {
+            intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                    android.provider.DocumentsContract.buildDocumentUri(
+                            "com.android.externalstorage.documents", "primary:Download"));
+        } catch (Throwable error) {                   // 有的 ROM 没有这个 provider：退回默认目录
+            ShellLog.info("pack", "选择器初始目录没设上：" + oneLine(error));
+        }
         try {
             startActivityForResult(intent, REQ_PICK_PACK);
         } catch (Throwable error) {                    // 没有 DocumentsUI（极端 ROM）
