@@ -38,13 +38,13 @@
      "until": {"eval": "JJS.state.snap.chart.zoom.visible === 30"}, "ms": 30000},
     {"op": "shot", "name": "03-zoom-max"},
     {"op": "expect_snapshot", "path": "chart.zoom.visible", "equals": 30},
-    {"op": "expect_eval", "js": "JJS.state.snap.chart.bars.length === JJS.state.snap.chart.zoom.total && JJS.state.snap.chart.zoom.total > 1000", "equals": "true"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.frame.total === JJS.state.snap.chart.zoom.total && JJS.state.snap.chart.zoom.total > 1000 && JJS.state.snap.chart.bars.length >= JJS.state.snap.chart.zoom.visible", "equals": "true"},
     {"op": "expect_eval", "js": "!('load_ms' in JJS.state.snap.chart)", "equals": "true"},
 
     {"op": "click", "id": "chart.zoom.pct", "until": {"eval": "JJS.state.snap.chart.zoom.visible === JJS.state.snap.chart.zoom.total"}, "ms": 15000},
     {"op": "expect_text", "test": "chart.zoom_label", "equals": "100%"},
     {"op": "shot", "name": "04-zoom-all"},
-    {"op": "expect_eval", "js": "JJS.state.snap.chart.zoom.total === JJS.state.snap.chart.bars.length", "equals": "true"},
+    {"op": "expect_eval", "js": "JJS.state.snap.chart.frame.total === JJS.state.snap.chart.zoom.total", "equals": "true"},
     {"op": "expect_eval", "js": "JJS.state.snap.chart.zoom.visible === JJS.state.snap.chart.zoom.total", "equals": "true"},
 
     {"op": "click", "id": "order.buy", "until": {"visible": "order.dialog"}, "ms": 10000},

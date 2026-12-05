@@ -216,7 +216,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -228,20 +228,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -331,7 +317,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -343,20 +329,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -446,7 +418,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -458,20 +430,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -561,7 +519,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -573,20 +531,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": false,
-       "hit": "offview"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": false,
-       "hit": "offview"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -676,7 +620,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -688,20 +632,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -739,15 +669,15 @@
        "id": "replay.speed.2",
        "w": 104,
        "h": 68,
-       "inView": false,
-       "hit": "offview"
+       "inView": true,
+       "hit": "ok"
       },
       {
        "id": "replay.speed.4",
        "w": 104,
        "h": 68,
-       "inView": false,
-       "hit": "offview"
+       "inView": true,
+       "hit": "ok"
       },
       {
        "id": "session.finish",
@@ -791,7 +721,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -803,20 +733,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -854,15 +770,15 @@
        "id": "replay.speed.2",
        "w": 104,
        "h": 68,
-       "inView": false,
-       "hit": "offview"
+       "inView": true,
+       "hit": "ok"
       },
       {
        "id": "replay.speed.4",
        "w": 104,
        "h": 68,
-       "inView": false,
-       "hit": "offview"
+       "inView": true,
+       "hit": "ok"
       },
       {
        "id": "session.finish",
@@ -875,8 +791,6 @@
     }
    },
    "failures": [
-    "909x1234：操作按钮 replay.speed.2 不在视口里（点不到）",
-    "909x1234：操作按钮 replay.speed.4 不在视口里（点不到）",
     "909x1234：操作按钮 session.finish 不在视口里（点不到）"
    ],
    "notes": []
@@ -910,7 +824,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -922,20 +836,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,
@@ -973,15 +873,15 @@
        "id": "replay.speed.2",
        "w": 104,
        "h": 68,
-       "inView": false,
-       "hit": "offview"
+       "inView": true,
+       "hit": "ok"
       },
       {
        "id": "replay.speed.4",
        "w": 104,
        "h": 68,
-       "inView": false,
-       "hit": "offview"
+       "inView": true,
+       "hit": "ok"
       },
       {
        "id": "session.finish",
@@ -994,8 +894,6 @@
     }
    },
    "failures": [
-    "909x1234：操作按钮 replay.speed.2 不在视口里（点不到）",
-    "909x1234：操作按钮 replay.speed.4 不在视口里（点不到）",
     "909x1234：操作按钮 session.finish 不在视口里（点不到）"
    ],
    "notes": []
@@ -1029,7 +927,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 40,
+     "total": 38,
      "small": [],
      "in_bar": [
       {
@@ -1041,20 +939,6 @@
       },
       {
        "id": "order.sell",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.short",
-       "w": 104,
-       "h": 68,
-       "inView": true,
-       "hit": "ok"
-      },
-      {
-       "id": "order.cover",
        "w": 104,
        "h": 68,
        "inView": true,

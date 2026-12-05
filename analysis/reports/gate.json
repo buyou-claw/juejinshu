@@ -4,14 +4,14 @@
  "ok": true,
  "exit": 0,
  "verdict": "green",
- "started_at": "2026-12-04T02:55:55+08:00",
- "finished_at": "2026-12-04T02:55:57+08:00",
- "duration_ms": 1700,
+ "started_at": "2026-12-05T14:20:15+08:00",
+ "finished_at": "2026-12-05T14:20:18+08:00",
+ "duration_ms": 2286,
  "git": {
-  "branch": "ticket/12-docs-sync",
-  "head": "4f49d88",
-  "dirty": "0",
-  "head_after": "4f49d88"
+  "branch": "ticket/18-release-closeout",
+  "head": "a62911b",
+  "dirty": "1",
+  "head_after": "a62911b"
  },
  "stale": false,
  "seed": null,
@@ -33,7 +33,7 @@
    "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 1599,
+   "duration_ms": 2167,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
@@ -43,7 +43,7 @@
    "selector": "docs",
    "report": null,
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（422 条检查）\n"
+   "output_tail": "[ok] 文档与代码对齐（444 条检查）\n"
   }
  ],
  "failures": [],
