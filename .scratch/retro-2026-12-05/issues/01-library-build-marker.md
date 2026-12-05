@@ -95,3 +95,8 @@ $py analysis\gate.py --lane docs
 —— 它们是只读的（`open_db(writable=False)`；`pack_build` 写的是 `--out` 的包），用例
 `test_scan_lib_does_not_register_a_marker` / `test_pack_build_does_not_register_a_marker`
 钉住「跑完之后状态目录是空的」。两个文件里**也没有**导入 `build_marker`：没有入口就没有标记。
+
+**再并了一次集成分支**（票 02 的 `974fbd6` 落进来之后）：最终 HEAD `3831e03`，
+合并门 `docs,fast` 全绿 —— docs 2.0 s；fast **1981 passed / 0 failed / 5 skipped，195.6 s**。
+最终 HEAD 上复跑：本票 3 个文件 **34 passed / 6.63 s**，`--lane teeth` **347 passed / 23.0 s**（绿）。
+冲突 0 处（票 02 落在 `check_docs.py` / `pool_build.py` / `docs/09` 那一侧，与本票的文件不重叠）。
