@@ -26,6 +26,19 @@
 
 ## 测试与文档
 
+- **`test_canvas_dpr::test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once` 约一半会红**：
+  判据是 `LayoutCount` 增量 ≤3、测量窗 120 ms，失败档是增量 4。2026-12-05 收口实测：
+  本批之后 4 绿 / 12 红、本批之前（`0f2d09e`）5 绿 / 6 红 —— **样本内差异不显著**（Fisher p≈0.13），
+  而且 `juejinshu/**`、`analysis/cdp.py`、`analysis/uiapp.py`、`analysis/tests/conftest.py`、
+  `pytest.ini` 在这一批里**零 diff**，测试自己也用写死的 `SEED = 20260101`：不是本批引入的，
+  是这条判据在这台机器上本来就只有一半把握（1.0.0 收口那 5 跑 4 红里也有这一类）。
+  要么把窗口放宽到能容纳一次额外的布局，要么改成「不增长」这种不数增量的判法。
+  落点：`analysis/tests/test_canvas_dpr.py:353`。
+- **合并门在「被合并分支已包含集成 tip」的 `--no-ff` 合并上判成「没有可判的改动」**：
+  2026-12-05 合 `review/hardening-fixes` 时 `pre_merge.py` 输出「没有可判的改动（干净的 index），不跑门」，
+  而那次合并实际带进 17 个文件。前七次合并没有这个现象。后果是**那一次合并没有任何门看过**。
+  落点：`analysis/pre_merge.py::staged_files()`（`--cached` 在这种形状下读出空，随后退成
+  `git diff --name-only HEAD`）。判据建议：合并门拿不到改动面时**不许静默放行**（退 2 并说清）。
 - **`gate.py` 的步骤类型改成表驱动**：`plan()` / `_step_argv()` / `_run_step()` 三处各有一段
   `if step.kind == …` 级联（`doctor` / `docs` / `scan` / `smoke` / `pytest` / `accept` /
   `selfcheck` / `seeds` / `journey` / `tablet_journey`），**加一类步要改五处**（本批的 `seeds` /
