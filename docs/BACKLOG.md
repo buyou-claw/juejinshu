@@ -26,6 +26,14 @@
 
 ## 测试与文档
 
+- **提交钩子该跑哪几步（90 s 退档线的结构性治理）**：钩子现在跑 `--lane docs,fast`，实测
+  改代码的提交 259.8 s、只改文档的提交 4.3 s（`retro-2026-12-05` 票 08 修掉
+  `core.quotePath` 那个坑之后）。超线的是 `fast` 自己（2,073 条），不是票 04 加的扫描/冒烟
+  （6.3 s）。真正的解法是**「改动面 → 用例」映射**：改了 `juejinshu/kernel/**` 就只跑
+  `kernel` marker 那一层，改 UI 才跑 `ui`，`fast` 退成「合并门 / 收口」的事。
+  为什么值得做：钩子的墙钟是人的判据，慢到 4 分钟就会把 `--no-verify` 养回来。
+  落点：`analysis/gate.py` 的 `selection_from_changed()`（已有八条映射，扩展成 marker 级）
+  与 `.githooks/pre-commit`。
 - **`test_live_cache_switch` 是一条假绿**：`train.start` 自己会清缓存，把 `_pack()`
   的清缓存删掉用例照样绿。改成「同一局里预热 5m 缓存 → 换 `ctx.resource` → 读图断言」。
   落点：`analysis/tests/test_live_cache_switch.py`。
