@@ -75,39 +75,40 @@
   档位只剩 `data.minute_pack` 一处（`adr/0017` §8）。
 - 幂等只读：`_pack_status()` 只在有标记时读 160 B 头（按 `(mtime,size)` 缓存），快照不吃盘。
 
-### 6 门（终值在合并 06 / 08 之后的 `9017fd3` 上）
+### 6 门（终值在并入 06 + 08 之后的 `d67a348` 上）
 
 | 命令 | 结果 |
 |---|---|
 | `analysis\gate.py --lane docs` | exit 0（文档↔代码全绿） |
-| `analysis\gate.py --lane docs,fast` | **1878 passed / 0 failed / 3 skipped**，exit 0（188.6 s，合并门那次） |
+| `analysis\gate.py --lane docs,fast` @`d67a348`（dirty=0） | **1878 passed / 0 failed / 3 skipped**，exit 0（183.2 s） |
 | `pytest analysis\tests\test_settings_data_pack.py` | 33 passed |
 | `pytest analysis\tests\test_pack_periods.py` | 39 passed |
 | `pytest analysis\tests\test_settings_ui.py test_pack_chart_ui.py` | 8 passed（真浏览器：设置页那行读的是包自己的读数） |
-| `analysis\accept_v0.py --seed 43`（目录模式） | **全绿 40/40，exit 0**（64.1 s @`9017fd3`） |
-| `JJS_PACK=full-1.0.0.jjspack analysis\accept_v0.py --seed 43` | **39/40，exit 1** —— 唯一红是 06 的 `trade.exrights`，详见下 |
+| `analysis\accept_v0.py --seed 43`（**目录模式**） | **全绿 40/40，exit 0**（67.0 s @`d67a348`） |
+| `JJS_PACK=full-1.0.0.jjspack analysis\accept_v0.py --seed 43`（**包模式**） | **全绿 40/40，exit 0**（62.7 s @`d67a348`） |
 
-新包那一跑（`seed=43`，`9017fd3`）：`start.entry` … `theme.persist` 与 `ui.tablet_buttons` **全过**
-（`chart.periods` 1.9 s、`session.expiry` 38.7 s、`settings.four` 382 ms、`archive.*` 全过），
-只有 06 新加的第 40 步 `trade.exrights` 红在 `session.total：期望 278，实际 313`。
+两模式各 40/40，第 40 步 `trade.exrights` 在两种环境下都是同一句读数：
+`除权日：change_pct +2.50%（未复权 −48.75%）｜开空通过｜四向 卖平仓→买平仓→买开仓→卖开仓｜
+跨除权日 equity 100022.00（对冲 99994.00）`。
 
-**这一条不是包格式的红，是 06 那一步没清 `JJS_PACK`**，实测证据：按 06 的写法起一个内核
-（`uiapp.App(resource_lib=exrights_lib.build(...))`）而环境里 `JJS_PACK` 指着真包时 ——
-`snapshot.data.source == "pack"`、`symbols == 3789`（真包），不是那份 400 根夹具。
-`adr/0017` §6 第 1/3 条本来就是「包优先、两者都给以包为准」，所以这一步必须在自己起宿主前
-把 `JJS_PACK` 摘掉（一行 `env={"JJS_PACK": ""}`，06 的文件，本票不动）。
-把 `JJS_PACK` 摘掉之后同一条命令 **40/40 全绿**（上表第 6 行），说明 39 步 + 06 那一步与
-本票的改动互不干扰。
+**修复票 06 新步骤在包模式下未摘 `JJS_PACK` 导致该步读到真包（1 处环境隔离），两模式各 40/40。**
+改动只在 `analysis/accept_v0.py::step_trade_exrights` 起自建宿主的那一行：
+`env={"JJS_PACK": "", "YF_RESOURCE_LIB": ""}` —— `adr/0017` §6 第 1/3 条是「`JJS_PACK` 有值就以包为准」，
+外层包模式下这一步会读到 **3,789 只真包**（`data.source=pack`）、窗口 313 根取代夹具的 278 根；
+`YF_RESOURCE_LIB` 是 v1 的旧名字、在 `paths.resource_lib_candidates()` 里排在 `JJS_RESOURCE_LIB` 前面，
+一并摘掉。**该步的断言一个字没放宽**（`session.total` / `change_pct` / 四向成交 / 跨除权日权益四条全在）。
 
 **另一条环境账记在 19 号票**（不是本票）：随机 seed 下真包的 5 分钟帧实测 **18,072 KiB / 57,482 根**
 （跨度 426 交易日；19 号票的预算 400 KiB），4 Hz 推给 Edge → 浏览器掉线、`chart.periods` 40 s 超时。
 隔离证据：`9e47b1d`（本票改动之前）同一只真包死得更早（`chart.periods` TimeoutError → 8/39）；
 本票树最好一次 26/39；本票新增的快照字节只有 `settings` 段 619 B（`test_kernel_server_gzip` 的
-golden 271064 → 271683），占那一帧的 0.003%。19 号票合入后这一项应转绿。
+golden 271064 → 271783，含 08 的 +100），占那一帧的 0.003%。19 号票的帧窗口并入后，随机 seed 的
+包模式应在集成分支上复跑确认（README 已交回集成的人）。
 
 ### 已知偏差
 
-- 包模式的 40 步差 06 那一步（`trade.exrights` 要自己摘 `JJS_PACK`，见 §6）；本票不动那份步骤序列。
+- 包模式随机 seed 下的 `chart.periods` 超时归 19 号票（帧窗口 5m 6918 KiB → 168 KiB）；`--seed 43`
+  两模式都已 40/40，见 §6。
 - 浏览器文件选择器那条路（`ui/screens.settings.js` 只送 12 字节头 + `index.html` 的按钮 title
   仍写着「只做文件选择与头校验」）**没有改 UI**：本票改动面不含 `juejinshu/ui/**`。内核现在会明确
   拒绝并要 `path`，UI 改口（按钮文案 + 送 160 B 头或走 13 号票的 SAF）留给 13 号票。
