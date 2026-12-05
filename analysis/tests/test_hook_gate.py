@@ -23,6 +23,11 @@ sys.path.insert(0, str(ROOT))
 
 from analysis import hook_gate                                        # noqa: E402
 
+#: 真跑钩子那一套（`RECORDER` / `_sh` / `SH`）住在 `test_gate_doctor.py`：同一目录，
+#: pytest 已把 `analysis/tests` 放进 `sys.path`（`conftest.py` 的注释）。**不在这里抄第二份** ——
+#: 抄了就会各自漂移，而它维护的是两件容易错的事：剥 `GIT_*` / `JJS_*`、给 PATH 补 sh 自己的目录。
+from test_gate_doctor import _sh                                      # noqa: E402
+
 #: 纯逻辑：判路径、不碰内核、不碰浏览器。归 `domain` 层（`docs/05` §4）。
 pytestmark = pytest.mark.domain
 
@@ -135,6 +140,14 @@ def test_cli_forbidden_passes_when_clean() -> None:
 
 
 # --------------------------------------------------------------------------- 钩子本身
+#
+# 下面两条断的是**钩子的 shell 文本**，这是**故意的**（`docs/agents/review-checklist.md` §6
+# 允许结构层留这一类用例：只查「这段文本在不在、有没有退回某种写法」，不查行为）：
+# 它们防的是「把分类退回 `git diff --cached --name-only` + `grep` 行首锚点」这种**删掉代码**
+# 的退步 —— 一旦退回，`core.quotePath` 的转义会让中文名文档重新走进 `fast` 支，而**行为层的
+# 用例抓不到它**（`hook_gate.py` 自己的单测仍会全绿：纯函数没变，是调用方变了）。
+# 所以这两条不是「漏写行为用例」的替代品，是行为用例之外的另一格：行为由上面的
+# `test_*_paths_*` / `test_cli_*` 与下面的 `test_a_classifier_crash_*` 钉着。
 
 def test_hook_no_longer_anchors_on_grepped_paths() -> None:
     """静态判据：退回 `grep -qvE '^(docs/|…'` 这种行首锚点就红。"""
@@ -147,6 +160,48 @@ def test_hook_no_longer_anchors_on_grepped_paths() -> None:
 def test_hook_keeps_the_docs_fast_split() -> None:
     text = HOOK.read_text(encoding="utf-8")
     assert "--lane docs,fast" in text and "--lane docs" in text
+
+
+#: 只对 `--mode needs-fast` 回 **2** 的记录器：模拟「分类器自己失败了」。
+#: 它不是 python（`$JJS_PY` 只当解释器那一格用），照 `test_gate_doctor.RECORDER` 的形状：
+#: 把 argv 逐行记进 `$JJS_RECORD`，再按参数回退出码。带 shebang 是必须的 —— MSYS 的
+#: `access(X_OK)` 认 shebang，不认 `chmod +x`（2026-12-01 实测）。
+RECORDER_FAILS_CLASSIFY = (
+    "#!/bin/sh\n"
+    "printf '%s\\n' \"$@\" >> \"$JJS_RECORD\"\n"
+    "for a in \"$@\"; do\n"
+    "    if [ \"$a\" = \"needs-fast\" ]; then exit 2; fi\n"
+    "done\n"
+    "exit 0\n"
+)
+
+
+def test_a_classifier_crash_is_not_read_as_docs_only(tmp_path) -> None:
+    """分类器退 2 → 钩子必须**当场退 2**，不许把它读成「只改文档」（评审 R1 的 H2）。
+
+    旧写法 `if 分类器; then docs,fast; else docs; fi` 把 `2` 一起塞进 `else`：分类器自己失败
+    了，门却安安静静只跑 `docs` —— 冒烟（只在 `fast` 里）与 `fast` 全被跳过，而退出码是绿的。
+    `analysis/hook_gate.py` 的模块头与 `docs/05` §3.3 都写着「带引号就退 2：宁可当场炸」，
+    钩子却把那个 2 吃掉了 —— 判据与实现不一致，红的是钩子。
+
+    这条用例**真跑钩子**（不是读文本）：`$JJS_PYTHON` 指成上面那个记录器。
+    """
+    recorder = tmp_path / "recorder-fails-classify.sh"
+    recorder.write_text(RECORDER_FAILS_CLASSIFY, encoding="utf-8")
+    record = tmp_path / "record.txt"
+
+    done = _sh([str(HOOK)], cwd=ROOT,
+               extra_env={"JJS_PYTHON": str(recorder), "JJS_RECORD": str(record)})
+
+    assert done.returncode == 2, (done.stdout, done.stderr)
+    assert "分类器自己失败了" in done.stderr, (
+        "要说清「分类器自己失败了」，别让人去猜哪边坏了：%s" % done.stderr)
+
+    calls = record.read_text(encoding="utf-8").splitlines() if record.is_file() else []
+    assert "analysis/hook_gate.py" in calls, "钩子没走分类器：%s" % calls
+    assert "needs-fast" in calls, "钩子没问「要不要 fast」：%s" % calls
+    assert "analysis/gate.py" not in calls, (
+        "分类器失败之后还去跑门 —— 这就是静默降级（只跑 docs / 或跑错车道）：%s" % calls)
 
 
 # --------------------------------------------------------------------------- 合并门同一处

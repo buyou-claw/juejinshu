@@ -33,15 +33,42 @@ staged_paths() {
     git diff --cached --name-only -z
 }
 
-if ! staged_paths | "$JJS_PY" analysis/hook_gate.py --mode forbidden; then
-    exit 1
+# 禁入路径：分类器退 1 = 暂存区里有 `.tmp/` / `cache/`（名单它自己打到 stderr），
+# 退 2 = 它自己失败了。两种都挡住这次提交，但退出码照它给的那个走 ——
+# 别把「分类器崩了」装成「暂存区脏了」（`docs/05` §3.3、评审 R1 的 H2）。
+forbid=0
+staged_paths | "$JJS_PY" analysis/hook_gate.py --mode forbidden || forbid=$?
+if [ "$forbid" -ne 0 ]; then
+    exit "$forbid"
 fi
 
 # 只动了文档 / 票据 / 术语时，跑 `docs` 就够；真代码进提交才跑 `fast`。
 # 判据是「暂存区里有没有非文档路径」——不猜、不用 `--changed`（那条对 `.scratch/` 没有映射，
 # 会推出空车道并退 2，把只改票的提交挡在门外）。
-if staged_paths | "$JJS_PY" analysis/hook_gate.py --mode needs-fast; then
-    "$JJS_PY" analysis/gate.py --lane docs,fast
-else
-    "$JJS_PY" analysis/gate.py --lane docs
-fi
+#
+# 三种退出码必须**分开**（评审 R1 的 H2，这是一个真 bug）：`0` = 要 `docs,fast`、
+# `1` = 只跑 `docs`、**其它任何值**（`2` = 读进来带引号 / 用法错 / 崩溃）都算「分类器自己
+# 失败了」，当场退 2。旧写法 `if 分类器; then A; else B; fi` 把 `2` 一起塞进 `else`：
+# 分类器炸了，门却安安静静只跑 `docs` —— 冒烟与 fast 全被跳过，而退出码是绿的。
+# 静默跑错车道正是这个分类器要消灭的病，所以它自己失败时**宁可当场炸**。
+#
+# `set -e` 下怎么取到这个码：`a | b || needs=$?` —— `||` 的左项不受 errexit 管；POSIX 管道
+# 的状态是**最后一条命令**的状态（这里是 `hook_gate.py`，不是 `git diff`），所以拿到的就是
+# 分类器的退出码。本脚本没有 `set -o pipefail`，也不该有：那会把 `git diff` 自己的失败
+# 也算成「分类器失败」，而这条判据问的不是那件事。
+needs=0
+staged_paths | "$JJS_PY" analysis/hook_gate.py --mode needs-fast || needs=$?
+case "$needs" in
+    0)
+        "$JJS_PY" analysis/gate.py --lane docs,fast
+        ;;
+    1)
+        "$JJS_PY" analysis/gate.py --lane docs
+        ;;
+    *)
+        echo "[pre-commit] 分类器自己失败了（analysis/hook_gate.py --mode needs-fast 退出 $needs）：" >&2
+        echo "             分类不该失败 —— 宁可当场炸，也不静默只跑 docs。" >&2
+        echo '             排查：git diff --cached --name-only -z | "$JJS_PY" analysis/hook_gate.py --mode needs-fast; echo $?' >&2
+        exit 2
+        ;;
+esac
