@@ -64,6 +64,9 @@ python -m pytest analysis\tests\test_account_pnl_ui.py -q  → 6 passed（6.7 s�
   `^[+-]?[\d,]+\.\d{2}（([+-]\d+\.\d{2})%）$`；标签是「账户盈亏」。
 - 有持仓：文本金额 = `equity − initial_cash`（±0.005）、百分比 = `pnl / initial × 100`（±0.01）；
   改设置后文本与 `cash` 都不变。
+- 实测评据（seed 20260101，真库）：空仓 **`0.00（+0.00%）`**；持多 `-105.88（-0.11%）`
+  （内核 −105.8779）；持空 `+90.12（+0.09%）`（内核 90.1220）；复盘 `-113.46（-0.11%）`
+  == 结算 `account_pnl = -113.46195`（同一局）。
 - **同值（界面）**：结算 → 点「回看 K 线」→ 状态条金额 == `settlement.full.account_pnl`（±0.005）、
   百分比 == `pnl_ratio`（±0.01）；再 `settle.jump` 到更早一根，终值不变。
 - **720p（1280×720）真实几何**（`getBoundingClientRect` / `scrollWidth`）：
