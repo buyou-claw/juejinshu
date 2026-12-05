@@ -168,11 +168,21 @@ def test_the_report_shape_carries_the_seed_table(tmp_path):
 
 # --------------------------------------------------------------------------- 缺库
 
-def test_a_missing_library_skips_with_a_reason_and_does_not_fake_a_red(tmp_path):
-    """缺库不是产品红（票面 §4 口径）：跳过 + 说明，退出码 0，但报告里写清 skipped。"""
-    report = seed_matrix.run(seed_matrix.CASES, lib=tmp_path / "没有这个库",
-                             json_path=None, quiet=True)
+def test_a_missing_library_skips_with_a_reason_and_does_not_fake_a_red(monkeypatch):
+    """四跳都找不到库 → 跳过（票面 §4 口径）：说明 + 退 0，`cases` 空，不制造假红。"""
+    monkeypatch.setattr(seed_matrix, "resolve_library",
+                        lambda _explicit=None: (None, "四跳都没找到资源库"))
+    report = seed_matrix.run(seed_matrix.CASES, lib=None, json_path=None, quiet=True)
     assert report["ok"] is True and report["exit"] == 0
-    assert report["skipped"] is True
+    assert report["skipped"] is True and report["verdict"] == "skipped"
     assert "资源库" in report["reason"]
     assert report["cases"] == [], "跳过的跑不许留下半份 cases（那会被读成「跑过且绿」）"
+
+
+def test_an_unusable_explicit_lib_is_an_environment_error_not_a_skip(tmp_path):
+    """`--lib` 指错了地方是**人打错了**（退 2），不许静默变成一条绿（票面 §4 只放过「机器上没有库」）。"""
+    report = seed_matrix.run(seed_matrix.CASES, lib=tmp_path / "没有这个库",
+                             json_path=None, quiet=True)
+    assert report["exit"] == 2 and report["verdict"] == "env"
+    assert report["skipped"] is False
+    assert "--lib" in report["reason"] and report["cases"] == []

@@ -208,8 +208,8 @@ def judge(case: SeedCase, *, kernel: Mapping[str, Any] | None = None,
     if kernel.get("label") != case.label:
         return False, (
             "%s 内核抽到的不是这一局：内核假名 %s，清单 %s —— JJS_SEED 没被尊重"
-            "（网关塞进 env 的那个数没人读？内核 %s）"
-            % (head, kernel.get("label"), case.label, case.label))
+            "（`gate.run` 塞进子进程 env 的那个数没人读？还是 `Session.open` 没拿到 seed？）"
+            % (head, kernel.get("label"), case.label))
     if int(kernel.get("total") or 0) != case.window_days:
         return False, ("%s 窗口根数不对：内核 %s 根，清单 %d 根（跨度 %d 个交易日）"
                        % (head, kernel.get("total"), case.window_days, case.span_days))
@@ -346,7 +346,10 @@ def open_kernel_session(*, seed: int, span_days: int, lib: str | Path,
                 log_handle.close()
             except OSError:
                 pass
-        if not keep:
+        if keep:
+            # 现场留着就要说得出在哪：红了要翻的是 `<根>/logs/kernel.out.log`。
+            print("[seeds] seed=%d 的临时根保留：%s" % (seed, root), flush=True)
+        else:
             _rmtree(root)
 
 
@@ -558,25 +561,43 @@ def run_cases(cases: Sequence[SeedCase], *,
     return report
 
 
+def _empty_report(reason: str, *, verdict: str, code: int) -> dict[str, Any]:
+    """没有跑成任何一局的报告（缺库跳过 / `--lib` 指错）。
+
+    `cases` 留空是判据的一部分：半份 cases 会被读成「跑过且绿」。
+    """
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    return {
+        "version": "1.0", "lane": "seeds", "ok": code == EXIT_OK, "exit": code,
+        "verdict": verdict, "policy": POLICY, "started_at": now, "finished_at": now,
+        "duration_ms": 0, "git": _git_info(), "cases": [],
+        "summary": {"seeds": 0, "passed": 0, "failed": 0, "bands": [], "windows": [],
+                    "exrights": 0, "runtime_s": 0.0},
+        "skipped": verdict == "skipped", "reason": reason, "notes": [reason],
+    }
+
+
 def run(cases: Sequence[SeedCase] = CASES, *, lib: str | Path | None = None,
         json_path: str | Path | None = REPORT_DEFAULT, quiet: bool = False,
         keep: bool = False) -> dict[str, Any]:
-    """整条车道：找库 → 跑矩阵 → 写报告。缺库时**跳过**（`skipped: true`，退 0）。"""
+    """整条车道：找库 → 跑矩阵 → 写报告。
+
+    两件「没跑成」不是一回事，出口也不同：
+
+    * **四跳都找不到库**（机器上就没有）→ 跳过：`skipped: true`、退 0、`cases` 空、说清原因。
+      不制造假红 —— 缺库不是产品缺陷；
+    * **显式 `--lib` 指的库不可用**（人打错了路径 / 库半拉子）→ 环境错：退 2。这一条不能跳过，
+      否则一个打错的路径会静默变成一条绿。
+    """
     path, source = resolve_library(lib)
     if path is None:
-        reason = "没有可用的资源库（%s）：种子矩阵跳过，不起内核、不制造假红" % source
-        report = {
-            "version": "1.0", "lane": "seeds", "ok": True, "exit": EXIT_OK,
-            "verdict": "skipped", "policy": POLICY,
-            "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "duration_ms": 0, "git": _git_info(), "cases": [],
-            "summary": {"seeds": 0, "passed": 0, "failed": 0, "bands": [], "windows": [],
-                        "exrights": 0, "runtime_s": 0.0},
-            "skipped": True, "reason": reason, "notes": [reason],
-        }
+        explicit = lib is not None and str(lib).strip()
+        reason = ("--lib 指的库不可用（%s）：种子矩阵一局都没跑" % source if explicit
+                  else "没有可用的资源库（%s）：种子矩阵跳过，不起内核、不制造假红" % source)
+        report = _empty_report(reason, verdict="env" if explicit else "skipped",
+                              code=EXIT_ENV if explicit else EXIT_OK)
         if not quiet:
-            print("[seeds] 跳过：%s" % reason, flush=True)
+            print("[seeds] %s：%s" % ("不跑" if explicit else "跳过", reason), flush=True)
         if json_path is not None:
             _write(report, json_path)
         return report

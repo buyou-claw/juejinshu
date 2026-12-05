@@ -78,7 +78,10 @@ $py analysis\gate.py --lane seeds
 
 - 第一行就是门钉的那只 seed（`20261205`）：`e2e` 开不起来的话矩阵先红，不用等 80–110 s 的浏览器门；
 - `--lane full` 现在带这一步（排在 `docs` 后面，7 s；红了不必等到 8 分钟后的 `accept`）——
-  「收口时跑」写在车道里，不靠人记得手补。
+  「收口时跑」写在车道里，不靠人记得手补；
+- 两种「没跑成」分开出口：四跳都找不到库 → 跳过（`skipped: true`、退 0、`cases` 空）；
+  **显式 `--lib` 指错** → 退 2（`python analysis\seed_matrix.py --lib .tmp_seed\nope` 实测 exit=2），
+  不许让一个打错的路径静默变成一条绿。
 
 ### 3 「任一种子红就是真红，不许重跑一次看看」
 
@@ -109,7 +112,7 @@ $py tools\patch_roundtrip.py export --out .tmp_seed\break-ge1000.patch --path an
 ```
 $py -m pytest analysis/tests/test_seed_pin.py analysis/tests/test_seed_matrix.py \
         analysis/tests/test_seed_kernel.py -q
-→ 28 passed（6.0 s；含 2 条真起内核的用例：seeded 假名 = 域层算出来的那一局，换 seed 就换局）
+→ 29 passed（3.8 s；含 2 条真起内核的用例：seeded 假名 = 域层算出来的那一局，换 seed 就换局）
 
 $py analysis\gate.py --lane teeth        # 门自己改过（gate.py / accept_v0.py / pre_merge.py）
 → exit=0  verdict=green  373 passed / 0 failed  24.6 s（selfcheck 4.7 s + 19.7 s）
