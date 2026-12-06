@@ -676,12 +676,14 @@
     drawer.hidden = false;
   }
 
-  /* 删除确认：内核把「问什么」放在 `dialogs.confirm`（kind=archive_delete）。
+  /* 删除确认：内核把「问什么」放在 `dialogs.confirm`（kind=archive_delete / pack_delete）。
      `screens.live.js` 只认三选一，所以这里**在它之后**再把二元框摆正。 */
+  var CONFIRM_KINDS = ["archive_delete", "pack_delete"];
+
   function renderArchiveConfirm(snap) {
     var confirm = snap && snap.dialogs && snap.dialogs.confirm;
     var dialog = byId("confirm.dialog");
-    if (!dialog || !confirm || confirm.kind !== "archive_delete") return;
+    if (!dialog || !confirm || CONFIRM_KINDS.indexOf(confirm.kind) < 0) return;
     var title = document.getElementById("confirm-title");
     var text = document.getElementById("confirm-text");
     var generic = document.getElementById("confirm-generic");
@@ -696,6 +698,11 @@
   function archivePending() {
     var confirm = state.snap && state.snap.dialogs && state.snap.dialogs.confirm;
     return confirm && confirm.kind === "archive_delete" ? confirm : null;
+  }
+
+  function packPending() {
+    var confirm = state.snap && state.snap.dialogs && state.snap.dialogs.confirm;
+    return confirm && confirm.kind === "pack_delete" ? confirm : null;
   }
 
   function importArchiveFile(input) {
@@ -1590,14 +1597,16 @@
       var input = document.getElementById("archive-import-file");
       if (input) input.click();
     });
-    /* 二元确认框：只有「删除存档」走这条，别的一律不插手 */
+    /* 二元确认框：「删除存档」与「删除数据包」走这条，别的一律不插手 */
     on("confirm.yes", function () {
       var pending = archivePending();
-      if (pending) send("archive.delete", { id: pending.id, confirm: true });
+      if (pending) { send("archive.delete", { id: pending.id, confirm: true }); return; }
+      if (packPending()) send("data.remove_pack", { confirm: true });
     });
     on("confirm.no", function () {
       var pending = archivePending();
-      if (pending) send("archive.delete", { id: pending.id, confirm: false });
+      if (pending) { send("archive.delete", { id: pending.id, confirm: false }); return; }
+      if (packPending()) send("data.remove_pack", { confirm: false });
     });
     on("app.toast", function () {
       byId("app.toast").hidden = true;

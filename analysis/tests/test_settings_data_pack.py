@@ -666,3 +666,76 @@ def test_a_version_mismatch_tells_the_user_to_install_again(root, tmp_path, trut
 if __name__ == "__main__":  # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(pytest.main([__file__, "-q"]))
+# ---------------------------------------------------------------- data.remove_pack（票 24）
+
+def _install(root: Path, truth_pack: Path) -> api.KernelContext:
+    ctx = make_ctx(root)
+    bridge.dispatch(ctx, "data.import_pack", {"path": str(truth_pack)})
+    return ctx
+
+
+def _force_phase(ctx: api.KernelContext, phase: str) -> None:
+    """把相位硬拨到 `phase`（不跑 `train.start`：这一条只判「非空闲就拒」）。"""
+    state = ctx.state
+    for name in ("_phase", "phase"):
+        if hasattr(state, name):
+            setattr(state, name, phase)
+            return
+    raise AssertionError("`State` 的相位字段改过名：更新这条夹具")
+
+
+def test_remove_without_a_pack_is_an_error(root):
+    with pytest.raises(KernelError) as caught:
+        bridge.dispatch(make_ctx(root), "data.remove_pack")
+    assert "数据包" in str(caught.value), caught.value
+
+
+def test_remove_asks_first_and_deletes_nothing(root, truth_pack):
+    """不带 `confirm` 只挂确认框：**一个字节都不删**（与 `archive.delete` 同一条口径）。"""
+    ctx = _install(root, truth_pack)
+    bridge.dispatch(ctx, "data.remove_pack")
+    confirm = api.snapshot(ctx)["dialogs"]["confirm"]
+    assert confirm and confirm["kind"] == provider.DELETE_KIND, confirm
+    assert "删" in confirm["text"] and confirm["title"] == "删除数据包"
+    assert marker(root) and truth_pack.is_file(), "挂确认框那一下动了盘"
+
+
+def test_remove_cancel_clears_the_dialog_and_keeps_everything(root, truth_pack):
+    ctx = _install(root, truth_pack)
+    bridge.dispatch(ctx, "data.remove_pack")
+    bridge.dispatch(ctx, "data.remove_pack", {"confirm": False})
+    assert not api.snapshot(ctx)["dialogs"]["confirm"]
+    assert marker(root) and truth_pack.is_file()
+
+
+def test_remove_clears_the_marker_but_keeps_a_file_outside_pack_home(root, truth_pack):
+    """PC 口径：标记记的是**用户自己的**文件（`adr/0017` §3 不复制整包）——只清标记，不动文件。"""
+    ctx = _install(root, truth_pack)
+    bridge.dispatch(ctx, "data.remove_pack", {"confirm": True})
+    assert not marker(root), "导入记录该被清掉"
+    assert truth_pack.is_file(), "PC 上删用户自己的包 = 越权删文件"
+    assert not api.snapshot(ctx)["dialogs"]["confirm"]
+
+
+def test_remove_deletes_the_copy_inside_pack_home(root, truth_pack):
+    """设备口径：包在 `<data_root>/pack` 里，确认过就连文件一起删（下一帧就是「未导入」）。"""
+    home = provider.pack_home(paths.data_root())
+    home.mkdir(parents=True, exist_ok=True)
+    copy = home / "device.jjspack"
+    shutil.copy2(truth_pack, copy)
+    ctx = make_ctx(root)
+    bridge.dispatch(ctx, "data.import_pack", {"path": str(copy)})
+    assert copy.is_file() and marker(root)
+    bridge.dispatch(ctx, "data.remove_pack", {"confirm": True})
+    assert not copy.is_file(), "本机 pack 目录里的那份该删掉"
+    assert not marker(root)
+
+
+def test_remove_is_refused_while_a_round_is_running(root, truth_pack):
+    """一局在跑时删包 = 把这一局弄坏：拒，盘上一个字节都不动。"""
+    ctx = _install(root, truth_pack)
+    _force_phase(ctx, "training")
+    with pytest.raises(KernelError) as caught:
+        bridge.dispatch(ctx, "data.remove_pack", {"confirm": True})
+    assert "空闲" in str(caught.value), caught.value
+    assert marker(root) and truth_pack.is_file()

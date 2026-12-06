@@ -1,4 +1,4 @@
-﻿"""命令分发（`docs/03` §4/§5）：未知命令与未实现命令是两种错误码；单锁串行。"""
+"""命令分发（`docs/03` §4/§5）：未知命令与未实现命令是两种错误码；单锁串行。"""
 from __future__ import annotations
 
 import threading
@@ -30,6 +30,8 @@ COMMANDS = [
     "archive.save", "archive.resume", "archive.delete", "archive.export",
     "archive.import", "csv.export", "theme.toggle", "theme.set", "theme.reset",
     "theme.export", "theme.import", "settings.update", "data.import_pack",
+    # 票 24 增补：删掉本机装的数据包（先挂确认框，确认过才删；同上，只增不改）
+    "data.remove_pack",
     "tools.open", "tools.close", "nav.back", "ui.dismiss",
 ]
 

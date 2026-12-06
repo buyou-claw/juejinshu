@@ -250,6 +250,22 @@
     toast(PC_PACK_HINT);
   }
 
+  /* 本机装的是哪一份（没装返回 ""）。判据与设置·数据段印的那一格同源：`settings.minute_pack`。 */
+  function installedPackName() {
+    var s = settingsOf(JJS.state && JJS.state.snap);
+    var name = s.minute_pack;
+    return typeof name === "string" && name && name !== "未导入" ? name : "";
+  }
+
+  /* 删除数据包（票 24）：只发命令，**一个字节都不删** —— 内核先挂 `dialogs.confirm`
+     （kind=pack_delete），`confirm.yes` 才带 `confirm:true` 回来真删（`app.js` 的二元框）。 */
+  function removePack() {
+    if (!installedPackName()) { toast("这台机器还没有数据包"); return; }
+    send("data.remove_pack", {}, { quiet: true }).then(function () {
+      // 内核把确认框挂上之后这一条就 resolve 了；真正的结果看下一帧快照。
+    });
+  }
+
   /* 壳拷完副本之后回调这里（`MainActivity` 的 `evaluateJavascript`）：
      这一步才是**导入** —— 送 `path` 给内核，头 → 索引 → 整文件摘要验完才写标记。
      `adopt: true` = 副本在 `<data_root>/pack/*.part`，验过就原子落位成 `<名字>.jjspack`。 */
@@ -296,6 +312,15 @@
     if (importBtn) {
       importBtn.title = (gateText(false) ? gateText(false) + "；" : "")
         + "选一个 .jjspack：拷进本机 → 验整包 → 写导入记录（不认识的格式会说明支持哪一种）";
+    }
+    /* 删除入口（票 24）：没有包时禁用 —— 「点了没反应」比「按钮是灰的」更难解释。 */
+    var removeBtn = byId("settings.data.pack_remove");
+    if (removeBtn) {
+      var installed = installedPackName();
+      removeBtn.disabled = !installed;
+      removeBtn.title = installed
+        ? "删掉本机装的数据包（" + installed + "）：先弹确认，删了要重新导入才能开始训练"
+        : "这台机器还没有数据包，没有可删的";
     }
     var setNote = document.querySelector('[data-test="settings.pack_gate"]');
     if (setNote) {
@@ -377,6 +402,7 @@
     JJS.on("theme.export", exportTheme);
     JJS.on("theme.import", pickThemeFile);
     JJS.on("settings.data.pack_import", pickPack);
+    JJS.on("settings.data.pack_remove", removePack);   // 票 24：删除入口（先确认，再真删）
     JJS.on("start.install", pickPack);          // 首页空态那一行的入口（票 13）
     JJS.on("settings.data.pack_export", exportArchivePack);
     mountPackEntry();

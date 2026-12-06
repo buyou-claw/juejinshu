@@ -37,6 +37,8 @@ KNOWN_COMMANDS: frozenset[str] = frozenset({
     "csv.export",
     "theme.toggle", "theme.set", "theme.reset", "theme.export", "theme.import",
     "settings.update", "data.import_pack",
+    # 票 24 增补（`docs/03` §5「只增不改」）：删掉本机装的数据包（先挂确认框，确认过才删）
+    "data.remove_pack",
     "tools.open", "tools.close",
     "nav.back", "ui.dismiss",
 })

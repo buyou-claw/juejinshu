@@ -42,6 +42,7 @@ from ...core.errors import KernelError
 from ...core.store import append_log, read_json, write_json_atomic
 from ...data import filepack
 from .. import bridge
+from . import live as live_provider
 
 # ---------------------------------------------------------------- 分钟数据包（票 12）
 #
@@ -890,7 +891,103 @@ def register_commands() -> None:
     bridge.register("theme.reset", cmd_theme_reset)
     bridge.register("theme.export", cmd_theme_export)
     bridge.register("theme.import", cmd_theme_import)
-    bridge.register("data.import_pack", cmd_data_import_pack)
+    # ---------------------------------------------------------------- data.remove_pack（票 24）
+
+#: 删除数据包的确认框：与「删除存档」共用 `dialogs.confirm` 那个挂载点，只是 `kind` 不同。
+DELETE_KIND = "pack_delete"
+
+
+def _pending_remove(ctx: Any) -> dict[str, Any] | None:
+    """挂着的那个确认框是不是「删数据包」的。别的 `kind` 一律不认，免得抢存档的框。"""
+    got = getattr(ctx, live_provider.CONFIRM_ATTR, None)
+    return got if isinstance(got, dict) and got.get("kind") == DELETE_KIND else None
+
+
+def _set_pending_remove(ctx: Any, payload: dict[str, Any] | None) -> None:
+    setattr(ctx, live_provider.CONFIRM_ATTR, payload)
+
+
+def _phase_of(ctx: Any) -> str:
+    return str(getattr(getattr(ctx, "state", None), "phase", "idle"))
+
+
+def cmd_data_remove_pack(ctx: Any, args: dict[str, Any]) -> None:
+    """`data.remove_pack`：先挂确认框，确认过才删。
+
+    * 不带 `confirm` → 只挂 `dialogs.confirm {kind:"pack_delete"}`，**一个字节都不删**；
+    * `{confirm:true}` → 删包 + 清导入记录；
+    * `{confirm:false}` → 只撤掉确认框。
+
+    三条口径：
+
+    1. **只删本机拷进来的那一份**。包在 `<data_root>/pack` 里才删文件；PC 上标记记的是用户自己的
+       文件（`adr/0017` §3「PC 不复制整包」），那种情况只清标记、不动文件 —— 而且要在文案里说清，
+       否则用户以为 7.4 GB 被删了。删不删得掉都不影响「这台机器没有数据了」这个结果；
+    2. **一局进行中不许删**。删掉正在读的包等于把这一局弄坏，`phase != idle` 直接拒（复盘态也不放行：
+       复盘同样在读那根 K 线）；
+    3. **删完把探测缓存一起清掉**。`_MARKER_PROBE_CACHE` 是按路径缓存的，不清的话下一帧快照
+       还会拿旧读数说「已就绪」——那就是一条假绿。
+    """
+    marker = _read_marker(ctx)
+    if marker is None:
+        raise _pack_error("这台机器还没装数据包，没有可删的（设置 → 数据 → 导入数据包）")
+
+    confirm = args.get("confirm")
+    if confirm is None:
+        pending = {
+            "kind": DELETE_KIND,
+            "name": marker.get("name"),
+            "size": marker.get("size"),
+            "text": f"删掉数据包 {marker.get('name')}？删了要重新导入才能开始训练。",
+            "title": "删除数据包",
+            "choices": [],
+            "phase": _phase_of(ctx),
+        }
+        _set_pending_remove(ctx, pending)
+        return
+
+    if not confirm:
+        _set_pending_remove(ctx, None)
+        return
+
+    phase = _phase_of(ctx)
+    if phase != "idle":
+        _set_pending_remove(ctx, None)
+        raise _pack_error(f"现在不是空闲状态（{phase}）：先结束并结算（或回主界面），再删数据")
+
+    directory = _data_root(ctx)
+    target = marker.get("path")
+    removed_file = False
+    if isinstance(target, str) and target.strip():
+        path = Path(target.strip())
+        if _inside(path, pack_home(directory)):
+            try:
+                path.unlink()
+                removed_file = True
+            except FileNotFoundError:
+                pass                                   # 已经不在盘上了：清标记就够
+            except OSError as exc:
+                append_log(f"[ERROR] data.remove_pack 删不掉文件：{exc}")
+                raise _pack_error(f"删不掉 {path.name}（文件被占用或没权限）：{exc}") from None
+        _MARKER_PROBE_CACHE.pop(target.strip(), None)
+
+    try:
+        marker_path(ctx).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        append_log(f"[ERROR] data.remove_pack 删不掉导入记录：{exc}")
+        raise _pack_error(f"删不掉导入记录 {PACK_MARKER}：{exc}") from None
+
+    _set_pending_remove(ctx, None)
+    append_log(f"[INFO] data.remove_pack：{marker.get('name')}"
+               f"（文件{'已删' if removed_file else '未动：不在本机 pack 目录里'}）")
+
+
+bridge.register("data.remove_pack", cmd_data_remove_pack)
+
+
+bridge.register("data.import_pack", cmd_data_import_pack)
 
 
 register_commands()
