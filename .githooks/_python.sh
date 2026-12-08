@@ -48,6 +48,14 @@ esac
 _jjs_root=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 if [ -z "$_jjs_root" ]; then
     _jjs_root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)
+
+# 门与它拉起的子进程一律 UTF-8（T1 的另一半）：`gate.py` 用 subprocess 抓子进程输出，
+# Windows 上默认按 GBK 解码，而本仓库脚本按 T1 约定把 stdout 重配成 UTF-8 ——
+# 一旦输出里有非 ASCII，gate 就抛 `UnicodeDecodeError: 'gbk' codec can't decode ...`，
+# 症状是「docs 车道莫名红、退出码 1、栈里是 gbk」，而同样的命令手工跑（PYTHONIOENCODING=utf-8）是绿的。
+# 2026-12-08 实测：README 加一段中文「最近更新」块后必现。
+export PYTHONIOENCODING=utf-8
+export PYTHONUTF8=1
 fi
 
 JJS_PY=""
