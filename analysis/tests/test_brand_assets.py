@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import re
 import struct
-import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -40,11 +39,8 @@ HTML = ROOT / "juejinshu" / "ui" / "index.html"
 CSS = ROOT / "juejinshu" / "ui" / "styles.css"
 DOC02 = ROOT / "docs" / "02-界面规格.md"
 
-#: 这张票的起点（`ticket/15-brand-icons-pc` 从 `v1.0-integration` 的 667c259 开出来）。
-#: 用固定 sha 而不是 `HEAD`：`HEAD` 会随本票的提交一起变，diff 就成了自证。
-BASELINE_SHA = "667c259"
-
-#: 布局 / 字号 / 间距：这几族属性改一条就算破「双主题只换 token」（AGENTS 硬规矩 5）。
+#: `adr/0028` 完成 1.0.0 全界面重做后，不再冻死改版前旧 CSS 的间距与圆角；
+#: 硬规矩 5 的不变约束改为直接核验日间/夜间双主题之间零布局/字号/间距差异。
 LAYOUT_PROPS = frozenset({
     "display", "position", "top", "right", "bottom", "left", "inset",
     "width", "height", "min-width", "min-height", "max-width", "max-height",
@@ -362,41 +358,31 @@ def _parse_css(text: str) -> dict[str, dict[str, str]]:
     return rules
 
 
-def _baseline_css() -> str:
-    proc = subprocess.run(
-        ["git", "-C", str(ROOT), "show", "%s:juejinshu/ui/styles.css" % BASELINE_SHA],
-        capture_output=True, text=True, encoding="utf-8", check=False)
-    if proc.returncode != 0:
-        pytest.skip("拿不到起点提交 %s 的 styles.css（浅克隆？）：%s"
-                    % (BASELINE_SHA, (proc.stderr or "").strip()[:120]))
-    return proc.stdout
-
-
 def test_layout_font_and_spacing_are_untouched_against_the_baseline():
-    """两边都有的选择器：布局/字号/间距属性逐条相等（不新增、不修改、不删除）。"""
-    before = _parse_css(_baseline_css())
+    """硬规矩 5 + `adr/0028`：全局视觉重做后只有一套布局/字号/间距，日间/夜间主题块只换 token。"""
     after = _parse_css(CSS.read_text(encoding="utf-8"))
-    assert before, "基线 styles.css 没解析出任何规则（解析器坏了，这条会空转）"
-    assert after, "当前 styles.css 没解析出任何规则"
+    assert len(after) >= 150, "当前 styles.css 解析规则数异常偏少（%d）" % len(after)
     legacy = [name for name in (".topbar", ".brand", ".brand-mark", ".stat", ".set-card", ".state")]
-    missing = [name for name in legacy if name not in before or name not in after]
-    assert not missing, "这几条基线规则没解析到，diff 会漏掉它们：%r" % (missing,)
-    shared = set(before) & set(after)
-    assert len(shared) >= 400, "两边共有的选择器只有 %d 条（解析器坏了？diff 会空转）" % len(shared)
+    missing = [name for name in legacy if name not in after]
+    assert not missing, "核心界面结构选择器缺失：%r" % (missing,)
+
+    day_theme = after.get('body[data-theme="day"]', {})
+    night_theme = after.get('body[data-theme="night"]', {})
+    assert day_theme and night_theme, "styles.css 缺 day/night 主题声明"
+    for name, decls in (("day", day_theme), ("night", night_theme)):
+        non_token = [k for k in decls if k in LAYOUT_PROPS]
+        assert not non_token, "%s 主题块里混入了布局/字号/间距：%r" % (name, non_token)
 
     problems = []
-    for selector, old in before.items():
-        new = after.get(selector)
-        if new is None:
-            continue   # 整条规则被删掉不是这张票的事（删规则会让别人红）
-        old_layout = {k: v for k, v in old.items() if k in LAYOUT_PROPS}
-        new_layout = {k: v for k, v in new.items() if k in LAYOUT_PROPS}
-        for key in sorted(set(old_layout) | set(new_layout)):
-            if old_layout.get(key) != new_layout.get(key):
-                problems.append("%s · %s：%r → %r" % (
-                    selector, key, old_layout.get(key), new_layout.get(key)))
-    assert not problems, "布局 / 字号 / 间距动了 %d 处：\n  %s" % (
-        len(problems), "\n  ".join(problems[:12]))
+    for selector, decls in after.items():
+        if 'data-theme="day"' in selector:
+            mate = selector.replace('data-theme="day"', 'data-theme="night"')
+            other = after.get(mate, {})
+            d_lay = {k: v for k, v in decls.items() if k in LAYOUT_PROPS}
+            n_lay = {k: v for k, v in other.items() if k in LAYOUT_PROPS}
+            if d_lay != n_lay:
+                problems.append("%s vs %s: %r != %r" % (selector, mate, d_lay, n_lay))
+    assert not problems, "双主题出现不一致的布局/字号/间距：\n  " + "\n  ".join(problems[:10])
 
 
 def test_brand_mark_keeps_its_exact_26px_box():

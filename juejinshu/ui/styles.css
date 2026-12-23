@@ -1,24 +1,11 @@
 /* ============================================================================
-   掘金鼠双盲测试 · 产品界面样式
+   掘金鼠双盲测试 · 产品界面样式（1.0.0 视觉重做，adr/0003 + adr/0028）
    一份布局，两套颜色：结构/字号/间距只有一份，日间与夜间只差下面两个 token 块。
-   （adr/0003；数值以 docs/02 §1/§2 为准）
-
-   目录
-     0. token（主题块 + 结构 token）
-     1. 基础
-     2. 顶部状态条 / 品牌 / 导航
-     3. 首页（统计条 · 开始卡 · 存档）
-     4. 实战（行情条 · 工具条 · 图表区 · 操作条）
-     5. 结算
-     6. 设置
-     7. 四态 / 提示 / 调色面板 / 抽屉 / 弹层
-     8. 平板预留（只在 capabilities.touch 下生效，不另写布局）
+   主题块内仅放 `--*` 变量声明，不写注释；所有颜色字面量仅出现在 `--*:` 声明行。
    ========================================================================== */
 
-/* ── 0. token ──────────────────────────────────────────────────────────── */
+/* ── 0. token（日间 / 夜间双主题块）──────────────────────────────────────── */
 
-/* 品牌位那圈描边（票 15）：日间透明 —— 浅底上不加框；夜间一圈浅色，图标不糊进深色底。
-   只是颜色：26px 的盒子、8px 圆角、间距两套主题完全一样（硬规矩 5）。 */
 body[data-theme="day"]{
   --bg: #f3f5f9;
   --panel: #ffffff;
@@ -31,12 +18,22 @@ body[data-theme="day"]{
   --up: #ea3b3b;
   --down: #18a05a;
   --chart-bg: #ffffff;
-  --overlay: #b8860b;
+  --overlay: #c68400;
   --hero-a: #0b1b3a;
-  --hero-b: #15408a;
-  --shadow: 0 1px 2px rgba(14,23,38,.06), 0 18px 40px -24px rgba(14,23,38,.35);
+  --hero-b: #163b7a;
+  --hero-c: #1f4f9c;
+  --hero-ink: #ffffff;
+  --hero-muted: rgba(255,255,255,.78);
+  --hero-line: rgba(255,255,255,.26);
+  --hero-chip: rgba(255,255,255,.11);
+  --hero-chip-on: rgba(255,255,255,.24);
+  --hero-panel: rgba(255,255,255,.10);
+  --shadow: 0 2px 6px rgba(14,23,38,.05), 0 18px 42px -20px rgba(14,23,38,.28);
+  --shadow-soft: 0 1px 2px rgba(14,23,38,.04), 0 8px 22px -14px rgba(14,23,38,.14);
   --brand-ring: transparent;
   --r-card: 14px;
+  --r-ctl: calc(var(--r-card) - 4px);
+  --r-mark: calc(var(--r-card) - 6px);
   --fs: 1;
 }
 
@@ -53,16 +50,25 @@ body[data-theme="night"]{
   --down: #2fbf74;
   --chart-bg: #0a1120;
   --overlay: #ffd400;
-  --hero-a: #0a1a38;
-  --hero-b: #123a7a;
-  --shadow: 0 1px 2px rgba(0,0,0,.5), 0 24px 60px -30px rgba(0,0,0,.9);
+  --hero-a: #09152e;
+  --hero-b: #11326a;
+  --hero-c: #1a448c;
+  --hero-ink: #ffffff;
+  --hero-muted: rgba(233,238,247,.78);
+  --hero-line: rgba(233,238,247,.22);
+  --hero-chip: rgba(255,255,255,.08);
+  --hero-chip-on: rgba(255,255,255,.20);
+  --hero-panel: rgba(8,14,28,.45);
+  --shadow: 0 2px 8px rgba(0,0,0,.45), 0 24px 60px -24px rgba(0,0,0,.85);
+  --shadow-soft: 0 1px 3px rgba(0,0,0,.35), 0 10px 26px -16px rgba(0,0,0,.7);
   --brand-ring: rgba(233,238,247,.42);
   --r-card: 14px;
+  --r-ctl: calc(var(--r-card) - 4px);
+  --r-mark: calc(var(--r-card) - 6px);
   --fs: 1;
 }
 
 :root{
-  /* 结构 token：两套主题共用，改这里等于改布局（docs/02 §2） */
   --h-top: 48px;
   --h-toolbar: 34px;
   --h-action: 72px;
@@ -71,43 +77,26 @@ body[data-theme="night"]{
   --win-min-w: 1280px;
   --win-min-h: 800px;
 
-  /* 三段式的三级下限（docs/02 §2.1）：主图 280 / 副图 96 / 量窗 44。
-     放不下时图表区**不再缩**（下面的 --chart-min-h），改由 .screen.live 纵向滚动，
-     状态条与操作条 sticky 常驻。四个常数与 chart.js 的 padT/padB、GAPS 对齐。 */
+  /* 三段式的三级下限（docs/02 §2.1）：主图 280 / 副图 96 / 量窗 44 */
   --chart-main-min: 280px;
   --chart-sub-min: 96px;
   --chart-vol-min: 44px;
-  --chart-gap-total: 28px;             /* 主图↔量窗 10 + 量窗↔副图 18（chart.js GAPS） */
-  --chart-pad-total: 38px;             /* chart.js 的 padT 14 + padB 24 */
+  --chart-gap-total: 28px;
+  --chart-pad-total: 38px;
   --chart-min-h: calc(var(--chart-pad-total) + var(--chart-main-min) +
                       var(--chart-vol-min) + var(--chart-gap-total) + var(--chart-sub-min));
 
-  /* 字号 token（docs/02 §1）：正文 14 / 次要 12 / 统计 22 / 标题 24 / 结算主数 40 */
+  /* 字号 token（docs/02 §1） */
   --fs-body: 14px;
   --fs-sub: 12px;
   --fs-stat: 22px;
   --fs-title: 24px;
   --fs-big: 40px;
 
-  /* 圆角派生：卡片 14 / 控件 10 / 标记 8（都是 --r-card 的差） */
-  --r-ctl: calc(var(--r-card) - 4px);
-  --r-mark: calc(var(--r-card) - 6px);
-
-  /* 开始卡（渐变底）上的取值：两套主题都是深底浅字，所以用固定 token */
-  --hero-ink: #ffffff;
-  --hero-muted: rgba(255,255,255,.76);
-  --hero-line: rgba(255,255,255,.30);
-  --hero-chip: rgba(255,255,255,.10);
-  --hero-chip-on: rgba(255,255,255,.22);
-  --hero-panel: rgba(255,255,255,.10);
-
   /* 均线色：固定，不可调（docs/02 §1） */
   --ma5: #f0b429;
   --ma10: #9b8cff;
   --ma20: #4aa8ff;
-
-  /* 大盘对照线的颜色写在两套主题块里（`--overlay`，13 号票）；与均线色一样固定，
-     不进调色面板。主题块里只留 token 声明，注释一律写到块外（票 01 的样式门这么要求）。 */
 
   --num: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
 }
@@ -125,6 +114,12 @@ body{
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  scrollbar-width: thin;
+}
+
+button, a, .chip, .seg-btn, .act, .ghost, .im-item, .arch-row, .trade-row{
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .num{ font-family: var(--num); font-variant-numeric: tabular-nums; letter-spacing: .01em; }
@@ -138,9 +133,6 @@ button{ font: inherit; color: inherit; }
 
 .app{
   height: 100vh;
-  /* 平板浏览器标签模式下 100vh 取的是**大视口**（地址栏收起时的高度，实测 876），
-     比看得见的 780 高 96 px —— 底部 96 px 会整块被裁掉（adr/0016 的真机读数）。
-     dvh 跟的是**看得见的视口**，两者差多少就少算多少（docs/02 §2.1）。 */
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -160,8 +152,6 @@ button{ font: inherit; color: inherit; }
   overflow: auto;
 }
 .screen[hidden]{ display: none; }
-/* 实战屏：三段式的下限放不下时整屏可滚（docs/02 §2.1）；放得下时没有滚动条，
-   与 `overflow:hidden` 等价。横向一律不滚（图表按宽度自适应）。 */
 .screen.live{ overflow-x: hidden; overflow-y: auto; }
 
 /* ── 2. 顶部状态条 ─────────────────────────────────────────────────────── */
@@ -173,19 +163,15 @@ button{ font: inherit; color: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 14px;
-  background: var(--panel);
+  padding: 0 16px;
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
 
-.brand{ display: flex; align-items: center; gap: 8px; min-width: 0; }
-/* 26px 品牌位（票 15）：原来是方块里写「掘」字，现在换成同一尺寸的图标。
-   **尺寸、字号、间距一条不动**：宽高 / flex basis / 圆角 / display / font-size / font-weight
-   全部照旧 —— 后四条在 `img` 上不起作用，留着是为了「属性级零改动」这条判据能逐条比。
-   换掉的只有两件与布局无关的事：底纹（原渐变方块）去掉，换成一圈夜间可见的描边。
-   描边用四向 `drop-shadow` 而不是 `box-shadow`：它跟着 PNG 的 alpha 走 —— 方的盒子 +
-   圆的脑袋，方框会把这颗脑袋框起来；何况 `--r-mark` 现在是 0px（`--r-card` 只在主题块里
-   定义，`calc` 在 `:root` 上解析不出来，老问题、不在本票改动面），方框会更显眼。 */
+.brand{ display: flex; align-items: center; gap: 9px; min-width: 0; }
 .brand-mark{
   width: 26px; height: 26px; flex: 0 0 26px; border-radius: var(--r-mark);
   display: grid; place-items: center;
@@ -197,23 +183,36 @@ button{ font: inherit; color: inherit; }
     drop-shadow(0 1px 0 var(--brand-ring))
     drop-shadow(0 -1px 0 var(--brand-ring));
 }
-.brand-name{ font-weight: 600; white-space: nowrap; }
-.brand-sub{ font-size: var(--fs-sub); color: var(--muted); white-space: nowrap; }
+.brand-name{ font-weight: 700; white-space: nowrap; letter-spacing: .01em; }
+.brand-sub{
+  font-size: calc(11.5px * var(--fs));
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
 
 .nav-actions{ display: flex; align-items: center; gap: 6px; }
 .ghost{
   appearance: none; cursor: pointer;
-  padding: 6px 11px;
+  padding: 6px 12px;
   font-size: calc(13px * var(--fs));
   color: var(--muted);
-  background: transparent;
+  background: var(--panel2);
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
   white-space: nowrap;
+  transition: color .14s ease, border-color .14s ease, background .14s ease, filter .1s ease;
 }
-.ghost:hover{ color: var(--fg); border-color: var(--muted); }
+.ghost:hover:not([disabled]){ color: var(--fg); border-color: var(--muted); background: var(--panel); }
+.ghost:active:not([disabled]){ filter: brightness(.94); }
 .ghost[disabled]{ cursor: not-allowed; opacity: .45; }
-.theme-btn{ color: var(--fg); border-color: var(--line); }
+.theme-btn{
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
 .theme-btn:hover{ border-color: var(--accent); color: var(--accent); }
 
 body[data-screen="home"] .nav-actions [data-id="nav.home"],
@@ -223,84 +222,111 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
 
 .home-body{
   width: 100%;
-  max-width: 1560px;
-  /* 内容比窗口矮时整体垂直居中；超高时 auto 边距归零，正常滚动 */
+  max-width: 1480px;
   margin: auto;
-  padding: 14px 20px;
+  padding: 12px 20px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
   flex: 0 1 auto;
 }
 
 .data-bar{
   display: flex; align-items: center; gap: 8px;
   font-size: var(--fs-sub); color: var(--muted);
-  padding: 0 2px;
+  padding: 2px 4px;
 }
-/* 没有行情数据时整条不摆（`tablet-p3b` 票 05）：那句话只由「开始训练」下面那一行说。 */
 .data-bar[hidden]{ display: none; }
-.data-bar .dot{ width: 6px; height: 6px; border-radius: 50%; background: var(--down); flex: 0 0 6px; }
-.data-bar .dot.off{ background: var(--up); }
+.data-bar .dot{
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--down); flex: 0 0 7px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--down) 20%, transparent);
+}
+.data-bar .dot.off{
+  background: var(--up);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 20%, transparent);
+}
 
 .stat-row{
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--line);
+  gap: 10px;
+}
+.stat{
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
-  overflow: hidden;
+  padding: 10px 14px;
+  min-width: 0;
+  box-shadow: var(--shadow-soft);
+  transition: border-color .16s ease, transform .16s ease;
 }
-.stat{ background: var(--panel); padding: 11px 14px; min-width: 0; }
+.stat:hover{ border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .stat .k{ font-size: var(--fs-sub); color: var(--muted); }
 .stat .v{
   font-size: calc(var(--fs-stat) * var(--fs));
-  font-weight: 600;
-  margin-top: 2px;
+  font-weight: 700;
+  margin-top: 3px;
   white-space: nowrap;
 }
-.stat .d{ font-size: var(--fs-sub); color: var(--muted); margin-top: 1px; }
+.stat .d{ font-size: 11.5px; color: var(--muted); margin-top: 2px; opacity: .85; }
 
 .start-card{
   position: relative;
+  overflow: hidden;
   border-radius: var(--r-card);
-  padding: 18px 22px 20px;
+  padding: 16px 20px 18px;
   color: var(--hero-ink);
-  background: linear-gradient(125deg, var(--hero-a), var(--hero-b));
+  background: linear-gradient(135deg, var(--hero-a) 0%, var(--hero-b) 56%, var(--hero-c) 100%);
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
+}
+.start-card::before{
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 86% 18%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 48%);
+  pointer-events: none;
 }
 .start-card h2{
+  position: relative;
   margin: 0;
   font-size: calc(var(--fs-title) * var(--fs));
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: .01em;
 }
-.start-card .sub{ margin: 0; font-size: calc(13.5px * var(--fs)); color: var(--hero-muted); }
+.start-card .sub{
+  position: relative;
+  margin: 0;
+  font-size: calc(13.5px * var(--fs));
+  color: var(--hero-muted);
+}
 
-.chips{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.chips{ position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .chip{
   appearance: none; cursor: pointer;
   font-size: calc(12.5px * var(--fs));
-  padding: 6px 12px;
+  padding: 7px 14px;
   border-radius: 999px;
   border: 1px solid var(--hero-line);
   background: var(--hero-chip);
   color: var(--hero-ink);
   white-space: nowrap;
+  transition: background .14s ease, border-color .14s ease, transform .1s ease;
 }
-.chip b{ font-weight: 600; }
-.chip:hover{ background: var(--hero-chip-on); }
-.chip[aria-expanded="true"]{ background: var(--hero-chip-on); border-color: var(--hero-ink); }
+.chip b{ font-weight: 600; margin-left: 3px; }
+.chip:hover{ background: var(--hero-chip-on); border-color: var(--hero-ink); }
+.chip[aria-expanded="true"]{ background: var(--hero-chip-on); border-color: var(--hero-ink); box-shadow: 0 4px 12px -6px rgba(0,0,0,.45); }
 
 .chip-panel{
+  position: relative;
   background: var(--hero-panel);
+  backdrop-filter: blur(8px);
   border: 1px solid var(--hero-line);
   border-radius: var(--r-ctl);
-  padding: 12px 14px;
+  padding: 13px 15px;
 }
 .chip-panel[hidden]{ display: none; }
 .cp{ display: flex; flex-direction: column; gap: 8px; }
@@ -311,24 +337,35 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
 .seg-btn{
   appearance: none; cursor: pointer;
   font-size: calc(13px * var(--fs));
-  padding: 7px 12px;
+  padding: 7px 13px;
   border-radius: var(--r-ctl);
   border: 1px solid var(--hero-line);
   background: transparent;
   color: var(--hero-ink);
   white-space: nowrap;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
 }
 .seg-btn:hover{ background: var(--hero-chip); }
-.seg-btn.on{ background: var(--hero-ink); border-color: var(--hero-ink); color: var(--hero-a); font-weight: 600; }
-.seg-btn[aria-pressed="true"]{ background: var(--hero-ink); border-color: var(--hero-ink); color: var(--hero-a); font-weight: 600; }
-/* 设置里的 seg-btn 落在普通面板上，换成主题 token */
+.seg-btn.on,
+.seg-btn[aria-pressed="true"]{
+  background: var(--hero-ink);
+  border-color: var(--hero-ink);
+  color: var(--hero-a);
+  font-weight: 600;
+}
 .seg-btn.dark{ color: var(--fg); border-color: var(--line); background: var(--panel2); }
-.seg-btn.dark:hover{ border-color: var(--muted); }
+.seg-btn.dark:hover{ border-color: var(--accent); }
+.seg-btn.dark.on,
+.seg-btn.dark[aria-pressed="true"]{
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 .inp{
   font: inherit;
   font-size: calc(13px * var(--fs));
-  width: 132px;
+  width: 136px;
   padding: 7px 10px;
   border-radius: var(--r-ctl);
   border: 1px solid var(--hero-line);
@@ -337,12 +374,10 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
 }
 .inp:disabled{ opacity: .5; cursor: not-allowed; }
 
-.start-actions{ display: flex; align-items: center; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
+.start-actions{ position: relative; display: flex; align-items: center; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
 
-/* 没有行情数据时「开始训练」置灰的那一句原因（`tablet-p3b` 票 05、docs/02 §9）：
-   就印在按钮下面、一行；PC 与平板同一句，不写环境变量名、不写「资源库」。
-   位置在这里，「装数据」入口 P4 接导入时插进同一行。 */
 .start-hint{
+  position: relative;
   margin: 0;
   font-size: calc(13px * var(--fs));
   color: var(--hero-muted);
@@ -353,16 +388,17 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
   appearance: none; border: 0; cursor: pointer;
   display: inline-flex; align-items: center; gap: 10px;
   height: 48px;
-  padding: 0 22px;
+  padding: 0 26px;
   border-radius: var(--r-ctl);
   background: var(--accent);
   color: var(--accent-ink);
   font-size: calc(15px * var(--fs));
-  font-weight: 600;
-  box-shadow: 0 10px 24px -12px rgba(0,0,0,.55);
+  font-weight: 700;
+  box-shadow: 0 12px 26px -10px color-mix(in srgb, var(--accent) 65%, rgba(0,0,0,.6));
+  transition: filter .15s ease, transform .1s ease, box-shadow .15s ease;
 }
-.cta:hover{ filter: brightness(1.06); }
-.cta:active{ transform: translateY(1px); }
+.cta:hover:not([disabled]){ filter: brightness(1.07); }
+.cta:active:not([disabled]){ transform: translateY(1px); }
 .cta[disabled]{ opacity: .5; cursor: not-allowed; filter: none; box-shadow: none; }
 
 kbd.key{
@@ -371,19 +407,21 @@ kbd.key{
   padding: 1px 5px;
   border-radius: 5px;
   border: 1px solid currentColor;
-  opacity: .7;
+  opacity: .72;
 }
 body[data-touch="true"] kbd.key{ display: none; }
 
 .link{
-  appearance: none; border: 0; background: none; padding: 0; cursor: pointer;
+  appearance: none; border: 0; background: none; padding: 4px 2px; cursor: pointer;
   font-size: calc(13px * var(--fs));
   color: var(--accent);
   text-align: left;
 }
+.start-card .link{ color: var(--hero-ink); opacity: .9; }
 .link:hover{ text-decoration: underline; }
 
 .advanced-panel{
+  position: relative;
   border-top: 1px solid var(--hero-line);
   padding-top: 10px;
   display: flex;
@@ -398,14 +436,15 @@ body[data-touch="true"] kbd.key{ display: none; }
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
+  box-shadow: var(--shadow-soft);
   overflow: hidden;
 }
 .panel-head{
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 11px 16px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--line);
 }
-.panel-head h3{ margin: 0; font-size: calc(14px * var(--fs)); font-weight: 600; }
+.panel-head h3{ margin: 0; font-size: calc(14.5px * var(--fs)); font-weight: 700; }
 
 .arch-head,
 .arch-row{
@@ -413,7 +452,7 @@ body[data-touch="true"] kbd.key{ display: none; }
   grid-template-columns: minmax(0, 1fr) 116px 88px 104px;
   gap: 12px;
   align-items: center;
-  padding: 9px 16px;
+  padding: 8px 16px;
   font-size: calc(13px * var(--fs));
 }
 .arch-head{
@@ -422,7 +461,7 @@ body[data-touch="true"] kbd.key{ display: none; }
   color: var(--muted);
   background: var(--panel2);
   border-bottom: 1px solid var(--line);
-  padding: 7px 16px;
+  padding: 8px 18px;
 }
 .arch-head span:not(:first-child){ text-align: right; }
 .archive-card{ flex: 0 0 auto; }
@@ -431,43 +470,49 @@ body[data-touch="true"] kbd.key{ display: none; }
   width: 100%;
   appearance: none; border: 0; border-bottom: 1px solid var(--line);
   background: transparent; cursor: pointer; text-align: left;
+  transition: background .12s ease;
 }
 .arch-row:last-child{ border-bottom: 0; }
 .arch-row:hover{ background: var(--panel2); }
-.arch-row .when{ color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arch-row .when{ color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .arch-row .ret,
-.arch-row .win{ text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; }
-.arch-row .open{ text-align: right; color: var(--accent); font-size: calc(12.5px * var(--fs)); }
+.arch-row .win{ text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; font-weight: 600; }
+.arch-row .open{
+  text-align: right;
+  color: var(--accent);
+  font-size: calc(12.5px * var(--fs));
+  font-weight: 600;
+}
 
-/* ── 4. 实战 ───────────────────────────────────────────────────────────── */
+/* ── 4. 实战（状态条 / 工具条 / 图表 / 操作条）────────────────────────────── */
 
 .live-top{
-  flex: 0 0 var(--h-top);
-  height: var(--h-top);
-  /* 实战屏整体可滚之后，行情这一行常驻在顶部（docs/02 §2.1） */
+  flex: 0 0 auto;
+  min-height: var(--h-top);
   position: sticky;
   top: 0;
   z-index: 12;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 12px;
-  background: var(--panel);
+  padding: 4px 14px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
 .quote-row{ display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
-.quote-row .sym{ font-weight: 600; white-space: nowrap; }
+.quote-row .sym{ font-weight: 700; white-space: nowrap; letter-spacing: .01em; }
 .q{ display: flex; flex-direction: column; line-height: 1.15; white-space: nowrap; }
 .q i{ font-style: normal; font-size: 10.5px; color: var(--muted); }
-.q b{ font-size: calc(13.5px * var(--fs)); font-weight: 600; }
+.q b{ font-size: calc(13.5px * var(--fs)); font-weight: 700; }
 
-.progress{ display: flex; flex-direction: column; gap: 3px; margin-left: auto; min-width: 168px; }
+.progress{ display: flex; flex-direction: column; gap: 4px; margin-left: auto; min-width: 148px; }
 .prog-text{ font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.bar{ height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.bar i{ display: block; height: 100%; width: 0; background: var(--accent); }
+.bar{ height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.bar i{ display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width .2s ease; }
 .expired{
-  font-size: 11.5px; font-weight: 600;
+  font-size: 11px; font-weight: 700;
   color: var(--accent-ink);
   background: var(--up);
   border-radius: 999px;
@@ -476,81 +521,120 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .expired[hidden]{ display: none; }
 
-.acct{ display: flex; align-items: center; gap: 12px; position: relative; }
+.acct{ display: flex; align-items: center; gap: 12px; position: relative; flex: 0 0 auto; }
 .stat-pop{
-  position: absolute; right: 2px; top: calc(100% + 8px); z-index: 40;
-  min-width: 232px; box-sizing: border-box; padding: 10px 12px;
-  display: flex; flex-direction: column; gap: 6px;
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
+  min-width: 242px; box-sizing: border-box; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 7px;
   background: var(--panel); color: var(--fg);
-  border: 1px solid var(--line); border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+  border: 1px solid var(--line); border-radius: var(--r-ctl);
+  box-shadow: var(--shadow);
 }
 .stat-pop[hidden]{ display: none; }
-.stat-pop .sp-head{ font-size: 11.5px; color: var(--muted); }
+.stat-pop .sp-head{ font-size: 11.5px; color: var(--muted); font-weight: 600; }
 .stat-pop .sp-row{ display: flex; justify-content: space-between; gap: 16px; font-size: 12.5px; }
 .stat-pop .sp-row b{ font-weight: 600; }
 .acct-cell{ display: flex; flex-direction: column; line-height: 1.15; white-space: nowrap; }
 .acct-cell i{ font-style: normal; font-size: 10.5px; color: var(--muted); }
-.acct-cell b{ font-size: calc(13.5px * var(--fs)); font-weight: 600; }
-/* 票 08：右上角的「账户盈亏」一格。字号/间距与前四格同一套（`.acct-cell`），
-   这里只声明「不参与收缩」—— 720p 下不许把现有四格挤窄，压缩交给行情那一行
-   （`.quote-row` 已经有 `min-width:0; overflow:hidden`）。 */
+.acct-cell b{ font-size: calc(13.5px * var(--fs)); font-weight: 700; }
 .acct-pnl{ flex: 0 0 auto; }
-.acct .ghost{ padding: 4px 9px; font-size: 12px; }
+.acct .ghost{ padding: 5px 10px; font-size: 12px; }
 
 .chart-toolbar{
   flex: 0 0 var(--h-toolbar);
   height: var(--h-toolbar);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   position: relative;
+  z-index: 11;
 }
-.periods, .ind-chips{ display: flex; align-items: center; gap: 3px; }
+.periods{
+  display: flex; align-items: center; gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.periods::-webkit-scrollbar{ display: none; }
+.ind-chips{ display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .periods button, .ind-chips button{
   appearance: none; border: 0; background: transparent; cursor: pointer;
   font-size: calc(12px * var(--fs));
   color: var(--muted);
-  padding: 4px 8px;
+  padding: 3px 8px;
   border-radius: 7px;
   white-space: nowrap;
+  flex: 0 0 auto;
+  transition: color .12s ease, background .12s ease, border-color .12s ease;
 }
 .periods button:hover:not([disabled]),
-.ind-chips button:hover:not([disabled]){ color: var(--fg); }
-.periods button.on{ background: var(--panel2); color: var(--accent); font-weight: 600; }
+.ind-chips button:hover:not([disabled]){ color: var(--fg); background: var(--panel2); }
+.periods button.on{
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel2));
+  color: var(--accent);
+  font-weight: 700;
+}
 .periods button[disabled], .ind-chips button[disabled]{ opacity: .45; cursor: not-allowed; }
-.ind-chips button{ border: 1px solid var(--line); }
-.ind-chips button.on{ background: var(--panel2); color: var(--accent); border-color: var(--accent); }
+.ind-chips button{ border: 1px solid var(--line); background: var(--panel2); color: var(--fg); }
+.ind-chips button.on{
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.ind-chips [data-id="chart.overlay.menu"].on{
+  border-color: var(--overlay);
+  color: var(--overlay);
+  background: color-mix(in srgb, var(--overlay) 12%, var(--panel));
+}
 
-/* 指标菜单（08）：主图 6 / 副图 23 + 参数编辑。下拉在工具条下面，不挤占图高（docs/02 §4） */
-.ind-menu{
-  position: absolute; top: calc(100% - 1px); right: 12px; z-index: 8;
-  width: 468px; max-height: 336px; overflow: auto;
-  padding: 8px 10px 10px;
+/* 指标菜单 & 大盘对照下拉卡片 */
+.ind-menu,
+.overlay-menu{
+  position: absolute; top: calc(100% + 2px); right: 12px; z-index: 25;
+  width: 468px; max-width: calc(100vw - 24px); max-height: 360px; overflow: auto;
+  padding: 10px 12px 12px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--r-ctl);
+  border-radius: var(--r-card);
   box-shadow: var(--shadow);
 }
-.ind-menu[hidden]{ display: none; }
+.overlay-menu{ width: 356px; }
+.ind-menu[hidden],
+.overlay-menu[hidden]{ display: none; }
 .im-row{ display: flex; align-items: center; gap: 8px; padding: 3px 2px;
   font-size: 11.5px; color: var(--muted); }
 .im-row b{ color: var(--fg); font-size: 12px; font-family: var(--num); }
-.im-note{ margin-left: auto; font-size: 10.5px; color: var(--muted); }
-.im-items{ display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 0 8px; }
+.im-note{ margin-left: auto; font-size: 11px; color: var(--muted); font-family: var(--num); }
+.im-items{ display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 0 9px; }
 .im-item{
-  appearance: none; border: 1px solid var(--line); background: transparent;
+  appearance: none; border: 1px solid var(--line); background: var(--panel2);
   color: var(--fg); cursor: pointer;
-  font-size: calc(11.5px * var(--fs));
-  padding: 3px 7px; border-radius: 6px;
+  font-size: calc(12px * var(--fs));
+  padding: 4px 9px; border-radius: 7px;
   font-family: var(--num);
+  transition: border-color .12s ease, background .12s ease, color .12s ease;
 }
-.im-item:hover{ background: var(--panel2); }
-.im-item.on{ border-color: var(--accent); color: var(--accent); background: var(--panel2); font-weight: 600; }
-.im-params{ display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 7px;
+.im-item:hover:not([disabled]){ border-color: var(--muted); background: var(--panel); }
+.im-item[disabled]{ opacity: .45; cursor: not-allowed; }
+.im-item.on{
+  border-color: var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  font-weight: 600;
+}
+.overlay-menu .im-item.on{
+  border-color: var(--overlay); color: var(--overlay);
+  background: color-mix(in srgb, var(--overlay) 12%, var(--panel));
+}
+.ov-foot{
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 8px; border-top: 1px solid var(--line);
+}
+.ov-close{ color: var(--muted); }
+.im-params{ display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 8px;
   border-top: 1px solid var(--line); }
 .im-group{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .im-group > span{ font-size: 11px; color: var(--muted); font-family: var(--num); }
@@ -563,47 +647,48 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .im-empty{ font-size: 11px; color: var(--muted); }
 
-.toolbar-label{ font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.toolbar-label{ font-size: 11.5px; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
 .toolbar-label b{ color: var(--fg); font-weight: 600; }
 
-.zoombar{ display: flex; align-items: center; gap: 1px; border: 1px solid var(--line); border-radius: 8px; padding: 1px; margin-left: auto; }
+.zoombar{
+  display: flex; align-items: center; gap: 1px;
+  border: 1px solid var(--line); background: var(--panel2);
+  border-radius: 8px; padding: 1px;
+  margin-left: auto; flex: 0 0 auto;
+}
 .zoombar button{
   appearance: none; border: 0; background: transparent; color: var(--muted); cursor: pointer;
-  font-size: 13px; width: 24px; height: 20px; border-radius: 5px;
+  font-size: 13px; width: 26px; height: 22px; border-radius: 6px;
 }
-.zoombar button:hover:not([disabled]){ background: var(--panel2); color: var(--fg); }
+.zoombar button:hover:not([disabled]){ background: var(--panel); color: var(--fg); }
 .zoombar button[disabled]{ opacity: .45; cursor: not-allowed; }
-.zoombar .zoom-pct{ width: auto; padding: 0 6px; font-family: var(--num); font-size: 11px; }
+.zoombar .zoom-pct{ width: auto; padding: 0 7px; font-family: var(--num); font-size: 11.5px; color: var(--fg); }
 
 .live-main{
   flex: 1 1 auto;
-  /* 图表区的下限（docs/02 §2.1）：三段式的三级下限放不进视口时，**这一块不再缩**，
-     由 .screen.live 纵向滚动。压在这里而不是 .chart-wrap 上，是因为它才是屏幕的
-     直接子项 —— 写在子项上时，多出来的高度只是「溢出到操作条底下」，屏幕不滚、
-     轴就被 sticky 操作条盖住了。 */
   min-height: var(--chart-min-h);
   display: flex;
   flex-direction: column;
   background: var(--chart-bg);
-  position: relative;                 /* 13：止损提示浮在操作条上方 */
+  position: relative;
 }
 .chart-wrap{ position: relative; flex: 1 1 auto; min-height: 0; }
 .chart-legend{
   position: absolute; left: 10px; top: 6px;
-  font-size: 10.5px; color: var(--muted); font-family: var(--num); pointer-events: none;
-  display: flex; gap: 10px; max-width: calc(100% - 90px); flex-wrap: wrap;
+  font-size: 11px; color: var(--muted); font-family: var(--num); pointer-events: none;
+  display: flex; gap: 10px; max-width: calc(100% - 86px); flex-wrap: wrap;
 }
 .chart-legend span:empty{ display: none; }
-.chart-legend span:not(:first-child){ color: var(--accent); }
+.chart-legend span:not(:first-child){ color: var(--accent); font-weight: 600; }
+.chart-legend [data-test="chart.overlay"]{ color: var(--overlay); }
 .chart-crosshair{ position: absolute; inset: 0; pointer-events: none; border-left: 1px dashed var(--line); }
 .chart-crosshair[hidden]{ display: none; }
-/* 07：分钟缺口提示（`chart.minute_note`）。贴在左上、不吃点击，文案由内核给。 */
 .chart-note{
   position: absolute; left: 10px; top: 26px;
   max-width: calc(100% - 90px);
-  padding: 3px 8px; border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 14%, var(--chart-bg));
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  padding: 4px 9px; border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--chart-bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
   color: var(--fg); font-size: 11px; font-family: var(--num);
   pointer-events: none;
 }
@@ -620,7 +705,7 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .chart-placeholder[hidden]{ display: none; }
 .ph-inner{
-  padding: 14px 20px;
+  padding: 16px 24px;
   background: var(--chart-bg);
   border: 1px dashed var(--line);
   border-radius: var(--r-card);
@@ -631,48 +716,47 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 
 .ctx-menu{
-  position: absolute; right: 12px; top: 12px; z-index: 5;
-  /* 11 号票：两列（左列原 8 项、右列画线 10 项）。18 项竖排到 720p 会顶出图表区，
-     `docs/08` §6 的风险条目就是这条；两列后总高只取右列 10 行。 */
+  position: absolute; right: 12px; top: 12px; z-index: 14;
   display: flex; align-items: flex-start; gap: 4px;
   width: auto;
-  padding: 5px;
+  padding: 6px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--r-ctl);
+  border-radius: var(--r-card);
   box-shadow: var(--shadow);
 }
 .ctx-menu[hidden]{ display: none; }
 .ctx-col{ display: flex; flex-direction: column; min-width: 158px; }
+.ctx-col[hidden]{ display: none; }
 .ctx-head{
-  padding: 2px 8px 3px; font-size: calc(11px * var(--fs)); color: var(--muted);
-  letter-spacing: .5px;
+  padding: 3px 9px 4px; font-size: calc(11px * var(--fs)); color: var(--muted);
+  letter-spacing: .5px; font-weight: 600;
 }
 .ctx-menu button{
   display: flex; justify-content: space-between; gap: 10px; width: 100%;
   appearance: none; border: 0; background: transparent; cursor: pointer;
   font-size: calc(12.5px * var(--fs));
   color: var(--fg);
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
   text-align: left;
 }
 .ctx-menu button:hover:not([disabled]){ background: var(--panel2); }
 .ctx-menu button[disabled]{ opacity: .55; cursor: not-allowed; }
-.ctx-menu button .ov-state{ font-size: 10.5px; color: var(--accent); font-weight: 600; }
+.ctx-menu button .ov-state{ font-size: 10.5px; color: var(--overlay); font-weight: 700; }
 .ctx-menu button kbd{
   font-family: var(--num); font-size: 10px; color: var(--muted);
   border: 1px solid var(--line); border-radius: 4px; padding: 0 4px;
 }
-.ctx-menu .sep{ height: 1px; background: var(--line); margin: 4px 3px; }
+.ctx-menu .sep{ height: 1px; background: var(--line); margin: 4px 4px; }
 
-/* 13：选点态提示条 / 标注输入 / 图表设置 */
 .chart-hint{
-  position: absolute; left: 10px; bottom: 10px; z-index: 6;
+  position: absolute; left: 12px; bottom: 28px; z-index: 10;
   display: flex; align-items: center; gap: 10px;
   max-width: calc(100% - 24px);
-  padding: 6px 10px;
-  background: var(--panel);
+  padding: 7px 12px;
+  background: color-mix(in srgb, var(--panel) 95%, transparent);
+  backdrop-filter: blur(8px);
   border: 1px solid var(--accent);
   border-radius: var(--r-ctl);
   box-shadow: var(--shadow);
@@ -680,35 +764,35 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .chart-hint[hidden]{ display: none; }
 .mark-editor{
-  position: absolute; z-index: 7;
+  position: absolute; z-index: 12;
   display: flex; align-items: center; gap: 6px;
-  padding: 7px 8px;
+  padding: 8px 10px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
   box-shadow: var(--shadow);
 }
 .mark-editor[hidden]{ display: none; }
-.mark-editor .inp{ width: 190px; height: 28px; }
+.mark-editor .inp{ width: 190px; height: 30px; }
 .chart-settings{
-  position: absolute; right: 12px; top: 12px; z-index: 7;
-  width: 232px; padding: 8px 10px 10px;
+  position: absolute; right: 12px; top: 12px; z-index: 12;
+  width: 244px; padding: 10px 12px 12px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--r-ctl);
+  border-radius: var(--r-card);
   box-shadow: var(--shadow);
 }
 .chart-settings[hidden]{ display: none; }
-.cs-head{ display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.cs-head{ display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
 .cs-row{
   display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; margin-top: 8px; font-size: 12px; color: var(--fg);
+  gap: 8px; margin-top: 9px; font-size: 12px; color: var(--fg);
 }
 .cs-row b{ font-weight: 600; color: var(--muted); font-size: 11px; }
 .cs-btns{ display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.cs-btns .seg-btn{ border: 0; border-radius: 0; min-width: 34px; height: 24px; }
+.cs-btns .seg-btn{ border: 0; border-radius: 0; min-width: 36px; height: 26px; color: var(--fg); }
 .stop-hint{
-  position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 8;
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 12;
   display: flex; align-items: center; gap: 10px;
   max-width: min(720px, calc(100% - 40px));
   padding: 7px 12px;
@@ -719,23 +803,18 @@ body[data-touch="true"] kbd.key{ display: none; }
   font-size: 12px; color: var(--fg);
 }
 .stop-hint[hidden]{ display: none; }
-/* 07：这条提示搬进下单框以后就是框里的一行（不再浮在图表底部） */
 .modal-card .stop-hint{
   position: static; transform: none; bottom: auto; max-width: none;
   margin-top: 8px; box-shadow: none;
 }
 
-/* 票 10：买卖点标记（`docs/02` §4）
-   盒子 28×28 = 命中区（三角 18px 贴盒底）；触摸态 48×48 在文件末尾那条规则里。
-   尺寸只有这一份：`chart.js` 按同一组数摆位（`markerBox()` / `MARK_GAP` / `MARK_STEP`）。
-   四向只靠形状 + 方向分：买开/卖平实心，卖开/买平空心虚线边；颜色仍红涨绿跌走 token。 */
+/* 买卖点标记 */
 .marker{
   position: absolute; width: 28px; height: 28px; padding: 0;
   appearance: none; border: 0; background: transparent; cursor: pointer;
   display: flex; align-items: flex-end; justify-content: center;
   overflow: visible; z-index: 3; color: var(--fg);
 }
-/* 三角本体 18px：SVG 矢量，空心/虚线边才画得出来（border 三角做不到虚线）。 */
 .marker-shape{ display: block; width: 18px; height: 18px; pointer-events: none; }
 .marker-shape polygon{ fill: currentColor; stroke: none; }
 .marker[data-fill="hollow"] .marker-shape polygon{
@@ -745,13 +824,11 @@ body[data-touch="true"] kbd.key{ display: none; }
 .marker[data-point="down"] .marker-shape{ transform: rotate(180deg); }
 .marker[data-side="buy"], .marker[data-side="short"]{ color: var(--up); }
 .marker[data-side="sell"], .marker[data-side="cover"]{ color: var(--down); }
-/* 1px 引线：从成交价拉到三角上沿（位置/长度由 `chart.js` 按真实几何写 inline）。 */
 .marker-lead{
   position: absolute; left: 50%; width: 1px; margin-left: -0.5px;
   background: currentColor; opacity: .55; pointer-events: none;
 }
 .marker-dot{ display: none; }
-/* 有理由的提示点 6px：盒子右上角，三角（贴盒底、18px）够不着这一带 */
 .marker.has-reason .marker-dot{
   display: block; position: absolute; right: 0; top: 0;
   width: 6px; height: 6px; border-radius: 50%; background: currentColor;
@@ -759,21 +836,12 @@ body[data-touch="true"] kbd.key{ display: none; }
 .marker.expanded{ outline: 1px dashed var(--muted); outline-offset: 1px; border-radius: 6px; }
 .marker:hover{ filter: brightness(1.15); }
 
-/* 04：刚成交那一笔的**入场**（200 ms、只播一次，不循环）。
-   类由 `app.js` 的 `syncFillFeedback` 按「这一局没见过的新成交序号」挂一次 —— 标记节点
-   每次重绘都会重建，所以「播过没有」记在 JS 那边，靠节点判断会每帧重播。
-   **只淡入、不缩放/不平移**：`transform` 会改 `getBoundingClientRect()`，而标记的贴边、
-   横坐标都是门在读的几何（票 03 的 `test_a_fill_price_outside_the_window_pins_the_marker…`
-   在成交后立刻量盒子）—— 入场动作不该把「标记在哪」挪走哪怕半个像素。
-   `prefers-reduced-motion: reduce` 下 JS 不挂这个类，文件末尾那条 `*{animation:none}` 兜底。 */
 .marker-enter{ animation: marker-enter 200ms ease-out 1 both; }
 @keyframes marker-enter{
   from{ opacity: 0; }
   to{ opacity: 1; }
 }
 
-/* 04：成交后持仓数量闪一下（颜色变一下再回来；闪的是数量那一格，不是整块面板）。
-   600 ms 后由 JS 摘掉这个类 → `animation-name` 回到 `none`，不留在高亮态。 */
 .qty-flash{ animation: qty-flash 600ms ease-out 1 both; }
 @keyframes qty-flash{
   0%{ color: var(--accent); }
@@ -783,77 +851,94 @@ body[data-touch="true"] kbd.key{ display: none; }
 .action-bar{
   flex: 0 0 var(--h-action);
   height: var(--h-action);
-  /* 实战屏可滚时操作条常驻在底部（docs/02 §2.1：sticky 而不是 fixed，不占第二份空间） */
   position: sticky;
   bottom: 0;
   z-index: 12;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
-  background: var(--panel);
+  padding: 0 14px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  backdrop-filter: blur(8px);
   border-top: 1px solid var(--line);
 }
 .act-group{ display: flex; align-items: center; gap: 8px; }
+.act-group[hidden]{ display: none; }
 .act-group.grow{ flex: 1 1 auto; min-width: 0; }
 
 .act{
   appearance: none; cursor: pointer;
   height: var(--btn-h);
   min-width: var(--btn-min-w);
-  padding: 6px 12px;
+  padding: 6px 13px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
   background: var(--panel2);
   color: var(--fg);
-  transition: transform .12s ease, border-color .12s ease, background .12s ease;
+  transition: border-color .12s ease, background .12s ease, filter .12s ease;
 }
-.act span{ font-size: calc(14px * var(--fs)); font-weight: 600; }
+.act span{ font-size: calc(14px * var(--fs)); font-weight: 700; }
 .act kbd.key{ font-size: 10.5px; }
-.act:hover:not([disabled]){ border-color: var(--muted); }
-.act:active:not([disabled]){ transform: translateY(1px); }
-.act.buy{ background: var(--up); border-color: var(--up); color: var(--hero-ink); }
+.act:hover:not([disabled]){ border-color: var(--muted); background: var(--panel); }
+.act:active:not([disabled]){ filter: brightness(.94); }
+.act.buy{
+  background: linear-gradient(180deg, var(--up), color-mix(in srgb, var(--up) 85%, rgba(0,0,0,.3)));
+  border-color: var(--up);
+  color: var(--hero-ink);
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--up) 65%, transparent);
+}
 .act.buy kbd.key{ border-color: currentColor; }
-.act.sell{ background: var(--down); border-color: var(--down); color: var(--hero-ink); }
+.act.sell{
+  background: linear-gradient(180deg, var(--down), color-mix(in srgb, var(--down) 85%, rgba(0,0,0,.3)));
+  border-color: var(--down);
+  color: var(--hero-ink);
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--down) 65%, transparent);
+}
 .act.sell kbd.key{ border-color: currentColor; }
-.act.end{ background: var(--fg); border-color: var(--fg); color: var(--bg); min-width: 150px; }
-/* 播放中（票 05）：同一个按钮的两态之一，颜色语义用强调色，布局不变 */
+.act.end{
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+  min-width: 150px;
+}
+.act.end:hover:not([disabled]){ opacity: .92; background: var(--fg); }
 .act.on{ background: var(--accent); border-color: var(--accent); color: var(--hero-ink); }
 .act.on kbd.key{ border-color: currentColor; }
 .act.off,
-.act[disabled]{ opacity: .42; border-style: dashed; cursor: not-allowed; }
+.act[disabled]{ opacity: .42; border-style: dashed; cursor: not-allowed; box-shadow: none; }
 .act.off:hover,
 .act[disabled]:hover{ border-color: var(--line); }
-/* 票 06：`.act` 是 `display:flex`，UA 的 `[hidden]` 会被盖掉 —— 整条移除要自己兜 */
 .act[hidden]{ display: none; }
-/* 票 06：开空/平空与买/卖之间一道分隔（视觉上分开「平仓方向」与「开仓方向」） */
 .act-sep{
-  width: 1px; align-self: stretch; margin: 6px 2px;
+  width: 1px; align-self: stretch; margin: 8px 2px;
   background: var(--line);
 }
 .act-sep[hidden]{ display: none; }
-/* 票 06：能开空的局里这两键是正常实心（不是灰、不是虚线），只是区别于买红/卖绿 */
 .act.short, .act.cover{ background: var(--panel2); border-color: var(--line); }
 .act.short kbd.key, .act.cover kbd.key{ border-color: currentColor; }
 
-.speed{ display: flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; height: 32px; }
+.speed{ display: flex; border: 1px solid var(--line); background: var(--panel2); border-radius: var(--r-ctl); overflow: hidden; height: 34px; }
 .speed button{
   appearance: none; border: 0; background: transparent; color: var(--muted); cursor: pointer;
   font-size: calc(12.5px * var(--fs));
   padding: 0 12px;
 }
-.speed button.on{ background: var(--panel2); color: var(--fg); font-weight: 600; }
+.speed button.on{
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 700;
+}
 
 /* ── 5. 结算 ───────────────────────────────────────────────────────────── */
 
 .result-body{
   display: grid;
-  grid-template-columns: 348px minmax(0, 1fr);
+  grid-template-columns: 356px minmax(0, 1fr);
   gap: 16px;
-  padding: 16px 20px 20px;
+  padding: 18px 22px 24px;
   width: 100%;
-  max-width: 1560px;
+  max-width: 1480px;
   margin: 0 auto;
   flex: 1 1 auto;
   min-height: 0;
@@ -863,14 +948,15 @@ body[data-touch="true"] kbd.key{ display: none; }
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
-  padding: 18px;
+  box-shadow: var(--shadow-soft);
+  padding: 20px;
 }
 .score-card .k{ font-size: var(--fs-sub); color: var(--muted); }
 .score-card .big{
   font-size: calc(var(--fs-big) * var(--fs));
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -.01em;
-  margin: 4px 0 2px;
+  margin: 6px 0 2px;
   white-space: nowrap;
 }
 .score-card .big.is-empty{
@@ -881,22 +967,20 @@ body[data-touch="true"] kbd.key{ display: none; }
 .score-metrics{
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px 14px;
-  margin-top: 14px;
-  padding-top: 12px;
+  gap: 14px 16px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 .score-metrics .k{ font-size: 11.5px; color: var(--muted); }
-.score-metrics .v{ font-size: calc(17px * var(--fs)); font-weight: 600; white-space: nowrap; }
-.score-card .link{ margin-top: 14px; font-size: calc(12.5px * var(--fs)); }
+.score-metrics .v{ font-size: calc(17px * var(--fs)); font-weight: 700; white-space: nowrap; }
+.score-card .link{ margin-top: 16px; font-size: calc(12.5px * var(--fs)); }
 
-.full-stats{ margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.full-stats{ margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .full-stats[hidden]{ display: none; }
 .fs-row{ display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: calc(12.5px * var(--fs)); }
 .fs-row span{ color: var(--muted); }
-/* 14 项展开后可能比左卡高：让它自己滚，别把底部三按钮挤出屏（docs/02 §5） */
 #settle-full{ max-height: 46vh; overflow: auto; }
-/* 数字右对齐、等宽：一列金额/百分比竖着看要能对上（票 09 的结算屏） */
 #settle-full .fs-row b{ font-variant-numeric: tabular-nums; text-align: right; }
 .fs-note{ color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 
@@ -908,12 +992,12 @@ body[data-touch="true"] kbd.key{ display: none; }
   grid-template-columns: 82px 64px 90px minmax(0, 1fr) 84px;
   gap: 12px;
   align-items: center;
-  padding: 9px 16px;
+  padding: 10px 18px;
   font-size: calc(13px * var(--fs));
 }
 .trade-head{
   font-size: 11.5px; color: var(--muted); letter-spacing: .04em;
-  background: var(--panel2); border-bottom: 1px solid var(--line); padding: 7px 16px;
+  background: var(--panel2); border-bottom: 1px solid var(--line); padding: 8px 18px;
 }
 .trade-head span:nth-child(3), .trade-head span:last-child{ text-align: right; }
 .trade-list{ min-height: 120px; flex: 1 1 auto; overflow: auto; display: flex; flex-direction: column; }
@@ -921,57 +1005,69 @@ body[data-touch="true"] kbd.key{ display: none; }
 .trade-row{
   width: 100%; appearance: none; border: 0; border-bottom: 1px solid var(--line);
   background: transparent; cursor: pointer; text-align: left;
+  transition: background .12s ease;
 }
 .trade-row:last-child{ border-bottom: 0; }
 .trade-row:hover{ background: var(--panel2); }
 .trade-row .num:nth-child(3), .trade-row .num:last-child{ text-align: right; }
 .trade-row .dim:nth-child(4){ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag{ display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 6px; font-weight: 600; width: fit-content; }
+.tag{ display: inline-block; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; font-weight: 700; width: fit-content; }
 .tag.b{ background: color-mix(in srgb, var(--up) 14%, transparent); color: var(--up); }
 .tag.s{ background: color-mix(in srgb, var(--down) 14%, transparent); color: var(--down); }
 
-.actions-row{ display: flex; gap: 10px; flex-wrap: wrap; }
+.actions-row{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .btn-primary{
   appearance: none; border: 0; cursor: pointer;
   background: var(--accent); color: var(--accent-ink);
-  font-size: calc(14px * var(--fs)); font-weight: 600;
-  padding: 10px 18px; border-radius: var(--r-ctl);
+  font-size: calc(14px * var(--fs)); font-weight: 700;
+  padding: 10px 20px; border-radius: var(--r-ctl);
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--accent) 60%, transparent);
+  transition: filter .14s ease;
 }
-.btn-primary[disabled]{ opacity: .5; cursor: not-allowed; }
+.btn-primary:hover:not([disabled]){ filter: brightness(1.06); }
+.btn-primary:active:not([disabled]){ filter: brightness(.94); }
+.btn-primary[disabled]{ opacity: .5; cursor: not-allowed; box-shadow: none; }
 .btn-quiet{
   appearance: none; cursor: pointer;
-  border: 1px solid var(--line); background: transparent; color: var(--fg);
+  border: 1px solid var(--line); background: var(--panel); color: var(--fg);
   font-size: calc(14px * var(--fs));
   padding: 10px 18px; border-radius: var(--r-ctl);
+  transition: border-color .14s ease, background .14s ease;
 }
-.btn-quiet.small{ font-size: calc(12.5px * var(--fs)); padding: 6px 12px; }
-.btn-quiet[disabled]{ opacity: .5; cursor: not-allowed; }
+.btn-quiet:hover:not([disabled]){ border-color: var(--muted); background: var(--panel2); }
+.btn-quiet.small{ font-size: calc(12.5px * var(--fs)); padding: 6px 13px; }
+.btn-quiet[disabled]{ opacity: .45; cursor: not-allowed; }
 
 /* ── 6. 设置 ───────────────────────────────────────────────────────────── */
 
 .settings-tabs{
   flex: 0 0 auto;
-  display: flex; gap: 4px;
-  padding: 10px 20px 0;
+  display: flex; gap: 6px;
+  padding: 10px 22px 0;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.settings-tabs::-webkit-scrollbar{ display: none; }
 .settings-tabs button{
   appearance: none; border: 1px solid transparent; border-bottom: 0; background: transparent;
   cursor: pointer;
   font-size: calc(13.5px * var(--fs));
   color: var(--muted);
-  padding: 8px 14px;
+  padding: 9px 16px;
+  white-space: nowrap;
   border-radius: var(--r-ctl) var(--r-ctl) 0 0;
+  transition: color .12s ease, background .12s ease;
 }
 .settings-tabs button:hover{ color: var(--fg); }
 .settings-tabs button[aria-selected="true"]{
-  color: var(--fg); font-weight: 600;
-  background: var(--panel2);
+  color: var(--accent); font-weight: 700;
+  background: var(--bg);
   border-color: var(--line);
   margin-bottom: -1px;
 }
-.settings-body{ padding: 16px 20px 24px; width: 100%; max-width: 1560px; }
+.settings-body{ padding: 18px 22px 28px; width: 100%; max-width: 1480px; margin: 0 auto; }
 .set-pane{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -983,12 +1079,13 @@ body[data-touch="true"] kbd.key{ display: none; }
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
-  padding: 16px 18px;
+  box-shadow: var(--shadow-soft);
+  padding: 18px 20px;
 }
 .key-grid{
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px 12px;
+  gap: 9px 12px;
   font-size: calc(12.5px * var(--fs));
   color: var(--fg);
 }
@@ -997,24 +1094,22 @@ body[data-touch="true"] kbd.key{ display: none; }
 code{
   font-family: var(--num);
   font-size: 11.5px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: var(--panel2);
   border: 1px solid var(--line);
 }
 .set-card h4{
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   font-size: var(--fs-sub);
-  letter-spacing: .08em;
+  letter-spacing: .06em;
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 600;
 }
-/* 关于页的品牌位（票 15）：72px，两套主题同一份尺寸（图是 144 的 2x）。
-   上下留白都吃现成的：h4 的 8px 下边距 + 下面那行 .set-row 的 8px 内边距，不新增间距。 */
 .about-logo{ display: block; width: 72px; height: 72px; }
 .set-row{
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 8px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--line);
   font-size: calc(13.5px * var(--fs));
 }
@@ -1022,15 +1117,14 @@ code{
 .set-row .v{ color: var(--muted); font-size: calc(12.5px * var(--fs)); text-align: right; }
 .set-row .v.num{ color: var(--fg); }
 .row-actions{ display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.set-note{ margin: 12px 0 0; font-size: var(--fs-sub); color: var(--muted); line-height: 1.6; }
+.set-note{ margin: 12px 0 0; font-size: var(--fs-sub); color: var(--muted); line-height: 1.65; }
 
-/* 设置行的可编辑控件（票 12）：数字框与标签活在普通面板上，照样只吃 token */
 label.set-row{ cursor: default; }
 .set-row .ctl{ display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
 .set-row .ctl .unit{ color: var(--muted); font-size: calc(11.5px * var(--fs)); white-space: nowrap; }
 .set-row input.v{
   width: 118px;
-  padding: 5px 8px;
+  padding: 6px 10px;
   text-align: right;
   font-family: var(--num);
   font-size: calc(12.5px * var(--fs));
@@ -1054,19 +1148,17 @@ label.set-row{ cursor: default; }
 .state{
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   max-width: 560px;
-  padding: 18px 22px;
+  padding: 20px 24px;
   background: var(--panel);
   border: 1px dashed var(--line);
   border-radius: var(--r-card);
   text-align: center;
 }
 .state[hidden]{ display: none; }
-/* 首页空态的品牌位（票 15）：64px（图是 128 的 2x）。这块节点首页与结算页共用，
-   只有落进首页那个 slot（`archive`）时才显示 —— 结算页的「无成交」不长出鼠来。 */
 .state-logo{ display: none; width: 64px; height: 64px; }
 .state-slot[data-slot="archive"] .state-logo{ display: block; }
 .state-text{ margin: 0; color: var(--muted); font-size: calc(13px * var(--fs)); }
-.state-title{ margin: 0; font-size: calc(15px * var(--fs)); font-weight: 600; }
+.state-title{ margin: 0; font-size: calc(15px * var(--fs)); font-weight: 700; }
 .state-hint{ margin: 0; font-size: var(--fs-sub); color: var(--muted); }
 .state-error{ border-color: var(--up); }
 .spinner{
@@ -1081,7 +1173,7 @@ label.set-row{ cursor: default; }
   z-index: 80;
   display: flex; align-items: center; gap: 12px;
   max-width: min(760px, 86vw);
-  padding: 10px 16px;
+  padding: 10px 18px;
   background: var(--fg);
   color: var(--bg);
   border-radius: var(--r-ctl);
@@ -1089,12 +1181,22 @@ label.set-row{ cursor: default; }
   font-size: calc(13px * var(--fs));
   cursor: pointer;
 }
+body[data-screen="live"] .toast{
+  bottom: calc(var(--h-action) + 18px);
+}
+body[data-screen="settle"] .toast{
+  bottom: 96px;
+}
+body:has([data-id="draw.snackbar"]:not([hidden])) .toast{
+  bottom: calc(var(--h-action) + 84px);
+}
 .toast[hidden]{ display: none; }
 .toast-x{ opacity: .6; }
+[data-id="app.toast"]{ pointer-events: none; }
 
 .tw-panel{
   position: fixed; right: 16px; bottom: 16px; z-index: 70;
-  width: 288px;
+  width: 292px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
@@ -1104,22 +1206,24 @@ label.set-row{ cursor: default; }
 .tw-panel[hidden]{ display: none; }
 .tw-head{
   display: flex; align-items: center; justify-content: space-between;
-  padding: 9px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  font-weight: 600;
+  font-weight: 700;
   font-size: calc(13px * var(--fs));
 }
 .tw-x{
   appearance: none; border: 0; background: transparent; cursor: pointer;
-  color: var(--muted); font-size: 16px; line-height: 1; padding: 2px 4px;
+  color: var(--muted); font-size: 17px; line-height: 1; padding: 4px 8px;
+  border-radius: var(--r-ctl);
 }
-.tw-body{ padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
+.tw-x:hover{ color: var(--fg); background: var(--panel2); }
+.tw-body{ padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
 .tw-row{
   display: grid; grid-template-columns: 62px minmax(0, 1fr) 40px; gap: 8px; align-items: center;
   font-size: var(--fs-sub); color: var(--muted);
 }
 .tw-row input[type="color"]{
-  width: 100%; height: 22px; padding: 0; cursor: pointer;
+  width: 100%; height: 24px; padding: 0; cursor: pointer;
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel2);
 }
 .tw-row input[type="range"]{ width: 100%; accent-color: var(--accent); }
@@ -1129,7 +1233,7 @@ label.set-row{ cursor: default; }
 .drawer,
 .tools-window{
   position: fixed; right: 0; top: 0; bottom: 0; z-index: 60;
-  width: min(520px, 46vw);
+  width: min(540px, 88vw);
   background: var(--panel);
   border-left: 1px solid var(--line);
   box-shadow: var(--shadow);
@@ -1140,20 +1244,19 @@ label.set-row{ cursor: default; }
 .drawer-head{
   display: flex; align-items: center; justify-content: space-between;
   height: var(--h-top);
-  padding: 0 14px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--line);
-  font-weight: 600;
+  font-weight: 700;
 }
 .drawer-body{ flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .drawer-list{ border-bottom: 1px solid var(--line); }
-.drawer-detail{ padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.drawer-detail{ padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
 .dd-row{ display: flex; justify-content: space-between; gap: 12px; font-size: calc(13px * var(--fs)); }
 .dd-row span{ color: var(--muted); }
 .dd-actions{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .dd-actions button[disabled]{ opacity: .5; cursor: not-allowed; }
 .dd-hint{ font-size: calc(12px * var(--fs)); color: var(--muted); margin: 0; min-height: 1em; }
 
-/* 11：存档详情里的 11 列（docs/04 §7）。只读表格，列宽挤一挤也能横向滚 */
 .dd-table-wrap{
   margin-top: 4px; overflow: auto; border: 1px solid var(--line);
   border-radius: var(--r-ctl); background: var(--panel2);
@@ -1161,23 +1264,25 @@ label.set-row{ cursor: default; }
 .dd-table{ border-collapse: collapse; font-size: calc(12px * var(--fs)); white-space: nowrap; }
 .dd-table th,
 .dd-table td{
-  padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--line);
+  padding: 6px 9px; text-align: left; border-bottom: 1px solid var(--line);
 }
 .dd-table th{ color: var(--muted); font-weight: 600; }
 .dd-table tbody tr:last-child td{ border-bottom: 0; }
 .dd-table td{ font-variant-numeric: tabular-nums; }
 
-.tools-tabs{ display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.tools-tabs{ display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .tools-tabs button{
   appearance: none; border: 1px solid var(--line); background: var(--panel2); cursor: pointer;
-  font-size: calc(12.5px * var(--fs)); color: var(--fg); padding: 6px 12px; border-radius: var(--r-ctl);
+  font-size: calc(12.5px * var(--fs)); color: var(--fg); padding: 6px 13px; border-radius: var(--r-ctl);
 }
-.tools-tabs button[aria-selected="true"]{ border-color: var(--accent); color: var(--accent); }
+.tools-tabs button[aria-selected="true"]{
+  border-color: var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); font-weight: 600;
+}
 .tools-tabs button[disabled]{ opacity: .5; cursor: not-allowed; }
 
-/* 13：工具窗内容（三块互斥；表格只读） */
 .tools-body{ flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.tools-pane{ flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; }
+.tools-pane{ flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; }
 .tools-pane[hidden]{ display: none; }
 .tools-empty{
   margin: 0; padding: 14px 12px; text-align: center;
@@ -1193,37 +1298,28 @@ label.set-row{ cursor: default; }
 .tools-table.scroll{ flex: 1 1 auto; min-height: 0; }
 .tools-grid{ width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--num); }
 .tools-grid th, .tools-grid td{
-  padding: 5px 7px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap;
+  padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
 .tools-grid th{ position: sticky; top: 0; background: var(--panel2); color: var(--muted); font-weight: 600; }
 .tools-grid td{ color: var(--fg); }
 .tools-grid th:first-child, .tools-grid td:first-child{ text-align: left; }
 
-/* 弹窗（`docs/02` 决定 15）：宽度按视口收、高度按视口压、内容区自己滚、避让安全区。
-   为什么要收宽度：320px 的卡片装不下三个 104px 的按钮（`confirm.dialog` 的三选一），
-   溢出那一下把「结算」顶到卡片外 —— 用户看到的就是「结算块不在框里」。
-   为什么高度要压：`.modal-card` 原来既没有 `max-height` 也没有 `overflow`，内容一高
-   整个卡片就顶出视口，卡片顶部与底部按钮一起跑到屏幕外。 */
 .modal{
   position: fixed; inset: 0; z-index: 90;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(4,8,16,.45);
-  /* 避让安全区（刘海 / 圆角 / 手势条）：四条都带一个固定下限，env() 为 0 的机器上
-     量到的是 12px 的四向内边距，卡片因此永远离屏幕边 12px 以上。 */
+  background: rgba(4,8,16,.48);
+  backdrop-filter: blur(4px);
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
            max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   box-sizing: border-box;
-  /* 滚动只发生在卡片里的 `.modal-body`：遮罩自己会滚的话，手指划一下就露出桌面 */
   overflow: hidden;
 }
 .modal[hidden]{ display: none; }
 .modal-card{
   width: min(92vw, 420px);
   max-width: 100%;
-  max-height: 84vh;                       /* 老引擎没有 dvh 时的退路 */
+  max-height: 84vh;
   max-height: 84dvh;
-  /* 卡片比可视区高时从顶部开始排：flex 居中在溢出时会连顶部一起裁掉（`margin:auto`
-     在空间够时照样居中，不够时退化成 0） */
   margin: auto;
   box-sizing: border-box;
   display: flex; flex-direction: column;
@@ -1231,30 +1327,22 @@ label.set-row{ cursor: default; }
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   box-shadow: var(--shadow);
-  padding: 16px;
+  padding: 18px;
 }
-/* 内容区：多出来的部分是**这里**在滚，按钮在它外面，永远留在卡片底部 */
 .modal-body{
   flex: 1 1 auto; min-height: 0;
   overflow: auto; overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
-.modal-card h3{ margin: 0 0 10px; font-size: calc(15px * var(--fs)); }
+.modal-card h3{ margin: 0 0 10px; font-size: calc(16px * var(--fs)); font-weight: 700; }
 .modal-row{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; font-size: calc(13px * var(--fs)); }
 .modal-row input{
-  width: 140px; padding: 6px 10px; font: inherit;
+  width: 146px; padding: 7px 10px; font: inherit;
   border: 1px solid var(--line); border-radius: var(--r-ctl);
   background: var(--panel2); color: var(--fg);
 }
-.modal-actions{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
-/* 按钮行一律**留在卡片底部**：内容区滚多少都不带动它 */
-.modal-actions{ flex: 0 0 auto; }
-/* `[hidden]` 是 UA 样式（`display:none`），作者写的 `display:flex` 会盖过它 —— 于是
-   `#confirm-generic`（yes/no）与 `#confirm-choices`（三选一）会**同时**画出来：五个按钮
-   挤一个卡片，第一个出界（2026-12-03 实测：结算块落在卡片左边外面 25px）。
-   触屏下三个 104px 的按钮本来就塞不进 320px 的卡片，五个必然更装不下。 */
+.modal-actions{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; flex: 0 0 auto; }
 .modal-card .modal-actions[hidden]{ display: none; }
-/* 07：下单框的「最多可买卖多少」与框内错误（错误就在框里说，不另弹提示） */
 .modal-hint{
   margin: 0 0 10px; color: var(--muted);
   font-size: calc(12px * var(--fs)); font-family: var(--num);
@@ -1265,16 +1353,15 @@ label.set-row{ cursor: default; }
   font-size: calc(12.5px * var(--fs)); line-height: 1.45;
 }
 .modal-error:empty{ display: none; }
-/* 10：下单框里的四档仓位（1/4 · 1/2 · 3/4 · 全）与「为什么算不出来」那一行。
-   两行都**先把位置占住**（`min-height`）：预估是异步算回来的，文本一出现就把下面
-   的数量/价格/按钮顶下去 —— 手指已经按下去的那一下就会落空（实测：到期点买马上点取消，
-   框关不掉，四秒超时）。占位之后框的高度从头到尾一样。 */
 .order-gears{ display: flex; gap: 6px; margin: 0 0 10px; }
-.order-gears button{ flex: 1 1 0; min-height: 30px; padding: 6px 4px; }
+.order-gears button{ flex: 1 1 0; min-height: 32px; padding: 6px 4px; }
 .order-gears button b{
-  margin-left: 3px; font-size: calc(10.5px * var(--fs)); font-weight: 600; opacity: .45;
+  margin-left: 3px; font-size: calc(10.5px * var(--fs)); font-weight: 600; opacity: .5;
 }
-.order-gears button.on{ background: var(--panel2); color: var(--fg); font-weight: 600; }
+.order-gears button.on{
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel2));
+  border-color: var(--accent); color: var(--accent); font-weight: 700;
+}
 .order-gears button[disabled]{ opacity: .45; cursor: not-allowed; }
 .order-estimate{
   margin: 0 0 8px; min-height: 1.45em; color: var(--muted);
@@ -1288,7 +1375,6 @@ label.set-row{ cursor: default; }
 
 .note-bubble{
   position: fixed; z-index: 85; width: 188px;
-  /* 15：气泡也是弹窗 —— 高度按视口压、内容区自己滚、面板上不许溢出 */
   max-width: min(92vw, 420px);
   max-height: 84vh;
   max-height: 84dvh;
@@ -1301,8 +1387,6 @@ label.set-row{ cursor: default; }
   border-radius: var(--r-mark);
   box-shadow: var(--shadow);
 }
-/* 编辑态要多装两个 104px 的按钮（保存 / 取消）：188px 装不下，按钮会跑到气泡外
-   （2026-12-03 实测：保存按钮整个落在气泡右边外 39px）。看的态仍是 188px。 */
 .note-bubble[data-editing="1"]{ width: min(92vw, 264px); }
 .note-bubble[hidden]{ display: none; }
 .note-bubble .note-text{
@@ -1313,30 +1397,39 @@ label.set-row{ cursor: default; }
 .note-bubble textarea[hidden]{ display: none; }
 .note-bubble .modal-actions{ margin-top: 4px; flex: 0 0 auto; }
 .note-bubble textarea{
-  width: 100%; min-height: 54px; resize: vertical; font: inherit; font-size: 12.5px;
-  padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  width: 100%; min-height: 58px; resize: vertical; font: inherit; font-size: 12.5px;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-ctl);
   background: var(--panel2); color: var(--fg);
 }
-/* 票 10：结算屏「导出 CSV」旁边那行落盘路径（太长就省略号，不挤按钮） */
 .settle-csv-path{
   margin-left: 10px; font-size: calc(12px * var(--fs));
   max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* ── 8. 平板预留：只放大触控目标，不另写布局（docs/02 §12）────────────── */
+/* ── 8. 平板触控与响应式收口（adr/0018 + adr/0028）──────────────────────── */
+
+@media (max-width: 1080px){
+  .live-top{
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    gap: 6px 12px;
+  }
+  .quote-row{ flex: 1 1 100%; flex-wrap: wrap; gap: 6px 12px; overflow: visible; }
+  .progress{ margin-left: 0; min-width: 120px; }
+  .acct{ margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px 10px; }
+  .result-body{ grid-template-columns: 1fr; }
+  .stat-row{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 body[data-touch="true"] .act{ min-height: 68px; min-width: 104px; }
-/* 触屏尺寸要覆盖操作条之外的按钮：速度三连（`.speed button`，否则只有 41×30）与弹层里的
-   主/次按钮（下单框 `order.submit` 曾只有 64×43）。判据见 `docs/02` §2 与 `docs/00` §6。 */
 body[data-touch="true"] .speed{ height: 68px; }
 body[data-touch="true"] .speed button{ min-height: 68px; min-width: 104px; font-size: 16px; }
 body[data-touch="true"] .modal-actions button{ min-height: 68px; min-width: 104px; font-size: 16px; }
 body[data-touch="true"] .order-gears button{ min-height: 64px; font-size: 16px; }
-/* 触屏下操作条放不下就横向滚，不要把按钮压扁 */
-body[data-touch="true"] .action-bar{ overflow-x: auto; }
+body[data-touch="true"] .action-bar{ overflow-x: auto; padding-right: 14px; }
 body[data-touch="true"] .act span{ font-size: 16px; }
 body[data-touch="true"] .topbar{ height: 56px; flex-basis: 56px; }
-body[data-touch="true"] .chart-toolbar{ height: 44px; flex-basis: 44px; }
+body[data-touch="true"] .chart-toolbar{ height: 48px; flex-basis: 48px; }
 body[data-touch="true"] .action-bar{ height: 84px; flex-basis: 84px; }
 body[data-touch="true"]{ font-size: calc(15px * var(--fs)); }
 
@@ -1344,28 +1437,29 @@ body[data-touch="true"]{ font-size: calc(15px * var(--fs)); }
   *{ transition: none !important; animation: none !important; }
 }
 
-/* ══════════════════════════════════════════════════════════════════════════
-   P2 · 平板触屏层（`adr/0018` / `docs/02` §7.6）
-   命中口径：`docs/02` §2「触控命中 ≥48px」。做法是**把盒子抬到 48（视觉尺寸尽量不动）**，
-   不是重做布局；清空 `analysis/tablet_allowlist.json` 是这一批的机械判据（`docs/05` §12.5）。
-   ══════════════════════════════════════════════════════════════════════════ */
-
-/* ── 工具轨（48 宽，6 个 48×48，间距 8）──────────────────────────────── */
+/* ── 工具轨（48px+ 触控按钮，不遮 K 线）────────────────────────────────── */
 .draw-rail{
   position: absolute; left: 0; top: 0; bottom: 0; width: 48px; z-index: 9;
-  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0;
   background: var(--panel); border-right: 1px solid var(--line);
+  overflow-y: auto; scrollbar-width: none;
 }
+.draw-rail::-webkit-scrollbar{ display: none; }
 .draw-rail[hidden]{ display: none; }
 .draw-rail button{
-  width: 48px; height: 48px; padding: 0; appearance: none; cursor: pointer;
-  border: 1px solid transparent; border-radius: 10px; background: transparent;
+  width: 48px; height: 48px; flex: 0 0 48px; padding: 0; appearance: none; cursor: pointer;
+  border: 1px solid transparent; border-radius: var(--r-ctl); background: transparent;
   color: var(--muted); display: flex; align-items: center; justify-content: center;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
 }
 .draw-rail button svg{ width: 20px; height: 20px; }
-.draw-rail button:hover{ color: var(--fg); }
-.draw-rail button.on{ color: var(--accent); border-color: var(--accent); background: var(--panel2); }
-/* 工具轨在场时图表让出 48（不遮 K 线，`adr/0018` 决定 1） */
+.draw-rail button:hover{ color: var(--fg); background: var(--panel2); }
+.draw-rail button.on{
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 body[data-rail="on"] .live-main .chart-wrap{ margin-left: 48px; }
 
 /* ── 覆盖层与准星 ────────────────────────────────────────────────────── */
@@ -1379,77 +1473,84 @@ body[data-touch="true"] .chart-wrap{ touch-action: none; }
 .chart-crosshair[data-snap="1"] .ch-v{ border-left: 1px solid var(--accent); }
 .chart-crosshair .ch-price,
 .chart-crosshair .ch-idx{
-  position: absolute; padding: 1px 5px; border-radius: 4px; white-space: nowrap;
+  position: absolute; padding: 2px 6px; border-radius: 5px; white-space: nowrap;
   background: var(--panel); border: 1px solid var(--line); color: var(--fg);
-  font-family: var(--num); font-size: 11px;
+  font-family: var(--num); font-size: 11px; font-weight: 600;
+  box-shadow: var(--shadow-soft);
 }
-.chart-crosshair[data-snap="1"] .ch-price{ border-color: var(--accent); color: var(--accent); }
-/* 贴顶时读数翻到准星下方，别顶到绘图区外面去（P2：手指压在上沿那条 56dp 带里就会贴边） */
+.chart-crosshair[data-snap="1"] .ch-price{
+  border-color: var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
 .chart-crosshair .ch-price[data-flip="1"]{ transform: translateY(22px); }
 
-/* ── 误画兜底 snackbar（4 s）与选中浮动条 ───────────────────────────── */
+/* ── 误画兜底 snackbar 与选中浮动条 ───────────────────────────────────── */
 .draw-snackbar{
   position: fixed; left: 50%; transform: translateX(-50%);
   bottom: calc(var(--h-action) + 14px); z-index: 30;
-  display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: var(--panel); border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: var(--shadow); font-size: calc(13px * var(--fs));
+  border-radius: var(--r-ctl); box-shadow: var(--shadow); font-size: calc(13px * var(--fs));
 }
 .draw-snackbar[hidden]{ display: none; }
 .draw-snackbar button{ min-height: 48px; min-width: 96px; }
 .draw-selbar{
-  position: absolute; z-index: 11; display: flex; gap: 6px; padding: 4px;
-  background: var(--panel); border: 1px solid var(--line);
-  border-radius: 10px; box-shadow: var(--shadow);
+  position: absolute; z-index: 11; display: flex; gap: 6px; padding: 5px;
+  background: color-mix(in srgb, var(--panel) 95%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl); box-shadow: var(--shadow);
 }
 .draw-selbar[hidden]{ display: none; }
-.draw-selbar button{ min-height: 48px; min-width: 96px; }
+.draw-selbar button{
+  min-height: 48px; min-width: 96px;
+  appearance: none; border: 1px solid var(--line); background: var(--panel2);
+  color: var(--fg); border-radius: calc(var(--r-ctl) - 2px); font-weight: 600; cursor: pointer;
+}
+.draw-selbar [data-id="draw.sel.delete"]{
+  color: var(--up);
+  border-color: color-mix(in srgb, var(--up) 35%, var(--line));
+}
 
-/* ── 命中 ≥48 的存量清账（棘轮清零的那一批）──────────────────────────
-   一律「抬盒子」：字号、视觉尺寸、间距不变，只是可点区域变大。 */
-body[data-touch="true"] .chart-toolbar{ height: 48px; flex-basis: 48px; }
+/* ── 触控命中 ≥48 全域保障 ─────────────────────────────────────────────── */
 body[data-touch="true"] .periods button,
 body[data-touch="true"] .ind-chips button,
-body[data-touch="true"] .zoombar button{ min-height: 48px; min-width: 48px; }
-body[data-touch="true"] .zoombar{ padding: 0 2px; }
-body[data-touch="true"] .nav-actions .ghost{ min-height: 48px; min-width: 48px; }
-body[data-touch="true"] .acct .ghost{ min-height: 48px; min-width: 48px; }
-body[data-touch="true"] .chip{ min-height: 48px; min-width: 48px; }
-body[data-touch="true"] .chart-hint{ min-height: 48px; align-items: center; }
-body[data-touch="true"] .chart-hint button{ min-height: 48px; min-width: 48px; }
-body[data-touch="true"] .inp{ min-height: 48px; }
-/* 下单框的数量/价格是 `.modal-row input`，没有 `.inp` 类（P2 之前靠 allowlist 记成欠账） */
-body[data-touch="true"] .modal-row input{ min-height: 48px; }
-body[data-touch="true"] .app-toast,
-body[data-touch="true"] [data-id="app.toast"]{ min-height: 48px; }
-/* 提示条是**只读**的一条字：它不该吃掉它盖上来的那一下点击（真机上它正压在操作条上方，
-   探针用 `elementFromPoint` 量命中时会被它判成「按钮被盖住」）。 */
-[data-id="app.toast"]{ pointer-events: none; }
+body[data-touch="true"] .zoombar button,
+body[data-touch="true"] .nav-actions .ghost,
+body[data-touch="true"] .acct .ghost,
+body[data-touch="true"] .chip,
+body[data-touch="true"] .seg-btn,
+body[data-touch="true"] .settings-tabs button,
+body[data-touch="true"] .set-row button,
+body[data-touch="true"] .dd-actions button,
+body[data-touch="true"] .tools-tabs button,
+body[data-touch="true"] .ind-menu button,
+body[data-touch="true"] .overlay-menu button,
+body[data-touch="true"] .tw-x,
+body[data-touch="true"] .chart-hint button,
 body[data-touch="true"] [data-id="settle.stats.toggle"],
 body[data-touch="true"] [data-id="settle.marker.row"],
 body[data-touch="true"] [data-id="home.archive.row"],
 body[data-touch="true"] [data-id="train.advanced"],
-body[data-touch="true"] [data-id="state.error.retry"]{ min-height: 48px; min-width: 48px; }
-/* 操作按钮口径：高 68 / 宽 ≥104（`docs/02` §2 平板列） */
+body[data-touch="true"] [data-id="state.error.retry"]{
+  min-height: 48px;
+  min-width: 48px;
+}
+body[data-touch="true"] .zoombar{ padding: 0 2px; }
+body[data-touch="true"] .chart-hint{ min-height: 48px; align-items: center; }
+body[data-touch="true"] .inp,
+body[data-touch="true"] .modal-row input,
+body[data-touch="true"] .set-row input.v{ min-height: 48px; }
+body[data-touch="true"] .app-toast,
+body[data-touch="true"] [data-id="app.toast"]{ min-height: 48px; }
 body[data-touch="true"] [data-id="train.start"],
 body[data-touch="true"] [data-id="settle.replay"],
 body[data-touch="true"] [data-id="settle.again"],
 body[data-touch="true"] [data-id="settle.csv"]{ min-height: 68px; min-width: 104px; }
-/* 图上买卖点：盒子 48×48（命中垫）、三角仍是 18（`chart.js` 的 `markerBox()` 按同一尺寸摆位） */
 body[data-touch="true"] .marker{ width: 48px; height: 48px; }
-/* 竖屏操作条真的能横向滚：**按钮与速度组不许被压扁**（压扁就会被 `overflow:hidden` 裁掉一枚
-   `1x/2x/4x`），而中间的弹性组照旧可以收缩 —— 1222×764 这种「差 14px」的档位靠它把整条塞满，
-   909 竖屏则真的溢出、真的滚出一屏（`small-run#18` 的判据是 `bar_reachable`，不是「一眼全在」）。 */
 body[data-touch="true"] .action-bar{ flex-wrap: nowrap; padding: 0 6px; gap: 4px; }
-body[data-touch="true"] .action-bar .act,
-body[data-touch="true"] .action-bar .speed,
-body[data-touch="true"] .action-bar .speed button,
-/* 速度组所在的那个弹性组不许收缩：一收缩，组里的 `.speed` 就溢出到「结束并结算」底下
-   （真机竖屏实测：`replay.speed.1` 的中心被 `.act.end` 的 span 盖住，点不着） */
 body[data-touch="true"] .action-bar .act-group.grow{ flex: 0 0 auto; }
 
-/* 触摸下别让系统长按弹「复制/搜索」把 600 ms 长按菜单顶掉（P3a 容器复核：
-   WebView 与 Edge 的 touch-callout 都比 PC 积极）。输入框保持可选中，否则改理由没法选字。 */
 body[data-touch="true"]{ -webkit-touch-callout: none; }
 body[data-touch="true"] .app{ -webkit-user-select: none; user-select: none; }
 body[data-touch="true"] input,

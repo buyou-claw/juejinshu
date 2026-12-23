@@ -739,3 +739,28 @@ def test_remove_is_refused_while_a_round_is_running(root, truth_pack):
         bridge.dispatch(ctx, "data.remove_pack", {"confirm": True})
     assert "空闲" in str(caught.value), caught.value
     assert marker(root) and truth_pack.is_file()
+
+
+def test_dir_bytes_supports_regular_jjspack_file(truth_pack):
+    """`resource_path` 是 `.jjspack` 单文件时（APK 形态），返回文件真实字节而非 0（`adr/0028`）。"""
+    size = provider.dir_bytes(truth_pack)
+    assert size == truth_pack.stat().st_size and size > 0
+
+
+def test_is_stub_falls_back_to_code_object_when_source_stripped(monkeypatch):
+    """Chaquopy 剥离源码导致 `inspect.getsource` 抛 `OSError` 时，真函数不应被误判成桩（`adr/0028`）。"""
+    from juejinshu.domain import archive, not_implemented
+
+    def real_fn():
+        return 42
+
+    def stub_fn():
+        raise not_implemented("test")
+
+    def boom(_fn):
+        raise OSError("could not get source code")
+
+    monkeypatch.setattr(provider.inspect, "getsource", boom)
+    assert provider._is_stub(real_fn) is False
+    assert provider._is_stub(archive.export_pack) is False
+    assert provider._is_stub(stub_fn) is True

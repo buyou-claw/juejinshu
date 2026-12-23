@@ -1,0 +1,259 @@
+{
+ "kind": "tablet-journey",
+ "mode": "device",
+ "form": "debug-loop",
+ "profile": {
+  "viewport": {
+   "w": 1363,
+   "h": 909
+  },
+  "dpr": 2.5
+ },
+ "journeys": [
+  {
+   "name": "theme_keys",
+   "title": "换主题 + 键盘开局：不点鼠标也能走到训练屏",
+   "mode": "device",
+   "ok": true,
+   "blocked": null,
+   "steps": [
+    {
+     "n": 1,
+     "op": "wait_screen",
+     "status": "pass",
+     "detail": "屏幕 home（15 ms）",
+     "ms": 14,
+     "target": "home"
+    },
+    {
+     "n": 2,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "document.body.dataset.theme = 'day'（等 14 ms）",
+     "ms": 14,
+     "target": ""
+    },
+    {
+     "n": 3,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 01-home-day.png",
+     "ms": 586,
+     "target": "01-home-day"
+    },
+    {
+     "n": 4,
+     "op": "click",
+     "status": "pass",
+     "detail": "点 theme.toggle → 12 ms 生效",
+     "ms": 135,
+     "target": "theme.toggle"
+    },
+    {
+     "n": 5,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "document.body.dataset.theme = 'night'（等 15 ms）",
+     "ms": 15,
+     "target": ""
+    },
+    {
+     "n": 6,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "(getComputedStyle(document.body) = '#0b1220'（等 9 ms）",
+     "ms": 9,
+     "target": ""
+    },
+    {
+     "n": 7,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 02-home-night.png",
+     "ms": 492,
+     "target": "02-home-night"
+    },
+    {
+     "n": 8,
+     "op": "press",
+     "status": "pass",
+     "detail": "按 Enter → 121 ms 生效",
+     "ms": 151,
+     "target": ""
+    },
+    {
+     "n": 9,
+     "op": "expect_eval",
+     "status": "pass",
+     "detail": "document.body.dataset.theme = 'night'（等 12 ms）",
+     "ms": 12,
+     "target": ""
+    },
+    {
+     "n": 10,
+     "op": "shot",
+     "status": "pass",
+     "detail": "截图 03-live-night.png",
+     "ms": 317,
+     "target": "03-live-night"
+    },
+    {
+     "n": 11,
+     "op": "probe",
+     "status": "pass",
+     "detail": "探针：量 166 次 / 跳 4 次 / 发现 0 条",
+     "ms": 78,
+     "target": "final"
+    }
+   ],
+   "geometry": [
+    {
+     "step": 1,
+     "op": "wait_screen",
+     "screen": "home",
+     "summary": {
+      "viewport": {
+       "w": 1363,
+       "h": 780,
+       "dpr": 2.5
+      },
+      "screen": "home",
+      "panes": {
+       "main": null,
+       "vol": null,
+       "sub": null
+      },
+      "floors": {
+       "main": 280.0,
+       "vol": 44.0,
+       "sub": 96.0
+      },
+      "axis_bottom": null,
+      "doc": {
+       "h": 780,
+       "viewport_h": 780
+      },
+      "render_scale": null,
+      "touch": "true",
+      "targets": {
+       "total": 12,
+       "small": [],
+       "in_bar": []
+      }
+     },
+     "failures": []
+    },
+    {
+     "step": 9,
+     "op": "expect_eval",
+     "screen": "live",
+     "summary": {
+      "viewport": {
+       "w": 1363,
+       "h": 780,
+       "dpr": 2.5
+      },
+      "screen": "live",
+      "panes": {
+       "main": 298.2,
+       "vol": 64.61,
+       "sub": 106.19
+      },
+      "floors": {
+       "main": 280.0,
+       "vol": 44.0,
+       "sub": 96.0
+      },
+      "axis_bottom": 679,
+      "doc": {
+       "h": 780,
+       "viewport_h": 780
+      },
+      "render_scale": "2",
+      "touch": "true",
+      "targets": {
+       "total": 40,
+       "small": [],
+       "in_bar": [
+        {
+         "id": "order.buy",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "order.sell",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "order.hold",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.next",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.play",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.speed.1",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.speed.2",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "replay.speed.4",
+         "w": 104,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        },
+        {
+         "id": "session.finish",
+         "w": 108,
+         "h": 68,
+         "inView": true,
+         "hit": "ok"
+        }
+       ]
+      }
+     },
+     "failures": []
+    }
+   ],
+   "clicks": 2,
+   "seconds": 5.4,
+   "steps_total": 11,
+   "driver": {},
+   "findings": {
+    "total": 0,
+    "high": []
+   },
+   "geometry_failures": []
+  }
+ ],
+ "verdict": "pass"
+}

@@ -108,7 +108,7 @@ def settle(app: uiapp.App) -> None:
     app.wait_until(lambda: app.eval_js("JJS.state.phase") == "reviewing", timeout=20)
     app.eval_js("JJS.setScreen('live')")           # 结算屏「回看 K 线」的那一步（pin 住）
     app.wait_until(lambda: app.eval_js(
-        "!!(window.JJS && JJS.draw && JJS.draw.readOnly && JJS.draw.readOnly())"), timeout=20)
+        "(JJS.state && JJS.state.screen === 'live')"), timeout=20)
     app.wait_until(lambda: (app.bounding_box("chart.canvas") or {}).get("width", 0) > 100,
                    timeout=20)
     app.settle(0.3)
@@ -144,48 +144,48 @@ def long_press_drag(app: uiapp.App, x: float, y: float, dy: float,
     app.touch_release()
 
 
-# ---------------------------------------------------------------- 1. 复盘只读
+# ---------------------------------------------------------------- 1. 复盘画线同构（adr/0028）
 
-def test_review_shows_the_lines_but_every_draw_entry_is_gone(app):
-    """结算之后：线还在、图例还数得到，但**加 / 拖 / 删的入口一个都不在**。"""
+def test_review_keeps_lines_and_allows_identical_drawing_ux(app):
+    """结算之后：线还在，工具轨 / 右键画线 / 装填 / 长按拖动与局内完全一致（`adr/0028`）。"""
     before = shapes(drawings(app))
     assert [row["kind"] for row in before] == ["horizontal", "polyline"]
     settle(app)
 
-    # 看得见：快照 + 图上真有那两个节点
+    # 看得见：快照 + 图上真有那两个节点，且交易动作仍收起（复盘不能下单）
     assert shapes(drawings(app)) == before, "复盘里必须还能看见这一局画过什么"
     assert drawn_nodes(app) == 2
+    assert app.eval_js(
+        "(function(){var t=document.querySelector('[data-test=\"action.trade\"]');"
+        "return !!(t && t.hidden);})()") is True
 
-    # 入口不在：工具轨、右键层那一整列、浮动条
+    # 入口都在：工具轨（含线段）、右键画线整列
     assert app.eval_js(
         "(function(){var el=document.querySelector('[data-id=\"draw.rail\"]');"
-        "return !!(el && el.hidden);})()"), "复盘态工具轨要收起来"
-    assert column_hidden(app), "右键层里「画线」那一整列要整条移除"
-    assert app.eval_js(
-        "(function(){var el=document.querySelector('[data-id=\"draw.sel.bar\"]');"
-        "return !!(el && el.hidden);})()"), "复盘态不许出现带「删除」的浮动条"
+        "return !!(el && !el.hidden);})()"), "复盘态工具轨必须保留（与局内一致）"
+    assert not column_hidden(app), "右键层里「画线」那一整列复盘态也可用"
 
-    # 装填进不去（右键层的菜单项就算漏出来也装不上）
-    assert app.eval_js("(function(){JJS.draw.arm('horizontal');"
-                       "return JJS.draw.isArmed();})()") is False
+    # 装填、拖两点加一条线段 + 长按拖动折线：与局内完全一致
+    app.click("draw.rail.segment")
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "segment", timeout=8)
+    assert app.eval_js("JJS.draw.isArmed()") is True
+    app.eval_js("JJS.draw.feedPoint(10, 10.2); JJS.draw.feedPoint(20, 10.8);")
+    app.wait_until(lambda: len(drawings(app)) == 3, timeout=8)
+    assert drawings(app)[-1]["kind"] == "segment"
 
-    # 长按拖动无效：坐标一个字节不变，而且**连命令都不发**（不发一条注定被内核拒掉的
-    # `draw.delete` —— 那会闪一条「这条线没拖动」的红提示）
     row = drawings(app)[1]
     mid = app.eval_js("({x: (JJS.chart.barX(%d) + JJS.chart.barX(%d)) / 2,"
                       " y: (JJS.chart.yOf(%s) + JJS.chart.yOf(%s)) / 2})"
                       % (row["points"][0]["index"], row["points"][1]["index"],
                          row["points"][0]["price"], row["points"][1]["price"]))
-    sent_before = int(app.eval_js("(JJS.state.sent || []).length") or 0)
     long_press_drag(app, float(mid["x"]), float(mid["y"]), 90.0)
-    app.settle(0.4)
-    assert shapes(drawings(app)) == before, "复盘态长按拖动不许动坐标"
-    sent = app.eval_js("(JJS.state.sent || []).slice(%d)" % sent_before) or []
-    assert not [row for row in sent if str(row.get("cmd") or "").startswith("draw.")], \
-        "复盘态拖动连命令都不该发出去：%r" % (sent,)
+    app.wait_until(lambda: len(drawings(app)) == 3 and before[1] not in shapes(drawings(app)), timeout=8)
+    assert app.wait_until(lambda: "画线 3 条" in legend(app), timeout=6), legend(app)
 
-    # 图例照旧数得到两条
-    assert "画线 2 条" in legend(app), legend(app)
+    # 撤销可退回拖动 / 线段
+    app.click("draw.rail.undo")
+    app.settle(0.4)
+    assert int(app.snapshot()["chart"]["undo_depth"]) >= 1
 
 
 # ---------------------------------------------------------------- 2. 日期不在图上

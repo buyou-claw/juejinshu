@@ -98,6 +98,11 @@ _MISSING_LOCK = threading.Lock()
 
 # 解码提速：`array` 的 4 字节码位（小端 f32 / u32 与载荷一致）。
 # 造 `Bar` 用 `tuple.__new__`（= `NamedTuple._make` 的内核，省掉长度自检）。
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - Android / 无 numpy 环境走纯 Python 兜底
+    _np = None
+
 _ARRAYS_OK = array("I").itemsize == 4 and array("f").itemsize == 4
 _BAR_NEW = partial(tuple.__new__, Bar)
 
@@ -138,8 +143,49 @@ def _ones(count: int) -> array:
     return array("i", [1]) * count
 
 
+def _adjust_vectors(dates, opens, highs, lows, closes, pre_closes,
+                    adjust_row: rights_mod.FactorRow):
+    """按日查一次因子并在建 `Bar` 之前按 float64 向量折算，避免构造两遍 30 万个 tuple。"""
+    n = len(dates)
+    faces = array("d", [1.0]) * n
+    pre_faces = array("d", [1.0]) * n
+    day = -1
+    face = 1.0
+    pre_face = 1.0
+    scaled = False
+    for idx in range(n):
+        d = dates[idx]
+        if d != day:
+            day = d
+            face = adjust_row.factor(d)
+            if face != 1.0:
+                scaled = True
+        faces[idx] = face
+        pre_faces[idx] = pre_face
+        pre_face = face
+    if not scaled:
+        return opens, highs, lows, closes, pre_closes
+    if _np is not None:
+        f = _np.asarray(faces, dtype=_np.float64)
+        pf = _np.asarray(pre_faces, dtype=_np.float64)
+        opens_o = (_np.asarray(opens, dtype=_np.float64) * f).tolist()
+        highs_o = (_np.asarray(highs, dtype=_np.float64) * f).tolist()
+        lows_o = (_np.asarray(lows, dtype=_np.float64) * f).tolist()
+        closes_o = (_np.asarray(closes, dtype=_np.float64) * f).tolist()
+        pc = _np.asarray(pre_closes, dtype=_np.float64)
+        pre_o = _np.where((pc != 0.0) & (pf != 1.0), pc * pf, pc).tolist()
+        return opens_o, highs_o, lows_o, closes_o, pre_o
+    opens_o = [o * f for o, f in zip(opens, faces)]
+    highs_o = [h * f for h, f in zip(highs, faces)]
+    lows_o = [l * f for l, f in zip(lows, faces)]
+    closes_o = [c * f for c, f in zip(closes, faces)]
+    pre_o = [p * pf if (p and pf != 1.0) else p for p, pf in zip(pre_closes, pre_faces)]
+    return opens_o, highs_o, lows_o, closes_o, pre_o
+
+
 def unpack_lib_bars(payload: bytes, lo: int | None = None,
-                    hi: int | None = None) -> list[Bar]:
+                    hi: int | None = None,
+                    adjust_row: rights_mod.FactorRow | None = None) -> list[Bar]:
     """解一份**已解压**的 YF5M 载荷；`lo`/`hi`（YYYYMMDD，含）可只解一段。
 
     索引区与数据区都一次拷成 `array`（C 级、不建几十万个 Python float 对象），
@@ -197,7 +243,12 @@ def unpack_lib_bars(payload: bytes, lo: int | None = None,
     except (struct.error, ValueError):
         return []
 
-    return list(map(_BAR_NEW, zip(dates[first:last], times[first:last],
+    sub_dates = dates[first:last]
+    if adjust_row is not None and adjust_row.events:
+        opens, highs, lows, closes, pre_closes = _adjust_vectors(
+            sub_dates, opens, highs, lows, closes, pre_closes, adjust_row)
+
+    return list(map(_BAR_NEW, zip(sub_dates, times[first:last],
                                   opens, highs, lows, closes, vols,
                                   pre_closes, _ones(count))))
 
@@ -535,8 +586,16 @@ class ResourceLibrary:
             return dict(out)
 
     # -- 取数 ---------------------------------------------------------
+    def _adjust_row(self, code: str) -> rights_mod.FactorRow | None:
+        table = self.factors()
+        if table is None:
+            return None
+        row = table.row(code)
+        return row if (row is not None and row.events) else None
+
     def _decode_file(self, path: Path, lo: int | None = None,
-                     hi: int | None = None) -> list[Bar]:
+                     hi: int | None = None,
+                     adjust_row: rights_mod.FactorRow | None = None) -> list[Bar]:
         try:
             raw = path.read_bytes()
         except OSError:
@@ -545,7 +604,7 @@ class ResourceLibrary:
             payload = zlib.decompress(raw)
         except zlib.error:
             return []
-        return unpack_lib_bars(payload, lo, hi)
+        return unpack_lib_bars(payload, lo, hi, adjust_row=adjust_row)
 
     # -- 复权（票 05：读时折算，`adr/0023` 决定 10）---------------------
     def factors(self) -> "rights_mod.FactorTable | None":
@@ -656,7 +715,8 @@ class ResourceLibrary:
         cached = self._daily.get(code)
         if cached is not None:
             return list(cached)
-        bars = self._adjust_bars(code, self._decode_file(self.daily_dir / f"{code}.bin.z"))
+        bars = self._decode_file(self.daily_dir / f"{code}.bin.z",
+                                 adjust_row=self._adjust_row(code))
         self._daily.put(code, bars)
         return list(bars)
 
@@ -675,16 +735,16 @@ class ResourceLibrary:
             cached = self._minute.get(code)
             if cached is not None:
                 return list(cached)
-            bars = self._adjust_bars(
-                code, self._decode_file(self.bars_dir / f"{code}.bin.z"))
+            bars = self._decode_file(self.bars_dir / f"{code}.bin.z",
+                                     adjust_row=self._adjust_row(code))
             self._minute.put(code, bars)
             return list(bars)
         key = (code, lo, hi)
         cached = self._days.get(key)
         if cached is not None:
             return list(cached)
-        bars = self._adjust_bars(
-            code, self._decode_file(self.bars_dir / f"{code}.bin.z", lo, hi))
+        bars = self._decode_file(self.bars_dir / f"{code}.bin.z", lo, hi,
+                                 adjust_row=self._adjust_row(code))
         self._days.put(key, bars)
         return list(bars)
 

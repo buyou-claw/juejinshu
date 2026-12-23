@@ -945,6 +945,10 @@ class App:
         for _attempt in range(max(1, int(tries))):
             self._close_overlays()
             state = self._home_state()
+            if state["phase"] is None:
+                self.wait_until(lambda: self._home_state()["phase"] is not None,
+                                timeout=min(10.0, timeout))
+                state = self._home_state()
             if state["ok"]:
                 return
             last = state

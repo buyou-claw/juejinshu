@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>掘金鼠双盲测试</title>
 <!-- 品牌图标（票 15）：同一只鼠，六处落位里 PC 侧的五处由这三行起头。
      路径是 `ui/assets/brand/…`：界面在 `/` 上发出，`/ui/*` 由内核的静态路由接（docs/03 §1）。 -->
@@ -234,6 +234,7 @@
           <button data-id="chart.indicator.main" data-test="chart.indicator.main" title="主图指标（点开换）">MA</button>
           <button data-id="chart.indicator.sub" data-test="chart.indicator.sub" title="副图指标（点开换）">MACD</button>
           <button data-id="chart.indicator.menu" aria-expanded="false" title="指标菜单（29 个）">指标 ▾</button>
+          <button data-id="chart.overlay.menu" aria-expanded="false" title="大盘对照（5 只指数 · 视口/起点对齐 · 超额收益）"><span data-test="chart.overlay_label">对比</span> ▾</button>
         </div>
         <div class="ind-menu" data-id="chart.indicator.panel" hidden>
           <div class="im-row im-head">
@@ -248,29 +249,48 @@
           <div class="im-items" data-slot="sub"></div>
           <div class="im-params" data-id="chart.indicator.params"></div>
         </div>
+        <div class="overlay-menu" data-id="chart.overlay.panel" id="overlay-panel" hidden>
+          <div class="im-row im-head">
+            <span>大盘对照</span>
+            <span class="im-note" data-test="chart.overlay_alpha">未开启对照</span>
+          </div>
+          <div class="im-items" data-slot="overlay">
+            <button class="im-item" data-id="chart.overlay.index.sz399001" aria-pressed="false">深证成指</button>
+            <button class="im-item" data-id="chart.overlay.index.sh000001" aria-pressed="false">上证指数</button>
+            <button class="im-item" data-id="chart.overlay.index.sz399006" aria-pressed="false">创业板指</button>
+            <button class="im-item" data-id="chart.overlay.index.sz399300" aria-pressed="false">沪深300</button>
+            <button class="im-item" data-id="chart.overlay.index.sz399005" aria-pressed="false">中小板指</button>
+          </div>
+          <div class="ov-foot">
+            <button class="im-item" data-id="chart.overlay.anchor" title="切换对照曲线的对齐基准：当前视口首根 / 开局首根">视口对齐</button>
+            <button class="im-item ov-close" data-id="chart.overlay.close" disabled title="当前未开启大盘对照">关闭对照</button>
+          </div>
+        </div>
       </div>
 
       <div class="live-main">
-        <!-- P2-02：平板工具轨（`adr/0018`）。只在 training + 触摸时显示；PC 不渲染这一条。
-             六键：四个高频工具 + 更多（同一份 19 项右键层）+ 撤销。48×48,间距 8。 -->
+        <!-- P2 平板工具轨（`adr/0018`、`adr/0028`）：training 与 reviewing + 触摸时显示；PC 不渲染。 -->
         <div class="draw-rail" data-id="draw.rail" hidden>
           <button data-id="draw.rail.polyline" title="连续线段" aria-label="连续线段" aria-pressed="false">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15 L8 7 L12 12 L17 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15 L8 7 L12 12 L17 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/><circle cx="3" cy="15" r="1.4" fill="currentColor"/><circle cx="17" cy="5" r="1.4" fill="currentColor"/></svg>
+          </button>
+          <button data-id="draw.rail.segment" title="线段" aria-label="线段" aria-pressed="false">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><line x1="4" y1="15" x2="16" y2="5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="4" cy="15" r="1.5" fill="currentColor"/><circle cx="16" cy="5" r="1.5" fill="currentColor"/></svg>
           </button>
           <button data-id="draw.rail.h" title="水平线" aria-label="水平线" aria-pressed="false">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10 L17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10 L17 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/></svg>
           </button>
           <button data-id="draw.rail.golden" title="黄金分割" aria-label="黄金分割" aria-pressed="false">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6 L17 6 M3 10 L17 10 M3 14 L17 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5 L17 5 M3 10 L17 10 M3 15 L17 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4 15 L16 5" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 2" opacity=".7"/></svg>
           </button>
           <button data-id="draw.rail.rect" title="矩形" aria-label="矩形" aria-pressed="false">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="6" width="12" height="8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="6" width="12" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
           </button>
           <button data-id="draw.rail.more" title="更多画线（右键层同一份菜单）" aria-label="更多画线" aria-pressed="false">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/></svg>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.5" fill="currentColor"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/><circle cx="15" cy="10" r="1.5" fill="currentColor"/></svg>
           </button>
           <button data-id="draw.rail.undo" title="撤销上一步画线" aria-label="撤销画线">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 6 L4 10 L8 14 M4 10 L13 10 a4 4 0 0 1 0 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 6 L4 10 L8 14 M4 10 L13 10 C15.2 10 16.5 11.4 16.5 13.5 C16.5 15.2 15.3 16.2 13.5 16.2 L11 16.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
 

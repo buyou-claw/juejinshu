@@ -5,13 +5,13 @@
  "exit": 0,
  "verdict": "green",
  "policy": "任一种子红就是真红，不许「重跑一次看看」：每个 seed 只跑一次，本模块没有重试分支；红了照那一行的 seed 单跑 --only 是诊断，不是重跑取绿。",
- "started_at": "2026-12-05T17:12:08+08:00",
- "finished_at": "2026-12-05T17:12:14+08:00",
- "duration_ms": 6293,
+ "started_at": "2026-12-24T01:39:17+08:00",
+ "finished_at": "2026-12-24T01:39:26+08:00",
+ "duration_ms": 9856,
  "git": {
-  "branch": "ticket/03-pin-seeds",
-  "head": "20f33e4",
-  "dirty": "4"
+  "branch": "v0.1-base",
+  "head": "6bbe419",
+  "dirty": "42"
  },
  "cases": [
   {
@@ -47,7 +47,7 @@
    },
    "ok": true,
    "detail": "seed=20261205 钉住了：GP84055473｜b10_100｜long 313 根｜14.5 元｜窗口内跨除权 0 次",
-   "ms": 876
+   "ms": 1213
   },
   {
    "seed": 248,
@@ -82,7 +82,7 @@
    },
    "ok": true,
    "detail": "seed=248 钉住了：GP46275504｜lt1｜shallow 60 根｜0.48 元｜窗口内跨除权 0 次",
-   "ms": 762
+   "ms": 1103
   },
   {
    "seed": 317,
@@ -117,7 +117,7 @@
    },
    "ok": true,
    "detail": "seed=317 钉住了：GP97823082｜lt1｜long 313 根｜0.95 元｜窗口内跨除权 2 次",
-   "ms": 764
+   "ms": 1035
   },
   {
    "seed": 6,
@@ -152,7 +152,7 @@
    },
    "ok": true,
    "detail": "seed=6 钉住了：GP49255033｜b1_10｜shallow 60 根｜6.2 元｜窗口内跨除权 1 次",
-   "ms": 785
+   "ms": 949
   },
   {
    "seed": 7,
@@ -187,7 +187,7 @@
    },
    "ok": true,
    "detail": "seed=7 钉住了：GP59479338｜b1_10｜long 313 根｜1.97 元｜窗口内跨除权 1 次",
-   "ms": 747
+   "ms": 986
   },
   {
    "seed": 55,
@@ -222,7 +222,7 @@
    },
    "ok": true,
    "detail": "seed=55 钉住了：GP51039798｜b100_1000｜long 313 根｜180.44 元｜窗口内跨除权 1 次",
-   "ms": 755
+   "ms": 1308
   },
   {
    "seed": 212,
@@ -257,7 +257,7 @@
    },
    "ok": true,
    "detail": "seed=212 钉住了：GP04444245｜b100_1000｜shallow 60 根｜239.91 元｜窗口内跨除权 0 次",
-   "ms": 800
+   "ms": 1714
   },
   {
    "seed": 1876,
@@ -292,7 +292,7 @@
    },
    "ok": true,
    "detail": "seed=1876 钉住了：GP31801846｜ge1000｜long 313 根｜1655.28 元｜窗口内跨除权 2 次",
-   "ms": 798
+   "ms": 1542
   }
  ],
  "summary": {
@@ -311,11 +311,11 @@
    "shallow"
   ],
   "exrights": 5,
-  "runtime_s": 6.3
+  "runtime_s": 9.9
  },
  "skipped": false,
  "reason": null,
  "notes": [],
  "resource_lib": "E:\\ai_project\\trader-pratice\\resource_lib",
- "resource_lib_from": "v1 主 clone"
+ "resource_lib_from": "$env:YF_RESOURCE_LIB"
 }

@@ -37,7 +37,7 @@
   var SWING_SPAN = 10;        // 「附近摆动高低点」的搜索半径（根）
   var SWING_WING = 2;         // 摆动点的判定窗口：左右各 N 根里是极值
   var HANDLE_R = 12;          // 手柄命中半径（24dp 直径）
-  var LINE_HIT = 12;          // 点线选中的容差（到线段的距离）
+  var LINE_HIT = 14;          // 点线选中的容差（到线段的距离）
   var SNACK_MS = 4000;        // 误画兜底停留时长
   var MISFIRE_MS = 600;       // 「两点太近」之后多久内不把紧跟的双击当成「退出装填」
   /* 票 11：长按多久算「要整条拖动」（`spec` 决定 22）。必须**短于** `gesture.js` 的
@@ -53,10 +53,10 @@
   var NEED = { horizontal: 1, vertical: 1, segment: 2, ray: 2, trend: 2,
                channel: 3, rect: 2, golden: 2, polyline: 2 };
   var HINT = {
-    horizontal: "点一下画一条水平线", vertical: "点一下画一条垂直线",
-    segment: "拖两个点画线段", ray: "拖两个点画射线", trend: "拖两个点画趋势线",
-    channel: "点三个点画通道线", rect: "拖两个点画矩形",
-    golden: "拖两个点画黄金分割", polyline: "点一下加一个顶点，双击结束"
+    horizontal: "按下拖动看放大镜，松手落水平线", vertical: "点一下或拖动落垂直线",
+    segment: "拖动或依次点两个点画线段", ray: "拖动或点两个点画射线", trend: "拖动或点两个点画趋势线",
+    channel: "点三个点画通道线", rect: "拖动或点两个对角画矩形",
+    golden: "拖动或点高低两点画黄金分割", polyline: "点一下加一个顶点，双击结束"
   };
   var DONE = {
     horizontal: "已画水平线", vertical: "已画垂直线", segment: "已画线段",
@@ -100,15 +100,11 @@
   function round2(v) { return Math.round(Number(v) * 100) / 100; }
   function send(cmd, args, opts) { return JJS.send(cmd, args, opts || { quiet: true }); }
 
-  /* 复盘只读（票 10、`adr/0021` 决定 7）：可看，不能拖 / 加 / 删，画线入口整条移除。
-     判据取**快照**里的 `phase`，与 `app.js` 的 `isReviewing` 同一个来源 —— 结算后从结算屏
-     「回看 K 线」进来时界面缓存的 `state.phase` 可能还停在上一拍。 */
+  /* 复盘画线与局内同构（`adr/0028`）：training 与 reviewing 且处在实战屏时都开放画线；
+     只有 idle / 已退出或尚未开局才收起工具轨。 */
   function readOnly() {
-    /* 判据取**快照**（`phase` 或「这一局已结算」）：`archive.resume` 会把已结算的档带进
-       `training` 相位，只认 phase 会让复盘态的画线入口还活着（票 10 的实测坑）。 */
-    var snap = (JJS.state && JJS.state.snap) || {};
-    if (snap.phase === "reviewing") return true;
-    return !!(snap.session && snap.session.finished);
+    var s = phase();
+    return s !== "training" && s !== "reviewing";
   }
 
   function wrapBox() {
@@ -117,36 +113,37 @@
   }
 
   /* ── 工具轨 ─────────────────────────────────────────────────────────
-     只在 training + 触摸出现；`body[data-rail="on"]` 同时把图表左边让出 48（不遮 K 线）。 */
+     在实战屏的 training / reviewing + 触摸时出现；`body[data-rail="on"]` 把图表左边让出，不遮 K 线。 */
 
   function railShouldShow() {
-    return touchOn() && phase() === "training" && screenName() === "live";
+    return touchOn() && !readOnly() && screenName() === "live";
   }
 
   function syncRail() {
     var rail = byId("draw.rail");
-    /* 两个条件分开：`onLive` 是「在实战屏」（决定要不要收装填），`want` 还要再加上触摸能力
-       （PC 上工具轨不渲染，但**装填照样能用**——右键层与工具轨共用同一台状态机）。 */
-    var onLive = phase() === "training" && screenName() === "live";
+    var onLive = !readOnly() && screenName() === "live";
     var want = onLive && touchOn();
-    if (rail) rail.hidden = !want;
+    if (rail && rail.hidden !== !want) rail.hidden = !want;
     if (want !== railOn) {
       railOn = want;
       document.body.dataset.rail = want ? "on" : "off";
     }
+    syncDrawMenu();
     if (rail) {
       Array.prototype.forEach.call(rail.querySelectorAll("button[data-id]"), function (btn) {
         var id = btn.getAttribute("data-id");
         var on = !!armed && id === "draw.rail." + railKey(armed);
-        btn.setAttribute("aria-pressed", on ? "true" : "false");
-        btn.classList.toggle("on", on);
+        var pressed = on ? "true" : "false";
+        if (btn.getAttribute("aria-pressed") !== pressed) btn.setAttribute("aria-pressed", pressed);
+        if (btn.classList.contains("on") !== on) btn.classList.toggle("on", on);
       });
     }
-    if (!onLive && armed) disarm();     // 离开实战屏才收装填（PC 上收掉就是 bug）
+    if (!onLive && armed) disarm();
   }
 
   function railKey(kind) {
     if (kind === "polyline") return "polyline";
+    if (kind === "segment") return "segment";
     if (kind === "horizontal") return "h";
     if (kind === "golden") return "golden";
     if (kind === "rect") return "rect";
@@ -158,7 +155,7 @@
   function arm(kind) {
     var tool = String(kind || "");
     if (!NEED[tool]) return;
-    if (readOnly()) { disarm(); return; }        // 复盘只读：入口会被整条移除，这里再兜一层
+    if (readOnly()) { disarm(); return; }
     if (armed === tool) { disarm(); return; }
     if (JJS.menu && JJS.menu.closeAll) JJS.menu.closeAll();
     armed = tool;
@@ -428,13 +425,14 @@
     var price = c.priceAt(y);
     if (index == null || price == null) return null;
     var best = nearestSnap(c, index, y);
-    var at = best == null ? price : best;
+    var at = best == null ? price : best.price;
     var bx = c.barX ? c.barX(index) : null;
     var by = c.yOf ? c.yOf(at) : null;
     return {
       index: index,
       price: round2(at),
       snapped: best != null,
+      tag: best ? best.tag : "",
       edge: clamped,
       x: bx == null ? Number(clientX) : bx,
       y: by == null ? y : by
@@ -446,11 +444,11 @@
   function nearestSnap(c, index, clientY) {
     var best = null;
     var bestD = SNAP_RADIUS + 0.001;
-    snapCandidates(index).forEach(function (v) {
-      var y = c.yOf(v);
+    snapCandidates(index).forEach(function (cand) {
+      var y = c.yOf(cand.price);
       if (y == null) return;
       var d = Math.abs(y - clientY);
-      if (d < bestD) { bestD = d; best = v; }
+      if (d < bestD) { bestD = d; best = cand; }
     });
     return best;
   }
@@ -459,14 +457,16 @@
     var bars = barsOf();
     var out = [];
     var bar = bars[index] || {};
-    ["o", "h", "l", "c"].forEach(function (k) {
-      if (isFinite(Number(bar[k]))) out.push(Number(bar[k]));
-    });
+    [{ k: "o", tag: "开" }, { k: "h", tag: "高" }, { k: "l", tag: "低" }, { k: "c", tag: "收" }]
+      .forEach(function (item) {
+        var v = Number(bar[item.k]);
+        if (isFinite(v)) out.push({ price: v, tag: item.tag });
+      });
     var from = Math.max(0, index - SWING_SPAN);
     var to = Math.min(bars.length - 1, index + SWING_SPAN);
     for (var j = from; j <= to; j++) {
-      if (isSwing(bars, j, "h")) out.push(Number(bars[j].h));
-      if (isSwing(bars, j, "l")) out.push(Number(bars[j].l));
+      if (isSwing(bars, j, "h")) out.push({ price: Number(bars[j].h), tag: "摆高" });
+      if (isSwing(bars, j, "l")) out.push({ price: Number(bars[j].l), tag: "摆低" });
     }
     return out;
   }
@@ -485,20 +485,14 @@
     return true;
   }
 
-  function crosshairAt(clientX, clientY) {
+  function showCrosshairHit(hit) {
     var el = byId("chart.crosshair");
-    var hit = snapPoint(clientX, clientY);
-    /* 手指滑到图外（`indexAt` 给 null）：只收起准星，**不丢起点** —— 手指还会滑回来 */
     if (!el || !hit) { hideCrosshairEl(); return null; }
-    /* 按下那一刻记下起点：抬手时它就是要落的那个点（按下即起点，拖动只改第二个点） */
-    if (!press) press = hit;
-    live = hit;
     var box = wrapBox();
     var geo = JJS.chart.geometry ? JJS.chart.geometry() : null;
     if (!box || !geo) return null;
     var lx = hit.x - box.left;
     var ly = hit.y - box.top;
-    /* 钳在绘图区里：贴边时准星不动，读数翻到另一侧 */
     lx = Math.min(Math.max(geo.padL, lx), geo.w - geo.padR);
     var top = geo.padT;
     var bottom = geo.padT + pricePaneH(geo);
@@ -510,11 +504,8 @@
     if (h) { h.style.top = ly + "px"; h.style.left = geo.padL + "px"; h.style.width = (geo.w - geo.padL - geo.padR) + "px"; }
     if (v) { v.style.left = lx + "px"; v.style.top = top + "px"; v.style.height = (bottom - top) + "px"; }
     if (priceTag) {
-      /* 十字光标的价签也是**价格**：口径照 `core/format.py`（≥1 元两位、<1 元三位），
-         界面侧只有 `JJS.priceText` 一个出口（app.js）。 */
       priceTag.textContent = JJS.priceText(hit.price);
       priceTag.style.right = "4px";
-      /* 贴顶（准星被钳在绘图区上沿）时读数换到准星另一侧 */
       var flipTop = ly <= top + 2;
       priceTag.dataset.flip = flipTop ? "1" : "0";
       priceTag.style.top = (flipTop ? ly + 3 : ly - 9) + "px";
@@ -522,11 +513,28 @@
     if (idxTag) {
       var total = (JJS.chart.windowInfo ? JJS.chart.windowInfo().total : 0) || 0;
       idxTag.textContent = "T-" + Math.max(0, total - hit.index);
-      idxTag.style.left = (lx - 18) + "px";
+      idxTag.style.left = Math.max(geo.padL, Math.min(lx - 18, geo.w - geo.padR - 46)) + "px";
       idxTag.style.bottom = "2px";
     }
     paintOverlay(hit);
     return hit;
+  }
+
+  function crosshairAt(clientX, clientY) {
+    var hit = snapPoint(clientX, clientY);
+    if (!hit) { hideCrosshairEl(); return null; }
+    if (!press) press = hit;
+    live = hit;
+    return showCrosshairHit(hit);
+  }
+
+  /** PC 鼠标悬停实时预览（只更新 `live` 与准星，不锁 `press`）。 */
+  function hoverAt(clientX, clientY) {
+    if (!armed || touchOn()) return null;
+    var hit = snapPoint(clientX, clientY);
+    if (!hit) { hideCrosshairEl(); return null; }
+    live = hit;
+    return showCrosshairHit(hit);
   }
 
   /** 只收起准星那几条 DOM：**不动**这一笔的起点（手指滑出绘图区还会滑回来）。 */
@@ -610,37 +618,69 @@
     }
     while (svg.firstChild) svg.removeChild(svg.firstChild);
 
-    /* 选中：加粗重画一遍（不改主图：主图的重画判据里没有「选中」这一项）。
-       整条拖动中跳过：那一条由下面的拖动预览跟手画，画两遍会看见「两根线」。 */
+    /* 选中即编辑 + 实时拖动手柄预览（支持全部九种画线） */
     if (selected && !lineDrag) {
-      var pts = (selected.points || []).map(function (p) { return toLocal(p.index, p.price); });
-      if (pts.length >= 2 && pts.every(Boolean)) {
-        var d = pts.map(function (p, i) { return (i ? "L" : "M") + p.x.toFixed(1) + " " + p.y.toFixed(1); }).join(" ");
-        if (selected.kind === "polyline" || selected.kind === "segment") {
-          svg.appendChild(svgEl("path", { d: d, fill: "none", "stroke-width": "2.4",
-                                          stroke: "var(--accent)", "stroke-linejoin": "round" }));
-        } else if (selected.kind === "rect" && pts.length >= 2) {
-          var x0 = Math.min(pts[0].x, pts[1].x), y0 = Math.min(pts[0].y, pts[1].y);
-          svg.appendChild(svgEl("rect", { x: x0, y: y0,
-                                          width: Math.abs(pts[1].x - pts[0].x),
-                                          height: Math.abs(pts[1].y - pts[0].y),
-                                          fill: "none", "stroke-width": "2.4", stroke: "var(--accent)" }));
-        } else if (selected.kind === "horizontal" && pts.length >= 1) {
-          svg.appendChild(svgEl("line", { x1: 10, x2: w - 62, y1: pts[0].y, y2: pts[0].y,
-                                          "stroke-width": "2.4", stroke: "var(--accent)" }));
-        } else if (selected.kind === "vertical" && pts.length >= 1) {
-          svg.appendChild(svgEl("line", { y1: 14, y2: h - 24, x1: pts[0].x, x2: pts[0].x,
-                                          "stroke-width": "2.4", stroke: "var(--accent)" }));
+      var editRow = null;
+      if (drag && selected.points && selected.points[drag.at]) {
+        editRow = withGoldenLevels({
+          id: selected.id,
+          kind: selected.kind,
+          points: selected.points.map(function (p, i) { return i === drag.at ? pt(drag.point) : pt(p); })
+        });
+        var em = JJS.chart.previewSvg ? JJS.chart.previewSvg(editRow) : "";
+        if (em) {
+          var eslot = svgEl("g", { "data-role": "draw-edit-preview" });
+          eslot.innerHTML = em;
+          svg.appendChild(eslot);
+        }
+      } else {
+        var pts = (selected.points || []).map(function (p) { return toLocal(p.index, p.price); });
+        if (pts.length >= 2 && pts.every(Boolean)) {
+          var d = pts.map(function (p, i) { return (i ? "L" : "M") + p.x.toFixed(1) + " " + p.y.toFixed(1); }).join(" ");
+          if (selected.kind === "polyline" || selected.kind === "segment") {
+            svg.appendChild(svgEl("path", { d: d, fill: "none", "stroke-width": "2.6",
+                                            stroke: "var(--accent)", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+          } else if (selected.kind === "rect" && pts.length >= 2) {
+            var x0 = Math.min(pts[0].x, pts[1].x), y0 = Math.min(pts[0].y, pts[1].y);
+            svg.appendChild(svgEl("rect", { x: x0, y: y0,
+                                            width: Math.abs(pts[1].x - pts[0].x),
+                                            height: Math.abs(pts[1].y - pts[0].y),
+                                            fill: "none", "stroke-width": "2.4", stroke: "var(--accent)" }));
+          } else {
+            var selG = withGoldenLevels({ id: selected.id, kind: selected.kind, points: selected.points.map(pt) });
+            var sMarkup = JJS.chart.previewSvg ? JJS.chart.previewSvg(selG) : "";
+            if (sMarkup) {
+              var sg = svgEl("g", { "data-role": "draw-sel-glow", opacity: ".85" });
+              sg.innerHTML = sMarkup;
+              svg.appendChild(sg);
+            }
+          }
+        } else if (pts.length >= 1 && pts[0]) {
+          var hGeo = JJS.chart && JJS.chart.geometry ? JJS.chart.geometry() : null;
+          var xL = hGeo ? hGeo.padL : 10, xR = hGeo ? (hGeo.w - hGeo.padR) : (w - 62);
+          if (selected.kind === "horizontal") {
+            svg.appendChild(svgEl("line", { x1: xL, x2: xR, y1: pts[0].y, y2: pts[0].y,
+                                            "stroke-width": "2.6", stroke: "var(--accent)" }));
+          } else if (selected.kind === "vertical") {
+            svg.appendChild(svgEl("line", { y1: hGeo ? hGeo.padT : 14, y2: hGeo ? (hGeo.padT + pricePaneH(hGeo)) : (h - 24),
+                                            x1: pts[0].x, x2: pts[0].x,
+                                            "stroke-width": "2.6", stroke: "var(--accent)" }));
+          }
         }
       }
-      /* 手柄：视觉 12dp 圆点 + 24dp 透明命中圈（命中按数值算，不靠 DOM） */
+      /* 手柄：外光环（不挂 data-role=handle 免得改变手柄计数）+ Crisp 白心紫红边圆点 */
       (selected.points || []).forEach(function (p, at) {
         var loc = toLocal(p.index, p.price);
         if (!loc) return;
         var mine = drag && drag.at === at ? drag.point : p;
         var cur = toLocal(mine.index, mine.price) || loc;
-        svg.appendChild(svgEl("circle", { cx: cur.x, cy: cur.y, r: 6,
-                                          fill: "var(--accent)", "fill-opacity": ".9",
+        var active = drag && drag.at === at;
+        svg.appendChild(svgEl("circle", { cx: cur.x, cy: cur.y, r: active ? 15 : 12,
+                                          fill: "var(--accent)", "fill-opacity": active ? ".24" : ".12",
+                                          "data-role": "handle-halo" }));
+        svg.appendChild(svgEl("circle", { cx: cur.x, cy: cur.y, r: active ? 7.5 : 6.5,
+                                          fill: "var(--panel)", stroke: "var(--accent)",
+                                          "stroke-width": active ? "3" : "2.4",
                                           "data-role": "handle", "data-at": at }));
       });
     }
@@ -688,6 +728,76 @@
         }
       }
     }
+    /* 指尖微距放大镜（触摸拖点 / 手柄微调 / 横竖线整条精调期间，在顶角放大显示局部 K 线） */
+    if (hit && touchOn() && (press || drag || (lineDrag && (lineDrag.kind === "horizontal" || lineDrag.kind === "vertical")))) renderLoupe(svg, hit, box);
+  }
+
+  function renderLoupe(svg, hit, box) {
+    var geo = JJS.chart && JJS.chart.geometry ? JJS.chart.geometry() : null;
+    var bars = barsOf();
+    if (!geo || !bars.length || geo.innerW < 240) return;
+    var lw = 118, lh = 82, margin = 8, plotH = 58;
+    var lx = hit.x - box.left;
+    var x0 = (lx < box.width * 0.54)
+      ? Math.max(geo.padL + margin, geo.w - geo.padR - lw - margin)
+      : (geo.padL + margin);
+    var y0 = geo.padT + margin;
+    var a = Math.max(0, hit.index - 4), b = Math.min(bars.length - 1, hit.index + 4);
+    var lHi = hit.price, lLo = hit.price;
+    for (var i = a; i <= b; i++) {
+      if (isFinite(Number(bars[i].h))) lHi = Math.max(lHi, Number(bars[i].h));
+      if (isFinite(Number(bars[i].l))) lLo = Math.min(lLo, Number(bars[i].l));
+    }
+    if (!(lHi > lLo)) { lHi += 0.2; lLo -= 0.2; }
+    var lPad = (lHi - lLo) * 0.14;
+    lHi += lPad; lLo -= lPad;
+    var count = b - a + 1;
+    var stepX = (lw - 12) / Math.max(1, count);
+    var yL = function (v) { return y0 + 3 + (plotH - 6) * (1 - (v - lLo) / (lHi - lLo)); };
+    var xL = function (idx) { return x0 + 6 + stepX * (idx - a) + stepX / 2; };
+
+    var grp = svgEl("g", { "data-role": "loupe" });
+    grp.appendChild(svgEl("rect", {
+      x: x0, y: y0, width: lw, height: lh, rx: 10,
+      fill: "var(--panel)", stroke: hit.snapped ? "var(--accent)" : "var(--line)",
+      "stroke-width": hit.snapped ? "1.6" : "1.2"
+    }));
+    grp.appendChild(svgEl("rect", {
+      x: xL(hit.index) - stepX / 2, y: y0 + 3, width: stepX, height: plotH - 6,
+      fill: "var(--accent)", "fill-opacity": ".08"
+    }));
+    for (var k = a; k <= b; k++) {
+      var bar = bars[k];
+      var bx = xL(k);
+      var col = Number(bar.c) >= Number(bar.o) ? "var(--up)" : "var(--down)";
+      var yt = yL(Math.max(Number(bar.o), Number(bar.c)));
+      var yb = yL(Math.min(Number(bar.o), Number(bar.c)));
+      grp.appendChild(svgEl("line", { x1: bx.toFixed(1), x2: bx.toFixed(1),
+                                      y1: yL(Number(bar.h)).toFixed(1), y2: yL(Number(bar.l)).toFixed(1),
+                                      stroke: col, "stroke-width": "1.2" }));
+      grp.appendChild(svgEl("rect", { x: (bx - Math.max(2, stepX * 0.34)).toFixed(1),
+                                      y: yt.toFixed(1),
+                                      width: Math.max(4, stepX * 0.68).toFixed(1),
+                                      height: Math.max(1.5, yb - yt).toFixed(1),
+                                      fill: col, rx: "0.8" }));
+    }
+    var tx = xL(hit.index), ty = yL(hit.price);
+    grp.appendChild(svgEl("line", { x1: x0 + 3, x2: x0 + lw - 3, y1: ty.toFixed(1), y2: ty.toFixed(1),
+                                    stroke: "var(--accent)", "stroke-width": "0.9", "stroke-dasharray": "3 3" }));
+    grp.appendChild(svgEl("line", { x1: tx.toFixed(1), x2: tx.toFixed(1), y1: y0 + 3, y2: y0 + plotH - 2,
+                                    stroke: "var(--accent)", "stroke-width": "0.9", "stroke-dasharray": "3 3" }));
+    grp.appendChild(svgEl("circle", { cx: tx.toFixed(1), cy: ty.toFixed(1), r: hit.snapped ? "3.8" : "3.2",
+                                      fill: hit.snapped ? "var(--accent)" : "var(--panel)",
+                                      stroke: "var(--accent)", "stroke-width": "1.8" }));
+    grp.appendChild(svgEl("rect", { x: x0 + 2, y: y0 + plotH, width: lw - 4, height: lh - plotH - 2, rx: 7,
+                                    fill: "var(--accent)", "fill-opacity": hit.snapped ? ".14" : ".06" }));
+    var lbl = svgEl("text", { x: x0 + lw / 2, y: y0 + lh - 6, "text-anchor": "middle",
+                              "font-size": "10.5", "font-weight": "700",
+                              "font-family": "Bahnschrift,Microsoft YaHei UI,sans-serif",
+                              fill: hit.snapped ? "var(--accent)" : "var(--fg)" });
+    lbl.textContent = (hit.snapped && hit.tag ? hit.tag + " · " : "") + JJS.priceText(hit.price);
+    grp.appendChild(lbl);
+    svg.appendChild(grp);
   }
 
   /** 当前这一笔「还没落笔的线」长什么样（与快照里一条画线同形：`kind` + `points` / `levels`）。
@@ -706,14 +816,17 @@
       seq[need - 1] = pt(live);
     }
     if (seq.length < 2) return null;
-    var line = { kind: armed, points: seq };
-    if (armed === "golden") {
-      line.levels = GOLDEN.map(function (ratio) {
-        return { ratio: ratio,
-                 price: round2(seq[0].price + (seq[1].price - seq[0].price) * ratio) };
+    return withGoldenLevels({ kind: armed, points: seq });
+  }
+
+  function withGoldenLevels(row) {
+    if (row && row.kind === "golden" && row.points && row.points.length >= 2) {
+      var p0 = Number(row.points[0].price), p1 = Number(row.points[1].price);
+      row.levels = GOLDEN.map(function (ratio) {
+        return { ratio: ratio, price: round2(p0 + (p1 - p0) * ratio) };
       });
     }
-    return line;
+    return row;
   }
 
   function pt(p) { return { index: Number(p.index), price: Number(p.price) }; }
@@ -737,12 +850,12 @@
     return null;
   }
 
-  /** 点到某条线上了吗（点到线段的距离 ≤ LINE_HIT）。 */
-  function hitDrawing(clientX, clientY) {
+  /** 点到某条线上了吗（点到线段的距离 ≤ 容差：`tol` 可按点选/长按区分）。 */
+  function hitDrawing(clientX, clientY, tol) {
     var box = wrapBox();
     if (!box) return null;
     var x = clientX - box.left, y = clientY - box.top;
-    var best = null, bestD = LINE_HIT;
+    var best = null, bestD = tol == null ? LINE_HIT : tol;
     drawingsOf().forEach(function (row) {
       var pts = (row.points || []).map(function (p) { return toLocal(p.index, p.price); });
       if (!pts.length || pts.some(function (p) { return !p; })) return;
@@ -757,9 +870,12 @@
       } else {
         for (var i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
         if (row.kind === "golden") {
+          var gLeft = Math.min(pts[0].x, pts[1].x);
+          var gRight = Math.max(gLeft + 24, Math.max(pts[0].x, pts[1].x));
+          segs.push([{ x: gLeft, y: pts[0].y }, { x: gRight, y: pts[0].y }]);
           var lv = (row.levels || []).map(function (l) { return toLocal(row.points[0].index, l.price); });
           if (pts.length >= 2) lv.forEach(function (p) {
-            if (p) segs.push([{ x: Math.min(pts[0].x, pts[1].x), y: p.y }, { x: Math.max(pts[0].x, pts[1].x), y: p.y }]);
+            if (p) segs.push([{ x: gLeft, y: p.y }, { x: gRight, y: p.y }]);
           });
         }
       }
@@ -892,7 +1008,7 @@
     var bar = byId("draw.sel.bar");
     var box = wrapBox();
     if (!bar) return;
-    if (readOnly()) { bar.hidden = true; return; }   // 复盘只读：浮动条（删除 / 撤销）整条不出现
+    if (readOnly()) { bar.hidden = true; return; }
     var anchor = barPoints();
     if (!anchor.length || !box) { bar.hidden = true; return; }
     var pts = anchor.map(function (p) { return toLocal(p.index, p.price); }).filter(Boolean);
@@ -912,11 +1028,10 @@
     bar.dataset.dock = slot.dock;
   }
 
-  /** 单指轻点（非装填）：选中线 / 取消选中 / 交给别的层（标记气泡）。
-      复盘只读：连选中都不给 —— 选中会带出「删除 / 撤销」那两个键（`adr/0021` 决定 7）。 */
+  /** 单指轻点（非装填）：选中线 / 取消选中 / 交给别的层（标记气泡）。 */
   function tapAt(clientX, clientY) {
     if (armed || readOnly()) return false;
-    var row = hitDrawing(clientX, clientY);
+    var row = hitDrawing(clientX, clientY, touchOn() ? 20 : LINE_HIT);
     if (row) { select(row); return true; }
     if (selected) { clearSelection(); return true; }
     return false;
@@ -926,6 +1041,7 @@
     var row = selectedRow();
     if (!row || at < 0) return false;
     drag = { at: at, point: { index: row.points[at].index, price: row.points[at].price } };
+    editing(row.id, true);
     moveHandle(clientX, clientY);
     return true;
   }
@@ -935,26 +1051,58 @@
     var hit = snapPoint(clientX, clientY);
     if (!hit) return;
     drag.point = { index: hit.index, price: hit.price };
-    paintOverlay(hit);
+    showCrosshairHit(hit);
   }
 
   function endHandle() {
-    if (!drag || !selected) { drag = null; return; }
+    hideCrosshairEl();
+    if (!drag || !selected) { drag = null; editing(selected ? selected.id : null, false); return; }
     var row = selectedRow();
     var at = drag.at, point = drag.point;
     drag = null;
-    if (!row) { paintOverlay(); return; }
+    if (!row) { editing(null); paintOverlay(); return; }
     var same = Number(row.points[at].index) === point.index && Number(row.points[at].price) === point.price;
-    if (same) { paintOverlay(); return; }
+    if (same) { editing(row.id, false); paintOverlay(); placeSelBar(); return; }
     if (selected.points[at]) selected.points[at] = { index: point.index, price: point.price };
+    if (row.kind === "polyline") {
+      editing(row.id, false);
+      busy = true;
+      send("draw.vertex", { id: selected.id, op: "move", at: at, point: point }).then(function (res) {
+        busy = false;
+        if (!(res && res.ok)) toastErr(res, "顶点没改上");
+        paintOverlay();
+        placeSelBar();
+        return res;
+      });
+      return;
+    }
+    /* 非 polyline（线段/黄金分割/矩形/趋势线/射线/通道/水平/垂直）：
+       内核 `draw.vertex` 只认折线，所以这里走 delete + add，同时保持当前条选中不跳闪！ */
+    var nextPoints = row.points.map(function (p, i) { return i === at ? point : pt(p); });
     busy = true;
-    send("draw.vertex", { id: selected.id, op: "move", at: at, point: point }).then(function (res) {
-      busy = false;
-      if (!(res && res.ok)) toastErr(res, "顶点没改上");
-      paintOverlay();
-      /* 顶点动了，条跟着重挑位置：否则条会留在旧位置上压住挪过来的手柄 */
-      placeSelBar();
-      return res;
+    send("draw.delete", { id: row.id }).then(function (res) {
+      if (!(res && res.ok)) {
+        busy = false;
+        editing(row.id, false);
+        toastErr(res, "端点没改上");
+        paintOverlay();
+        placeSelBar();
+        return res;
+      }
+      editing(null);
+      return send("draw.add", { kind: row.kind, points: nextPoints }).then(function (res2) {
+        busy = false;
+        if (res2 && res2.ok) {
+          var newId = lastDrawingId(res2.snapshot || snap());
+          select({ id: newId, kind: row.kind, points: nextPoints });
+        } else {
+          toastErr(res2, "端点没改上");
+          send("draw.add", { kind: row.kind, points: row.points.map(pt) });
+        }
+        paintOverlay();
+        placeSelBar();
+        return res2;
+      });
     });
   }
 
@@ -1019,10 +1167,16 @@
     /* 整条线不许被拖出可见窗口：任何一个顶点出了窗口，`chart.js` 就整条不画（画半条更糟），
        看上去像「拖没了」。钳的是**位移**而不是单个顶点 —— 钳顶点会让差值不一致。 */
     var lo = geo.from, hi = geo.from + Math.max(0, geo.n - 1);
-    dIndex = Math.max(lo - Math.min.apply(null, idx),
-                      Math.min(hi - Math.max.apply(null, idx), dIndex));
-    dPrice = Math.max(geo.minP - Math.min.apply(null, pr),
-                      Math.min(geo.maxP - Math.max.apply(null, pr), dPrice));
+    var minDI = lo - Math.min.apply(null, idx), maxDI = hi - Math.max.apply(null, idx);
+    if (minDI <= maxDI) {
+      dIndex = Math.max(minDI, Math.min(maxDI, dIndex));
+    } else {
+      var totalBars = (c.windowInfo ? c.windowInfo().total : 0) || (hi + 1);
+      dIndex = Math.max(-Math.min.apply(null, idx),
+                        Math.min(Math.max(0, totalBars - 1) - Math.max.apply(null, idx), dIndex));
+    }
+    var minDP = geo.minP - Math.min.apply(null, pr), maxDP = geo.maxP - Math.max.apply(null, pr);
+    if (minDP <= maxDP) dPrice = Math.max(minDP, Math.min(maxDP, dPrice));
     return { index: dIndex, price: dPrice };
   }
 
@@ -1040,12 +1194,27 @@
     var dragState = state || lineDrag;
     if (!dragState) return null;
     var d = lineShift(dragState);
-    return { id: dragState.id, kind: dragState.kind,
-             period: chartOf().period,
-             points: dragState.points0.map(function (p) {
-               return { index: Math.round(Number(p.index) + d.index),
-                        price: round4(Number(p.price) + d.price) };
-             }) };
+    return withGoldenLevels({
+      id: dragState.id, kind: dragState.kind,
+      period: chartOf().period,
+      points: dragState.points0.map(function (p) {
+        return { index: Math.round(Number(p.index) + d.index),
+                 price: round4(Number(p.price) + d.price) };
+      })
+    });
+  }
+
+  function lineDragHit(x, y, moved) {
+    if (!moved || (moved.kind !== "horizontal" && moved.kind !== "vertical")) return null;
+    var c = JJS.chart;
+    var p = moved.points && moved.points[0];
+    if (!c || !p) return null;
+    var idx = moved.kind === "vertical" ? Number(p.index) : (c.indexAt ? c.indexAt(x) : Number(p.index));
+    if (idx == null || !isFinite(idx)) return null;
+    var bx = c.barX ? c.barX(idx) : null;
+    var by = c.yOf ? c.yOf(p.price) : null;
+    return { index: idx, price: round2(p.price), snapped: false, tag: "", edge: false,
+             x: bx == null ? Number(x) : bx, y: by == null ? Number(y) : by };
   }
 
   function beginLineDrag(row, x, y) {
@@ -1061,12 +1230,18 @@
 
   function moveLineDrag(x, y) {
     if (!lineDrag) return;
+    if (Math.abs(Number(x) - lineDrag.from.x) > TAP_SLOP || Math.abs(Number(y) - lineDrag.from.y) > TAP_SLOP) {
+      lineDrag.moved = true;
+    }
     lineDrag.delta = lineDelta(lineDrag, x, y);
-    paintOverlay();
+    var hit = lineDragHit(x, y, draggedRow());
+    if (hit) showCrosshairHit(hit);
+    else paintOverlay();
   }
 
   /** 松手落位：差值全 0 就只当「选中」，不发命令。 */
   function endLineDrag() {
+    hideCrosshairEl();
     if (!lineDrag) return;
     var dragState = lineDrag;
     lineDrag = null;
@@ -1116,6 +1291,7 @@
 
   /** 拖动被系统取消（`pointercancel`）：不写内核，线回到原位。 */
   function abortLineDrag() {
+    hideCrosshairEl();
     if (!lineDrag) return;
     lineDrag = null;
     afterLineDrag();
@@ -1161,8 +1337,6 @@
     if (!touchOn() || !insideChart(ev)) return;
     /* 落在按钮上的按下不归手势层（浮动条 / 工具轨要原生 click） */
     if (ev.target && ev.target.closest && ev.target.closest("button")) return;
-    /* 复盘只读：拖动、双指取消都不该在这里发生（`adr/0021` 决定 7）。
-       仍然记下手指，好让别的层（平移 / 缩放 / 右键层）照常工作。 */
     if (readOnly()) {
       down[ev.pointerId] = { x: Number(ev.clientX), y: Number(ev.clientY) };
       return;
@@ -1172,10 +1346,14 @@
     if (String(ev.pointerType || "") === "mouse") return;  // 鼠标那条路：点线选中 + 右键层
     if (armed || lineDrag) return;                         // 装填 / 正在拖：不归这里
     if (hitHandle(ev.clientX, ev.clientY) >= 0) return;     // 手柄拖动归 `gesture.js`（改单个顶点）
-    var row = hitDrawing(ev.clientX, ev.clientY);
+    var wideRow = selected ? hitDrawing(ev.clientX, ev.clientY, touchOn() ? 20 : LINE_HIT) : null;
+    var row = (wideRow && String(wideRow.id) === String(selected.id))
+      ? wideRow
+      : hitDrawing(ev.clientX, ev.clientY, touchOn() ? 10 : LINE_HIT);
     if (!row) return;                                      // 空白处：平移 / 长按出菜单 / 轻点
     var x = Number(ev.clientX), y = Number(ev.clientY);
-    var at = { x: x, y: y, pointerId: ev.pointerId, row: row, timer: 0 };
+    var at = { x: x, y: y, pointerId: ev.pointerId, row: row,
+               immediate: !!(selected && String(row.id) === String(selected.id)), timer: 0 };
     at.timer = setTimeout(function () {
       if (!pressLine || pressLine.pointerId !== at.pointerId) return;
       pressLine = null;
@@ -1197,8 +1375,17 @@
     if (pressLine) {
       if (Math.abs(Number(ev.clientX) - pressLine.x) > TAP_SLOP
           || Math.abs(Number(ev.clientY) - pressLine.y) > TAP_SLOP) {
-        clearTimeout(pressLine.timer);                     // 拖开了 = 平移，不是长按
-        pressLine = null;
+        clearTimeout(pressLine.timer);
+        if (pressLine.immediate) {
+          var dragItem = pressLine;
+          pressLine = null;
+          if (JJS.gesture && JJS.gesture.claimLineDrag) JJS.gesture.claimLineDrag();
+          if (ev.stopPropagation) ev.stopPropagation();
+          beginLineDrag(dragItem.row, dragItem.x, dragItem.y);
+          moveLineDrag(Number(ev.clientX), Number(ev.clientY));
+          return;
+        }
+        pressLine = null;                                  // 拖开未选中的线 = 平移图表
       }
     }
   }
@@ -1232,7 +1419,7 @@
     if (pinchWatch && Object.keys(down).length < 2) { pinchWatch = null; }
   }
 
-  /** 长按落在线上 = 整条拖动：600ms 那一拍的右键层 / 标记理由要吞掉（`spec` 决定 22）。 */
+  /** 长按落在线上并真拖起来了：吞掉右键层 / 标记理由；一直按着没挪满 600ms 仍正常出菜单。 */
   function muteMenuDuringDrag() {
     var menu = JJS.menu;
     if (!menu || menu.__jjsDrawMute) return;
@@ -1240,7 +1427,11 @@
       var orig = menu[name];
       if (typeof orig !== "function") return;
       menu[name] = function () {
-        if (lineDrag) return null;
+        if (lineDrag) {
+          var shift = lineShift(lineDrag);
+          if (shift.index || Math.abs(shift.price) >= 1e-9 || lineDrag.moved) return null;
+          abortLineDrag();
+        }
         return orig.apply(menu, arguments);
       };
     });
@@ -1311,6 +1502,7 @@
 
   function install() {
     on("draw.rail.polyline", function () { arm("polyline"); });
+    on("draw.rail.segment", function () { arm("segment"); });
     on("draw.rail.h", function () { arm("horizontal"); });
     on("draw.rail.golden", function () { arm("golden"); });
     on("draw.rail.rect", function () { arm("rect"); });
@@ -1365,7 +1557,7 @@
 
   function afterRender() {
     syncRail();
-    syncDrawMenu();          // 复盘：右键层里「画线」那一整列移除（`adr/0021` 决定 7）
+    syncDrawMenu();
     markLegend();            // 日期不在图上的那几条，在图例计数后面说一句（决定 4）
     /* 选中的那条线被删/被撤/换周期之后就不再存在：收起浮动条，别留一个指向空气的选中 */
     if (selected && !selectedRow()) { selected = null; drag = null; editing(draftId); placeSelBar(); }
@@ -1373,9 +1565,7 @@
     placeSelBar();
   }
 
-  /** 复盘只读：右键层里「画线」那一整列（八项 + 删除 + 撤销）整条移除。
-      为什么不是置灰：`docs/02` §9 的规矩 —— 不存在的动作整条移除，别留一个坏了似的灰键。
-      `hidden` 之外还要 `display:none`：`.ctx-col` 是 flex，`hidden` 会被它盖掉（不改 styles.css）。 */
+  /** 按当前阶段显示/隐藏画线菜单列（`adr/0028`：training 与 reviewing 均开放画线）。 */
   function syncDrawMenu() {
     var first = byId("menu.draw.horizontal");
     var col = first && first.closest ? first.closest(".ctx-col") : null;
@@ -1414,6 +1604,7 @@
     pendingPoints: function () { return points.map(function (p) { return { index: p.index, price: p.price }; }); },
     feedPoint: feedPoint,
     crosshairAt: crosshairAt,
+    hoverAt: hoverAt,
     hideCrosshair: hideCrosshair,
     commitAt: commitAt,
     tapAt: tapAt,

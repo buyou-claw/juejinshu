@@ -148,34 +148,52 @@ def test_the_saved_point_is_a_date_not_an_array_index(tmp_path):
     assert "index" not in json.dumps(stored), "存档里不许出现数组下标"
 
 
-# ---------------------------------------------------------------- 2. 复盘只读
+# ---------------------------------------------------------------- 2. 复盘画线同构与写回（adr/0028）
 
-def test_review_keeps_the_lines_and_refuses_every_edit(opened):
-    """结算 → 回看：条数与顶点不变；拖 / 加 / 删 / 撤全部 `BAD_PHASE`（票面判据 2）。"""
-    before = three_lines(opened)
-    settle(opened)
+def test_review_keeps_the_lines_and_allows_editing_and_persists(tmp_path):
+    """结算 → 回看：保留原线；增/改/删/撤与局内同构，并自动写回绑定存档（`adr/0028`）。"""
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx)
+    lab.advance(ctx, 5)
+    before = three_lines(ctx)
+    add(ctx, "polyline", [(8, 10.1), (18, 10.6)])
+    before = drawings(ctx)
+    settle(ctx)
 
-    rows = drawings(opened)
-    assert shape(rows) == shape(before), "结算后回看必须还能看见那三条线"
+    rows = drawings(ctx)
+    assert shape(rows) == shape(before), "结算后回看必须还能看见那四条线"
     assert [row["id"] for row in rows] == [row["id"] for row in before]
 
-    with pytest.raises(KernelError) as moved:
-        bridge.dispatch(opened, "draw.vertex", {"id": rows[1]["id"], "op": "move", "at": 0,
-                                                "point": {"index": 13, "price": 10.8}})
-    assert moved.value.code == "BAD_PHASE"
-    with pytest.raises(KernelError) as added:
-        bridge.dispatch(opened, "draw.add", {"kind": "horizontal",
-                                             "points": [{"index": 12, "price": 10.4}]})
-    assert added.value.code == "BAD_PHASE"
-    with pytest.raises(KernelError) as deleted:
-        bridge.dispatch(opened, "draw.delete", {"id": rows[0]["id"]})
-    assert deleted.value.code == "BAD_PHASE"
-    with pytest.raises(KernelError) as undone:
-        bridge.dispatch(opened, "draw.undo", {})
-    assert undone.value.code == "BAD_PHASE"
+    # 复盘中撤销栈从空开始：直接撤应报 BAD_REQUEST（不误删局内旧动作）
+    with pytest.raises(KernelError) as empty_undo:
+        bridge.dispatch(ctx, "draw.undo", {})
+    assert empty_undo.value.code == "BAD_REQUEST"
 
-    assert shape(drawings(opened)) == shape(before), "被拒的那几下不许动半个坐标"
-    assert chart(opened)["undo_depth"] == 0
+    # 复盘中改折线顶点、加水平线、删线再撤销：与局内完全一致
+    poly_id = rows[3]["id"]
+    bridge.dispatch(ctx, "draw.vertex", {"id": poly_id, "op": "move", "at": 0,
+                                         "point": {"index": 13, "price": 10.8}})
+    added = add(ctx, "horizontal", [(12, 10.45)])
+    assert len(drawings(ctx)) == 5
+    bridge.dispatch(ctx, "draw.delete", {"id": added["id"]})
+    assert len(drawings(ctx)) == 4
+    bridge.dispatch(ctx, "draw.undo", {})
+    assert len(drawings(ctx)) == 5
+    assert detail_of(ctx)["resume"]["drawings"][-1]["points"][0]["price"] == 10.45
+
+    # 清空全部之后再次进存档也不会「僵尸复活」上一局的线
+    for row in list(drawings(ctx)):
+        bridge.dispatch(ctx, "draw.delete", {"id": row["id"]})
+    assert drawings(ctx) == []
+    assert detail_of(ctx)["resume"]["drawings"] == []
+    bridge.dispatch(ctx, "draw.undo", {})
+    assert len(drawings(ctx)) == 1
+
+    # 重新启动内核从盘上读取同一存档：复盘增删改后的线原样还在
+    expected = shape(drawings(ctx))
+    again = lab.make_ctx(tmp_path)
+    bridge.dispatch(again, "archive.resume", {"id": "B1"})
+    assert shape(drawings(again)) == expected
 
 
 # ---------------------------------------------------------------- 3. 进存档 / 读档

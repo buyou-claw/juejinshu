@@ -63,7 +63,7 @@ from ...core.errors import KernelError
 from ...core.state import CONFIRM_CHOICES, CONFIRM_TEXT, REVIEWING
 from ...core.store import append_log, read_json, write_json_atomic
 from ...data.pack import Bar
-from ...domain import blind, csvio, indicators, periods, session as session_mod, trading
+from ...domain import archive, blind, csvio, indicators, periods, session as session_mod, trading
 from .. import bridge
 
 # 会话与数据包挂在 `ctx` 上：一个内核一局、一份 pack（`api.py` 不动，`docs/03` §2）
@@ -552,19 +552,21 @@ def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
 
 
 def _draw_store(ctx: Any) -> dict[str, Any]:
-    """画线的容器：`{"items": [...], "undo": [...], "seq": n, "last": [...]}`。
+    """画线的容器：`{"items": [...], "undo": [...], "seq": n, "last": [...], "edited": bool}`。
 
     `last` 是「上一局的线」：结算那一下 `reset_drawings` 把 `items` 收进这里，于是
-    复盘态（`reviewing`）还看得见这一局画过什么，而下一局开局时它会被一起扔掉。
+    复盘态（`reviewing`）还看得见这一局画过什么；复盘编辑时自动升格成 `items`，
+    而下一局开局时它会被一起扔掉（`adr/0028`）。
     """
     got = getattr(ctx, DRAWINGS_ATTR, None)
     if not isinstance(got, dict):
-        got = {"items": [], "undo": [], "seq": 0, "last": []}
+        got = {"items": [], "undo": [], "seq": 0, "last": [], "edited": False}
         setattr(ctx, DRAWINGS_ATTR, got)
     got.setdefault("items", [])
     got.setdefault("undo", [])
     got.setdefault("seq", 0)
     got.setdefault("last", [])
+    got.setdefault("edited", False)
     return got
 
 
@@ -575,8 +577,9 @@ def reset_drawings(ctx: Any, *, keep_last: bool = True) -> None:
     写档时也还要读得到；`keep_last=False`（开新局）：连上一局的线一起扔掉（`spec` 决定 24）。
     """
     store = _draw_store(ctx)
-    kept = [_copy_row(row) for row in store.get("items") or ()] if keep_last else []
-    setattr(ctx, DRAWINGS_ATTR, {"items": [], "undo": [], "seq": 0, "last": kept})
+    kept = [_copy_row(row) for row in _visible_rows(ctx)] if keep_last else []
+    setattr(ctx, DRAWINGS_ATTR, {"items": [], "undo": [], "seq": 0,
+                                "last": kept, "edited": False})
 
 
 def _copy_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -621,9 +624,37 @@ def _keep_lines(ctx: Any) -> bool:
         return True
 
 
-def _refuse_in_review(ctx: Any) -> None:
-    if _read_only(ctx):
-        raise KernelError("BAD_PHASE", "复盘只读：画线只能看，不能加 / 拖 / 删（adr/0021）")
+def _ensure_review_items(ctx: Any) -> dict[str, Any]:
+    """复盘编辑前把 `last` 升格进可编辑 `items` 并标 `edited=True`（`adr/0028`）。"""
+    store = _draw_store(ctx)
+    if not store["items"] and store.get("last") and not store.get("edited"):
+        store["items"] = [_copy_row(row) for row in store["last"]]
+        top = max([int(store.get("seq") or 0)]
+                  + [int(row.get("id") or 0) for row in store["items"]])
+        store["seq"] = top
+        store["last"] = []
+    store["edited"] = True
+    return store
+
+
+def _persist_review_drawings(ctx: Any) -> None:
+    """复盘态改线后自动写回绑定存档（无绑定存档时仅保留内存态）。"""
+    if not _read_only(ctx):
+        return
+    session = current_session(ctx)
+    if not getattr(session, "opened", False):
+        return
+    try:
+        from . import home as home_provider
+
+        number = home_provider.bound_archive(ctx, session)
+        if number is None:
+            return
+        if archive.update_drawings(home_provider.records_dir(ctx), number,
+                                   drawings_for_archive(ctx)):
+            home_provider.drop_cache(ctx)
+    except Exception as exc:                    # noqa: BLE001 — 自动回写失败记日志，不丢内存态
+        append_log(f"[WARN] 复盘画线写回存档失败：{exc}")
 
 
 def _bar_stamp(bar: Any, period: str) -> int:
@@ -740,9 +771,9 @@ def _push_undo(store: dict[str, Any], action: dict[str, Any]) -> None:
 def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
     """加一条画线：`kind` + `points`（点数由 `adr/0014` 的表定；`polyline` 只查下限），记进撤销栈。
 
-    点给的是**当前级别图上的下标**，落笔那一刻就换成日期（`adr/0021` 决定 4）。
+    点给的是**当前级别图上的下标**，落笔那一刻就换成日期（`adr/0021` 决定 4）；
+    复盘态同样可画并自动同步进绑定存档（`adr/0028`）。
     """
-    _refuse_in_review(ctx)
     kind = str(args.get("kind") or "").strip()
     if kind not in DRAW_POINT_COUNT and kind not in DRAW_MIN_POINTS:
         raise KernelError("BAD_REQUEST",
@@ -762,17 +793,17 @@ def _cmd_draw_add(ctx: Any, args: dict[str, Any]) -> None:
             raise KernelError("BAD_REQUEST", f"{kind} 要 {want} 个点，收到 {len(raw)} 个")
     bars, period = _current_bars(ctx)
     points = [_draw_point(item, bars, period) for item in raw]
-    store = _draw_store(ctx)
+    store = _ensure_review_items(ctx)
     store["seq"] = int(store.get("seq") or 0) + 1
     row = _drawing_row(store["seq"], kind, points, period)
     store["items"].append(row)
     _push_undo(store, {"op": "add", "id": row["id"]})
+    _persist_review_drawings(ctx)
 
 
 def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
     """删一条：不给 `id` 就删**最近一条**（菜单那条路）；删掉的也能撤回来。"""
-    _refuse_in_review(ctx)
-    store = _draw_store(ctx)
+    store = _ensure_review_items(ctx)
     items = store["items"]
     if not items:
         raise KernelError("BAD_REQUEST", "图上没有可删的画线")
@@ -790,18 +821,20 @@ def _cmd_draw_delete(ctx: Any, args: dict[str, Any]) -> None:
     row = items.pop(at)
     _push_undo(store, {"op": "delete", "id": row["id"], "at": at,
                        "drawing": {key: value for key, value in row.items()}})
+    _persist_review_drawings(ctx)
 
 
 def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
     """撤销上一步（加一条 / 删一条 / 加顶点 / 改顶点）；空栈报 `BAD_REQUEST`，不静默。"""
-    _refuse_in_review(ctx)
     store = _draw_store(ctx)
     if not store["undo"]:
         raise KernelError("BAD_REQUEST", "没有可撤销的画线操作")
+    store = _ensure_review_items(ctx)
     action = store["undo"].pop()
     items = store["items"]
     if action.get("op") == "add":
         store["items"] = [row for row in items if row["id"] != action.get("id")]
+        _persist_review_drawings(ctx)
         return
     # P2-04：顶点级的两步（`adr/0018` 决定 4 的「先删最后一个顶点、删完顶点才撤销整条」）
     if action.get("op") in ("vertex.add", "vertex.move"):
@@ -815,10 +848,12 @@ def _cmd_draw_undo(ctx: Any, args: dict[str, Any]) -> None:
             elif 0 <= at < len(points):
                 points[at] = dict(action.get("from") or points[at])
             row["prices"] = [point["price"] for point in points]
+        _persist_review_drawings(ctx)
         return
     row = dict(action.get("drawing") or {})
     at = min(max(int(action.get("at") or 0), 0), len(items))
     items.insert(at, row)
+    _persist_review_drawings(ctx)
 
 
 def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
@@ -829,8 +864,7 @@ def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
     顶点退到 2 个之后再撤一步就整条消失（栈里那条 `add` 负责），与决定 4 逐字一致。
     只对 `kind=="polyline"` 有效：别的八项形状是定的，改点等于换一种线。
     """
-    _refuse_in_review(ctx)
-    store = _draw_store(ctx)
+    store = _ensure_review_items(ctx)
     items = store["items"]
     try:
         wanted = int(args.get("id"))
@@ -852,6 +886,7 @@ def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
         points.append(point)
         row["prices"] = [item["price"] for item in points]
         _push_undo(store, {"op": "vertex.add", "id": row["id"], "at": len(points) - 1})
+        _persist_review_drawings(ctx)
         return
     if op == "move":
         try:
@@ -864,15 +899,16 @@ def _cmd_draw_vertex(ctx: Any, args: dict[str, Any]) -> None:
         points[at] = point
         row["prices"] = [item["price"] for item in points]
         _push_undo(store, {"op": "vertex.move", "id": row["id"], "at": at, "from": old})
+        _persist_review_drawings(ctx)
         return
     raise KernelError("BAD_REQUEST", f"draw.vertex 的 op 只有 add / move，收到 {op or '（空）'}")
 
 
 def _visible_rows(ctx: Any) -> list[dict[str, Any]]:
-    """这一刻「该显示的线」：本局的 `items`；复盘态本局已收走，就看 `last`（`adr/0021` 决定 7）。"""
+    """这一刻「该显示的线」：优先 `items`，复盘尚未改线前退回 `last`。"""
     store = _draw_store(ctx)
     items = store.get("items") or ()
-    if items:
+    if items or store.get("edited"):
         return list(items)
     return list(store.get("last") or ()) if _read_only(ctx) else []
 
@@ -1047,8 +1083,8 @@ def load_drawings(ctx: Any, rows: Any) -> int:
 #: 指数代码 → 显示名（公开信息，与具体时点无关；双盲安全）
 #: 默认指数由界面发（`menu.js` 的 `OVERLAY_INDEX` = `sz399001`，`adr/0025`）；
 #: 表里保留 `sh000001` 是因为命令层仍可按代码开它，不是默认值。
-OVERLAY_LABELS = {"sh000001": "上证指数", "sz399001": "深证成指",
-                  "sz399006": "创业板指", "sz399300": "沪深300"}
+OVERLAY_LABELS = {"sz399001": "深证成指", "sh000001": "上证指数",
+                  "sz399006": "创业板指", "sz399300": "沪深300", "sz399005": "中小板指"}
 OVERLAY_HINT = "这一段的指数行情不完整，暂时画不了对照线"
 #: 覆盖容差（自然日）：某根 K 线之前这么久之内必须有一根指数收盘，否则这段算「缺」。
 #: 这条口径不随默认指数变（`adr/0025` 明确保留）：`sh000001` 只有 2003 与 2018-2019
@@ -1126,12 +1162,66 @@ def overlay_ratios(bar_dates: Sequence[Any], index_pairs: Sequence[tuple[int, fl
             "note": "", "first": ratios[0], "last": ratios[-1]}
 
 
+def _index_minute_closes(ctx: Any, code: str, period: str,
+                         revealed: Sequence[Any]) -> list[tuple[int, float]]:
+    """指数分钟线的 `(YYYYMMDDHHMM, close)` 升序（分钟周期优先精确时间对齐；缺分钟回退日线）。"""
+    pack = _pack(ctx)
+    if pack is None or not revealed:
+        return []
+    start = str(int(getattr(revealed[0], "date", 0) or 0))
+    end = str(int(getattr(revealed[-1], "date", 0) or 0))
+    try:
+        bars = pack.bars(code, period, start=start, end=end)
+    except Exception:                                # noqa: BLE001 — 读不到就回退日线
+        return []
+    pairs: dict[int, float] = {}
+    for bar in bars or ():
+        try:
+            stamp = int(bar.date) * 10000 + int(getattr(bar, "time", 0) or 0)
+            close = float(bar.close)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if close > 0:
+            pairs[stamp] = close
+    return sorted(pairs.items())
+
+
+def overlay_minute_ratios(bar_stamps: Sequence[int],
+                          index_pairs: Sequence[tuple[int, float]],
+                          max_gap_days: int = OVERLAY_MAX_GAP_DAYS) -> dict[str, Any]:
+    """分钟周期按 `YYYYMMDDHHMM` 对齐到同一窗口起点；覆盖不足时交还日线兜底。"""
+    empty = {"covered": False, "ratios": [], "pct": [], "note": OVERLAY_HINT,
+             "first": None, "last": None}
+    stamps = [int(ts) for ts, _close in index_pairs or ()]
+    closes = [float(close) for _ts, close in index_pairs or ()]
+    targets = [int(ts) for ts in bar_stamps or ()]
+    if not stamps or not targets:
+        return dict(empty)
+    picks: list[float] = []
+    for raw in targets:
+        k = bisect.bisect_right(stamps, raw)
+        if k <= 0:
+            return dict(empty)
+        if _ordinal(raw // 10000) - _ordinal(stamps[k - 1] // 10000) > max_gap_days:
+            return dict(empty)
+        picks.append(closes[k - 1])
+    base = picks[0]
+    if not base:
+        return dict(empty)
+    ratios = [value / base for value in picks]
+    return {"covered": True, "ratios": ratios,
+            "pct": [(ratio - 1.0) * 100.0 for ratio in ratios],
+            "note": "", "first": ratios[0], "last": ratios[-1]}
+
+
 def _overlay_payload(ctx: Any, bars: Sequence[Any] | None = None,
-                     frame: Frame | None = None) -> dict[str, Any] | None:
+                     frame: Frame | None = None,
+                     period: str | None = None) -> dict[str, Any] | None:
     """`chart.overlay`：`overlay_ratios()` 的结果 + 指数名（没有代码之外的私货）。
 
     票 19：比值序列**与 `chart.bars` 逐元素对齐**（界面按下标画线）。所以先在真 bar 上
     算（缺口判据要真日期），再按帧的分组取组内末值 —— 与指标线同一个规矩。
+    `adr/0028`：分钟周期当指数具备分钟数据时按分钟精度对齐，否则平滑回退日线。
     """
     spec = getattr(ctx, OVERLAY_ATTR, None)
     if not spec:
@@ -1147,11 +1237,22 @@ def _overlay_payload(ctx: Any, bars: Sequence[Any] | None = None,
     if not revealed:
         payload["note"] = "还没开局"
         return payload
-    pairs = _index_closes(ctx, code)
-    if not pairs:
-        payload["note"] = "资源库里没有这只指数的日线"
-        return payload
-    got = overlay_ratios([bar.date for bar in revealed], pairs)
+    cur_period = str(period or chart_state(ctx).get("period") or "1d")
+    got: dict[str, Any] | None = None
+    if periods.is_minute(cur_period):
+        m_pairs = _index_minute_closes(ctx, code, cur_period, revealed)
+        if m_pairs:
+            candidate = overlay_minute_ratios(
+                [int(bar.date) * 10000 + int(getattr(bar, "time", 0) or 0) for bar in revealed],
+                m_pairs)
+            if candidate.get("covered"):
+                got = candidate
+    if got is None:
+        pairs = _index_closes(ctx, code)
+        if not pairs:
+            payload["note"] = "资源库里没有这只指数的日线"
+            return payload
+        got = overlay_ratios([bar.date for bar in revealed], pairs)
     payload.update(got)
     if frame is not None and payload.get("ratios"):
         ratios = _series_cells(payload["ratios"], frame)
@@ -1939,7 +2040,7 @@ def _chart_section(ctx: Any) -> dict[str, Any]:
         "view": view,
         # 票 06/01：这票的分钟覆盖（或超预算截过）时给文字，无缺口 null。
         "minute_note": _minute_note(ctx, session, trimmed_from),
-        "overlay": _overlay_payload(ctx, bars, frame),
+        "overlay": _overlay_payload(ctx, bars, frame, period=period),
         # 票 10：买卖点标记（有理由时界面画 5px 圆点；`note.open` 的那一条 `collapsed=false`）
         "markers": _markers(ctx, session, bars, period, frame),
         "annotations": _annotations_for(ctx, frame),
@@ -2139,10 +2240,13 @@ def _minute_note(ctx: Any, session: Any, trimmed_from: int = 0) -> str | None:
     if span is None:
         return None
     window_first, window_last = span
-    if trimmed_from and trimmed_from > window_first:
-        return (f"分钟只取了最近 {MINUTE_BARS_LIMIT} 根（{_fmt(trimmed_from)} 起），"
-                "更早的没取")
     coverage = _minute_coverage(session)
+    if trimmed_from and trimmed_from > window_first:
+        msg = (f"分钟只取了最近 {MINUTE_BARS_LIMIT} 根（{_fmt(trimmed_from)} 起），"
+               "更早的没取")
+        if coverage is not None and (coverage[0] > trimmed_from or coverage[1] < window_last):
+            return f"{msg}；该票分钟数据 {_fmt(coverage[0])} ~ {_fmt(coverage[1])}"
+        return msg
     if coverage is None:
         return None
     first, last_day = coverage

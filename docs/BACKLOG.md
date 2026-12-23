@@ -18,18 +18,9 @@
 - **`keep_lines` 在"结算后同内核直接复盘"时恒为显示**：只有 `archive.resume` 那条路
   会读开关（线已在内存 `last` 里）。要让复盘也吃这个开关，改 `_visible_rows`。
   落点：`juejinshu/kernel/providers/live.py::_visible_rows`。
-- **拖动位移钳位在 `lo > hi` 时会整条跳一格**：任一顶点价格落在可见区间外时
-  `Math.max(lo, Math.min(hi, d))` 恒等于 `lo`，手指没动线先跳。落点：
-  `juejinshu/ui/draw.js` 的整条拖动钳位。
-- **`minute_note` 两个原因同时成立只显示一句**（预算截尾 vs 数据起点晚）。
-  落点：`juejinshu/kernel/providers/live.py::_minute_note`。
 
 ## 测试与文档
 
-- **设置·数据的「资源库路径」在 APK 上印的是数据包路径**：真机上这一格显示
-  `/data/user/0/com.juejinshu.shell/files/jjs-root/pack/device.jjspack · 0 B` —— 拿下包的路径当资源库路径，
-  尺寸还读成 0（包在时也一样）。PC 上不出现。落点：`juejinshu/kernel/providers/settings.py` 的
-  数据段（`resource_path` 那一格的数据源），2026-12-06 装数据时在 M367FC 上看到。
 - **`test_canvas_dpr::test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once` 约一半会红**：
   判据是 `LayoutCount` 增量 ≤3、测量窗 120 ms，失败档是增量 4。2026-12-05 收口实测：
   本批之后 4 绿 / 12 红、本批之前（`0f2d09e`）5 绿 / 6 红 —— **样本内差异不显著**（Fisher p≈0.13），

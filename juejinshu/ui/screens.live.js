@@ -504,6 +504,12 @@
     menuOpen = !!open;
     var panel = byId("chart.indicator.panel");
     if (panel) panel.hidden = !menuOpen;
+    if (menuOpen) {
+      var ov = byId("chart.overlay.panel");
+      if (ov) ov.hidden = true;
+      var ovBtn = byId("chart.overlay.menu");
+      if (ovBtn) ovBtn.setAttribute("aria-expanded", "false");
+    }
     var toggle = byId("chart.indicator.menu");
     if (toggle) toggle.setAttribute("aria-expanded", String(menuOpen));
     SLOTS.forEach(function (slot) {
@@ -702,8 +708,7 @@
     }
     if (!JJS.on) return;
 
-    /* 返回：训练中先问一句（内核给确认框），其余情况就是普通返回 */
-    JJS.on("nav.back", function () { send("nav.back", {}); });
+    /* `nav.back` 已在 app.js::goBack() 按发起屏分流（training 实战屏才发命令询问结束，避免设置页返回误触发） */
 
     /* 三选一：结算 / 放弃 / 继续（结算与存档的落地归票 09）
        弹框去留由快照里的 `dialogs.confirm` 决定 —— 界面不自己留一份真相。 */

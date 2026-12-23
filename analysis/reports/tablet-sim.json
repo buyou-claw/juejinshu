@@ -199,9 +199,9 @@
     },
     "screen": "live",
     "panes": {
-     "main": 381,
-     "vol": 82.55,
-     "sub": 143.45
+     "main": 375.6,
+     "vol": 81.38,
+     "sub": 141.02
     },
     "floors": {
      "main": 280.0,
@@ -216,7 +216,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -277,7 +277,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 108,
        "h": 68,
        "inView": true,
        "hit": "ok"
@@ -300,9 +300,9 @@
     },
     "screen": "live",
     "panes": {
-     "main": 303.6,
-     "vol": 65.78,
-     "sub": 108.62
+     "main": 298.2,
+     "vol": 64.61,
+     "sub": 106.19
     },
     "floors": {
      "main": 280.0,
@@ -317,7 +317,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -378,7 +378,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 108,
        "h": 68,
        "inView": true,
        "hit": "ok"
@@ -401,9 +401,9 @@
     },
     "screen": "live",
     "panes": {
-     "main": 294,
-     "vol": 63.7,
-     "sub": 104.3
+     "main": 288.6,
+     "vol": 62.53,
+     "sub": 101.87
     },
     "floors": {
      "main": 280.0,
@@ -418,7 +418,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -479,7 +479,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 108,
        "h": 68,
        "inView": true,
        "hit": "ok"
@@ -502,16 +502,16 @@
     },
     "screen": "live",
     "panes": {
-     "main": 576,
-     "vol": 124.8,
-     "sub": 231.2
+     "main": 547.8,
+     "vol": 118.69,
+     "sub": 218.51
     },
     "floors": {
      "main": 280.0,
      "vol": 44.0,
      "sub": 96.0
     },
-    "axis_bottom": 1132,
+    "axis_bottom": 1131.58,
     "doc": {
      "h": 1234,
      "viewport_h": 1234
@@ -519,7 +519,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -580,7 +580,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 104,
        "h": 68,
        "inView": true,
        "hit": "ok"
@@ -603,16 +603,16 @@
     },
     "screen": "live",
     "panes": {
-     "main": 576,
-     "vol": 124.8,
-     "sub": 231.2
+     "main": 547.8,
+     "vol": 118.69,
+     "sub": 218.51
     },
     "floors": {
      "main": 280.0,
      "vol": 44.0,
      "sub": 96.0
     },
-    "axis_bottom": 1132,
+    "axis_bottom": 1131.58,
     "doc": {
      "h": 1234,
      "viewport_h": 1234
@@ -620,7 +620,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -681,7 +681,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 104,
        "h": 68,
        "inView": false,
        "hit": "offview"
@@ -704,16 +704,16 @@
     },
     "screen": "live",
     "panes": {
-     "main": 576,
-     "vol": 124.8,
-     "sub": 231.2
+     "main": 547.8,
+     "vol": 118.69,
+     "sub": 218.51
     },
     "floors": {
      "main": 280.0,
      "vol": 44.0,
      "sub": 96.0
     },
-    "axis_bottom": 1132,
+    "axis_bottom": 1131.58,
     "doc": {
      "h": 1234,
      "viewport_h": 1234
@@ -721,7 +721,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -782,7 +782,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 104,
        "h": 68,
        "inView": false,
        "hit": "offview"
@@ -807,16 +807,16 @@
     },
     "screen": "live",
     "panes": {
-     "main": 576,
-     "vol": 124.8,
-     "sub": 231.2
+     "main": 547.8,
+     "vol": 118.69,
+     "sub": 218.51
     },
     "floors": {
      "main": 280.0,
      "vol": 44.0,
      "sub": 96.0
     },
-    "axis_bottom": 1132,
+    "axis_bottom": 1131.58,
     "doc": {
      "h": 1234,
      "viewport_h": 1234
@@ -824,7 +824,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -885,7 +885,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 104,
        "h": 68,
        "inView": false,
        "hit": "offview"
@@ -910,9 +910,9 @@
     },
     "screen": "live",
     "panes": {
-     "main": 381,
-     "vol": 82.55,
-     "sub": 143.45
+     "main": 375.6,
+     "vol": 81.38,
+     "sub": 141.02
     },
     "floors": {
      "main": 280.0,
@@ -927,7 +927,7 @@
     "render_scale": "2",
     "touch": "true",
     "targets": {
-     "total": 38,
+     "total": 40,
      "small": [],
      "in_bar": [
       {
@@ -988,7 +988,7 @@
       },
       {
        "id": "session.finish",
-       "w": 106,
+       "w": 108,
        "h": 68,
        "inView": true,
        "hit": "ok"

@@ -79,6 +79,8 @@
      它不是数据，是「谁在被编辑」，换人时由 `setEditing` 自己清 key 重画一次。 */
   var editingId = "";
   var editingHide = false;
+  var overlayAnchorMode = "viewport";
+  var lastOverlayStats = null;
 
   /* ── 票 05 · 设备像素比 ────────────────────────────────────────────────
      规则：**表面 = CSS 尺寸 × min(devicePixelRatio, 2)**，绘制坐标永远是 CSS 像素；
@@ -138,7 +140,7 @@
             JSON.stringify(opts.annotations || []),
             ruler.label || "",
             opts.stop == null ? "" : opts.stop,
-            overlay.covered ? "on" : "off", overlay.last == null ? "" : overlay.last,
+            overlay.covered ? "on" : "off", overlay.index || "", overlayAnchorMode, overlay.last == null ? "" : overlay.last,
             opts.lineWidth || 1,
             /* 票 P2-01：平移偏移也进判据（数据与设置都没变，只是窗口往左挪了几根） */
             "pan=" + panOffset,
@@ -434,6 +436,52 @@
     });
     if (isFinite(mainExtent.hi)) hi = Math.max(hi, mainExtent.hi);
     if (isFinite(mainExtent.lo)) lo = Math.min(lo, mainExtent.lo);
+
+    /* 大盘对照预处理（`adr/0028`）：按当前可视窗口首根有效 bar 对齐（或固定开局起点），
+       并把对照极值并入主图 `[lo, hi]`，缩放或背离时永不裁出画布 */
+    var overlay = o.overlay;
+    var ovSeries = null;
+    lastOverlayStats = null;
+    if (overlay && overlay.covered && (overlay.ratios || []).length >= from + data.length && data.length) {
+      var oi0 = -1;
+      for (var oj = 0; oj < data.length; oj++) {
+        var r0 = Number(overlay.ratios[from + oj]);
+        if (isFinite(r0) && r0 > 0 && Number(data[oj].c) > 0) { oi0 = oj; break; }
+      }
+      if (oi0 >= 0) {
+        var rStart = Number(overlay.ratios[0]);
+        var useStart = overlayAnchorMode === "start" && isFinite(rStart) && rStart > 0 && all[0] && Number(all[0].c) > 0;
+        var baseRatio = useStart ? rStart : Number(overlay.ratios[from + oi0]);
+        var anchorPrice = useStart ? Number(all[0].c) : Number(data[oi0].c);
+        var ovVals = [], ovHi = -Infinity, ovLo = Infinity, lastIdxR = baseRatio, lastStkC = anchorPrice;
+        for (var oi = 0; oi < data.length; oi++) {
+          var ratio = Number(overlay.ratios[from + oi]);
+          if (!isFinite(ratio) || ratio <= 0) { ovVals.push(null); continue; }
+          var mapped = anchorPrice * (ratio / baseRatio);
+          ovVals.push(mapped);
+          if (mapped > ovHi) ovHi = mapped;
+          if (mapped < ovLo) ovLo = mapped;
+          lastIdxR = ratio;
+          if (Number(data[oi].c) > 0) lastStkC = Number(data[oi].c);
+        }
+        if (isFinite(ovHi)) hi = Math.max(hi, ovHi);
+        if (isFinite(ovLo)) lo = Math.min(lo, ovLo);
+        var stockPct = (lastStkC / anchorPrice - 1) * 100;
+        var indexPct = (lastIdxR / baseRatio - 1) * 100;
+        lastOverlayStats = {
+          index: overlay.index || "",
+          label: overlay.label || overlay.index || "",
+          anchorMode: overlayAnchorMode,
+          anchorPrice: anchorPrice,
+          baseRatio: baseRatio,
+          stockPct: stockPct,
+          indexPct: indexPct,
+          alphaPct: stockPct - indexPct
+        };
+        ovSeries = { vals: ovVals, anchorPrice: anchorPrice, stats: lastOverlayStats };
+      }
+    }
+
     if (!isFinite(hi) || !isFinite(lo) || hi === lo) {
       hi = (isFinite(hi) ? hi : 0) + 1;
       lo = isFinite(lo) ? lo : 0;
@@ -447,22 +495,13 @@
     var xC = function (i) { return padL + step * i + step / 2; };
     var yAt = function (v) { return yP(v).toFixed(1); };
     var xAt = function (i) { return xC(i).toFixed(1); };
-    /* 票 01：一根不到 1px 时把可见段按屏幕列并起来（`compact` 在上面按 `step` 定） */
     if (compact) columns = mergeColumns(data, xC);
-    /* 命中用的几何：`indexAt/priceAt/yOf/barX` 都读这一份（不重新算一遍布局）。
-       `priceH` = **主图**那一格的高度：价格轴只管这一格，命中与画线都按它换算
-       （票 09：此前 `priceAt/yOf` 用的是 `innerH`，把价压扁 0.6 倍，预览与落笔各偏一处）。
-       票 03：买卖点标记的纵向位置与出窗贴边也读它（`paintMarkers`）——
-       同一把尺子只有这一份。 */
     geom = { w: w, h: h, padL: padL, padR: padR, padT: padT, padB: padB,
              innerW: innerW, innerH: innerH, priceH: priceH, step: step, n: data.length,
              from: from, minP: minP, maxP: maxP };
-    /* 预览要用同一套颜色/线宽/小数位：存下这一帧渲染用的那份，别让预览自己再取一遍 */
     lastPalette = { colors: colors, lw: lw, digits: digits };
     var out = [];
     out.push('<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="' + colors.bg + '"/>');
-    /* 三段式的三个面板框（`docs/02` §2.1）：只报几何、不画（`fill="none"`）。
-       「副图还剩多高」是版面规则的一部分，得能从 DOM 量出来 —— 不然只能靠眼睛。 */
     out.push('<g data-role="panes">' +
       '<rect data-pane="main" x="' + padL + '" y="' + padT + '" width="' + innerW +
       '" height="' + priceH + '" fill="none"/>' +
@@ -471,15 +510,19 @@
       '<rect data-pane="sub" x="' + padL + '" y="' + subY + '" width="' + innerW +
       '" height="' + subH + '" fill="none"/></g>');
 
-    /* ── 主图：网格 + 右侧价格轴 ─────────────────────────────────────────── */
+    /* ── 主图：网格 + 右侧价格轴（避让当前价浮标）──────────────────────── */
+    var lastBar = data[data.length - 1];
+    var lastY = yP(lastBar.c);
     var g, v, y;
     for (g = 0; g <= 4; g++) {
       v = minP + (maxP - minP) * g / 4;
       y = yP(v);
       out.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (w - padR) + '" y2="' + y +
         '" stroke="' + colors.line + '" stroke-width="1" stroke-dasharray="3 5" opacity=".75"/>');
-      out.push('<text x="' + (w - padR + 7) + '" y="' + (y + 3.5) + '" fill="' + colors.muted +
-        '" font-size="10.5" font-family="Bahnschrift,sans-serif">' + priceLabel(v) + "</text>");
+      if (Math.abs(y - lastY) >= 15) {
+        out.push('<text x="' + (w - padR + 7) + '" y="' + (y + 3.5) + '" fill="' + colors.muted +
+          '" font-size="10.5" font-family="Bahnschrift,sans-serif">' + priceLabel(v) + "</text>");
+      }
     }
     var cols = Math.min(6, data.length);
     for (g = 1; g <= cols; g++) {
@@ -528,22 +571,33 @@
 
     /* ── 最新价：虚线 + 右侧标签 ────────────────────────────────────────── */
 
-    // 票 13：大盘对照（归一化比值 × 窗口首根收盘 → 与蜡烛同一套价格标度）
-    var overlay = o.overlay;
-    if (overlay && overlay.covered && (overlay.ratios || []).length >= all.length && data.length) {
-      var basePrice = Number(data[0].c) || 0;
-      var oPath = "", oStarted = false;
-      for (var oi = 0; oi < data.length; oi++) {
-        var ratio = Number((overlay.ratios || [])[from + oi]);
-        if (!isFinite(ratio) || ratio <= 0) { oStarted = false; continue; }
-        oPath += (oStarted ? "L" : "M") + xC(oi).toFixed(1) + " " +
-          yP(basePrice * ratio).toFixed(1) + " ";
+    // 票 13 / adr/0028：大盘对照（可视窗口锚定或开局锚定 + 同值域缩放 + 基准线与末端标签）
+    if (ovSeries) {
+      var oPath = "", oStarted = false, lastOX = 0, lastOY = 0;
+      for (var ok = 0; ok < data.length; ok++) {
+        var mv = ovSeries.vals[ok];
+        if (mv == null || !isFinite(mv)) { oStarted = false; continue; }
+        lastOX = xC(ok); lastOY = yP(mv);
+        oPath += (oStarted ? "L" : "M") + lastOX.toFixed(1) + " " + lastOY.toFixed(1) + " ";
         oStarted = true;
       }
       if (oPath) {
-        out.push('<g data-role="overlay" data-index="' + esc(overlay.index || "") + '">' +
+        var baseY = yP(ovSeries.anchorPrice);
+        var ovPct = ovSeries.stats.indexPct;
+        var ovTag = (ovPct >= 0 ? "+" : "") + ovPct.toFixed(1) + "%";
+        var tagY = Math.abs(lastOY - lastY) < 18
+          ? (lastOY <= lastY ? Math.max(padT + 9, lastY - 19) : Math.min(padT + priceH - 9, lastY + 19))
+          : Math.max(padT + 9, Math.min(padT + priceH - 9, lastOY));
+        out.push('<g data-role="overlay" data-index="' + esc(ovSeries.stats.index) + '">' +
+          '<line x1="' + padL + '" y1="' + baseY.toFixed(1) + '" x2="' + (w - padR) + '" y2="' + baseY.toFixed(1) +
+          '" stroke="' + colors.overlay + '" stroke-width="1" stroke-dasharray="3 4" opacity=".45"/>' +
           '<path d="' + oPath.trim() + '" fill="none" stroke="' + colors.overlay +
-          '" stroke-width="' + (1.2 * lw) + '" stroke-linejoin="round" opacity=".95"/></g>');
+          '" stroke-width="' + (1.6 * lw) + '" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>' +
+          '<circle cx="' + lastOX.toFixed(1) + '" cy="' + lastOY.toFixed(1) + '" r="3" fill="' + colors.overlay + '"/>' +
+          '<rect x="' + (w - padR + 2) + '" y="' + (tagY - 8) + '" width="54" height="16" rx="4" fill="' +
+          colors.overlay + '" opacity=".92"/>' +
+          '<text x="' + (w - padR + 29) + '" y="' + (tagY + 3.5) + '" fill="#fff" font-size="9.5" font-weight="700" ' +
+          'text-anchor="middle" font-family="Bahnschrift,sans-serif">' + esc(ovTag) + '</text></g>');
       }
     }
 
@@ -742,8 +796,10 @@
                          h - AXIS_BOTTOM_PAD);
     var everyN = Math.max(1, Math.ceil(data.length / 8));
     for (var i = 0; i < data.length; i += everyN) {
-      out.push('<text data-role="axis" x="' + xC(i) + '" y="' + axisY + '" fill="' + colors.muted +
-        '" font-size="10" text-anchor="middle" font-family="Bahnschrift,sans-serif">' +
+      var tx = xC(i);
+      var anchor = tx < padL + 22 ? "start" : (tx > w - padR - 22 ? "end" : "middle");
+      out.push('<text data-role="axis" x="' + (anchor === "start" ? padL : tx) + '" y="' + axisY + '" fill="' + colors.muted +
+        '" font-size="10" text-anchor="' + anchor + '" font-family="Bahnschrift,sans-serif">' +
         esc(tickLabel(data[i], from + i, all.length, !!o.hideDate)) + "</text>");
     }
     if ((data.length - 1) % everyN !== 0) {
@@ -1035,25 +1091,52 @@
     } else if (kind === "golden") {
       var left = Math.min(pts[0].x, pts[1].x), right = Math.max(pts[0].x, pts[1].x);
       if (right - left < 24) right = left + 24;
-      var labels = [];
+      extra += '<line x1="' + pts[0].x.toFixed(1) + '" y1="' + pts[0].y.toFixed(1) +
+        '" x2="' + pts[1].x.toFixed(1) + '" y2="' + pts[1].y.toFixed(1) +
+        '" stroke="' + geo.colors.accent + '" stroke-width="1" stroke-dasharray="4 4" opacity=".55"/>';
+      extra += '<line x1="' + left.toFixed(1) + '" y1="' + pts[0].y.toFixed(1) +
+        '" x2="' + right.toFixed(1) + '" y2="' + pts[0].y.toFixed(1) +
+        '" stroke="' + geo.colors.muted + '" stroke-width="1" stroke-dasharray="3 3" opacity=".65"/>';
+      var ys = [pts[0].y];
+      var labels = [{ y: pts[0].y, pct: "0.0%", text: "0.0% · " + priceLabel(raw[0].price), key: false }];
       (line.levels || []).forEach(function (level) {
         var y = geo.yP(Number(level.price));
         if (!isFinite(y)) return;
-        segs.push([left, y, right, y]);
-        labels.push({ y: y, text: String(level.ratio) + " " + priceLabel(level.price) });
+        ys.push(y);
+        var pNum = Number(level.ratio) * 100;
+        var keyLv = Math.abs(level.ratio - 0.382) < 0.002 || Math.abs(level.ratio - 0.618) < 0.002;
+        extra += '<line x1="' + left.toFixed(1) + '" y1="' + y.toFixed(1) +
+          '" x2="' + right.toFixed(1) + '" y2="' + y.toFixed(1) +
+          '" stroke="' + (keyLv ? geo.colors.accent : ink) +
+          '" stroke-width="' + (keyLv ? (width * 1.15).toFixed(2) : width.toFixed(2)) +
+          '" opacity="' + (keyLv ? ".95" : ".72") + '"/>';
+        labels.push({ y: y, key: keyLv, text: pNum.toFixed(1) + "% · " + priceLabel(level.price) });
       });
-      /* 五档挨得近时字会叠成一团：按 y 排好后每行至少让出 11px（线仍在真价位上，
-         只有标签往下让一点）；越过绘图区底边就整体上移。 */
+      ys.sort(function (a, b) { return a - b; });
+      for (var zi = 1; zi < ys.length; zi++) {
+        var zh = ys[zi] - ys[zi - 1];
+        if (zh > 1) {
+          extra = '<rect x="' + left.toFixed(1) + '" y="' + ys[zi - 1].toFixed(1) +
+            '" width="' + (right - left).toFixed(1) + '" height="' + zh.toFixed(1) +
+            '" fill="' + geo.colors.accent + '" fill-opacity="' + (zi % 2 ? "0.065" : "0.03") + '"/>' + extra;
+        }
+      }
       labels.sort(function (a, b) { return a.y - b.y; });
       for (var li = 1; li < labels.length; li++) {
-        if (labels[li].y - labels[li - 1].y < 11) labels[li].y = labels[li - 1].y + 11;
+        if (labels[li].y - labels[li - 1].y < 14) labels[li].y = labels[li - 1].y + 14;
       }
-      var spill = labels.length
-        ? labels[labels.length - 1].y - (geo.box.bottom + 10) : 0;
-      if (spill > 0) labels.forEach(function (row) { row.y -= spill; });
+      var spillTop = labels.length ? (geo.box.top + 10) - labels[0].y : 0;
+      if (spillTop > 0) labels.forEach(function (row) { row.y += spillTop; });
+      var spillBot = labels.length ? labels[labels.length - 1].y - (geo.box.bottom - 3) : 0;
+      if (spillBot > 0) labels.forEach(function (row) { row.y -= spillBot; });
+      var labelX = Math.min(right + 5, geo.box.right - 74);
       labels.forEach(function (row) {
-        extra += '<text x="' + (right + 4).toFixed(1) + '" y="' + row.y.toFixed(1) +
-          '" fill="' + geo.colors.accent + '" font-size="10" ' +
+        var tw = Math.min(72, Math.max(48, row.text.length * 5.6 + 10));
+        extra += '<rect x="' + labelX.toFixed(1) + '" y="' + (row.y - 10).toFixed(1) +
+          '" width="' + tw.toFixed(1) + '" height="13" rx="4" fill="' + geo.colors.bg +
+          '" fill-opacity=".86" stroke="' + (row.key ? geo.colors.accent : geo.colors.line) + '" stroke-width="0.7"/>';
+        extra += '<text x="' + (labelX + 4).toFixed(1) + '" y="' + row.y.toFixed(1) +
+          '" fill="' + (row.key ? geo.colors.accent : geo.colors.fg) + '" font-size="9.5" ' +
           'font-family="Bahnschrift,sans-serif">' + esc(row.text) + "</text>";
       });
     }
@@ -1246,6 +1329,15 @@
     previewSvg: previewSvg,
     /* 票 11：正在编辑的那条线（端点圆点 + 拖动时主图层让开） */
     setEditing: setEditing,
+    overlayStats: function () { return lastOverlayStats; },
+    overlayAnchor: function () { return overlayAnchorMode; },
+    setOverlayAnchor: function (mode) {
+      var next = mode === "start" ? "start" : "viewport";
+      if (next === overlayAnchorMode) return next;
+      overlayAnchorMode = next;
+      if (lastOpts && lastBars.length) render(lastBars, lastOpts);
+      return next;
+    },
     geometry: function () { return geom ? Object.assign({}, geom) : null; },
     /* 从整份快照直接画（界面只有这一个调用点，别的票别自己拼 opts） */
     renderSnapshot: function (snapshot) {

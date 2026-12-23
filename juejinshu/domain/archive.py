@@ -681,6 +681,26 @@ def save_record(records_dir: Path | str, session: Any, *, number: int | None = N
     return record
 
 
+def update_drawings(records_dir: Path | str, number: int,
+                    drawings: Sequence[Any] | None) -> bool:
+    """把复盘阶段更新后的画线写回绑定存档明细的 `resume.drawings`（不改 11 列与汇总）。"""
+    records_dir = Path(records_dir)
+    record = find_record(records_dir, number)
+    if record is None:
+        return False
+    detail = load_detail(records_dir, record)
+    if detail is None:
+        return False
+    resume = detail.get("resume")
+    if not isinstance(resume, dict):
+        resume = {}
+        detail["resume"] = resume
+    resume["drawings"] = _drawing_rows(drawings)
+    payload = json.dumps(detail, ensure_ascii=False, indent=1)
+    _write_bytes(detail_path(records_dir, record), payload.encode("utf-8"))
+    return True
+
+
 def delete_record(records_dir: Path | str, number: int) -> bool:
     """删一条（索引 + 明细）。删不到返回 `False`；写盘失败抛 `OSError`。"""
     records_dir = Path(records_dir)

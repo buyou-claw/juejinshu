@@ -91,6 +91,7 @@ import json
 import operator
 import os
 import struct
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
@@ -743,12 +744,29 @@ def parse_factor_table(payload: Mapping[str, Any], path: str = "") -> FactorTabl
                        stamp=str(payload.get("stamp") or ""))
 
 
+_FACTOR_CACHE_LOCK = threading.Lock()
+_FACTOR_CACHE: dict[str, tuple[int, int, FactorTable]] = {}
+
+
 def load_factor_table(path: str | os.PathLike[str]) -> FactorTable | None:
     """读一份因子表；**文件不在 → `None`**（缺表是正常降级，不是错）。
 
     文件在但读不动 / schema 不对 / 行坏了 → `RightsFormatError`：那种表不能拿来折算。
+    真实因子表（>=64 KB）按绝对路径 + `(mtime_ns, size)` 缓存不可变对象，避免反复解析 1.6 MB JSON。
     """
     target = os.fspath(path)
+    abs_key = os.path.abspath(target)
+    try:
+        st = os.stat(target)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise RightsFormatError(f"{target}: 读不动（{exc}）") from exc
+    if st.st_size >= 65536:
+        with _FACTOR_CACHE_LOCK:
+            cached = _FACTOR_CACHE.get(abs_key)
+            if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2]
     try:
         with open(target, "r", encoding="utf-8") as fh:
             payload = json.load(fh)
@@ -758,4 +776,8 @@ def load_factor_table(path: str | os.PathLike[str]) -> FactorTable | None:
         raise RightsFormatError(f"{target}: 读不动（{exc}）") from exc
     except ValueError as exc:
         raise RightsFormatError(f"{target}: 不是合法 JSON（{exc}）") from exc
-    return parse_factor_table(payload, target)
+    table = parse_factor_table(payload, target)
+    if st.st_size >= 65536:
+        with _FACTOR_CACHE_LOCK:
+            _FACTOR_CACHE[abs_key] = (st.st_mtime_ns, st.st_size, table)
+    return table

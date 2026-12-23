@@ -54,6 +54,14 @@
      右键层仍是 8 项、不加选择器；命令层 `chart.overlay {index}` 仍可按代码开任意指数。 */
   var OVERLAY_INDEX = "sz399001";
   var OVERLAY_HINT = "这一段的指数行情不完整，画不了对照线";
+  var OVERLAY_INDEXES = [
+    { code: "sz399001", label: "深证成指" },
+    { code: "sh000001", label: "上证指数" },
+    { code: "sz399006", label: "创业板指" },
+    { code: "sz399300", label: "沪深300" },
+    { code: "sz399005", label: "中小板指" }
+  ];
+  var OVERLAY_PANEL = '[data-id="chart.overlay.panel"]';
   var CSV_NOT_READY = "导出功能未就绪";
   var CSV_PREFIX = "已导出：";             // 与内核提示条同一句（票 10）
   var LINE_WIDTHS = [1, 1.5, 2];
@@ -107,7 +115,10 @@
   function $(sel) { return document.querySelector(sel); }
   function byId(id) { return document.querySelector('[data-id="' + id + '"]'); }
   function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
-  function setText(sel, text) { var el = $(sel); if (el) el.textContent = text; }
+  function setText(sel, text) {
+    var el = $(sel);
+    if (el && el.textContent !== text) el.textContent = text;
+  }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -368,17 +379,77 @@
     toast("指标参数由 08 号票接入");
   }
 
-  function actOverlay() {
+  function actOverlay(code) {
     closeMenu();
-    if (chartOf().overlay) {
+    var target = typeof code === "string" && code ? code : null;
+    if (!target) {
+      if (chartOf().overlay) {
+        send("chart.overlay", { index: null });
+        return;
+      }
+      target = OVERLAY_INDEX;
+    } else if (chartOf().overlay && chartOf().overlay.index === target) {
       send("chart.overlay", { index: null });
       return;
     }
-    send("chart.overlay", { index: OVERLAY_INDEX }).then(function (res) {
+    send("chart.overlay", { index: target }).then(function (res) {
       var got = res && res.snapshot && res.snapshot.chart && res.snapshot.chart.overlay;
       if (res && res.ok && got && got.covered === false) toast(OVERLAY_HINT);
+      else if (res && !res.ok && res.error && res.error.text) toast(res.error.text);
       return res;
     });
+  }
+
+  function renderOverlayPanel(snap) {
+    var ov = (snap && snap.chart && snap.chart.overlay) || null;
+    var activeCode = ov && ov.index ? String(ov.index) : "";
+    var activeLabel = ov && ov.label ? String(ov.label) : "对比";
+    var menuBtn = byId("chart.overlay.menu");
+    if (menuBtn) {
+      var on = !!activeCode;
+      if (menuBtn.classList.contains("on") !== on) menuBtn.classList.toggle("on", on);
+      var lbl = menuBtn.querySelector('[data-test="chart.overlay_label"]');
+      var wantLbl = on ? activeLabel : "对比";
+      if (lbl && lbl.textContent !== wantLbl) lbl.textContent = wantLbl;
+    }
+    OVERLAY_INDEXES.forEach(function (item) {
+      var btn = byId("chart.overlay.index." + item.code);
+      if (!btn) return;
+      var active = activeCode === item.code;
+      var pressed = active ? "true" : "false";
+      if (btn.getAttribute("aria-pressed") !== pressed) btn.setAttribute("aria-pressed", pressed);
+      if (btn.classList.contains("on") !== active) btn.classList.toggle("on", active);
+    });
+    var anchorBtn = byId("chart.overlay.anchor");
+    if (anchorBtn && JJS.chart && JJS.chart.overlayAnchor) {
+      var am = JJS.chart.overlayAnchor();
+      var wantAnchor = am === "start" ? "起点固定" : "视口对齐";
+      if (anchorBtn.textContent !== wantAnchor) anchorBtn.textContent = wantAnchor;
+    }
+    var closeBtn = byId("chart.overlay.close");
+    if (closeBtn && closeBtn.disabled !== !activeCode) {
+      closeBtn.disabled = !activeCode;
+      if (!activeCode) closeBtn.title = "当前未开启大盘对照";
+      else closeBtn.removeAttribute("title");
+    }
+    var alphaEl = document.querySelector('[data-test="chart.overlay_alpha"]');
+    if (alphaEl) {
+      var st = JJS.chart && JJS.chart.overlayStats ? JJS.chart.overlayStats() : null;
+      var wantAlpha = "未开启对照";
+      var isUp = false, isDown = false;
+      if (st) {
+        var ap = Number(st.alphaPct);
+        wantAlpha = "标的 " + (st.stockPct >= 0 ? "+" : "") + st.stockPct.toFixed(2) + "%"
+          + " · 指数 " + (st.indexPct >= 0 ? "+" : "") + st.indexPct.toFixed(2) + "%"
+          + " · 超额 α " + (ap >= 0 ? "+" : "") + ap.toFixed(2) + "%";
+        isUp = ap > 0; isDown = ap < 0;
+      } else if (ov && ov.covered === false) {
+        wantAlpha = ov.note || OVERLAY_HINT;
+      }
+      if (alphaEl.textContent !== wantAlpha) alphaEl.textContent = wantAlpha;
+      if (alphaEl.classList.contains("up") !== isUp) alphaEl.classList.toggle("up", isUp);
+      if (alphaEl.classList.contains("down") !== isDown) alphaEl.classList.toggle("down", isDown);
+    }
   }
 
   function actChartSettings() {
@@ -1036,6 +1107,7 @@
     setText('[data-test="chart.stop"]', isFinite(stop) && stop > 0
       ? "止损 " + JJS.priceText(stop) : "");
     setText('[data-test="chart.overlay"]', overlayLegend(chart.overlay));
+    renderOverlayPanel(snap);
     /* 票 11：几条线 + 撤销栈深度（都从快照读；没有线就整条空着，图例不占地方） */
     var drawings = chart.drawings || [];
     var undo = Number(chart.undo_depth);
@@ -1079,8 +1151,18 @@
     if (wrap) {
       wrap.addEventListener("click", function (ev) {
         if (ev.target && ev.target.closest
-            && ev.target.closest('button, .chart-hint, .ctx-menu, .draw-selbar, .mark-editor')) return;
+            && ev.target.closest('button, .chart-hint, .ctx-menu, .draw-selbar, .mark-editor, .ind-menu, .overlay-menu')) return;
+        if (!mode && !(JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed())
+            && document.body.dataset.touch !== "true" && JJS.draw && JJS.draw.tapAt) {
+          if (JJS.draw.tapAt(ev.clientX, ev.clientY)) return;
+        }
         onChartClick(ev);
+      });
+      wrap.addEventListener("mousemove", function (ev) {
+        if (document.body.dataset.touch === "true") return;
+        if (JJS.draw && JJS.draw.isArmed && JJS.draw.isArmed() && JJS.draw.hoverAt) {
+          JJS.draw.hoverAt(ev.clientX, ev.clientY);
+        }
       });
     }
     /* 票 10：双击标记 = 进编辑（PC 的规矩；平板是长按 600ms，走 `gesture.js`）。
@@ -1113,6 +1195,11 @@
       }
       if (!el || el.hidden) return;
       if (!insideMenu) closeMenu();
+      var ovPanel = $(OVERLAY_PANEL);
+      if (ovPanel && !ovPanel.hidden) {
+        var insideOv = target && target.closest && (target.closest(OVERLAY_PANEL) || target.closest('[data-id="chart.overlay.menu"]'));
+        if (!insideOv) ovPanel.hidden = true;
+      }
     });
     /* Esc：先收界面上的浮层（捕获阶段，抢在 app.js 的「回主界面」前面） */
     document.addEventListener("keydown", function (ev) {
@@ -1181,7 +1268,31 @@
     on("menu.ruler.measure", function () { actRuler("measure"); });
     on("menu.stop", actStop);
     on("menu.indicator.params", actIndicatorParams);
-    on("menu.overlay", actOverlay);
+    on("menu.overlay", function () { actOverlay(); });
+    on("chart.overlay.menu", function () {
+      var panel = $(OVERLAY_PANEL);
+      var btn = byId("chart.overlay.menu");
+      if (!panel) return;
+      panel.hidden = !panel.hidden;
+      if (btn) btn.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
+      if (!panel.hidden) {
+        var ind = byId("chart.indicator.panel");
+        if (ind) ind.hidden = true;
+        renderOverlayPanel(snapshot());
+      }
+    });
+    OVERLAY_INDEXES.forEach(function (item) {
+      on("chart.overlay.index." + item.code, function () { actOverlay(item.code); });
+    });
+    on("chart.overlay.anchor", function () {
+      if (JJS.chart && JJS.chart.setOverlayAnchor && JJS.chart.overlayAnchor) {
+        JJS.chart.setOverlayAnchor(JJS.chart.overlayAnchor() === "start" ? "viewport" : "start");
+        renderOverlayPanel(snapshot());
+      }
+    });
+    on("chart.overlay.close", function () {
+      send("chart.overlay", { index: null });
+    });
     on("menu.chart.settings", actChartSettings);
     on("menu.csv", actCsv);
     /* 票 11：八项画线各自一个入口；删除删最近一条，撤销回上一步 */

@@ -31,6 +31,7 @@ import inspect
 import math
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -105,21 +106,25 @@ def dir_bytes(path: Path | str) -> int | None:
     """
     root = Path(path)
     try:
-        key = (str(root), root.stat().st_mtime_ns)
+        st = root.stat()
+        key = (str(root), st.st_mtime_ns)
     except OSError:
         return None
     if key in _SIZE_CACHE:
         return _SIZE_CACHE[key]
-    total = 0
-    try:
-        for dirpath, _dirnames, filenames in os.walk(root):
-            for name in filenames:
-                try:
-                    total += os.path.getsize(os.path.join(dirpath, name))
-                except OSError:
-                    continue
-    except OSError:
-        return None
+    if stat.S_ISREG(st.st_mode):
+        total = int(st.st_size)
+    else:
+        total = 0
+        try:
+            for dirpath, _dirnames, filenames in os.walk(root):
+                for name in filenames:
+                    try:
+                        total += os.path.getsize(os.path.join(dirpath, name))
+                    except OSError:
+                        continue
+        except OSError:
+            return None
     if len(_SIZE_CACHE) > 32:
         _SIZE_CACHE.clear()
     _SIZE_CACHE[key] = total
@@ -143,11 +148,19 @@ def _is_stub(fn: Any) -> bool:
 
     存档包导出归票 11：它没落地之前，设置页的「导出存档包」置灰并写明原因
     （`docs/03` §11：置灰必须给原因）。11 号票换掉实现，这里自动变成可用。
+    `adr/0028`：Chaquopy Release APK 剥离 `.py` 源码后 `inspect.getsource` 会抛 `OSError`，
+    此时先查 `__code__.co_names` 是否含 `not_implemented`，不再误判成未实现桩。
     """
+    if fn is None or not callable(fn):
+        return True
+    code = getattr(fn, "__code__", None)
+    names = (getattr(code, "co_names", ()) or ()) + (getattr(code, "co_freevars", ()) or ())
+    if code is not None and "not_implemented" in names:
+        return True
     try:
         source = inspect.getsource(fn)
     except (OSError, TypeError):
-        return True
+        return code is None
     return "not_implemented(" in source
 
 

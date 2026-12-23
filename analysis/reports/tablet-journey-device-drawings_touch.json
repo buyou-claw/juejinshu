@@ -21,32 +21,32 @@
      "n": 1,
      "op": "wait_screen",
      "status": "pass",
-     "detail": "屏幕 home（9 ms）",
-     "ms": 9,
+     "detail": "屏幕 home（14 ms）",
+     "ms": 14,
      "target": "home"
     },
     {
      "n": 2,
      "op": "click",
      "status": "pass",
-     "detail": "点 train.start → 412 ms 生效",
-     "ms": 506,
+     "detail": "点 train.start → 393 ms 生效",
+     "ms": 514,
      "target": "train.start"
     },
     {
      "n": 3,
      "op": "expect_text",
      "status": "pass",
-     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 8 ms）",
-     "ms": 8,
+     "detail": "status.progress = '第 1 / 313 个交易日 · 隐藏日期'（等 13 ms）",
+     "ms": 13,
      "target": "status.progress"
     },
     {
      "n": 4,
      "op": "expect_snapshot",
      "status": "pass",
-     "detail": "快照 chart.drawings = '...'（等 36 ms）",
-     "ms": 36,
+     "detail": "快照 chart.drawings = '...'（等 13 ms）",
+     "ms": 13,
      "target": ""
     },
     {
@@ -54,7 +54,7 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 01-live.png",
-     "ms": 581,
+     "ms": 367,
      "target": "01-live"
     },
     {
@@ -62,15 +62,15 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.rail.h",
-     "ms": 101,
+     "ms": 100,
      "target": "draw.rail.h"
     },
     {
      "n": 7,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.draw.armedTool() = 'horizontal'（等 267 ms）",
-     "ms": 267,
+     "detail": "JJS.draw.armedTool() = 'horizontal'（等 10 ms）",
+     "ms": 10,
      "target": ""
     },
     {
@@ -78,7 +78,7 @@
      "op": "expect_visible",
      "status": "pass",
      "detail": "mark.hint 可见",
-     "ms": 20,
+     "ms": 15,
      "target": "mark.hint"
     },
     {
@@ -86,23 +86,23 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.42, 0.30)",
-     "ms": 221,
+     "ms": 113,
      "target": ""
     },
     {
      "n": 10,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 115 ms）",
-     "ms": 115,
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 31 ms）",
+     "ms": 31,
      "target": ""
     },
     {
      "n": 11,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.drawings = '画线 1 条（撤销 1）'（等 13 ms）",
-     "ms": 13,
+     "detail": "chart.drawings = '画线 1 条（撤销 1）'（等 7 ms）",
+     "ms": 7,
      "target": "chart.drawings"
     },
     {
@@ -110,15 +110,15 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.rail.polyline",
-     "ms": 106,
+     "ms": 96,
      "target": "draw.rail.polyline"
     },
     {
      "n": 13,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.draw.armedTool() = 'polyline'（等 330 ms）",
-     "ms": 330,
+     "detail": "JJS.draw.armedTool() = 'polyline'（等 14 ms）",
+     "ms": 14,
      "target": ""
     },
     {
@@ -126,7 +126,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.30, 0.30)",
-     "ms": 108,
+     "ms": 104,
      "target": ""
     },
     {
@@ -134,7 +134,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.45, 0.22)",
-     "ms": 96,
+     "ms": 111,
      "target": ""
     },
     {
@@ -142,7 +142,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.60, 0.34)",
-     "ms": 285,
+     "ms": 129,
      "target": ""
     },
     {
@@ -150,15 +150,15 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.60, 0.34)",
-     "ms": 227,
+     "ms": 104,
      "target": ""
     },
     {
      "n": 18,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.draw.isArmed() = 'false'（等 8 ms）",
-     "ms": 8,
+     "detail": "JJS.draw.isArmed() = 'false'（等 10 ms）",
+     "ms": 10,
      "target": ""
     },
     {
@@ -173,8 +173,8 @@
      "n": 20,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings[1] = '3'（等 9 ms）",
-     "ms": 9,
+     "detail": "JJS.state.snap.chart.drawings[1] = '3'（等 20 ms）",
+     "ms": 20,
      "target": ""
     },
     {
@@ -182,23 +182,23 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 02-two-drawings.png",
-     "ms": 3038,
+     "ms": 317,
      "target": "02-two-drawings"
     },
     {
      "n": 22,
      "op": "touch_drag",
      "status": "pass",
-     "detail": "拖 (541,327)→(541,327)",
-     "ms": 247,
+     "detail": "拖 (539,303)→(539,303)",
+     "ms": 261,
      "target": ""
     },
     {
      "n": 23,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "!!JJS.draw.selection() = 'true'（等 14 ms）",
-     "ms": 14,
+     "detail": "!!JJS.draw.selection() = 'true'（等 13 ms）",
+     "ms": 13,
      "target": ""
     },
     {
@@ -206,39 +206,39 @@
      "op": "expect_visible",
      "status": "pass",
      "detail": "draw.sel.bar 可见",
-     "ms": 9,
+     "ms": 15,
      "target": "draw.sel.bar"
     },
     {
      "n": 25,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "(() => { const IDS = ['draw.sel. = 'true'（等 22 ms）",
-     "ms": 22,
+     "detail": "(() => { const IDS = ['draw.sel. = 'true'（等 16 ms）",
+     "ms": 16,
      "target": ""
     },
     {
      "n": 26,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "(() => { const bar = Array.from( = 'true'（等 16 ms）",
-     "ms": 16,
+     "detail": "(() => { const bar = Array.from( = 'true'（等 36 ms）",
+     "ms": 36,
      "target": ""
     },
     {
      "n": 27,
      "op": "touch_drag",
      "status": "pass",
-     "detail": "拖 (640,300)→(640,318)",
-     "ms": 254,
+     "detail": "拖 (640,279)→(640,297)",
+     "ms": 404,
      "target": ""
     },
     {
      "n": 28,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.undo_depth  = 'true'（等 188 ms）",
-     "ms": 188,
+     "detail": "JJS.state.snap.chart.undo_depth  = 'true'（等 95 ms）",
+     "ms": 95,
      "target": ""
     },
     {
@@ -246,15 +246,15 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.sel.delete",
-     "ms": 157,
+     "ms": 118,
      "target": "draw.sel.delete"
     },
     {
      "n": 30,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 131 ms）",
-     "ms": 131,
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal'（等 79 ms）",
+     "ms": 79,
      "target": ""
     },
     {
@@ -270,23 +270,23 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.snackbar.undo",
-     "ms": 109,
+     "ms": 147,
      "target": "draw.snackbar.undo"
     },
     {
      "n": 33,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 486 ms）",
-     "ms": 486,
+     "detail": "JJS.state.snap.chart.drawings.ma = 'horizontal,polyline'（等 116 ms）",
+     "ms": 116,
      "target": ""
     },
     {
      "n": 34,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.drawings = '画线 2 条（撤销 4）'（等 13 ms）",
-     "ms": 13,
+     "detail": "chart.drawings = '画线 2 条（撤销 4）'（等 11 ms）",
+     "ms": 11,
      "target": "chart.drawings"
     },
     {
@@ -294,7 +294,7 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 03-after-undo.png",
-     "ms": 90680,
+     "ms": 371,
      "target": "03-after-undo"
     },
     {
@@ -302,15 +302,15 @@
      "op": "click",
      "status": "pass",
      "detail": "点 draw.rail.polyline",
-     "ms": 127,
+     "ms": 102,
      "target": "draw.rail.polyline"
     },
     {
      "n": 37,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.draw.armedTool() = 'polyline'（等 20 ms）",
-     "ms": 20,
+     "detail": "JJS.draw.armedTool() = 'polyline'（等 17 ms）",
+     "ms": 17,
      "target": ""
     },
     {
@@ -318,7 +318,7 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.32, 0.52)",
-     "ms": 111,
+     "ms": 116,
      "target": ""
     },
     {
@@ -326,63 +326,63 @@
      "op": "click_chart",
      "status": "pass",
      "detail": "点画布 (0.44, 0.46)",
-     "ms": 107,
+     "ms": 94,
      "target": ""
     },
     {
      "n": 40,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.le = '3'（等 189 ms）",
-     "ms": 189,
+     "detail": "JJS.state.snap.chart.drawings.le = '3'（等 94 ms）",
+     "ms": 94,
      "target": ""
     },
     {
      "n": 41,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "document.querySelectorAll('svg.c = '2'（等 14 ms）",
-     "ms": 14,
+     "detail": "document.querySelectorAll('svg.c = '2'（等 15 ms）",
+     "ms": 15,
      "target": ""
     },
     {
      "n": 42,
      "op": "pinch",
      "status": "pass",
-     "detail": "捏合 120→120 → 14 ms 生效",
-     "ms": 268,
+     "detail": "捏合 120→120 → 27 ms 生效",
+     "ms": 318,
      "target": ""
     },
     {
      "n": 43,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings.le = '2'（等 92 ms）",
-     "ms": 92,
+     "detail": "JJS.state.snap.chart.drawings.le = '2'（等 19 ms）",
+     "ms": 19,
      "target": ""
     },
     {
      "n": 44,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "JJS.state.snap.chart.drawings[1] = '3'（等 11 ms）",
-     "ms": 11,
+     "detail": "JJS.state.snap.chart.drawings[1] = '3'（等 13 ms）",
+     "ms": 13,
      "target": ""
     },
     {
      "n": 45,
      "op": "expect_eval",
      "status": "pass",
-     "detail": "document.querySelectorAll('svg.c = '0'（等 7 ms）",
-     "ms": 7,
+     "detail": "document.querySelectorAll('svg.c = '0'（等 15 ms）",
+     "ms": 16,
      "target": ""
     },
     {
      "n": 46,
      "op": "expect_text",
      "status": "pass",
-     "detail": "chart.drawings = '画线 2 条（撤销 6）'（等 22 ms）",
-     "ms": 22,
+     "detail": "chart.drawings = '画线 2 条（撤销 6）'（等 11 ms）",
+     "ms": 11,
      "target": "chart.drawings"
     },
     {
@@ -390,15 +390,15 @@
      "op": "shot",
      "status": "pass",
      "detail": "截图 04-after-cancel.png",
-     "ms": 4091,
+     "ms": 344,
      "target": "04-after-cancel"
     },
     {
      "n": 48,
      "op": "probe",
      "status": "pass",
-     "detail": "探针：量 289 次 / 跳 5 次 / 发现 1 条",
-     "ms": 86,
+     "detail": "探针：量 315 次 / 跳 5 次 / 发现 0 条",
+     "ms": 80,
      "target": "final"
     }
    ],
@@ -410,7 +410,7 @@
      "summary": {
       "viewport": {
        "w": 1363,
-       "h": 909,
+       "h": 780,
        "dpr": 2.5
       },
       "screen": "home",
@@ -426,8 +426,8 @@
       },
       "axis_bottom": null,
       "doc": {
-       "h": 909,
-       "viewport_h": 909
+       "h": 780,
+       "viewport_h": 780
       },
       "render_scale": null,
       "touch": "true",
@@ -446,29 +446,29 @@
      "summary": {
       "viewport": {
        "w": 1363,
-       "h": 909,
+       "h": 780,
        "dpr": 2.5
       },
       "screen": "live",
       "panes": {
-       "main": 381,
-       "vol": 82.55,
-       "sub": 143.45
+       "main": 298.2,
+       "vol": 64.61,
+       "sub": 106.19
       },
       "floors": {
        "main": 280.0,
        "vol": 44.0,
        "sub": 96.0
       },
-      "axis_bottom": 808.2,
+      "axis_bottom": 679,
       "doc": {
-       "h": 909,
-       "viewport_h": 909
+       "h": 780,
+       "viewport_h": 780
       },
       "render_scale": "2",
       "touch": "true",
       "targets": {
-       "total": 38,
+       "total": 40,
        "small": [],
        "in_bar": [
         {
@@ -529,7 +529,7 @@
         },
         {
          "id": "session.finish",
-         "w": 106,
+         "w": 108,
          "h": 68,
          "inView": true,
          "hit": "ok"
@@ -541,11 +541,11 @@
     }
    ],
    "clicks": 16,
-   "seconds": 107.7,
+   "seconds": 9.4,
    "steps_total": 48,
    "driver": {},
    "findings": {
-    "total": 1,
+    "total": 0,
     "high": []
    },
    "geometry_failures": []

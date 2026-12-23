@@ -376,11 +376,18 @@
     }
     /* 票 06：切到实战屏时操作条的态要跟上。静止帧会短路 `renderLive`（快照文本没变），
        而从结算屏「回看 K 线」进来恰恰是「快照没变、屏幕变了」——这条单独刷一次。 */
-    if (name === "live") renderActionBar(state.snap);
+    if (name === "live") {
+      renderActionBar(state.snap);
+      if (JJS.draw && JJS.draw.syncRail) JJS.draw.syncRail();
+    }
     layoutState();
   }
 
   function goBack() {
+    if (state.screen === "live" && state.phase === "training") {
+      send("nav.back", {});
+      return;
+    }
     var prev = navStack.pop();
     var target = prev || screenForPhase(state.phase);
     if (target === state.screen) target = screenForPhase(state.phase);

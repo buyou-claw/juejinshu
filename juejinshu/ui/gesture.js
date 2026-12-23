@@ -63,6 +63,12 @@
   }
   function dist(a, b) { return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
 
+  function claimLineDrag() {
+    cancelLong();
+    if (g) g.mode = "line";
+    lastTap = null;
+  }
+
   function cancelLong() {
     if (longTimer) { clearTimeout(longTimer); longTimer = 0; }
   }
@@ -232,8 +238,8 @@
     var now = Date.now();
 
     if (cur.mode === "draw") {
-      var dblDraw = lastTap && (now - lastTap.t) <= DBL_MS && dist({ x: x, y: y }, lastTap) <= DBL_DIST;
-      lastTap = { x: x, y: y, t: now };
+      var dblDraw = !cur.moved && lastTap && (now - lastTap.t) <= DBL_MS && dist({ x: x, y: y }, lastTap) <= DBL_DIST;
+      lastTap = cur.moved ? null : { x: x, y: y, t: now };
       var armedTool = draw().armedTool ? draw().armedTool() : null;
       /* 双击 = 结束装填（规格 §7.6）。两种情形：
          - 连续线段：第二下收尾（第一下已经落下最后一个顶点）；
@@ -251,7 +257,7 @@
       return;
     }
     if (cur.mode === "handle") { if (draw().endHandle) draw().endHandle(); return; }
-    if (cur.mode === "long") return;
+    if (cur.mode === "long" || cur.mode === "line") return;
     if (cur.mode === "pan") { lastTap = null; return; }
 
     /* 轻点：双击 = 结束连续线段 / 退出装填；单击 = 选中线 / 取消选中 */
@@ -271,7 +277,10 @@
     cancelLong();
     if (pinch && Object.keys(PT).length < 2) pinch = null;
     if (g && g.mode === "draw" && draw().hideCrosshair) draw().hideCrosshair();
-    if (g && g.mode === "handle") { g = null; }   // 取消：不动内核（拖到一半的手柄改动丢弃）
+    if (g && g.mode === "handle") {
+      if (draw().hideCrosshair) draw().hideCrosshair();
+      g = null;
+    }
     g = null;
     lastTap = null;
   }
@@ -282,6 +291,8 @@
     DBL_MS: DBL_MS, DBL_DIST: DBL_DIST,
     /* 被手势吃掉的那一下的合成 click 要不要忽略（浮动条/工具轨的处理器先问它） */
     swallow: swallow,
+    /* 己选画线立刻拖动时通知手势层让开平移与轻点判定 */
+    claimLineDrag: claimLineDrag,
     /* 门槛用：当前是否处在「触摸手势」生效状态（= 能力位） */
     active: touchOn
   };

@@ -151,6 +151,18 @@ def test_command_layer_can_still_open_any_index_by_code(tmp_path):
     assert exc.value.code == "INDEX_MISSING"
 
 
+def test_minute_overlay_aligns_on_intraday_timestamp():
+    """分钟周期按 `YYYYMMDDHHMM` 精确对齐，缺这段时 `covered=False` 交给日线兜底（`adr/0028`）。"""
+    assert live.OVERLAY_LABELS.get("sz399005") == "中小板指"
+    got = live.overlay_minute_ratios(
+        [202401020935, 202401020940, 202401020945],
+        [(202401020935, 1000.0), (202401020940, 1010.0), (202401020945, 990.0)],
+    )
+    assert got["covered"] is True
+    assert got["ratios"] == pytest.approx([1.0, 1.01, 0.99])
+    assert live.overlay_minute_ratios([202401020930], [(202401020935, 1000.0)])["covered"] is False
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(pytest.main([__file__, "-q"]))

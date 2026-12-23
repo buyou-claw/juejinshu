@@ -699,7 +699,7 @@ public class MainActivity extends Activity {
                 + "<p style='color:#aaa'>界面目录 <code>files/ui</code>、根目录 "
                 + "<code>files/jjs-root</code>；日志在 <code>files/logs/</code>"
                 + "（crash.log / shell.log）。</p>"
-                + "<p style='color:#aaa'>数据包放 <code>files/pack/*.jjspack</code> 之后重开 APP。</p>"
+                + "<p style='color:#aaa'>数据包放 <code>files/jjs-root/pack/*.jjspack</code> 之后重开 APP。</p>"
                 + "<p><a href='" + RETRY_URL + "' style='color:#f33;font-size:22px'>重试</a></p>"
                 + "</body>";
         web.loadDataWithBaseURL(null, body, "text/html", "utf-8", null);
