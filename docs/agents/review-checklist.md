@@ -55,3 +55,12 @@
 
 `analysis/{gate,accept_v0,check_docs,journey}.py` 与 `.githooks/**` 是判据本身。本批五张票
 一行未改它们（`git diff v0.1-base..HEAD -- …` 为空），所以「39 步不变」是能证明的，不是靠承诺。
+
+## 8 UI 测试勿抢跑 4 Hz 界面轮询
+
+在 `app.command()` 或内核 `app.snapshot()` 之后读 DOM / 提示条 / 点按钮前，要先等浏览器侧状态落定
+（优先复用 `uiapp.App.wait_ui_phase()`，提示条等目标文案出现再断言）。只判 `dataset.screen === 'live'`
+或内核快照到达会抢在界面 4 Hz 轮询前，把旧 `reviewing` 态或旧 toast 当成当前结果（`test_settle_ui.py`、
+`test_csv_ui.py` 均实测踩过）。
+
+为什么不自动：测试里「这一次读 DOM 是不是紧跟内核直调」取决于跨步骤语义，正则判不准。

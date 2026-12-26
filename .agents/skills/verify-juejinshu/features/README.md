@@ -10,6 +10,7 @@
 | 2 | 完整一局（300 根 / 8 周期 / 指标 / 画图 / 大盘 / 下单 / 结算） | [full-cycle.md](full-cycle.md) | `journey.py --only full_cycle`、`tablet_journey.py` | 长训与多周期下界面不吃亏、画图与对照可用 |
 | 3 | 画线八项（画 → 撤 → 删） | [drawings.md](drawings.md) | `journey.py --only drawings` | 右键菜单、删除、撤销在真实点击下都对 |
 | 4 | 平板真机（几何 + 旋转 + 触摸一局） | [tablet-device.md](tablet-device.md) | `tablet_lab.py`、`tablet_journey.py --mode device` | 平板上的排布、命中、旋转与一局的可玩性 |
+| 5 | 全流程真实触控闭环（5 大模块 297 步） | [user-cycle.md](user-cycle.md) | `tablet_journey.py --only user_cycle` | 零捷径走完设置/实战/画线/大盘/复盘读档 |
 
 加新功能时：照其中一份的四段写，把「怎么走到它」写成用户的动作序列（不是函数名），
 并在上表加一行。判据别写死数字，指回 `docs/02` 或 `analysis/tablet_contract.py`。

@@ -1187,6 +1187,8 @@
       var note = notePayload();
       var target = ev.target;
       var insideMenu = target && target.closest && target.closest(MENU);
+      var insideMore = target && target.closest && target.closest('[data-id="draw.rail.more"]');
+      if (!insideMenu && JJS.gesture && JJS.gesture.fromLongPress && JJS.gesture.fromLongPress(ev)) return;
       if (note) {
         /* 气泡 / 标记上的点击不收起气泡（标记自己那条 toggle 负责开合） */
         var insideNote = target && target.closest
@@ -1194,7 +1196,7 @@
         if (!insideNote) closeNote();
       }
       if (!el || el.hidden) return;
-      if (!insideMenu) closeMenu();
+      if (!insideMenu && !insideMore) closeMenu();
       var ovPanel = $(OVERLAY_PANEL);
       if (ovPanel && !ovPanel.hidden) {
         var insideOv = target && target.closest && (target.closest(OVERLAY_PANEL) || target.closest('[data-id="chart.overlay.menu"]'));

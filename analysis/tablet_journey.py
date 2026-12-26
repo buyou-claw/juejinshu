@@ -147,10 +147,12 @@ def _sample(app: uiapp.App, allow: set[str]) -> tuple[dict[str, Any], list[str]]
 
 @contextlib.contextmanager
 def _open_sim(lib: Path | None, seed: int, keep: bool) -> Iterator[uiapp.App]:
-    """PC：din 死视口 + 假 touch。窗口给不了 909（Edge 自己吃掉标题栏），所以钉的是视口。"""
+    """PC：定死视口 + 触摸仿真（`touch_mode=True` 走真实 touch tap，与真机同口径）。"""
     with uiapp.App(resource_lib=lib, seed=seed, window_size=(VIEW_W, VIEW_H),
                    timeout=90.0, keep=keep, env=dict(CAPS)) as app:
         app.cdp.emulate_device(device_scale_factor=DPR, width=VIEW_W, height=VIEW_H)
+        app.cdp.touch_enable()
+        app.cdp.touch_mode = True
         app.wait_until(lambda: app.eval_js("[innerWidth, innerHeight]") == [VIEW_W, VIEW_H],
                        timeout=15)
         # 先等能力位落定：P2 的 48 命中与工具轨都挂在 `body[data-touch="true"]` 上，
@@ -257,50 +259,58 @@ def run_one(spec: dict[str, Any], *, mode: str, lib: Path | None, seed: int,
             probes = probe_mod.Probes(app)
             if mode != "sim":                      # 设备侧读数：清没清、包名、端口（票 06）
                 result["driver"] = driver_notes(app)
-            for index, step in enumerate(spec.get("steps") or [], 1):
-                op = str(step.get("op"))
-                touched = time.perf_counter()
-                try:
-                    detail = J.run_step(app, probes, step, ctx)
-                    status, message = "pass", detail
-                except J.EnvFail as exc:
-                    status, message = "env", "环境失败：%s" % exc
-                except J.StepFail as exc:
-                    status, message = "fail", str(exc)
-                except Exception as exc:                       # noqa: BLE001
-                    dead = J._dead_reason(app)
-                    status = "env" if dead else "fail"
-                    message = ("环境失败（%s）：%s: %s" % (dead, type(exc).__name__, exc)
-                               if dead else "%s: %s" % (type(exc).__name__, exc))
-                spent = int((time.perf_counter() - touched) * 1000)
-                result["steps"].append({"n": index, "op": op, "status": status,
-                                        "detail": message, "ms": spent,
-                                        "target": step.get("id") or step.get("test")
-                                        or step.get("name") or step.get("screen") or ""})
-                print("  %s %2d %-12s %5d ms  %s" % (
-                    "✓" if status == "pass" else "✗", index, op, spent, str(message)[:90]))
-                # 检查点上量几何：换屏或这一屏的红变了才记（同屏 4 Hz 重绘不重复付钱）
-                if op in CHECKPOINT_OPS:
-                    probe, bad = _sample(app, allow)
-                    screen = (probe.get("screen") or {}).get("name")
-                    key = (screen, tuple(sorted(bad)))
-                    if key != last_key:
-                        result["geometry"].append({
-                            "step": index, "op": op, "screen": screen,
-                            "summary": contract.summary(probe), "failures": bad})
-                        last_key = key
-                if status != "pass":
-                    try:                       # 现场：与 `journey.py` 同一套诊断包（截图 + 快照）
-                        J._capture_failure(app, ctx, spec, stamp, index)
-                        result["bundle"] = str(J.SHOT_DIR / stamp / spec["name"])
-                    except Exception:          # noqa: BLE001 — 诊断包不能盖掉真正的失败
-                        pass
-                    break
+            try:
+                for index, step in enumerate(spec.get("steps") or [], 1):
+                    op = str(step.get("op"))
+                    touched = time.perf_counter()
+                    try:
+                        detail = J.run_step(app, probes, step, ctx)
+                        status, message = "pass", detail
+                    except J.EnvFail as exc:
+                        status, message = "env", "环境失败：%s" % exc
+                    except J.StepFail as exc:
+                        status, message = "fail", str(exc)
+                    except Exception as exc:                       # noqa: BLE001
+                        dead = J._dead_reason(app)
+                        status = "env" if dead else "fail"
+                        message = ("环境失败（%s）：%s: %s" % (dead, type(exc).__name__, exc)
+                                   if dead else "%s: %s" % (type(exc).__name__, exc))
+                    spent = int((time.perf_counter() - touched) * 1000)
+                    result["steps"].append({"n": index, "op": op, "status": status,
+                                            "detail": message, "ms": spent,
+                                            "target": step.get("id") or step.get("selector")
+                                            or step.get("test") or step.get("name")
+                                            or step.get("screen") or ""})
+                    print("  %s %2d %-12s %5d ms  %s" % (
+                        "✓" if status == "pass" else "✗", index, op, spent, str(message)[:90]))
+                    if status != "pass":
+                        J._release_held_touch(app, ctx)
+                    # 检查点上量几何：换屏或这一屏的红变了才记（同屏 4 Hz 重绘不重复付钱）
+                    if op in CHECKPOINT_OPS:
+                        probe, bad = _sample(app, allow)
+                        screen = (probe.get("screen") or {}).get("name")
+                        key = (screen, tuple(sorted(bad)))
+                        if key != last_key:
+                            result["geometry"].append({
+                                "step": index, "op": op, "screen": screen,
+                                "summary": contract.summary(probe), "failures": bad})
+                            last_key = key
+                    if status != "pass":
+                        try:                       # 现场：与 `journey.py` 同一套诊断包（截图 + 快照）
+                            J._capture_failure(app, ctx, spec, stamp, index)
+                            result["bundle"] = str(J.SHOT_DIR / stamp / spec["name"])
+                        except Exception:          # noqa: BLE001 — 诊断包不能盖掉真正的失败
+                            pass
+                        break
+            finally:
+                J._release_held_touch(app, ctx)
             result["clicks"] = int(ctx["clicks"])
-            # 旅程自己的体验探针：`high` 与 `journey.py` 同一条口径（medium 记账不翻红）
-            findings = [f.to_dict() for f in probes.findings]
+            # 旅程自己的体验探针：`high` 与 `journey.py` 同一条口径（medium 记账不翻红）；
+            # 保留去重后的 `items` 明细，避免只剩 total 数字查不出哪条告警。
+            findings = J._dedupe([f.to_dict() for f in probes.findings])
             result["findings"] = {"total": len(findings),
-                                  "high": [f for f in findings if f.get("severity") == "high"]}
+                                  "high": [f for f in findings if f.get("severity") == "high"],
+                                  "items": findings}
     except lab.EnvError as exc:
         # 环境不合格要说得出**为什么**（`device_app` 的「干净一局」就是从这里把
         # 「先清设备」+ 命令递到人眼前的：它以前只进 JSON，屏幕上什么都不说）。

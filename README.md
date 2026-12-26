@@ -1,226 +1,157 @@
-# 掘金鼠双盲测试
+<p align="center">
+  <img src="juejinshu/ui/assets/brand/mark-52.png" width="52" alt="掘金鼠双盲测试图标" />
+</p>
 
-逸飞操盘训练器的第二版：**只做双盲训练**。每局隐藏日期与名称，按跨度推进、到期结算；
-训练口径与数据继承 v1。离线单机、无账号。1.0.0 起 **Windows PC 与 Android APK 两端同发**
-（同一份界面、同一个数据包，`docs/adr/0024`）。
+<h1 align="center">掘金鼠双盲测试</h1>
 
-许可：**Apache-2.0**（`LICENSE`，含专利授权；版权与产品名见 `NOTICE`）。仓库里只有代码、
-文档与门禁证据，**没有任何行情数据**。
+<p align="center">
+  离线单机 A 股双盲 K 线训练器：隐藏日期与股票名称，按跨度推进、到期结算，Windows PC 与 Android 平板共用同一份界面与数据包。
+</p>
 
-## 现状
+<p align="center">
+  <b>1.0.0</b> · <b>Apache-2.0</b> · <b>离线无账号</b> · <b>仓库不含行情数据</b>
+</p>
 
-| 已有 | 说明 |
+## 界面预览（平板端 `1363×909`）
+
+| 日间实战（双盲 + 左侧工具轨 + 画线） | 夜间实战（大盘对照 `α` + BOLL / KDJ） |
+| :---: | :---: |
+| ![日间实战](docs/images/tablet-live-day.png) | ![夜间大盘对照](docs/images/tablet-live-night.png) |
+| **首页（开局参数 + 最近存档）** | **结算与复盘（14 项统计 + 买卖点跳转）** |
+| ![平板首页](docs/images/tablet-home.png) | ![结算页](docs/images/tablet-settle.png) |
+
+## 核心功能
+
+| 模块 | 能力 |
 |---|---|
-| 需求基线 / 功能对照 / 界面规格 / 架构契约 / 测试框架 | `docs/00`–`docs/07`，口径以文档为准 |
-| 产品代码 | `juejinshu/`（Python 内核 + 唯一界面 `juejinshu/ui/`） |
-| 两端容器 | PC：Edge 应用窗（`juejinshu/launcher.py`）；Android：`android/`（Chaquopy + WebView） |
-| 验收门 | `analysis/accept_v0.py`（39 步真点击）+ `analysis/gate.py`（车道）+ `analysis/check_docs.py`（文档↔代码） |
-| 数据包 | `JJSPACK1` 单文件格式（`docs/adr/0017`）+ 打包器 `tools/pack_build.py` |
-| 开源文件 | `LICENSE` / `NOTICE` / `docs/adr/0026` + 公开面扫描 `analysis/tools_scan_public.py` |
+| 双盲训练 | 隐藏日期（`T-N`）与股票名称（`GP########`），两项可分别开关；支持自定义跨度、做空开关、T+0 开关与仓位档 |
+| 图表与指标 | 5/15/30/60/120 分、日、周、月共 8 个周期（分钟全量覆盖）；MA / BOLL / MACD / KDJ 等 29 个指标可调参 |
+| 平板触控画线 | 左侧工具轨常驻；线段、水平线、黄金分割、连续线段、矩形等工具，支持选中拖动、撤销/删除、放大镜与双指缩放平移 |
+| 大盘对照 | 叠加深证成指、上证指数、创业板指、沪深300、中小板指（默认深证成指，`adr/0025`），支持视口对齐与超额收益 `α` |
+| 复盘与导出 | 结算自动平仓并出 14 项统计；点买卖点直达对应 K 线，可补写理由与增删改画线并写回存档；支持 CSV 与 `.zip` 存档包导入导出 |
 
-**当前阶段**：1.0.0 发布批次。数据回填（票 02）与本票并行，回填后的包**实测 7.41 GB**
-（7,406,493,766 B，`adr/0022`）；数据冻结点 **2026-02-27**（沪深一致）。
+## 架构
+
+两端同发（`docs/adr/0024`）：**界面只有一份**，交易、费用、T+1、复权与存档口径全部收口在 Python 内核。
+
+```mermaid
+flowchart LR
+    PC["Windows PC\n(Edge 应用窗 · launcher.py)"] --> UI
+    AND["Android 平板\n(WebView + Chaquopy · android/)"] --> UI
+    UI["唯一界面\njuejinshu/ui/\n(HTML + CSS Token + SVG 图表)"] --> K["Python 内核\njuejinshu/kernel/\n(HTTP /api/snapshot & /api/command)"]
+    K --> D["领域口径\njuejinshu/domain/\n(交易/T+1/结算/存档/画线)"]
+    D --> DATA["数据层\njuejinshu/data/\n(.jjspack / resource_lib)"]
+```
+
+| 目录 | 职责 |
+|---|---|
+| `juejinshu/ui/` | PC 与平板共用的三段式界面（日/夜双主题只换 CSS token，含 SVG 图表与触摸手势层） |
+| `juejinshu/kernel/` | 本地 HTTP 服务、快照推送与命令路由 |
+| `juejinshu/domain/` | 交易撮合、前复权、费用、T+1、结算统计、存档与 CSV 口径（与 v1 一致） |
+| `juejinshu/data/` | `JJSPACK1` 单文件包与资源库读取器 |
+| `android/` | Android 容器壳（Chaquopy 内嵌 Python 3.12 + WebView） |
+| `tools/` | 回填建库、训练池生成、打包/分卷/校验、体验启动器 |
+| `analysis/` | `accept_v0.py`（40 步真点击验收）、`gate.py`（车道门禁）、`journey.py` / `tablet_journey.py`（真人与真机旅程）、`check_docs.py`（文档对齐） |
 
 ## 快速开始
 
-### 解释器
+环境要求：Python **3.12**（`.python-version`），依赖见 `pyproject.toml`（`pytest` / `websockets` / `numpy`），推荐 `uv sync`。
 
-Python **3.12**（`.python-version`），依赖见 `pyproject.toml`：`pytest` / `websockets` / `numpy`。
-推荐 `uv sync`；或用自己的 3.12 虚拟环境装上这三样。**不要用 PATH 上的 3.14** —— 仓库 pin 3.12。
-
-### 没有数据也能起（这是设计好的空态）
-
-```
+```powershell
+# 1. 无数据也可启动（首页展示「还没有行情数据」空态，不白屏）
 python -m juejinshu
-```
 
-没有资源库、也没设 `JJS_PACK` 时：首页照常渲染，「开始训练」置灰，页面上一行固定提示
-**「还没有行情数据」**；`data.error.hint` 给下一步「装好行情数据后就能开始训练」。
-不抛栈、不白屏（`juejinshu/kernel/providers/home.py` 的 `RESOURCE_ERROR`）。
-装上数据后**不用重启进程**：探测每 0.5 s 重试一次，`data.ready` 会自己翻成 `true`。
-
-### 有数据时
-
-```
+# 2. 指定数据包启动（Android 通过设置 → 数据 → 文件选择器装包）
 set JJS_PACK=<数据包>.jjspack
 python -m juejinshu
 ```
 
-PC 也可以读资源库目录，四跳探测顺序：`YF_RESOURCE_LIB` → `JJS_RESOURCE_LIB` →
-`<JJS_DATA_ROOT>\resource_lib` → `<仓库>\resource_lib`。Android 用系统文件选择器装包（`adr/0022`）。
+PC 也支持目录形式资源库，按顺序探测：`YF_RESOURCE_LIB` → `JJS_RESOURCE_LIB` → `<JJS_DATA_ROOT>\resource_lib` → `<仓库>\resource_lib`。
 
-### 开发 / 体验入口
+开发与门禁入口：
 
+```powershell
+start.cmd                            # 交互式启动菜单（回车进首页）
+python tools\exp.py --check --all    # 7 个场景内核自检
+python analysis\gate.py --lane docs  # 文档对齐与公开面扫描
+python analysis\gate.py --lane fast  # 快车道（冒烟 + 纯逻辑/内核用例）
+python analysis\gate.py --lane full  # 收口全量门禁
 ```
-start.cmd                            # 双击也行：菜单选场景，回车 = 首页
-python tools\exp.py --check --all    # 7 个场景自检，约 4 秒
-python analysis\gate.py --lane docs  # 文档门（秒级）
-python analysis\gate.py --lane fast  # 迭代门（1600+ 条纯逻辑）
+
+## 数据从哪来、怎么进库、怎么打包
+
+### 来源与不入库原因
+
+产品需要**日线（1d）**与**5 分钟（5m）**两份原始数据（2000-01-04 至 2026-02-27，约 3,800 只 A 股；数据冻结点 **2026-02-27**，上证指数本机源仅到 2019-11-29 故大盘对照默认深证成指）：
+
+1. **源数据**：商业行情包（原版离线工具的 `stockdata` 目录：`min5/`、`day/`、`RIGHTS.*`、`FINANCE.dat`）。
+2. **体积与权利**：资源库 6.76 GiB，全量 `.jjspack` **实测 7.41 GB**（7,406,493,766 B）；Apache-2.0 只覆盖代码与文档，行情源与用户存档均不入仓库（可用 `python analysis\tools_scan_public.py` 复查）。
+3. **发版分发**：GitHub Releases 单文件上限 2 GiB，全量包拆成 **5 卷**（每卷约 1.38 GiB）+ `sha256` 清单 + 合并说明，首装需约 **15 GB** 可用空间（`adr/0022`）。
+
+### 自建库
+
+使用你合法持有的源数据按同一链路生成本地资源库与训练池：
+
+```powershell
+# 幂等重建/回填资源库与缺口校验（缺省读 YF_DATA_ROOT / YF_RESOURCE_LIB）
+python tools\rebuild_lib.py --pack-root <源包目录> --out <资源库> --all
+python tools\rebuild_lib.py --pack-root <源包目录> --out <资源库> --check --all
+
+# 按「分钟完整」判据生成训练池 pool.json
+python tools\pool_build.py --lib <资源库> --out <pool.json>
 ```
 
-## 数据从哪来
+库根需含 `coverage.db`、`stocks.json`、`calendar.json`、`bars/` 与 `daily/`；二进制格式：
 
-产品要两份原始级别：**日线（1d）** 与 **5 分钟（5m）**，覆盖 2000-01-04 至 2026-02-27 的
-A 股（约 3,800 只，以 `stocks.json` 为准）。它们不是从网上抓的，也不是本仓库生成的，链路是：
-
-1. **源**：一份商业行情包（原版离线训练工具的 `stockdata` 目录：`min5/fv<年>.dat` + `.idx`、
-   `day/`、`RIGHTS.DAT` / `RIGHTS.IDX`、`FINANCE.dat`）。这份源**不在仓库里，也不随发布分发**。
-2. **资源库**：v1 的读取器把源包解析成资源库目录（`bars/<code>.bin.z`、`daily/<code>.bin.z`、
-   `coverage.db`、`daily.db`、`stocks.json`、`calendar.json`、`meta.json`）。库内格式见
-   `docs/04` §10 与 `tools/pack_build.py` 的模块 docstring。
-3. **数据包**：`tools/pack_build.py` 把资源库打成单文件 `.jjspack`（四段：文件头 / 交易日历 /
-   证券索引 / 数据区）。
-4. **训练池**：`tools/pool_build.py` 按 `adr/0013` 的「分钟完整」判据生成 `pool.json`。
-
-数据冻结点是 **2026-02-27**；上证指数在本机源里只到 2019-11-29，因此大盘对照默认用深证成指
-（`adr/0025`），发版说明会写明。
-
-## 为什么不进仓库
-
-- **体积**：资源库 6.76 GiB（7,259,621,527 B），全量包**实测 7.41 GB**（7,406,493,766 B，
-  `adr/0022`）；GitHub 单文件上限 2 GiB，git 历史会被
-  永久撑大。数据包走 GitHub Releases 分卷（5 卷 + `sha256` 清单 + 合并说明，`adr/0022`）。
-- **权利**：源数据是**商业行情包**，它的许可不随代码走。Apache-2.0 只覆盖本仓库的代码与文档，
-  不覆盖行情数据；把数据塞进仓库等于替第三方再分发。
-- **运行期状态**：`cache/`（主题、存档、日志）、`.tmp*`、`analysis/reports/fail/`、`.venv/`
-  都是本机状态，`.gitignore` 已挡住；训练存档里有用户数据，同样不入库。
-- **可复查**：`python analysis\tools_scan_public.py` 扫「会进仓库的文件」，命中数据文件、
-  运行产物、凭据或私人绝对路径就非零退出。豁免逐条登记在脚本的 `POLICY` 里（`--list-policy`）。
-
-## 怎么自己建库
-
-**先说清楚承诺范围**：建库脚本与打包器开源，格式与判据公开；但**不承诺第三方能复现资源库** ——
-源数据是商业行情包，第三方拿不到。你能做的是：用**自己合法持有的数据**走同一条链路，
-得到自己的库与自己的包。
-
-1. **准备源数据**：一份能导出成 v1 `stockdata` 目录的行情源（`min5/`、`day/`、`RIGHTS.*`、
-   `FINANCE.dat`），或者直接准备一个已符合库内格式的资源库目录。
-2. **建资源库**：
-   - 本仓库带**幂等回填 / 重建脚本** `tools/rebuild_lib.py`（票 02）：从原版包目录重建或补齐
-     资源库，`--check` 按校验报缺口；缺省读 `YF_DATA_ROOT` / `YF_RESOURCE_LIB`：
-     ```
-     python tools\rebuild_lib.py --pack-root <源包目录> --out <资源库> --all
-     python tools\rebuild_lib.py --pack-root <源包目录> --out <资源库> --check --all
-     ```
-     `--codes` / `--codes-from` / `--dry-run` / `--resume` 见 `--help` 与脚本 docstring。
-   - v1 复刻仓库还有一版旧的 `analysis/build_resource_lib.py`，本仓库不复制它。
-   - **本仓库不包含、不下载、不提供任何行情源。**
-3. **校验**：库根必须有 `coverage.db`（产品判据只看它是不是文件），`stocks.json` /
-   `calendar.json` / `bars/` / `daily/` 齐全。
-4. **生成训练池**：`python tools\pool_build.py --lib <资源库> --out <pool.json>`。
-5. **打包**：见下一节。
-
-库内格式（回填 / 自建要照它写）：
-
-- `bars/<code>.bin.z` 与 `daily/<code>.bin.z` 都是 `zlib.compress(payload, 6)`；
+- `bars/<code>.bin.z` 与 `daily/<code>.bin.z` 均为 `zlib.compress(payload, 6)`；
 - `payload = b"YF5M" + <HHI ver=1,rsv=0,n> + n×12B 索引 + n×20B 数据`；
-- 索引 `<III`：`(date, time, data_offset)`；数据 `<5f`：`(open, high, low, close, volume)`；
-- 按 `(date, time)` 升序，`time = HH*100+MM`，日线 `time` 恒 0；
-- 源包每根 22 字节 `<H4fI`（mk + OHLCV，`mk>>8` 为时、`mk&0xFF` 为分）。
+- 索引 `<III` 为 `(date, time, data_offset)`，数据 `<5f` 为 `(open, high, low, close, volume)`；
+- 按 `(date, time)` 升序，`time = HH*100+MM`，日线 `time` 恒为 0；源包每根 22 字节 `<H4fI`。
 
-更完整的口径见 `docs/04` §10 与 `tools/pack_build.py` 的模块 docstring。
+细节见 `docs/04-v1口径速查.md` §10 与 `tools/pack_build.py` 模块说明。
 
-## 怎么打包
+### 打包与分卷（`.jjspack`）
 
-`.jjspack` 是 PC 与 Android 共用的唯一数据载体（`adr/0017`）。格式真值：
+常量唯一定义在 `juejinshu/data/filepack.py`（`docs/adr/0017`）：
 
 | 项 | 值 |
 |---|---|
-| 魔数 | `JJSPACK1` |
-| 文件头 | **160 字节**（`> 8sIIQ8I9Q32s`） |
-| 段 | 文件头 / 交易日历 / 证券索引 / 数据区（每票日线块 + 5 分钟块） |
-| 索引 | 每票一条定长记录（112 B；字段表见 `adr/0017` §5） |
-| K 线 | 每根 **36 B** 定长（date / time / OHLCV / pre_close / trading_days） |
-| 校验 | **整文件 sha256**（头里 `file_digest`，计算时该字段按 0 参与）+ **每块 CRC32** |
-| 压缩 | 块内按日边界切 chunk，各自独立 zlib 流；级别固定 |
+| 魔数 / 文件头 | `JJSPACK1` / 160 字节（`> 8sIIQ8I9Q32s`） |
+| 结构 | 文件头 / 交易日历 / 证券索引（112 B/票） / 数据区（每票日线块 + 5 分钟块） |
+| K 线记录 | 36 B 定长（`date` / `time` / `OHLCV` / `pre_close` / `trading_days`） |
+| 校验与压缩 | 整文件 `sha256`（`file_digest`）+ 每块 `CRC32`；按日边界分 chunk 独立 zlib |
 
-常量只在 `juejinshu/data/filepack.py` 定义一次；`adr/0017` 只写字段与语义，不复制数值。
-
-```
+```powershell
 python tools\pack_build.py --lib <资源库> --out <输出>.jjspack          # 全量
 python tools\pack_build.py --lib <资源库> --codes sh600000,sz000001 --out .tmp_pack\one.jjspack
 python tools\pack_build.py --lib <资源库> --since 2020-01-01 --out .tmp_pack\since.jjspack
-python tools\pack_build.py --out <输出>.jjspack --resume                # 中断接着写
-python tools\pack_build.py --out <输出>.jjspack --check                 # 只校验不写（含逐块 CRC）
-python tools\pack_split.py --pack <输出>.jjspack --parts 5              # 发版分卷 + sha256 清单 + 合并说明
-python tools\pack_split.py --pack <输出>.jjspack --verify               # 真合并一遍，比整包 sha256
-python tools\pack_probe.py --pack <输出>.jjspack --sample 200 --scan    # 包内即复权价 + 21% 断言
-python tools\pack_resume_check.py --codes 20                            # 断点续跑幂等（真杀进程）
+python tools\pack_build.py --out <输出>.jjspack --resume                # 断点续跑
+python tools\pack_build.py --out <输出>.jjspack --check                 # 含逐块 CRC 校验
+python tools\pack_split.py --pack <输出>.jjspack --parts 5              # 拆 5 卷 + sha256 + 合并说明
+python tools\pack_split.py --pack <输出>.jjspack --verify               # 合并校验整包 sha256
+python tools\pack_probe.py --pack <输出>.jjspack --sample 200 --scan    # 包内复权抽检
+python tools\pack_resume_check.py --codes 20                            # 续跑幂等检查
 ```
 
-- `--codes smoke` 打小规模池的 10 只冒烟包；
-- 成功时同目录落 `<out>`、`<out>.sha256`（`sha256sum -c` 认的一行）、`<out>.txt`（中文摘要）；
-- 坏包按错误码说清哪一段、哪个偏移、期望多少、实际多少（`adr/0017` §4）；
-- 同一版库、同一批票、同一个 `--since`，两次打包除 `built_at` 与随它变的 `file_digest` 外
-  逐字节一致；
-- 生成物不进 git：缺省落 `.tmp_pack\`（`.gitignore` 的 `.tmp*` 覆盖）。
+`--codes smoke` 可打 10 只冒烟包；成功时同目录写出 `.sha256` 与 `.txt` 摘要；生成物默认落 `.tmp_pack\`（已忽略）。Android 装机三步：**装 APK → 下载并合并分卷 → 系统文件选择器导入**。
 
-发版：GitHub Releases 单文件上限 2 GiB，**7.41 GB 的包分 5 卷**（实测每卷 1.38 GiB）+
-`sha256` 清单 + 合并说明（`tools/pack_split.py`；按说明合并后的 sha256 与清单一致）；首装需约
-**15 GB** 空闲（`adr/0022`）。装机三步：装 APK → 下载分卷并合并 → 系统文件选择器选包。
+## 版本与文档
 
-## 版本口径
+- **产品版本**：**1.0.0**（真值在 `juejinshu/__init__.py` 的 `__version__`）。`pyproject.toml` 的 `0.0.0` 为环境钉版本，`.jjspack`（`1`）与存档包 manifest（`2.0.0`）为各自格式版本，边界见 `docs/03` §4.1。
+- **许可**：代码与文档采用 [Apache-2.0](LICENSE)（版权与产品名见 [NOTICE](NOTICE)）；行情数据与训练存档不在授权范围内，见 [ADR-0026](docs/adr/0026-开源自建库与数据不入库.md)。
 
-对外版本 **1.0.0**，真值只有一处：`juejinshu/__init__.py` 的 `__version__`（唯一读取口
-`juejinshu.version()`）。健康检查、快照、关于页、`--version` 四处都从那里取；关于页的静态首帧
-写的是 `{{version}}` 占位符，由内核发出去之前替换，所以刷新不会闪出一个旧号。
-
-下面这些数字**不是产品版本**，别拿来对发版号（逐条边界见 `docs/03` §4.1）：
-
-- `pyproject.toml` 的 `0.0.0`：环境钉版本（uv/pip 与 `gate.py --lane doctor` 读它）；
-- `.python-version` 的 `3.12`：解释器版本；
-- `tools/**` 里的 `VERSION`：工具自己的版本；
-- **格式版本**：分钟数据包 `JJSPACK1`（`1`，常量在 `juejinshu/data/filepack.py`）、
-  存档包 manifest（`2.0.0`，只认主版本 2）——
-  1.0.0 导出的存档包写的是 `2.0.0`，下一版照样读得回来；
-- `android/**` 的 `versionName 0.6-embedded` / `versionCode 2`：APK 元数据，1.0.0 的对齐归票 16。
-
-## 文档地图
-
-| 文件 | 回答什么 |
+| 文档 | 内容 |
 |---|---|
-| [`docs/00-需求基线.md`](docs/00-需求基线.md) | 产品做什么、不做什么、每条定义的出处、什么算「做完」 |
-| [`docs/01-功能对照表.md`](docs/01-功能对照表.md) | v1 的每个功能在 v2 落在哪（常驻/右键/工具） |
-| [`docs/02-界面规格.md`](docs/02-界面规格.md) | 四屏字段、尺寸、状态、日间/夜间 token、交互 |
-| [`docs/05-测试框架.md`](docs/05-测试框架.md) | 车道、入口、判决口径、失败诊断包；**读数的家**（条数与耗时只在这里更新） |
-| [`docs/06-体验启动.md`](docs/06-体验启动.md) | 一条命令跑起来：场景、自检、排障 |
-| [`docs/12-发布检查单.md`](docs/12-发布检查单.md) | 签名包出门前必须成立的事，以及每一条由谁机械判 |
-| [`docs/adr/`](docs/adr/) | 架构决策：`0017` 数据包格式、`0022` 首装门槛、`0024` 两端同发、`0026` 开源边界 |
-| [`GLOSSARY.md`](GLOSSARY.md) | 术语：双盲、跨度、到期、结算、存档、数据包、主题、买卖点理由 |
-| [`AGENTS.md`](AGENTS.md) | agent 在本仓库的干活规矩 |
-| `design/ui-lab/index.html` | 可点的界面实验台（不是产品代码） |
-
-## 与 v1、样本的关系
-
-| | v1 | 样本（爆竹） | 本仓库 |
-|---|---|---|---|
-| 角色 | 行为与数据基准 | 只读逆向对象 | 第二版实现 |
-| 栈 | Python 3.14 + Tkinter | Tauri + Vue | Python 内核 + **同一份界面**（PC 与 APK 共用） |
-| 门 | 28 项 + 23 条 + 18 步 + 227 测试 | — | `accept_v0` 39 步 + 八条车道 + 文档断言 |
-
-## 开发顺序（1.0.0 起 PC 与 APK 两端同发）
-
-1. **界面只有一份**：`design/ui-lab` 里确认的那份就是产品界面，PC 与平板共用；不维护两套界面。
-2. **两端同发**：1.0.0 同时交付 PC 与 Android APK（`adr/0024`）；安装包只装程序，行情走两端
-   共用的 `.jjspack`（`adr/0017`、`adr/0022`）。
-3. **接口先留好**：状态快照、事件、数据包、存档包、主题 token、控件编号在 PC 阶段定稿，
-   平板阶段只接容器与触摸。
-
-## 硬约束
-
-1. **离线**：不连任何外部服务，无账号。
-2. **功能不丢**：v1 保留的功能在 v2 必须能找到入口，以 `docs/01` 为准。
-3. **口径不改**：交易、费用、T+1、跨度、存档字段、CSV 列一律照 v1。
-4. **不发明数据**：界面上的统计项必须来自 v1 既有口径（例如不造「连胜」这种没有来源的指标）。
-
-## 许可
-
-- **代码与文档**：Apache License 2.0，全文见 [`LICENSE`](LICENSE)（含专利授权）；
-  版权人与产品名见 [`NOTICE`](NOTICE)。
-- **行情数据 / `.jjspack` / 训练存档**：不在本仓库，也不在 Apache-2.0 的授权范围内；
-  由使用者自行准备或安装。数据边界与可复现性的承诺范围见
-  [`docs/adr/0026-开源自建库与数据不入库.md`](docs/adr/0026-开源自建库与数据不入库.md)。
-- **第三方依赖**（pytest / websockets / numpy 等）各按自己的许可分发，本仓库不 vendoring。
+| [docs/00-需求基线.md](docs/00-需求基线.md) | 做什么、不做什么、完成判据 |
+| [docs/01-功能对照表.md](docs/01-功能对照表.md) | v1 → v2 唯一功能清单 |
+| [docs/02-界面规格.md](docs/02-界面规格.md) | 四屏字段、尺寸、双主题 token 与交互 |
+| [docs/03-实现架构与接口契约.md](docs/03-实现架构与接口契约.md) | 模块边界、契约与大文件锚点 |
+| [docs/05-测试框架.md](docs/05-测试框架.md) | 车道、入口、判决口径与读数 |
+| [docs/06-体验启动.md](docs/06-体验启动.md) | 启动场景、自检与排障 |
+| [docs/12-发布检查单.md](docs/12-发布检查单.md) | 签名包出门检查单 |
+| [docs/adr/](docs/adr/) | 架构决策记录 |
+| [GLOSSARY.md](GLOSSARY.md) | 领域术语表 |
+| [AGENTS.md](AGENTS.md) | Agent 协作规矩 |
 
 <!-- recent:begin -->
 ## 最近更新

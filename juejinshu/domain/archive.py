@@ -808,6 +808,7 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
     session._cursor = cursor
     session._opened = True
     session._expired = bool(detail.get("span_end_reached")) or cursor >= stop
+    session._finished = bool(detail.get("finished"))
     session.playing = False
     session.speed = 1
     session._zoom = None
@@ -823,8 +824,10 @@ def restore_session(session: Any, detail: dict[str, Any], bars: Sequence[Any], *
                             for pair in (detail.get("equity_curve") or ())
                             if isinstance(pair, (list, tuple)) and len(pair) >= 2]
     session.watch_count = int(detail.get("watch_count") or 0)
-    # 双盲假名**重新生成**（落档的只有真代码）：每次续训都是一个新假名
-    if bool(getattr(settings, "hide_name", True)):
+    # 双盲假名**重新生成**（落档的只有真代码）：每次续训都是一个新假名；已结算局放开真名
+    if session._finished:
+        session.label = name or code or session_mod.IDLE_LABEL
+    elif bool(getattr(settings, "hide_name", True)):
         session.label = alias or blind.new_alias()
     else:
         session.label = name or code or session_mod.IDLE_LABEL

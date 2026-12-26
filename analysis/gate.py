@@ -52,6 +52,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import contextvars
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -91,6 +92,10 @@ SCAN_PUBLIC = "analysis/tools_scan_public.py"
 #: 冒烟的报告：**不进库**。它是这一步的读数，不是发布证据（`cache/` 已忽略，AGENTS T4）——
 #: 与 `seed-matrix.json` 的区别就在这里：那份是收口要入库存档的证据，这份每跑一次就变。
 SMOKE_REPORT = "cache/.gate/smoke.json"
+#: 各车道实时输出日志目录（运行期文件，不入库；AGENTS T4）：长跑时可随时 tail 查进度。
+LOG_DIR = ROOT / "cache" / ".gate"
+HEARTBEAT_S = 60.0
+_QUIET: contextvars.ContextVar[bool] = contextvars.ContextVar("jjs_gate_quiet", default=False)
 #: 种子矩阵的报告：**入库**（`docs/05` §2 的车道表点着它），与本文件一起提交。
 SEED_MATRIX_JSON = "analysis/reports/seed-matrix.json"
 #: 780 那一档的平板旅程报告：与 909 的 sim 报告分开落盘，两条档位互不覆盖。
@@ -830,6 +835,49 @@ def smoke_readings(report: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _exec_logged(argv: Sequence[str], *, env: dict[str, str], timeout_s: float,
+                 lane: str, log_path: Path, quiet: bool = False) -> tuple[int, str]:
+    """运行子进程并把 stdout+stderr 实时写入 `log_path`，长跑每 60s 打一行心跳。"""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+    next_beat = started + HEARTBEAT_S
+    timed_out = False
+    with open(log_path, "wb") as log_fh:
+        proc = subprocess.Popen(list(argv), cwd=str(ROOT), stdout=log_fh, stderr=subprocess.STDOUT,
+                                env=env)
+        while True:
+            try:
+                code = int(proc.wait(timeout=0.5))
+                break
+            except subprocess.TimeoutExpired:
+                now = time.perf_counter()
+                if now - started >= timeout_s:
+                    timed_out = True
+                    if os.name == "nt":
+                        try:
+                            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                           timeout=20)
+                        except Exception:
+                            pass
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    except Exception:
+                        pass
+                    code = EXIT_ENV
+                    break
+                if not quiet and now >= next_beat:
+                    print("[gate]   ... %-10s running %.0fs  log=%s"
+                          % (lane, now - started, _rel(log_path)), flush=True)
+                    next_beat = now + HEARTBEAT_S
+    raw_text = log_path.read_text(encoding="utf-8", errors="replace")
+    text = (raw_text + ("\n" if raw_text and not raw_text.endswith("\n") else "")
+            + "超时 %d s（卡死兜底）：%s\n" % (timeout_s, list(argv))
+            if timed_out else raw_text)
+    return code, text
+
+
 def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
     # 每条车道自己说清楚是哪条：conftest 的车道守卫读 `JJS_LANE`（docs/05 §4），
     # 传一句人话理由进去它认不出来。
@@ -837,15 +885,10 @@ def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
     argv = list(_step_argv(step))
     selector = step.kind if step.kind != "pytest" else " ".join(argv[3:])
 
+    log_path = LOG_DIR / ("%s-%s.log" % (step.lane, step.kind))
     started = time.perf_counter()
-    try:
-        done = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              timeout=step.timeout_s, env=env)
-        code, text = int(done.returncode), (done.stdout or "") + (done.stderr or "")
-    except subprocess.TimeoutExpired as exc:
-        code = EXIT_ENV
-        text = "超时 %d s（卡死兜底）：%s" % (step.timeout_s, exc)
+    code, text = _exec_logged(argv, env=env, timeout_s=step.timeout_s,
+                              lane=step.lane, log_path=log_path, quiet=_QUIET.get())
     duration = int((time.perf_counter() - started) * 1000)
 
     result: dict[str, Any] = {
@@ -1041,8 +1084,12 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
             # （票 05：`test_accept_run` 不许和这一步抢同一个文件），不许漏进这条车道。
             step_env.pop(_accept_v0().ENV_REPORT_JSON, None)
         step_wall = time.time()          # 这一步的开跑时刻：读报告时用来分「这一轮的」与「上一轮的」
-        result = _run_doctor_step(step, quiet=quiet) if step.kind == "doctor" \
-            else _run_step(step, step_env)
+        token = _QUIET.set(quiet)
+        try:
+            result = _run_doctor_step(step, quiet=quiet) if step.kind == "doctor" \
+                else _run_step(step, step_env)
+        finally:
+            _QUIET.reset(token)
         if step.kind == "accept":
             report = _run_accept_report()
             result["report"] = "analysis/reports/accept_v0.json"

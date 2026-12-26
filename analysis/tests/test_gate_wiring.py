@@ -152,10 +152,10 @@ def test_parse_scan_findings_reads_only_the_unexempt_block():
 
 
 def _fake_step(monkeypatch, *, code: int, text: str, step: gate.PlannedStep | None = None):
-    def fake_run(argv, **_kwargs):
-        return subprocess.CompletedProcess(argv, code, text, "")
+    def fake_exec(argv, **_kwargs):
+        return code, text
 
-    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate, "_exec_logged", fake_exec)
     return gate._run_step(step or gate.PlannedStep("scan", "scan", 120), dict(os.environ))
 
 
@@ -197,15 +197,15 @@ def test_skipped_smoke_is_a_note_not_a_red(monkeypatch, tmp_path):
     probe = tmp_path / "smoke.json"
     monkeypatch.setattr(gate, "SMOKE_REPORT", str(probe))
 
-    def fake_run(argv, **_kwargs):
+    def fake_exec(argv, **_kwargs):
         probe.write_text(json.dumps({
             "version": "1.0", "ok": True, "skipped": True,
             "reason": "没有资源库（四跳都没有 coverage.db）：7 个场景都没跑",
             "planned": 7, "scenarios": 0, "passed": 0, "failed": 0, "rows": [],
             "elapsed": 0.01}, ensure_ascii=False), encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 0, "[exp] 跳过\n", "")
+        return 0, "[exp] 跳过\n"
 
-    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate, "_exec_logged", fake_exec)
     plan_obj = gate.Plan(gate.selection_of("fast"),
                          (gate.PlannedStep("smoke", "smoke", 120),))
     report = gate.run(plan_obj, json_path=tmp_path / "gate.json", quiet=True)
@@ -221,15 +221,15 @@ def test_smoke_red_reaches_the_report_with_the_scenario_name(monkeypatch, tmp_pa
     probe = tmp_path / "smoke.json"
     monkeypatch.setattr(gate, "SMOKE_REPORT", str(probe))
 
-    def fake_run(argv, **_kwargs):
+    def fake_exec(argv, **_kwargs):
         probe.write_text(json.dumps({
             "version": "1.0", "ok": False, "skipped": False, "reason": None,
             "planned": 7, "scenarios": 7, "passed": 6, "failed": 1,
             "rows": _smoke_rows(("quick",)), "elapsed": 4.1}, ensure_ascii=False),
             encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 1, "", "")
+        return 1, ""
 
-    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate, "_exec_logged", fake_exec)
     plan_obj = gate.Plan(gate.selection_of("fast"),
                          (gate.PlannedStep("smoke", "smoke", 120),))
     report = gate.run(plan_obj, json_path=tmp_path / "gate.json", quiet=True)
@@ -280,3 +280,51 @@ def test_exp_check_with_a_broken_explicit_lib_is_still_an_env_error(monkeypatch,
     code = exp.main(["--check", "--all", "--skip-missing-lib", "--lib", "nope",
                      "--report", str(tmp_path / "smoke.json")])
     assert code == 2
+
+
+def test_run_step_writes_live_log_file_under_cache_gate(tmp_path, monkeypatch):
+    """长跑车道把输出实时 tee 到 `cache/.gate/<lane>-<kind>.log`，避免多步车道互覆。"""
+    monkeypatch.setattr(gate, "LOG_DIR", tmp_path / "logs")
+    step = gate.PlannedStep(lane="teeth", kind="selfcheck", timeout_s=30)
+    step2 = gate.PlannedStep(lane="teeth", kind="pytest", timeout_s=30)
+    monkeypatch.setattr(gate, "_step_argv",
+                        lambda s: (sys.executable, "-c", f"print('line-{s.kind}')"))
+    res1 = gate._run_step(step, dict(os.environ))
+    res2 = gate._run_step(step2, dict(os.environ))
+    assert res1["ok"] is True and res2["ok"] is True
+    assert "line-selfcheck" in (tmp_path / "logs" / "teeth-selfcheck.log").read_text(encoding="utf-8")
+    assert "line-pytest" in (tmp_path / "logs" / "teeth-pytest.log").read_text(encoding="utf-8")
+
+
+def test_exec_logged_timeout_appends_notice_and_kills_tree(tmp_path, monkeypatch):
+    """超时提示追加在尾部（防止被 `output_tail = text[-2000:]` 截掉），Windows 先收子树。"""
+    log_path = tmp_path / "big.log"
+    calls: list[list[str]] = []
+
+    class _SlowProc:
+        pid = 9876
+
+        def wait(self, timeout=0.5):
+            if timeout == 5:
+                return -1
+            raise subprocess.TimeoutExpired("slow", timeout)
+
+        def kill(self):
+            calls.append(["kill"])
+
+    def fake_popen(argv, stdout=None, **_kwargs):
+        stdout.write(b"x" * 3000)
+        stdout.flush()
+        return _SlowProc()
+
+    def fake_run(argv, **_kwargs):
+        calls.append(list(argv))
+
+    monkeypatch.setattr(gate.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate.os, "name", "nt")
+    code, text = gate._exec_logged(["slow"], env={}, timeout_s=0.0,
+                                   lane="ui", log_path=log_path, quiet=True)
+    assert code == gate.EXIT_ENV
+    assert "超时" in text[-2000:]
+    assert calls[0] == ["taskkill", "/F", "/T", "/PID", "9876"]

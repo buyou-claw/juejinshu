@@ -1435,9 +1435,12 @@
     });
     return true;
   }
+  function isHiddenEl(el) {
+    return !!(el.hidden || (el.closest && el.closest("[hidden]")));
+  }
   JJS.trigger = function (id) {
     var el = byId(id);
-    if (el && el.disabled) return false;
+    if (el && (el.disabled || isHiddenEl(el))) return false;
     return dispatch(id, el, null);
   };
 
@@ -1447,6 +1450,7 @@
       if (!el) return;
       if (el.disabled) return;
       var id = el.getAttribute("data-id");
+      if (id === "chart.marker" && JJS.gesture && JJS.gesture.fromLongPress && JJS.gesture.fromLongPress(ev)) return;
       if (id === "home.archive.row") {
         openArchive(el.getAttribute("data-archive-id"));
         return;
@@ -1561,7 +1565,7 @@
       var hit = KEYMAP.filter(function (b) { return b.key.toLowerCase() === key; })[0];
       if (!hit) return;
       var el = byId(hit.id);
-      if (!el || el.disabled) return;
+      if (!el || el.disabled || isHiddenEl(el)) return;
       ev.preventDefault();
       dispatch(hit.id, el, ev);
     });

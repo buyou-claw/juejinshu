@@ -1472,9 +1472,18 @@ def step_archive_resume(g: Gate) -> str:
         raise StepFail("archive.resume 后没进 training（phase=%r）；现场 %s；records=%r"
                        % (app.snapshot().get("phase"), json.dumps(diag, ensure_ascii=False),
                           files))
-    index = int(app.snapshot()["session"]["index"])
+    snap_resumed = app.snapshot()
+    index = int(snap_resumed["session"]["index"])
     expect(index == saved_index, "续训游标：期望第 %d 根（存档时），实际 %d" % (saved_index, index))
-    # 续训这一局不继续练：结束并放弃，回 idle 好做后面的存档包
+    # 续训这一局不继续练：回看态点「返回」直回 idle，未结算态走确认框放弃，好做后面的存档包
+    if snap_resumed["session"].get("finished"):
+        expect(txt(app, "action.end_label") == "返回",
+               "已结算存档回看：主按钮期望「返回」，实际 %r" % txt(app, "action.end_label"))
+        app.click("session.finish")
+        expect(wait_phase(app, "idle", 30), "回看点返回后没回 idle（phase=%r）"
+               % app.snapshot().get("phase"))
+        expect(not app.visible("confirm.dialog"), "已结算回看点返回不应再弹确认框")
+        return "重起 %d ms → 已结算回看接上第 %d 根 → 返回回 idle" % (restarted_ms, index)
     app.click("session.finish")
     expect(app.wait_until(lambda: app.visible("confirm.dialog"), timeout=30),
            "续训后 session.finish 没弹确认框")

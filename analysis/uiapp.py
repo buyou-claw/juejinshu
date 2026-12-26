@@ -239,20 +239,13 @@ class App:
             shutil.rmtree(self._root, ignore_errors=True)
 
     def _kill_kernel(self) -> None:
-        """收内核：先 terminate，超时就 taskkill /T /F（Windows）再 kill，最后确认进程没了。"""
+        """收内核：Windows 趁父桩进程活着先 `taskkill /F /T` 收整棵子树，防孤儿进程占着日志。"""
         proc = self._proc
         self._proc = None
         self.pid = 0
         if proc is None:
             return
-        try:
-            if proc.poll() is None:
-                proc.terminate()
-            proc.wait(timeout=10)
-            return
-        except Exception:
-            pass
-        if os.name == "nt":
+        if os.name == "nt" and proc.poll() is None:
             try:
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
@@ -262,6 +255,13 @@ class App:
                 )
             except Exception:
                 pass
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=10)
+            return
+        except Exception:
+            pass
         try:
             proc.kill()
         except Exception:
@@ -432,6 +432,18 @@ class App:
 
     def wait_for(self, data_id: str, timeout: float = 10.0) -> bool:
         return self._need_cdp().wait_for(_pick(data_id), timeout)
+
+    def wait_ui_phase(self, phase: str, *, screen: str | None = None,
+                      timeout: float = 8.0) -> bool:
+        """等待浏览器侧 `JJS.state.snap.phase`（及可选 `dataset.screen`）落定，避免抢跑 4 Hz 轮询。"""
+        checks = [
+            "!!(window.JJS && JJS.state && JJS.state.snap)",
+            "JJS.state.snap.phase === %s" % json.dumps(str(phase)),
+        ]
+        if screen is not None:
+            checks.append("document.body.dataset.screen === %s" % json.dumps(str(screen)))
+        expr = " && ".join(checks)
+        return self.wait_until(lambda: bool(self.eval_js(expr)), timeout=timeout)
 
     def wait_until(self, pred: Callable[[], bool], timeout: float = 10.0,
                    interval: float = 0.05) -> bool:
@@ -791,7 +803,11 @@ class App:
         self._note("touch_press", "%s,%s" % (round(x, 1), round(y, 1)))
         page = self._need_cdp()
         page._hold(True)
-        page.touch_press(x, y)
+        try:
+            page.touch_press(x, y)
+        except Exception:
+            page._hold(False)
+            raise
 
     def touch_move(self, x: float, y: float) -> None:
         """按住时移动（`touchMove`）。"""
@@ -850,20 +866,19 @@ class App:
         self.click_xy(x, y, count=2)
 
     def commit_value(self, data_id: str, value: str) -> None:
-        """给 `input[type=range|color]` 这类**不可打字**的控件设值并提交。
-
-        真实用户在系统取色盘/滑杆上给出的结果就是「一次 input + 一次 change」；
-        界面自己也是靠 `input`/`change` 两个监听收值的（`app.js`）。
-        """
+        """给滑杆/取色器（或 `accept_v0` 等既有宿主测试）设值并提交 `input` + `change`。"""
+        sel = _pick(data_id)
         self._note("commit", data_id)
-        self._need_cdp().eval_js(
+        ok = self._need_cdp().eval_js(
             "(() => { const el = document.querySelector(%s);"
             " if (!el) return false;"
             " el.focus();"
             " el.value = %s;"
             " el.dispatchEvent(new Event('input', {bubbles: true}));"
             " el.dispatchEvent(new Event('change', {bubbles: true}));"
-            " return true; })()" % (json.dumps(_pick(data_id)), json.dumps(str(value))))
+            " return true; })()" % (json.dumps(sel), json.dumps(str(value))))
+        if not ok:
+            raise RuntimeError("commit_value 找不到目标元素：%s" % data_id)
 
     def intercept_file_chooser(self) -> None:
         """把系统的文件选择框截在 CDP 这一层（不开原生框、不打断页面）。
@@ -1166,6 +1181,8 @@ _KEY_SPECS: dict[str, dict[str, Any]] = {
                "nativeVirtualKeyCode": 27},
     "Tab": {"key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9,
             "nativeVirtualKeyCode": 9},
+    " ": {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32,
+          "nativeVirtualKeyCode": 32, "text": " ", "unmodifiedText": " "},
     # 真平板清空输入框用（Android 不认 Ctrl+A，见 `fill` 的说明）
     "Backspace": {"key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8,
                   "nativeVirtualKeyCode": 8},

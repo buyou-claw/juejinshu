@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -55,3 +56,12 @@ def test_replace_gives_up_on_a_real_permission_error(tmp_path, monkeypatch):
     monkeypatch.setattr(store.os, "replace", always)
     with pytest.raises(PermissionError):
         store.write_json_atomic(target, {"a": 1})
+
+
+def test_concurrent_writes_to_same_target_do_not_collide(tmp_path):
+    """多线程并发写同一个 JSON（如快切配置项）：不撞同一个 `.tmp` 导致 `WinError 2`。"""
+    target = tmp_path / "config.json"
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda i: store.write_json_atomic(target, {"seq": i}), range(40)))
+    assert isinstance(store.read_json(target)["seq"], int)
+    assert list(tmp_path.glob("*.tmp")) == []

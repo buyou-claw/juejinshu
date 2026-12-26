@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import shutil
 import sys
@@ -54,11 +55,12 @@ VERSION = "1.0"
 #: 步骤类型清单：`run_step` 只认这些；`analysis/tests/test_journey_specs.py` 拿它验旅程数据。
 #: 加一种步骤 = 在这里加一个名字 + 在 `run_step` 里加一条分支，别在 json 里写没实现的 op。
 KNOWN_OPS = ("wait_screen", "wait_phase", "expect_text", "expect_eval", "expect_visible",
-             "expect_disabled", "expect_snapshot", "click", "click_chart", "repeat_click",
-             "right_click_menu", "fill", "press", "shot", "probe",
-             # P2：触摸手势三种（`adr/0018`）。鼠标模式下它们是「手指才做得到」的动作，
+             "expect_disabled", "expect_snapshot", "click", "double_click", "click_chart",
+             "repeat_click", "right_click_menu", "fill", "press", "commit_value", "shot", "probe",
+             # P2：触摸手势（`adr/0018`）。鼠标模式下它们是「手指才做得到」的动作，
              # 真机/模拟平板上就是一次真触摸；PC 上跑 `journey.py` 的旅程不会用到它们。
-             "long_press", "touch_drag", "pinch")
+             "long_press", "touch_drag", "touch_tap", "touch_press", "touch_move",
+             "touch_release", "pinch")
 
 #: **只读**的断言通道：读内核快照里的一个值（`accept_v0` 也是这么读的）。
 #: 它不驱动任何东西 —— 用户路径上的每个动作仍然必须是点击。
@@ -281,6 +283,12 @@ def wait_read(read: Any, ok: Any, ms: float, what: str) -> tuple[Any, int]:
         time.sleep(0.05)
 
 
+def _target_of(step: dict[str, Any]) -> str:
+    target = str(step.get("id") or step.get("selector") or "").strip()
+    expect(target, "步骤缺少 id 或 selector：%r" % (step,))
+    return target
+
+
 def _chart_xy(app: uiapp.App, step: dict[str, Any], suffix: str = "") -> tuple[float, float]:
     """画布上的一对屏幕坐标：`rx/ry`（比例，相对 `svg.chart-svg`）+ `dx/dy`（像素补正）。
 
@@ -296,6 +304,82 @@ def _chart_xy(app: uiapp.App, step: dict[str, Any], suffix: str = "") -> tuple[f
     x = box["x"] + box["w"] * float(step.get("rx" + suffix, step.get("rx", 0.5)))
     y = box["y"] + box["h"] * float(step.get("ry" + suffix, step.get("ry", 0.3)))
     return x + float(step.get("dx" + suffix, 0) or 0), y + float(step.get("dy" + suffix, 0) or 0)
+
+
+def _point_xy(app: uiapp.App, step: dict[str, Any], suffix: str = "") -> tuple[float, float]:
+    js_key = "to_js" if suffix == "1" else "from_js"
+    dx = float(step.get("dx" + suffix, 0) or 0)
+    dy = float(step.get("dy" + suffix, 0) or 0)
+    if step.get(js_key):
+        got = app.eval_js(str(step[js_key]))
+        expect(
+            isinstance(got, (list, tuple))
+            and len(got) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and math.isfinite(float(v)) for v in got),
+            "%s 没算出两个有效坐标：%r" % (js_key, got),
+        )
+        return float(got[0]) + dx, float(got[1]) + dy
+    target = step.get("id" + suffix) or step.get("selector" + suffix)
+    if target and step.get("rx" + suffix) is None:
+        box = app.bounding_box(str(target))
+        expect(box and box.get("width", 0) > 0 and box.get("height", 0) > 0,
+               "找不到可视目标：%s" % target)
+        return (
+            float(box["x"]) + float(box["width"]) / 2.0 + dx,
+            float(box["y"]) + float(box["height"]) / 2.0 + dy,
+        )
+    return _chart_xy(app, step, suffix)
+
+
+def _dest_xy(app: uiapp.App, step: dict[str, Any],
+             x0: float, y0: float) -> tuple[float, float]:
+    """统一解析触摸手势的终点坐标（`touch_drag` / `touch_move` 共用）。"""
+    if any(step.get(k) is not None for k in ("to_js", "rx1", "ry1", "id1", "selector1")):
+        return _point_xy(app, step, "1")
+    if step.get("dx1") is not None or step.get("dy1") is not None:
+        return x0 + float(step.get("dx1", 0) or 0), y0 + float(step.get("dy1", 0) or 0)
+    if any(step.get(k) is not None for k in ("from_js", "id", "selector", "rx", "ry")):
+        return _point_xy(app, step)
+    return x0 + float(step.get("dx", 0) or 0), y0 + float(step.get("dy", 0) or 0)
+
+
+def _until_before(app: Any, step: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """动作前先验一次 `until`：避免「动作前条件已成立」的空转通过。"""
+    until = dict(step.get("until") or {})
+    if not until:
+        return {}, False
+    check = predicate(app, until)
+    return until, bool(check())
+
+
+def _finish_until(app: Any, probes: Any, until: dict[str, Any], already: bool,
+                  ms: float, ctx_label: str, target: str,
+                  plain: str, done_msg: str) -> str:
+    if not until:
+        return plain
+    waited = wait_predicate(app, until, ms, ctx_label)
+    if already:
+        probes.findings.append(probe_mod.Finding(
+            "click.noop", probe_mod.MEDIUM, target,
+            "动作之前条件就已成立：这一下没有任何可观察的变化", {"until": until}))
+        return plain + "（动作前条件已成立，无可见变化）"
+    return done_msg % (waited * 1000)
+
+
+def _release_held_touch(app: Any, ctx: dict[str, Any]) -> None:
+    """Release any held touch so `JJS.holdRender` cannot stay frozen across failure capture."""
+    if not ctx.get("touch_held"):
+        return
+    ctx["touch_held"] = False
+    ctx.pop("touch_pos", None)
+    try:
+        app.touch_release()
+    except Exception:                                      # noqa: BLE001
+        try:
+            app.eval_js("window.JJS && JJS.holdRender && JJS.holdRender(false)")
+        except Exception:                                  # noqa: BLE001
+            pass
 
 
 def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
@@ -344,15 +428,15 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         return "%s = %r（等 %d ms）" % (js[:32], got[:40], waited)
 
     if op == "expect_visible":
-        ident = str(step["id"])
+        ident = _target_of(step)
         expect(app.visible(ident), "%s：期望可见，实际看不见" % ident)
         return "%s 可见" % ident
 
     if op == "expect_disabled":
-        ident = str(step["id"])
+        ident = _target_of(step)
         got = app.eval_js(
-            "(() => { const el = document.querySelector('[data-id=\"%s\"]');"
-            " return el ? !!el.disabled : null; })()" % ident)
+            "(() => { const el = document.querySelector(%s);"
+            " return el ? !!el.disabled : null; })()" % json.dumps(uiapp._pick(ident)))
         expect(got is True, "%s：期望置灰（disabled），实际 %r" % (ident, got))
         return "%s 置灰" % ident
 
@@ -388,8 +472,8 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         return "快照 %s = %r（等 %d ms）" % (
             path, got if not isinstance(got, (list, dict)) else "...", waited)
 
-    if op == "click":
-        ident = str(step["id"])
+    if op in ("click", "double_click"):
+        ident = _target_of(step)
         expect(app.exists(ident), "%s：点之前就不存在" % ident)
         until = dict(step.get("until") or {})
         check = predicate(app, until) if until else None
@@ -397,28 +481,30 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         # 不判红，但要记账，别让一次空点击冒充「有反应」。
         already = bool(check()) if check is not None else False
         before = int(getattr(app, "retries", 0) or 0)
-        app.click(ident)
-        ctx["clicks"] += 1
+        is_dbl = op == "double_click"
+        (app.double_click if is_dbl else app.click)(ident)
+        ctx["clicks"] += 2 if is_dbl else 1
         _note_retries(app, probes, ident, before)
+        verb = "双击" if is_dbl else "点"
         if check is not None:
-            waited = wait_predicate(app, until, ms, "点 %s 之后" % ident)
+            waited = wait_predicate(app, until, ms, "%s %s 之后" % (verb, ident))
             if already:
                 probes.findings.append(probe_mod.Finding(
                     "click.noop", probe_mod.MEDIUM, ident,
                     "点之前条件就已成立：这一下没有任何可观察的变化", {"until": until}))
-                return "点 %s（点前条件已成立，无可见变化）" % ident
+                return "%s %s（点前条件已成立，无可见变化）" % (verb, ident)
             if waited > 1.2:
                 probes.findings.append(probe_mod.Finding(
                     "feedback.slow", probe_mod.MEDIUM, ident,
                     "点了 %.1fs 界面才有变化（阈值 1.2s）" % waited,
                     {"ms": round(waited * 1000)}))
-            return "点 %s → %.0f ms 生效" % (ident, waited * 1000)
-        return "点 %s" % ident
+            return "%s %s → %.0f ms 生效" % (verb, ident, waited * 1000)
+        return "%s %s" % (verb, ident)
 
     if op == "repeat_click":
         # 推 300 根这类重复动作：仍然是**一次一次真点**，只是写成一个步骤，
         # 报告里照样算进点击次数（预算按真实点击数判）。
-        ident = str(step["id"])
+        ident = _target_of(step)
         times = int(step["times"])
         every = float(step.get("every_ms") or 12) / 1000.0
         until = dict(step.get("until") or {})
@@ -444,70 +530,104 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         return "点 %s ×%d" % (ident, times)
 
     if op == "click_chart":
-        # 画布里的一个点：取 **svg.chart-svg** 的盒子（与 `accept_v0._chart_xy` 同一口径），
-        # 不用整块 wrap —— 那样会点在坐标轴上。`dx/dy` 是像素级补正：P2 的画线落点在
-        # **准星**上（指尖上方 56px），要选/拖那条线就得按像素补回去（见 `drawings_touch`）。
-        x, y = _chart_xy(app, step)
+        x, y = _point_xy(app, step)
         app.click_xy(round(x, 2), round(y, 2))
         ctx["clicks"] += 1
         if step.get("until"):
             waited = wait_predicate(app, dict(step["until"]), ms, "点画布之后")
-            return "点画布 (%.2f, %.2f) → %.0f ms 生效" % (
-                float(step.get("rx", 0.5)), float(step.get("ry", 0.3)), waited * 1000)
-        return "点画布 (%.2f, %.2f)" % (float(step.get("rx", 0.5)), float(step.get("ry", 0.3)))
+            return "点画布 (%.0f, %.0f) → %.0f ms 生效" % (x, y, waited * 1000)
+        return "点画布 (%.0f, %.0f)" % (x, y)
 
     if op == "long_press":
         # 平板的「右键」：按住 600ms 出同一份菜单（`adr/0018` 决定 2）。
-        x, y = _chart_xy(app, step)
+        until, already = _until_before(app, step)
+        x, y = _point_xy(app, step)
         hold = int(step.get("hold_ms") or 700)
         app.touch_long_press(x, y, ms=hold)
         ctx["clicks"] += 1
-        until = dict(step.get("until") or {})
-        if until:
-            waited = wait_predicate(app, until, ms, "长按之后")
-            return "长按 %d ms → %.0f ms 生效" % (hold, waited * 1000)
-        return "长按 %d ms（%.0f, %.0f）" % (hold, x, y)
+        plain = "长按 %d ms（%.0f, %.0f）" % (hold, x, y)
+        return _finish_until(app, probes, until, already, ms, "长按之后",
+                             str(step.get("id") or "chart.canvas"),
+                             plain, "长按 %d ms → %%.0f ms 生效" % hold)
 
     if op == "touch_drag":
-        # 起点可以用 `from_js` 现算：手柄在**磁吸后**的顶点上，比例坐标算不准它
-        # （最多差 12dp，正好压在命中半径边界上）。`from_js` 只读坐标，不点任何东西。
-        if step.get("from_js"):
-            got = app.eval_js(str(step["from_js"]))
-            expect(isinstance(got, (list, tuple)) and len(got) == 2,
-                   "from_js 没算出两个坐标：%r" % (got,))
-            x0, y0 = float(got[0]) + float(step.get("dx", 0) or 0), \
-                float(got[1]) + float(step.get("dy", 0) or 0)
-        else:
-            x0, y0 = _chart_xy(app, step)
-        x1, y1 = (_chart_xy(app, step, "1") if step.get("rx1") is not None
-                  else (x0 + float(step.get("dx1", 0) or 0),
-                        y0 + float(step.get("dy1", 0) or 0)))
+        until, already = _until_before(app, step)
+        x0, y0 = _point_xy(app, step)
+        x1, y1 = _dest_xy(app, step, x0, y0)
         app.touch_drag(x0, y0, x1, y1)
         ctx["clicks"] += 1
-        until = dict(step.get("until") or {})
-        if until:
-            waited = wait_predicate(app, until, ms, "拖动之后")
-            return "拖 (%.0f,%.0f)→(%.0f,%.0f) → %.0f ms 生效" % (
-                x0, y0, x1, y1, waited * 1000)
-        return "拖 (%.0f,%.0f)→(%.0f,%.0f)" % (x0, y0, x1, y1)
+        plain = "拖 (%.0f,%.0f)→(%.0f,%.0f)" % (x0, y0, x1, y1)
+        return _finish_until(app, probes, until, already, ms, "拖动之后",
+                             "touch_drag", plain, plain + " → %.0f ms 生效")
+
+    if op == "touch_tap":
+        until, already = _until_before(app, step)
+        x, y = _point_xy(app, step)
+        app.touch_tap_at(round(x, 2), round(y, 2))
+        ctx["clicks"] += 1
+        plain = "轻点 (%.0f, %.0f)" % (x, y)
+        return _finish_until(app, probes, until, already, ms, "轻点之后",
+                             str(step.get("id") or "touch_tap"),
+                             plain, plain + " → %.0f ms 生效")
+
+    if op == "touch_press":
+        expect(not ctx.get("touch_held"), "上一个 touch_press 还没释放")
+        until, already = _until_before(app, step)
+        x, y = _point_xy(app, step)
+        app.touch_press(round(x, 2), round(y, 2))
+        ctx["touch_held"] = True
+        ctx["touch_pos"] = (x, y)
+        ctx["clicks"] += 1
+        plain = "按住 (%.0f, %.0f)" % (x, y)
+        return _finish_until(app, probes, until, already, ms, "按住之后",
+                             "touch_press", plain, plain + " → %.0f ms 生效")
+
+    if op == "touch_move":
+        expect(ctx.get("touch_held") and ctx.get("touch_pos") is not None,
+               "touch_move 之前没有活跃的 touch_press")
+        until, already = _until_before(app, step)
+        x0, y0 = ctx["touch_pos"]
+        x1, y1 = _dest_xy(app, step, x0, y0)
+        steps = int(step.get("steps") or 4)
+        if steps <= 1:
+            app.touch_move(round(x1, 2), round(y1, 2))
+        else:
+            for idx in range(1, steps + 1):
+                ratio = idx / float(steps)
+                app.touch_move(round(x0 + (x1 - x0) * ratio, 2),
+                               round(y0 + (y1 - y0) * ratio, 2))
+        ctx["touch_pos"] = (x1, y1)
+        plain = "移到 (%.0f, %.0f)" % (x1, y1)
+        return _finish_until(app, probes, until, already, ms, "移动之后",
+                             "touch_move", plain, plain + " → %.0f ms 生效")
+
+    if op == "touch_release":
+        expect(ctx.get("touch_held"), "touch_release 之前没有活跃的 touch_press")
+        until, already = _until_before(app, step)
+        try:
+            app.touch_release()
+        finally:
+            ctx["touch_held"] = False
+            ctx.pop("touch_pos", None)
+        return _finish_until(app, probes, until, already, ms, "松手之后",
+                             "touch_release", "松手", "松手 → %.0f ms 生效")
 
     if op == "pinch":
+        until, already = _until_before(app, step)
         x, y = _chart_xy(app, step)
         d0 = float(step.get("d0") or 120)
         d1 = float(step.get("d1") or 260)
         app.touch_pinch(x, y, d0, d1)
         ctx["clicks"] += 1
-        until = dict(step.get("until") or {})
-        if until:
-            waited = wait_predicate(app, until, ms, "捏合之后")
-            return "捏合 %.0f→%.0f → %.0f ms 生效" % (d0, d1, waited * 1000)
-        return "捏合 %.0f→%.0f（%.0f, %.0f）" % (d0, d1, x, y)
+        return _finish_until(app, probes, until, already, ms, "捏合之后",
+                             "pinch", "捏合 %.0f→%.0f（%.0f, %.0f）" % (d0, d1, x, y),
+                             "捏合 %.0f→%.0f → %%.0f ms 生效" % (d0, d1))
 
     if op == "right_click_menu":
         # 用户动作：右键画布 → 菜单 → 点某一项 → 菜单收起。
-        # **触摸**下没有右键：同一步改成「长按画布 → 同一份菜单 → 点同一项」
-        # （`adr/0018` 的承诺；真机环因此不再把 `drawings`/`full_cycle` 记成 blocked）。
-        if getattr(app, "touch_mode", False):
+        # **触摸**下没有右键：同一步默认改成「长按画布 → 同一份菜单 → 点同一项」
+        # （`adr/0018` 的承诺）；若显式传 `mouse=True` 则走真实 `contextmenu`。
+        if (step.get("touch") or getattr(app, "touch_mode", False)) and not step.get("mouse"):
             cx, cy = _chart_xy(app, {"rx": 0.5, "ry": 0.3})
             app.touch_long_press(cx, cy, ms=700)
         else:
@@ -520,13 +640,38 @@ def run_step(app: uiapp.App, probes: probe_mod.Probes, step: dict[str, Any],
         _note_retries(app, probes, item, before)
         hidden = app.wait_until(lambda: not app.visible("chart.menu"), timeout=ms)
         expect(hidden, "%s：点完菜单没收起" % item)
+        until = dict(step.get("until") or {})
+        if until:
+            wait_predicate(app, until, ms, "%s 之后" % item)
         return "右键 → 菜单（%.0f ms）→ %s" % (waited * 1000, item)
 
     if op == "fill":
-        ident = str(step["id"])
+        ident = _target_of(step)
+        expect(app.exists(ident), "%s：输入之前不存在" % ident)
+        until, already = _until_before(app, step)
         app.fill(ident, str(step["value"]))
         ctx["clicks"] += 1
-        return "%s ← %r" % (ident, step["value"])
+        plain = "%s ← %r" % (ident, step["value"])
+        return _finish_until(app, probes, until, already, ms,
+                             "输入 %s 之后" % ident, ident,
+                             plain, plain + " → %.0f ms 生效")
+
+    if op == "commit_value":
+        ident = _target_of(step)
+        expect(app.exists(ident), "%s：设值之前不存在" % ident)
+        kind = str(app.eval_js(
+            "((document.querySelector(%s)||{}).type||'').toLowerCase()"
+            % json.dumps(uiapp._pick(ident))) or "")
+        expect(kind in ("range", "color"),
+               "commit_value 仅限 range/color 控件，%s 实为 %r（请改用 fill）" % (ident, kind))
+        until, already = _until_before(app, step)
+        val = str(step["value"])
+        app.commit_value(ident, val)
+        ctx["clicks"] += 1
+        plain = "%s ⇐ %r" % (ident, val)
+        return _finish_until(app, probes, until, already, ms,
+                             "设值 %s 之后" % ident, ident,
+                             plain, plain + " → %.0f ms 生效")
 
     if op == "press":
         key = str(step["key"])
@@ -635,52 +780,56 @@ def run_journey(spec: dict[str, Any], args: argparse.Namespace, stamp: str) -> d
                        timeout=90.0, keep=bool(args.keep), headless=not args.headed,
                        env=env) as app:
             probes = probe_mod.Probes(app)
-            for index, step in enumerate(steps, 1):
-                op = str(step.get("op"))
-                touched = time.perf_counter()
-                try:
-                    detail = run_step(app, probes, step, ctx)
-                    status, message = "pass", detail
-                except EnvFail as exc:
-                    status, message = "env", "环境失败：%s" % exc
-                    result["env_reason"] = str(exc)
-                except StepFail as exc:
-                    status, message = "fail", str(exc)
-                except Exception as exc:                  # noqa: BLE001 — 产品/宿主异常都落报告
-                    dead = _dead_reason(app)
-                    if dead:
-                        status = "env"
-                        message = "环境失败（%s）：%s: %s" % (dead, type(exc).__name__, exc)
-                        result["env_reason"] = dead
-                    else:
-                        status, message = "fail", "%s: %s" % (type(exc).__name__, exc)
-                spent = int((time.perf_counter() - touched) * 1000)
-                waited = ctx.pop("waited_ms", None)
-                probes.drain()
-                result["steps"].append({"n": index, "op": op, "status": status,
-                                        "detail": message, "ms": spent,
-                                        # 等终态实测等了多久（只有 expect_* 有这项；
-                                        # 「等」与「这一步花了多久」分开记，才看得出是哪一头慢）
-                                        "waited_ms": waited,
-                                        "target": step.get("id") or step.get("test")
-                                        or step.get("path") or step.get("name")
-                                        or step.get("screen") or "",
-                                        # 失败时把这条步骤的判据原样带上（path / equals / until / js…）：
-                                        # 报告里只剩一句 `TimeoutError` 时，定位只能回去数 JSON 步序。
-                                        "spec": ({key: step[key] for key in
-                                                  ("id", "test", "path", "equals", "contains",
-                                                   "until", "js", "len_gt", "screen")
-                                                  if key in step}
-                                                 if status != "pass" else {})})
-                print("  %s %2d %-12s %5d ms  %s" % (
-                    "✓" if status == "pass" else "✗", index, op, spent, message[:100]))
-                if status != "pass":
-                    _capture_failure(app, ctx, spec, stamp, index)
-                    if probes.findings:
-                        probes.screen()
-                    break
-            else:
-                probes.screen()
+            try:
+                for index, step in enumerate(steps, 1):
+                    op = str(step.get("op"))
+                    touched = time.perf_counter()
+                    try:
+                        detail = run_step(app, probes, step, ctx)
+                        status, message = "pass", detail
+                    except EnvFail as exc:
+                        status, message = "env", "环境失败：%s" % exc
+                        result["env_reason"] = str(exc)
+                    except StepFail as exc:
+                        status, message = "fail", str(exc)
+                    except Exception as exc:                  # noqa: BLE001 — 产品/宿主异常都落报告
+                        dead = _dead_reason(app)
+                        if dead:
+                            status = "env"
+                            message = "环境失败（%s）：%s: %s" % (dead, type(exc).__name__, exc)
+                            result["env_reason"] = dead
+                        else:
+                            status, message = "fail", "%s: %s" % (type(exc).__name__, exc)
+                    spent = int((time.perf_counter() - touched) * 1000)
+                    waited = ctx.pop("waited_ms", None)
+                    probes.drain()
+                    result["steps"].append({"n": index, "op": op, "status": status,
+                                            "detail": message, "ms": spent,
+                                            # 等终态实测等了多久（只有 expect_* 有这项；
+                                            # 「等」与「这一步花了多久」分开记，才看得出是哪一头慢）
+                                            "waited_ms": waited,
+                                            "target": step.get("id") or step.get("selector")
+                                            or step.get("test") or step.get("path")
+                                            or step.get("name") or step.get("screen") or "",
+                                            # 失败时把这条步骤的判据原样带上（path / equals / until / js…）：
+                                            # 报告里只剩一句 `TimeoutError` 时，定位只能回去数 JSON 步序。
+                                            "spec": ({key: step[key] for key in
+                                                      ("id", "selector", "test", "path", "equals",
+                                                       "contains", "until", "js", "len_gt", "screen")
+                                                      if key in step}
+                                                     if status != "pass" else {})})
+                    print("  %s %2d %-12s %5d ms  %s" % (
+                        "✓" if status == "pass" else "✗", index, op, spent, message[:100]))
+                    if status != "pass":
+                        _release_held_touch(app, ctx)
+                        _capture_failure(app, ctx, spec, stamp, index)
+                        if probes.findings:
+                            probes.screen()
+                        break
+                else:
+                    probes.screen()
+            finally:
+                _release_held_touch(app, ctx)
 
             for shot in ctx["shots"]:
                 target_dir = SHOT_DIR / stamp

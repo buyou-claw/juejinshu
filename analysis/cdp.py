@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import os
 import shutil
@@ -26,6 +27,16 @@ try:  # websockets >= 12 才有同步客户端
     from websockets.sync.client import connect as _ws_connect
 except Exception:  # pragma: no cover - 只在本机没装 websockets 时触发
     _ws_connect = None  # type: ignore[assignment]
+
+
+def _open_ws(ws_url: str, *, timeout: float) -> Any:
+    """打开同步 CDP WebSocket；新版 websockets 传 `legacy=True` 消除弃用告警。"""
+    if _ws_connect is None:
+        raise CDPError("缺 websockets（pip install websockets）")
+    kwargs: dict[str, Any] = {"max_size": None, "open_timeout": float(timeout)}
+    if "legacy" in inspect.signature(_ws_connect).parameters:
+        kwargs["legacy"] = True
+    return _ws_connect(ws_url, **kwargs)
 
 EDGE_CANDIDATES = (
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -132,7 +143,7 @@ class CDP:
         self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL)
         ws_url = self._wait_for_target()
-        self._ws = _ws_connect(ws_url, max_size=None, open_timeout=self.timeout)
+        self._ws = _open_ws(ws_url, timeout=self.timeout)
         self._send("Page.enable")
         self._send("Runtime.enable")
         return self
@@ -163,7 +174,7 @@ class CDP:
         obj.touch_mode = False
         obj.broken = None
         obj.last_hit = "ok"
-        obj._ws = _ws_connect(ws_url, max_size=None, open_timeout=float(timeout))
+        obj._ws = _open_ws(ws_url, timeout=float(timeout))
         obj._send("Page.enable")
         obj._send("Runtime.enable")
         return obj
@@ -593,6 +604,7 @@ class CDP:
 
     def tap_at(self, x: float, y: float) -> None:
         """按视口坐标触摸一下（`touchStart` + `touchEnd`）。**不动**重绘闸。"""
+        self.touch_enable()
         point = [{"x": float(x), "y": float(y), "radiusX": 8, "radiusY": 8, "force": 1}]
         self._send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": point})
         self._send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})

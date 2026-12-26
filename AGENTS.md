@@ -51,6 +51,8 @@
 **seed 是钉住的**：`--seed` > `$JJS_SEED` > `accept_v0.DEFAULT_SEED`，报告里记的是真正用的那个、红了按它复现；
 多局覆盖交给 `--lane seeds`（几只固定 seed、只走内核、不重跑取绿），口径在 `docs/05` §3.1。
 
+**红了先查已知抖动项**：排障前先看 `docs/BACKLOG.md`「测试与文档」节，避免把已登记抖动当成新回归反复重跑。
+
 ### 钩子
 
 装法 `git config core.hooksPath .githooks`；新 clone / 新工作树漏了这一条，`--lane doctor` 会报。
@@ -93,7 +95,7 @@
 
 | # | 陷阱 | 怎么办（可判的约束；编号被 `analysis/*`、`docs/03`、`.agents/skills` 引用，别挪） |
 |---|---|---|
-| T1 | 控制台是 GBK | 本机 `python` 的 stdio 默认 cp936，打印中文或 `✓/✗` 会崩在打印阶段、看起来像业务失败：门一律在模块顶部 `sys.stdout.reconfigure(encoding="utf-8")`；`pwsh` 调 native 命令（`git` / `python`）前先 `[Console]::OutputEncoding=[Text.Encoding]::UTF8`，否则中文按 GBK 解成乱码、看起来像文件坏了 |
+| T1 | 控制台是 GBK | 本机 `python` 的 stdio 默认 cp936，打印中文或 `✓/✗` 会崩在打印阶段、看起来像业务失败：门一律在模块顶部 `sys.stdout.reconfigure(encoding="utf-8")`；`pwsh` 调 native 命令（`git` / `python`）前先 `[Console]::OutputEncoding=[Text.Encoding]::UTF8`，否则中文按 GBK 解成乱码、看起来像文件坏了；PowerShell 5.1 读无 BOM UTF-8 文件（如 `step.txt`）用 `Get-Content -Encoding UTF8`，多行 Python 脚本走 `@'...'@ \| python -` 而不是 `python -c "..."` |
 | T2 | 资源库在仓库外 | 解析顺序 `$env:YF_RESOURCE_LIB` → `<data_root>\resource_lib` → `<本仓库>\resource_lib`；只有环境变量这一跳对门禁与被测窗口同时生效。**产品的四跳里没有 v1 主 clone**，所以 `python -m juejinshu` 首屏是「找不到行情资源库」—— 要体验验证用 `python tools\exp.py <场景>`（第五跳自动找 v1 主 clone，用 `JJS_V1_ROOT` 指过去、`--lib` 可指别处），见 `docs/06` |
 | T3 | 不从别人的 worktree 工作区抄代码 | 参考 v1 只取**已提交**的内容：未合并的 worktree 里躺着没验过的改动，抄进来就是把风险带进本仓库 |
 | T4 | `cache/` 是运行期状态 | 主题、调参、存档都在 `cache/`，不入库（主题 schema 见 `docs/02` §7）；提交被挡回来时用 `git rm --cached`，别把运行期状态入库 |

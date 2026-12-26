@@ -52,9 +52,9 @@ python analysis\tablet_lab.py --doctor         # 真机侧：解释器/资源库
 三条已存在的驱动层，都按 `data-id` 点元素中心（**不是** `element.click()`，也没人用坐标硬编码）：
 
 - `analysis/accept_v0.py` —— 39 步验收。`--selfcheck` 会故意改坏一条断言，用来证明门有牙齿（`--lane teeth`）。
-- `analysis/journey.py` —— 六条真人路径，数据在 `analysis/ux/journeys/*.json`；`--only <name>`、`--list`。
+- `analysis/journey.py` —— 真人路径引擎，数据在 `analysis/ux/journeys/*.json`（含 PC 六条与需触控的 `drawings_touch` / `user_cycle`）；`--only <name>`、`--list`。
 - `analysis/tablet_journey.py` —— 同一批 journey 放到平板条件下：`--mode sim`（钉 1363×909 + DPR 2.5 + 假 touch）、
-  `--mode device`（真平板，点击派发成触摸）。默认跑 `full_cycle` + `first_run`，`--all` 六条。
+  `--mode device`（真平板，点击派发成触摸）。默认跑 `full_cycle` + `first_run`，`--all` 跑全套，含 `user_cycle`。
 - `analysis/tablet_lab.py` —— 平板几何契约（四视口 / 旋转 / 逐项对照 PC 模拟），不玩局，只量。
 - 内核侧只读探针：`expect_snapshot` 读 `/api/snapshot` 的一个值；**它不驱动任何东西**。
 

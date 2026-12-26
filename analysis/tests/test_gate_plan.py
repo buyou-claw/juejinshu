@@ -373,11 +373,11 @@ def test_step_env_carries_the_lane_name(monkeypatch):
     认不出来，于是 `--lane fast` 照旧起浏览器。"""
     seen: dict[str, str] = {}
 
-    def fake_run(argv, **kwargs):
+    def fake_exec(argv, **kwargs):
         seen.update(kwargs["env"])
-        return subprocess.CompletedProcess(argv, 0, "1 passed in 0.01s", "")
+        return 0, "1 passed in 0.01s"
 
-    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate, "_exec_logged", fake_exec)
     gate._run_step(gate.PlannedStep("pytest", "fast", 30, expr="ui"),
                    {"JJS_LANE": "显式 --lane"})
     assert seen["JJS_LANE"] == "fast", "子进程拿到的车道名必须是 `fast`，不是一句理由"

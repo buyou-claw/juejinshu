@@ -67,8 +67,7 @@ def _start(app: uiapp.App, span: int = 6) -> dict:
                                       "allow_short": True, "hide_date": True,
                                       "hide_name": True, "random_pick": True})
     assert res.get("ok") is True, res
-    assert app.wait_until(
-        lambda: app.eval_js("document.body.dataset.screen") == "live", timeout=8)
+    assert app.wait_ui_phase("training", screen="live", timeout=8)
     return app.snapshot()
 
 

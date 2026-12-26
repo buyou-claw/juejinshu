@@ -188,6 +188,7 @@
     var session = sessionOf(snapshot);
     var playing = !!session.playing;
     var expired = !!session.expired;
+    var finished = !!session.finished || String((snapshot && snapshot.phase) || "") === "reviewing";
     setText('[data-test="replay.play_label"]', playing ? "暂停" : "播放");
     var button = byId("replay.play");
     if (button) {
@@ -195,17 +196,23 @@
       button.setAttribute("data-state", playing ? "playing" : "paused");
       button.setAttribute("aria-pressed", String(playing));
       button.classList.toggle("on", playing);
-      /* 到期只拦「新开仓」：推进与播放都停住并写清原因（docs/02 §9、docs/04 §3） */
-      button.disabled = expired;
-      button.title = expired ? "已到期 · 只可平仓"
+      /* 到期与已结算复盘都停推演并写清原因（docs/02 §9、docs/04 §3） */
+      button.disabled = expired || finished;
+      button.title = finished ? "复盘回看只读，不能推演"
+        : expired ? "已到期 · 只可平仓"
         : playing ? "暂停（A）" : "播放（A）· 每根按当前速度自动推进";
     }
     var next = byId("replay.next");
     if (next) {
-      next.disabled = expired;
-      if (expired) next.title = "已到期 · 只可平仓";
+      next.disabled = expired || finished;
+      if (finished) next.title = "复盘回看只读，不能推演";
+      else if (expired) next.title = "已到期 · 只可平仓";
       else next.removeAttribute("title");
     }
+    ["replay.speed.1", "replay.speed.2", "replay.speed.4"].forEach(function (id) {
+      var b = byId(id);
+      if (b) b.disabled = finished;
+    });
   }
 
   /* 节奏 = 500 / speed 毫秒。按**绝对时刻**排下一拍（不是「响应回来再等一个周期」）：

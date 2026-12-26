@@ -468,4 +468,52 @@ def test_two_coincident_points_do_not_commit_a_drawing(app):
     assert app.eval_js("JJS.draw.isArmed()") is True, "还在画，别退出装填"
 
 
+def test_rapid_rail_touch_tap_immediately_after_drag_arms_next_tool(app):
+    """画完一条线抬手后无间隔连点工具轨两键 + 快速连击缩放：icon 不劫持命中、不掉 click。"""
+    clear(app)
+    box = app.bounding_box("draw.rail.polyline")
+    hbox = app.bounding_box("draw.rail.h")
+    rbox = app.bounding_box("draw.rail.rect")
+    hx, hy = hbox["x"] + hbox["width"] / 2, hbox["y"] + hbox["height"] / 2
+    rx, ry = rbox["x"] + rbox["width"] / 2, rbox["y"] + rbox["height"] / 2
+
+    css = app.eval_js("""(function(x, y){
+      var b = document.querySelector('[data-id="draw.rail.h"]');
+      var svg = b.querySelector('svg');
+      var kline = document.querySelector('svg.chart-svg');
+      var hit = document.elementFromPoint(x, y);
+      return {
+        btnTouchAction: getComputedStyle(b).touchAction,
+        svgPointerEvents: svg ? getComputedStyle(svg).pointerEvents : '',
+        klinePointerEvents: kline ? getComputedStyle(kline).pointerEvents : '',
+        hitIsButton: hit === b
+      };
+    })(%r, %r)""" % (hx, hy))
+    assert css["btnTouchAction"] == "manipulation", css
+    assert css["svgPointerEvents"] == "none", css
+    assert css["klinePointerEvents"] == "none", css
+    assert css["hitIsButton"] is True, css
+
+    app.touch_tap_at(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "polyline", timeout=6)
+    x0, y0, _ = bar_pos(app, 4, "o")
+    x1, y1, _ = bar_pos(app, 10, "c")
+    app.touch_drag(x0, y0, x1, y1)
+    app.wait_until(lambda: len(drawings(app)) == 1, timeout=10)
+
+    # 无任何 eval_js 间隔，直接连点两颗工具轨按钮（先水平线、再矩形）
+    app.touch_tap_at(hx, hy)
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "horizontal", timeout=5)
+    app.touch_tap_at(rx, ry)
+    app.wait_until(lambda: app.eval_js("JJS.draw.armedTool()") == "rect", timeout=5)
+
+    # 连续两次快点缩放 + 不触发缩放阻断，每次都推近可见窗
+    zbox = app.bounding_box("chart.zoom.in")
+    zx, zy = zbox["x"] + zbox["width"] / 2, zbox["y"] + zbox["height"] / 2
+    before = int(app.snapshot()["chart"]["zoom"]["visible"])
+    app.touch_tap_at(zx, zy)
+    app.touch_tap_at(zx, zy)
+    app.wait_until(lambda: int(app.snapshot()["chart"]["zoom"]["visible"]) < before, timeout=5)
+
+
 

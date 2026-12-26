@@ -226,6 +226,82 @@ def test_resume_against_the_real_resource_lib(tmp_path):
     assert restored.code == session.code
 
 
+def test_resume_restores_finished_flag_and_unlocks_name_only_when_settled(tmp_path):
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx, hide_name=True, hide_date=True)
+    lab.advance(ctx, 3)
+    bridge.dispatch(ctx, "archive.save", {})
+    bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
+
+    bridge.dispatch(ctx, "train.finish", {"choice": "abandon"})
+    lab.start_session(ctx, span_days=200, hide_name=True, hide_date=True)
+    lab.advance(ctx, 2)
+    bridge.dispatch(ctx, "archive.save", {})
+
+    settled_ctx = lab.make_ctx(tmp_path)
+    bridge.dispatch(settled_ctx, "archive.resume", {"id": "B1"})
+    settled_snap = lab.snapshot(settled_ctx)
+    assert lab.session_of(settled_ctx).finished is True
+    assert settled_snap["session"]["finished"] is True
+    assert settled_snap["session"]["hide_name"] is False
+    assert settled_snap["session"]["hide_date"] is False
+    assert settled_snap["session"]["symbol"] == "sh600000"
+    assert settled_snap["session"]["symbol_label"] == "测试000"
+
+    active_ctx = lab.make_ctx(tmp_path)
+    bridge.dispatch(active_ctx, "archive.resume", {"id": "B2"})
+    active_snap = lab.snapshot(active_ctx)
+    assert lab.session_of(active_ctx).finished is False
+    assert active_snap["session"]["finished"] is False
+    assert active_snap["session"]["hide_name"] is True
+    assert active_snap["session"]["symbol"] is None
+    assert active_snap["session"]["symbol_label"].startswith("GP")
+
+
+def test_settled_archive_resume_exits_cleanly_on_nav_back_and_blocks_trading_and_replay(tmp_path):
+    """已结算档读回的回看态：点返回直接回首页（不弹确认框），且下单/推进/止损均被内核拒绝。"""
+    ctx = lab.make_ctx(tmp_path)
+    lab.start_session(ctx, hide_name=True, hide_date=True)
+    lab.advance(ctx, 3)
+    bridge.dispatch(ctx, "train.finish", {"choice": "settle"})
+
+    again = lab.make_ctx(tmp_path)
+    bridge.dispatch(again, "archive.resume", {"id": "B1"})
+    before_cursor = lab.session_of(again).cursor
+
+    for cmd, args in (
+        ("order.open", {"side": "buy"}),
+        ("order.plan", {"side": "buy", "fraction": 0.25}),
+        ("order.submit", {"side": "buy", "qty": 100}),
+        ("order.hold", {}),
+        ("replay.next", {}),
+        ("replay.play", {}),
+        ("replay.speed", {"speed": 2}),
+        ("mark.stop", {"price": 10.0}),
+        ("train.finish", {}),
+    ):
+        with pytest.raises(KernelError) as exc:
+            bridge.dispatch(again, cmd, args)
+        assert exc.value.code == "BAD_PHASE", (cmd, exc.value.code)
+
+    assert lab.session_of(again).cursor == before_cursor
+    assert lab.snapshot(again)["chart"]["markers"] == []
+
+    # 复盘画线仍通并自动落盘，返回直回 idle 且不弹三选一确认框
+    bridge.dispatch(again, "draw.add", {
+        "kind": "horizontal", "period": "1d",
+        "points": [{"date": 20190102, "price": 10.5}],
+    })
+    bridge.dispatch(again, "nav.back", {})
+    snap_after = lab.snapshot(again)
+    assert snap_after["phase"] == "idle"
+    assert not (snap_after.get("dialogs") or {}).get("confirm")
+
+    reopened = lab.make_ctx(tmp_path)
+    bridge.dispatch(reopened, "archive.resume", {"id": "B1"})
+    assert len(lab.snapshot(reopened)["chart"]["drawings"]) == 1
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(pytest.main([__file__, "-q", "-s"]))

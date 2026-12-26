@@ -319,6 +319,8 @@ def test_changing_the_device_ratio_moves_no_coordinate_and_repaints_once(live):
 # --------------------------------------------------------------- 5 视口 909 → 780
 
 
+# 已知抖动（排障前先读 `docs/BACKLOG.md`「测试与文档」节）：本条在部分机器上约一半概率出现
+# `LayoutCount` 增量 4（判据 <= 3，测量窗 120 ms）。修改度量前别误判成新回归。
 @requires_lib
 def test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once(live):
     """1363×909 → 1363×780（横屏全屏 → 浏览器标签）：同一条规则重设，只重画一次。"""
@@ -327,8 +329,11 @@ def test_shrinking_the_viewport_follows_the_same_rule_and_repaints_once(live):
     _watch_paints(live)
     # 按住 4 Hz 重绘再量：界面自己的轮询每拍也要 2 次布局（票 04 的地盘），
     # 混进这个 120 ms 的窗口就变成量轮询了。按住只挡快照应用，不挡 ResizeObserver 的重画。
-    live.eval_js("JJS.holdRender(true)")
+    live.eval_js("JJS.holdRender(true);"
+                 " (function(){var t=document.querySelector('[data-id=\"app.toast\"]');"
+                 " if(t) t.hidden=true;})();")
     try:
+        _layout(live)                                 # 先开 Performance.enable 再冲两帧，免得把前戏算进缩放增量
         _flush(live)                                  # 评审 N4：先等帧，再读基准
         before = _layout(live)
         live.emulate_device(device_scale_factor=2.5, width=1363, height=780)

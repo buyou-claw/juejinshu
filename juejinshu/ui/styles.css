@@ -224,10 +224,10 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
   width: 100%;
   max-width: 1480px;
   margin: auto;
-  padding: 12px 20px 14px;
+  padding: 8px 20px 9px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 7px;
   flex: 0 1 auto;
 }
 
@@ -275,13 +275,13 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
   position: relative;
   overflow: hidden;
   border-radius: var(--r-card);
-  padding: 16px 20px 18px;
+  padding: 12px 20px 13px;
   color: var(--hero-ink);
   background: linear-gradient(135deg, var(--hero-a) 0%, var(--hero-b) 56%, var(--hero-c) 100%);
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 6px;
 }
 .start-card::before{
   content: "";
@@ -423,13 +423,13 @@ body[data-touch="true"] kbd.key{ display: none; }
 .advanced-panel{
   position: relative;
   border-top: 1px solid var(--hero-line);
-  padding-top: 10px;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .advanced-panel[hidden]{ display: none; }
-.adv-rows{ display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 18px; font-size: var(--fs-sub); color: var(--hero-muted); }
+.adv-rows{ display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; font-size: var(--fs-sub); color: var(--hero-muted); }
 .adv-rows b{ color: var(--hero-ink); font-weight: 600; }
 
 .panel-card{
@@ -1452,6 +1452,8 @@ body[data-touch="true"]{ font-size: calc(15px * var(--fs)); }
   color: var(--muted); display: flex; align-items: center; justify-content: center;
   transition: color .12s ease, border-color .12s ease, background .12s ease;
 }
+.draw-rail button svg,
+body[data-touch="true"] button *{ pointer-events: none; }
 .draw-rail button svg{ width: 20px; height: 20px; }
 .draw-rail button:hover{ color: var(--fg); background: var(--panel2); }
 .draw-rail button.on{
@@ -1552,6 +1554,10 @@ body[data-touch="true"] .action-bar{ flex-wrap: nowrap; padding: 0 6px; gap: 4px
 body[data-touch="true"] .action-bar .act-group.grow{ flex: 0 0 auto; }
 
 body[data-touch="true"]{ -webkit-touch-callout: none; }
+body[data-touch="true"] .chart-svg{ pointer-events: none; }
+body[data-touch="true"] button,
+body[data-touch="true"] .draw-rail{ touch-action: manipulation; }
+
 body[data-touch="true"] .app{ -webkit-user-select: none; user-select: none; }
 body[data-touch="true"] input,
 body[data-touch="true"] textarea{ -webkit-user-select: text; user-select: text; }

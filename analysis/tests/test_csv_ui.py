@@ -124,8 +124,8 @@ def test_settle_button_export_writes_the_documented_file(app):
     assert rows[0] == COLUMNS
     assert len(rows) == 3, "两笔成交两行"
     assert rows[1][-1] == "放量突破前高", "理由列有值"
-    toast = _toast_text(app)
-    assert _csv_path(app) in toast, "提示条要报落盘路径（训练中没有结算分区时靠它）"
+    assert app.wait_until(lambda: _csv_path(app) in _toast_text(app), timeout=8), \
+        "提示条要报落盘路径（训练中没有结算分区时靠它；实际 %r）" % _toast_text(app)
     assert app.text("settle.csv_path") == _csv_path(app), \
         "结算屏的 `data-test=\"settle.csv_path\"` 要显示同一个路径"
 

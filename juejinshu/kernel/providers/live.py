@@ -526,6 +526,8 @@ def _ruler_payload(ctx: Any, frame: Frame | None = None) -> dict[str, Any] | Non
 # ---------------------------------------------------------------- 票 13：止损
 def _cmd_mark_stop(ctx: Any, args: dict[str, Any]) -> None:
     """设/清止损位（`price=null` 或 `<=0` 的清除走 null；非法值报错不静默）。"""
+    if _read_only(ctx):
+        raise KernelError("BAD_PHASE", "复盘回看只读，不能设止损")
     raw = args.get("price")
     if raw is None or raw == "":
         setattr(ctx, STOP_ATTR, None)
@@ -1407,7 +1409,7 @@ def _cmd_order_open(ctx: Any, args: dict[str, Any]) -> None:
     票 03：分钟档的默认价 = **视图游标那根分钟 K 的收盘**（`_period_price`），算量也用
     同一个价 —— 框里的数与提交后成交的数因此不会差一格。
     """
-    session = _require_training(ctx)
+    session = _require_mutable_training(ctx)
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
         raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
@@ -1434,7 +1436,7 @@ def _cmd_order_plan(ctx: Any, args: dict[str, Any]) -> None:
     `reason`）；只有入参不合法（方向 / 档位）才失败。`price` 可选，缺省 = 当前周期的
     参考价（分钟档 = 视图游标那根的收盘，票 03）。
     """
-    session = _require_training(ctx)
+    session = _require_mutable_training(ctx)
     side = str(args.get("side") or "").strip()
     if side not in trading.SIDES:
         raise KernelError("BAD_REQUEST", f"没有这个方向：{side or '（空）'}")
@@ -1477,7 +1479,7 @@ def _cmd_order_submit(ctx: Any, args: dict[str, Any]) -> None:
     送到提示条（`ui.toast`，与 `csv.export` 同一条通道；6 s 自收是界面那一侧的事）。
     被拒的那一单**只**写框里（`dialogs.order.error`），一条提示都不发：两条通道不混。
     """
-    session = _require_training(ctx)
+    session = _require_mutable_training(ctx)
     dialog = getattr(ctx, ORDER_ATTR, None) or {}
     side = str(args.get("side") or dialog.get("side") or "").strip()
     price = args.get("price", dialog.get("price"))
@@ -1522,7 +1524,7 @@ def _cmd_order_cancel(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_order_hold(ctx: Any, args: dict[str, Any]) -> None:
     """观望（H）：记一次决策，不成交、不动资金（`docs/03` §5）。"""
-    _require_training(ctx).hold()
+    _require_mutable_training(ctx).hold()
 
 
 # ---------------------------------------------------------------- 票 10：理由气泡
@@ -2440,9 +2442,16 @@ def _cmd_train_start(ctx: Any, args: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- nav.back / finish
 
 def _cmd_nav_back(ctx: Any, args: dict[str, Any]) -> None:
-    """回主界面：训练中**只问不动**（三个选项回到内核的是 `train.finish`）。"""
+    """回主界面：未结算训练中**只问不动**；读档回看已结算局直接退回主界面。"""
     state = getattr(ctx, "state", None)
     if state is not None and state.phase == "training":
+        if getattr(current_session(ctx), "finished", False):
+            _set_confirm(ctx, None)
+            _set_order_dialog(ctx, None)
+            _set_plan(ctx, None)
+            current_session(ctx).close()
+            state.reset()
+            return
         asked = state.back_home()
         _set_confirm(ctx, {
             "title": CONFIRM_TITLE,
@@ -2476,6 +2485,8 @@ def _cmd_train_finish(ctx: Any, args: dict[str, Any]) -> None:
             raise KernelError("BAD_PHASE", "当前没有在训练")
         if not session.opened:
             raise KernelError("BAD_PHASE", "还没开局：先开始训练")
+        if getattr(session, "finished", False):
+            raise KernelError("BAD_PHASE", "复盘回看只读，不能重新结算")
         asked = (state.back_home() if state is not None
                  else {"text": CONFIRM_TEXT, "choices": list(CONFIRM_CHOICES)})
         _set_confirm(ctx, {
@@ -2511,6 +2522,14 @@ def _require_training(ctx: Any) -> session_mod.Session:
     return current_session(ctx)
 
 
+def _require_mutable_training(ctx: Any) -> session_mod.Session:
+    """下单/推进/播放只在未结算训练中成立（已结算档案读回的回看态只读）。"""
+    session = _require_training(ctx)
+    if _read_only(ctx):
+        raise KernelError("BAD_PHASE", "复盘回看只读，不能交易或推演")
+    return session
+
+
 def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
     """推进一根（N / 空格 / 按钮 / 播放定时器都是这一条；`docs/03` §4）。
 
@@ -2524,7 +2543,7 @@ def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
 
     界面只发这一条命令，游标一律由内核算（JS 里不许自己推）。
     """
-    session = _require_training(ctx)
+    session = _require_mutable_training(ctx)
     period = chart_state(ctx)["period"]
     if not periods.is_minute(period):
         session.step_level(period)          # 票 02：周/月跨到下一根聚合的结束交易日
@@ -2535,7 +2554,7 @@ def _cmd_replay_next(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_replay_play(ctx: Any, args: dict[str, Any]) -> None:
     """开始播放：**界面**按 `session.speed` 定时发 `replay.next`（内核不自己起线程）。"""
-    _require_training(ctx).play()
+    _require_mutable_training(ctx).play()
 
 
 def _cmd_replay_pause(ctx: Any, args: dict[str, Any]) -> None:
@@ -2544,7 +2563,7 @@ def _cmd_replay_pause(ctx: Any, args: dict[str, Any]) -> None:
 
 def _cmd_replay_speed(ctx: Any, args: dict[str, Any]) -> None:
     """速度 1/2/4；坏值 → `BAD_CHOICE`（界面按 `error.text` 提示，不崩屏）。"""
-    _require_training(ctx).set_speed(args.get("speed"))
+    _require_mutable_training(ctx).set_speed(args.get("speed"))
 
 
 def _cmd_chart_zoom(ctx: Any, args: dict[str, Any]) -> None:

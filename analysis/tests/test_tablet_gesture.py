@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import pathlib
+import time
 
 import pytest
 
@@ -111,7 +112,10 @@ def test_long_press_opens_the_same_menu_as_right_click(app):
     assert app.visible("chart.menu") is False
     cx, cy = centre(app)
     app.touch_long_press(cx, cy, ms=750)
-    app.wait_until(lambda: app.visible("chart.menu") is True, timeout=8)
+    assert app.wait_until(lambda: app.visible("chart.menu") is True, timeout=8), \
+        "long_press 应弹出右键菜单并在松手后保持可见"
+    app.settle(0.15)
+    assert app.visible("chart.menu") is True
     assert app.count('[data-id="chart.menu"] button') >= 19
     app.eval_js("JJS.menu.closeAll()")
 
@@ -136,4 +140,69 @@ def test_double_tap_finishes_a_polyline(app):
     rows = app.snapshot()["chart"]["drawings"]
     assert rows and rows[-1]["kind"] == "polyline"
     assert len(rows[-1]["points"]) == 3
+
+
+def test_more_button_toggles_chart_menu_and_stays_open(app):
+    app.eval_js("JJS.menu.closeAll()")
+    assert app.visible("chart.menu") is False
+    box = app.bounding_box("draw.rail.more")
+    mx, my = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    app.touch_tap_at(mx, my)
+    assert app.wait_until(lambda: app.visible("chart.menu") is True, timeout=8), \
+        "draw.rail.more 轻点应弹出图表菜单"
+    app.settle(0.15)
+    assert app.visible("chart.menu") is True, "draw.rail.more 弹出后不应被 document 点击关闭"
+    assert app.count('[data-id="chart.menu"] button') >= 19
+    app.touch_tap_at(mx, my)
+    assert app.wait_until(lambda: app.visible("chart.menu") is False, timeout=8), \
+        "再次轻点 draw.rail.more 应切换关闭图表菜单"
+
+
+def test_long_press_on_marker_opens_note_editor_and_stays_open(app):
+    app.eval_js("JJS.menu.closeAll()")
+    app.command("replay.next", {})
+    price = app.snapshot()["session"]["bar"]["close"]
+    res = app.command("order.submit", {"side": "buy", "qty": 100, "price": price})
+    assert res.get("ok") is True, res
+    assert app.wait_until(lambda: app.visible("chart.marker") is True, timeout=8)
+    app.settle(0.25)
+
+    box = app.bounding_box("chart.marker")
+    mx, my = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    app.touch_tap_at(mx, my)
+    assert app.wait_until(
+        lambda: app.visible("note.bubble") is True
+        and app.eval_js("document.querySelector('[data-id=\"note.bubble\"]').getAttribute('data-editing')") == "0",
+        timeout=8,
+    ), "轻点买卖点应展开只读理由气泡"
+    time.sleep(0.35)
+    app.touch_tap_at(mx, my)
+    assert app.wait_until(lambda: app.visible("note.bubble") is False, timeout=8), \
+        "再次轻点买卖点应折叠理由气泡"
+
+    app.touch_long_press(mx, my, ms=750)
+    assert app.wait_until(
+        lambda: app.visible("note.bubble") is True
+        and app.eval_js("document.querySelector('[data-id=\"note.bubble\"]').getAttribute('data-editing')") == "1"
+        and app.visible("note.editor") is True,
+        timeout=8,
+    ), "长按买卖点应进入理由编辑态"
+    app.settle(0.2)
+    assert app.visible("note.bubble") is True
+    assert app.eval_js("document.querySelector('[data-id=\"note.bubble\"]').getAttribute('data-editing')") == "1"
+    assert app.visible("note.editor") is True
+    app.click("note.save")
+    assert app.wait_until(lambda: app.visible("note.bubble") is False, timeout=8)
+    app.touch_long_press(mx, my, ms=750)
+    assert app.wait_until(
+        lambda: app.visible("note.bubble") is True
+        and app.eval_js("document.querySelector('[data-id=\"note.bubble\"]').getAttribute('data-editing')") == "1",
+        timeout=8,
+    )
+    app.click("note.save")
+    assert app.wait_until(lambda: app.visible("note.bubble") is False, timeout=8)
+    app.touch_tap_at(mx, my)
+    assert app.wait_until(lambda: app.visible("note.bubble") is True, timeout=8), \
+        "长按保存后立刻轻点买卖点，不应被过期的 longUp 吞掉"
+    app.eval_js("JJS.menu.closeNote && JJS.menu.closeNote(); JJS.menu.closeAll()")
 

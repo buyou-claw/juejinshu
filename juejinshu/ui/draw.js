@@ -1507,6 +1507,12 @@
     on("draw.rail.golden", function () { arm("golden"); });
     on("draw.rail.rect", function () { arm("rect"); });
     on("draw.rail.more", function () {
+      var menuEl = byId("chart.menu");
+      if (menuEl && !menuEl.hidden && JJS.menu && JJS.menu.closeChart) {
+        JJS.menu.closeChart();
+        return;
+      }
+      disarm();
       var box = wrapBox();
       if (JJS.menu && JJS.menu.openChart && box) JJS.menu.openChart(box.left + 72, box.top + 48);
     });

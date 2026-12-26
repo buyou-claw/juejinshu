@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -39,6 +41,9 @@ def append_log(text: str, path: Path | str | None = None) -> None:
 
 
 # ---------------------------------------------------------------- 读写
+_WRITE_LOCK = threading.RLock()
+
+
 def write_json_atomic(path: Path | str, data: Any) -> None:
     """临时文件 + `os.replace` 原子替换；父目录自动创建。
 
@@ -47,33 +52,36 @@ def write_json_atomic(path: Path | str, data: Any) -> None:
     等几十毫秒再换就行 —— 所以这里重试几次（评审复跑时实测到：门每 50 ms 读一次
     `theme.json`，正好把内核那次 `os.replace` 顶掉，调色看起来「没落盘」）。
     """
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    payload = json.dumps(data, ensure_ascii=False, indent=1)
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-    replace_with_retry(tmp, target)
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
 def write_text_atomic(path: Path | str, text: str) -> None:
-    """`write_json_atomic` 的文本版：临时文件 + fsync + 忙等重试的 `os.replace`。
+    """文本/JSON 共用的原子写盘：唯一临时文件 + fsync + 进程内锁 + 忙等重试的 `os.replace`。
 
-    给「生成物脚本」用（`tools/pool_build.py`、`tools/smoke_build.py`）：它们写的是
-    `cache\\pool.json` / `cache\\smoke.json`，正是杀软、索引器、门禁读文件最容易撞上的位置。
-    以前这两处各自手写 `os.replace`，一次 `WinError 5` 就把「文件正被别人读」报成
-    「资源库不可用」（`AGENTS.md` T6、评审 A7）。**新写落盘路径一律走这里**，别再手抄一份。
+    给「生成物脚本」用（`tools/pool_build.py`、`tools/smoke_build.py`）与设置/配置落盘共用，
+    唯一临时文件名配合锁避免 `ThreadingHTTPServer` 并发写同一个 `.tmp` 触发 `WinError 2`。
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    replace_with_retry(tmp, target)
+    with _WRITE_LOCK:
+        fd, raw_tmp = tempfile.mkstemp(
+            dir=str(target.parent),
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+        )
+        tmp = Path(raw_tmp)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            replace_with_retry(tmp, target)
+        except Exception:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
 
 
 #: 「别处正开着这个文件」在 Windows 上的两种码：拒绝访问 / 被另一进程占用

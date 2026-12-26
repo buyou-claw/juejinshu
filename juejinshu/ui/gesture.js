@@ -26,6 +26,7 @@
   var g = null;            // 单指手势态
   var pinch = null;        // 双指手势态
   var longTimer = 0;
+  var longUp = null;
   var lastTap = null;
   var zoomAt = 0;
   var zoomLast = 0;
@@ -47,6 +48,14 @@
     var dx = Number(ev.clientX) - consumedPoint.x;
     var dy = Number(ev.clientY) - consumedPoint.y;
     return Math.abs(dx) <= 8 && Math.abs(dy) <= 8;
+  }
+  function fromLongPress(ev) {
+    if (!longUp) return false;
+    if (Date.now() - longUp.t >= 400) return false;
+    if (!ev) return true;
+    var dx = Math.abs(Number(ev.clientX) - longUp.x);
+    var dy = Math.abs(Number(ev.clientY) - longUp.y);
+    return dx <= 12 && dy <= 12;
   }
 
   function touchOn() { return document.body.dataset.touch === "true"; }
@@ -73,18 +82,22 @@
     if (longTimer) { clearTimeout(longTimer); longTimer = 0; }
   }
 
-  function startLong(clientX, clientY, onMarker) {
+  function startLong(clientX, clientY, onMarker, markerSeq) {
     cancelLong();
     longTimer = setTimeout(function () {
       longTimer = 0;
       if (!g || g.moved) return;
       g.mode = "long";
       if (onMarker && menu().openNote) {
-        /* 平板上「长按买卖点 = 写理由」（`docs/02` §7.2）；标记自己那条点击也能开，这里给长按路 */
-        var btn = document.elementFromPoint(clientX, clientY);
-        var marker = btn && btn.closest ? btn.closest('[data-id="chart.marker"]') : null;
-        if (marker && menu().openNote) {
-          menu().openNote(marker.getAttribute("data-seq"), true);
+        /* 平板上「长按买卖点 = 写理由」（`docs/02` §7.2）；锁住按下时的 seq，避免 4 Hz 重绘漂移 */
+        var seq = markerSeq;
+        if (!seq) {
+          var btn = document.elementFromPoint(clientX, clientY);
+          var marker = btn && btn.closest ? btn.closest('[data-id="chart.marker"]') : null;
+          seq = marker ? marker.getAttribute("data-seq") : null;
+        }
+        if (seq) {
+          menu().openNote(seq, true);
           return;
         }
       }
@@ -101,6 +114,12 @@
     host.addEventListener("pointermove", onMove);
     host.addEventListener("pointerup", onUp);
     host.addEventListener("pointercancel", onCancel);
+    /* 滑动图面时阻止 Chromium 合成惯性滚动/fling，否则松手后半秒内的按钮点击会被吞掉去停滚动 */
+    host.addEventListener("touchmove", function (ev) {
+      if (touchOn() && (!ev.target || !ev.target.closest || !ev.target.closest("button"))) {
+        ev.preventDefault();
+      }
+    }, { passive: false });
     /* 触摸下的长按会同时触发浏览器的 contextmenu：菜单我们自己开，别让它再走一遍默认动作 */
     host.addEventListener("contextmenu", function (ev) {
       if (touchOn()) ev.preventDefault();
@@ -113,17 +132,19 @@
 
   function onDown(ev) {
     if (!touchOn()) return;
+    longUp = null;
     var host = wrap();
     if (!host) return;
     /* 落在**按钮**上的按下不进手势层：画布里的买卖点、选中浮动条、提示条「取消」、右键层
        都是按钮，它们要的是原生 click。不加这一条，手势会把点按钮当成一次「点画布」并
        把随后的 click 吞掉 —— `drawings_touch` 旅程实测：浮动条的「删除」永远点不动。 */
-    if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+    if (ev.target && ev.target.closest && ev.target.closest("button") && !ev.target.closest('[data-id="chart.marker"]')) return;
+    var markerEl = ev.target && ev.target.closest ? ev.target.closest('[data-id="chart.marker"]') : null;
+    var onMarker = !!markerEl;
     PT[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
     if (Object.keys(PT).length >= 2) { startPinch(); return; }
-    /* 只有真手指才捕获：鼠标（模拟环/PC 上跑同一份界面）一旦被捕获，`click` 会派给宿主，
-       内层 svg 上那些「取点」监听就收不到了。拖拽越界对鼠标不是常态，不捕获也够用。 */
-    if (ev.pointerType === "touch") {
+    /* 只有真手指才捕获，且买卖点按钮本身不捕获以免原生 tap/click 被重定到宿主（`app.js` 按 `data-id` 收点击）。 */
+    if (ev.pointerType === "touch" && !onMarker) {
       try { host.setPointerCapture(ev.pointerId); } catch (e) { /* 老浏览器没有也不影响 */ }
     }
 
@@ -139,9 +160,8 @@
       return;
     }
     g = { mode: "pending", x0: ev.clientX, y0: ev.clientY, t0: Date.now(), moved: false,
-          panStart: (JJS.chart && JJS.chart.pan) ? JJS.chart.pan() : 0 };
-    var onMarker = !!(ev.target && ev.target.closest && ev.target.closest('[data-id="chart.marker"]'));
-    startLong(ev.clientX, ev.clientY, onMarker);
+          panStart: (JJS.chart && JJS.chart.pan) ? JJS.chart.pan() : 0, onMarker: onMarker };
+    startLong(ev.clientX, ev.clientY, onMarker, markerEl ? markerEl.getAttribute("data-seq") : null);
   }
 
   function onMove(ev) {
@@ -257,8 +277,10 @@
       return;
     }
     if (cur.mode === "handle") { if (draw().endHandle) draw().endHandle(); return; }
-    if (cur.mode === "long" || cur.mode === "line") return;
+    if (cur.mode === "long") { longUp = { x: x, y: y, t: Date.now() }; return; }
+    if (cur.mode === "line") return;
     if (cur.mode === "pan") { lastTap = null; return; }
+    if (cur.onMarker) { lastTap = null; return; }
 
     /* 轻点：双击 = 结束连续线段 / 退出装填；单击 = 选中线 / 取消选中 */
     var dbl = lastTap && (now - lastTap.t) <= DBL_MS && dist({ x: x, y: y }, lastTap) <= DBL_DIST;
@@ -274,6 +296,7 @@
 
   function onCancel(ev) {
     delete PT[ev.pointerId];
+    longUp = null;
     cancelLong();
     if (pinch && Object.keys(PT).length < 2) pinch = null;
     if (g && g.mode === "draw" && draw().hideCrosshair) draw().hideCrosshair();
@@ -291,6 +314,7 @@
     DBL_MS: DBL_MS, DBL_DIST: DBL_DIST,
     /* 被手势吃掉的那一下的合成 click 要不要忽略（浮动条/工具轨的处理器先问它） */
     swallow: swallow,
+    fromLongPress: fromLongPress,
     /* 己选画线立刻拖动时通知手势层让开平移与轻点判定 */
     claimLineDrag: claimLineDrag,
     /* 门槛用：当前是否处在「触摸手势」生效状态（= 能力位） */
