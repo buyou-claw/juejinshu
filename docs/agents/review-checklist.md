@@ -54,7 +54,7 @@
 ## 7 门脚本要改先开 ADR
 
 `analysis/{gate,accept_v0,check_docs,journey}.py` 与 `.githooks/**` 是判据本身。本批五张票
-一行未改它们（`git diff v0.1-base..HEAD -- …` 为空），所以「39 步不变」是能证明的，不是靠承诺。
+一行未改它们（`git diff v0.1-base..HEAD -- …` 为空），所以「40 步不变」是能证明的，不是靠承诺。
 
 ## 8 UI 测试勿抢跑 4 Hz 界面轮询
 

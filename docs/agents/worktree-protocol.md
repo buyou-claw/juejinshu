@@ -172,14 +172,14 @@ python tools\jmerge.py -m "merge: <NN> <标题>" v0.x-integration [--keep-dirty]
 ## 合并门：`pre-merge-commit` 按改动面选车道
 
 `git merge` 造合并提交之前跑 `.githooks/pre-merge-commit` → `python analysis\pre_merge.py`：
-恒跑 `--lane docs`，改了 `juejinshu/ui/**` 就补 `--lane e2e`（39 步），改 `juejinshu/{kernel,core,data}/**`
+恒跑 `--lane docs`，改了 `juejinshu/ui/**` 就补 `--lane e2e`（40 步），改 `juejinshu/{kernel,core,data}/**`
 或 `analysis/**` 就补 `--lane fast`。红了就修，**不要 `--no-verify`**（那是人的显式决定，写进交付说明）。
 快进合并不造提交，不经过它——那种情况本来也没有合并结果要验。
 **但要记住它的后果**：快进那几张票，门只剩提交前那次 `docs,fast`，`e2e` 一次都没跑过。
 一批票里只要有一张走快进，收口那趟就该补一条 `--lane full`；想让合并门当场跑，就 `git merge --no-ff`。
 
 为什么这条不再是「记得手补」：2026-11-28 之前 `.githooks` 只有 `commit-msg` 与 `pre-commit`，
-**任何 merge 都不跑门**，而 `fast` 是 `-m "not ui and not slow"`，**39 步验收不在里面**。
+**任何 merge 都不跑门**，而 `fast` 是 `-m "not ui and not slow"`，**40 步验收不在里面**。
 代价是票 04 的静止帧短路把「`pinned` 松开后切回相位屏」一起吞了：四棵树各自全绿，
 合并之后 `accept_v0` 22 步红、`--lane e2e` 300 s 超时。人记不住这道门，所以让它自己跑。
 
