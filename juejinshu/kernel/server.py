@@ -197,12 +197,13 @@ def _env_port() -> int:
 
 
 def snapshot_payload(ctx: api.KernelContext) -> dict[str, Any]:
-    """要发出去的快照：组装（`api.snapshot`）+ 序列化前的瘦身（`api.slim`）。
+    """要发出去的快照：持 `bridge._LOCK` 组装（`api.snapshot`）+ 序列化前的瘦身（`api.slim`）。
 
     只此一处出口：`GET /api/snapshot` 与 `/api/command` 的回包都走它 —— 界面看到的每一帧
-    精度只有一种（`tablet-p1` 票 02）。命令回包也走，是因为界面会把它直接当下一帧画。
+    精度只有一种（`tablet-p1` 票 02），且并发 HTTP 线程绝不读到命令执行中途的撕裂态（ADR-0032）。
     """
-    return api.slim(api.snapshot(ctx))
+    with bridge._LOCK:
+        return api.slim(api.snapshot(ctx))
 
 
 def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestHandler]:
@@ -291,13 +292,15 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                 self._json(200, {"ok": False, "error": exc.to_dict(),
                                  "snapshot": snapshot_payload(ctx)})
                 return
-            try:
-                bridge.dispatch(ctx, cmd, args)
-            except KernelError as exc:
-                self._json(200, {"ok": False, "error": exc.to_dict(),
-                                 "snapshot": snapshot_payload(ctx)})
-                return
-            self._json(200, {"ok": True, "snapshot": snapshot_payload(ctx)})
+            with bridge._LOCK:
+                try:
+                    bridge.dispatch(ctx, cmd, args)
+                except KernelError as exc:
+                    snap = snapshot_payload(ctx)
+                    self._json(200, {"ok": False, "error": exc.to_dict(), "snapshot": snap})
+                    return
+                snap = snapshot_payload(ctx)
+            self._json(200, {"ok": True, "snapshot": snap})
 
         # -- 细节 ---------------------------------------------------
         def _read_json_body(self) -> dict[str, Any]:

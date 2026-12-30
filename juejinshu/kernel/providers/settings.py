@@ -728,7 +728,8 @@ def cmd_theme_set(ctx: Any, args: dict[str, Any]) -> None:
     if name is not None and name not in theme_mod.THEME_NAMES:
         raise KernelError("BAD_SETTINGS", "主题只能是 day / night")
     theme, applied, ignored = theme_mod.set_tokens(ctx.theme, tokens, name)
-    if name in theme_mod.THEME_NAMES:
+    activate = args.get("activate", True)
+    if activate and name in theme_mod.THEME_NAMES:
         theme["theme"] = name
     _save_theme(ctx, theme)
     if ignored:

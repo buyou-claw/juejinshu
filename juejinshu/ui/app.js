@@ -220,69 +220,66 @@
   /* 调色改动只作用于当前主题（另一套保持自己那份，切换时各用各的） */
   function applyTokens(tokens, opts) {
     state.tokensFromUser = true;
-    applyTokenSet(state.theme, tokens, opts);
+    var targetTheme = state.theme;
+    applyTokenSet(targetTheme, tokens, opts);
+    dirtyThemes[targetTheme] = true;
     schedulePushTheme();   // 先把颜色给用户，再异步写回内核（拖动取色器时不卡）
   }
 
-  /* 把当前主题这一套 token 写回内核（`theme.set`，票 12）：重启后调色还在。 */
+  /* 统一串行主题写队列（ADR-0032）：
+     `theme.set` / `theme.toggle` / `theme.reset` 全部走同一条 Promise 链按序落盘，
+     避免 180ms 防抖窗口内切主题或重置时丢调色、复活旧色或把激活主题翻回旧主题。 */
   var pushTimer = 0;
-  var themeInFlight = false;      /* 有一条 `theme.set` 在路上 */
-  var themeDirty = false;         /* 路上那条发出去之后 token 又变了 */
+  var dirtyThemes = {};           /* { day?: true, night?: true } 待落盘的调色集 */
+  var themeGen = 0;               /* reset 时自增，丢弃尚未发送的旧代调色 */
+  var themeQueue = Promise.resolve();
+
+  function enqueueThemeOp(fn) {
+    themeQueue = themeQueue.then(fn, fn);
+    return themeQueue;
+  }
 
   function schedulePushTheme() {
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(pushTheme, 180);
+    pushTimer = setTimeout(function () { pushTheme(); }, 180);
   }
 
-  function pushTheme() {
+  function pushTheme(opts) {
     clearTimeout(pushTimer);
     pushTimer = 0;
-    var tokens = tokenSet(state.theme);
-    if (!Object.keys(tokens).length) return;
-    /* 串行发、且只发最新一份（评审复跑时抓到的一次「丢更新」）：
-       `theme.toggle` 之类的写和这里的调色写会并发，两条请求谁先到内核不定 ——
-       先发的旧快照可能后到，把新颜色盖回去（`theme.json[day].accent` 又变回默认）。
-       所以：发的时候若还有一条在路上，就只记一个「待发」标记，等它回来再用**当时最新**的
-       token 发一次；永远不会有两条 `theme.set` 同时在飞。 */
-    if (themeInFlight) {
-      themeDirty = true;
-      return;
+    var preserveActive = !!(opts && opts.preserveActive);
+    var gen = themeGen;
+    var names = Object.keys(dirtyThemes).filter(function (k) { return dirtyThemes[k]; });
+    if (!names.length) {
+      var curTokens = tokenSet(state.theme);
+      if (Object.keys(curTokens).length) names = [state.theme];
     }
-    themeInFlight = true;
-    themeDirty = false;
-    /* 必须给这次请求上闹钟：`fetch` 在核对端卡住时**永远不 settle**，而 `themeInFlight`
-       若一直为真，后面每一次调色都会被「路上还有一条」挡掉 —— 界面颜色变了、
-       `theme.json` 却一直是旧值（门在 `theme.persist` 上抓到过：`state.sent` 里根本没有
-       `theme.set`）。闹钟一到就放行，并把这次标记成待发（失败也重发一次）。 */
-    var settled = false;
-    var finish = function (failed) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(guard);
-      themeInFlight = false;
-      if (failed) themeDirty = true;
-      if (themeDirty) pushTheme();
-    };
-    var guard = setTimeout(function () { finish(true); }, 2000);
-    try {
-      var pending = send("theme.set", { theme: state.theme, tokens: tokens }, { quiet: true });
-      if (pending && typeof pending.then === "function") {
-        pending.then(function () { finish(false); }, function () { finish(true); });
-      } else {
-        finish(false);
-      }
-    } catch (e) {
-      finish(true);
-    }
+    if (!names.length) return;
+    names.forEach(function (tName) {
+      delete dirtyThemes[tName];
+      var snapshotTokens = Object.assign({}, tokenSet(tName));
+      if (!Object.keys(snapshotTokens).length) return;
+      var activate = !preserveActive && tName === state.theme;
+      enqueueThemeOp(function () {
+        if (gen !== themeGen) return null;
+        return send("theme.set", { theme: tName, tokens: snapshotTokens, activate: activate }, { quiet: true });
+      });
+    });
   }
   JJS.pushTheme = pushTheme;
 
   function toggleTheme() {
+    /* 先把切之前那套主题尚未落盘的防抖调色以 activate:false 刷进串行队列，再排 toggle */
+    if (pushTimer || Object.keys(dirtyThemes).length) {
+      pushTheme({ preserveActive: true });
+    }
     var next = state.theme === "day" ? "night" : "day";
     state.localTheme = next;
     applyThemeName(next); // 界面层先记住（内核写失败也不丢）
     syncTweaks();
-    send("theme.toggle", {}); // 再写回内核：`cache/theme.json`（票 12 持久化）
+    enqueueThemeOp(function () {
+      return send("theme.set", { theme: next, activate: true }, { quiet: true });
+    });
   }
 
   function cycleFontScale() {
@@ -294,17 +291,29 @@
     var next = FONT_SCALES[(idx + 1) % FONT_SCALES.length];
     applyTokens({ fontScale: next.v });
     setText('[data-test="settings.font_scale"]', next.label);
-    send("theme.set", { theme: state.theme, tokens: { fontScale: next.v } });
+    pushTheme();
   }
 
   function resetTokens() {
+    clearTimeout(pushTimer);
+    pushTimer = 0;
+    dirtyThemes = {};
+    themeGen += 1;
+    var activeTheme = state.theme;
     state.tokens = { day: {}, night: {} };
     state.tokensFromUser = false;
     state.kernelTokensKey = "";
     paintTokens();
     try { localStorage.removeItem(LS.tokens); } catch (e) {}
     setText('[data-test="settings.font_scale"]', "中");
-    send("theme.reset", {}, { quiet: true });  // 内核也回默认（票 12：重启后仍是默认）
+    enqueueThemeOp(function () {
+      return send("theme.reset", {}, { quiet: true }).then(function (res) {
+        if (activeTheme !== "day") {
+          return send("theme.set", { theme: activeTheme, activate: true }, { quiet: true });
+        }
+        return res;
+      });
+    });
     toast("已恢复默认颜色");
   }
 
@@ -391,6 +400,7 @@
     var prev = navStack.pop();
     var target = prev || screenForPhase(state.phase);
     if (target === state.screen) target = screenForPhase(state.phase);
+    if (target === "live" && state.phase === "idle") target = "home";
     setScreen(target, { pin: false });
     state.pinned = target === screenForPhase(state.phase) ? null : target;
   }
@@ -1290,7 +1300,10 @@
     renderSettle(snap);
     renderSettings(snap);
     renderAdvanced();
-    if (changed) state.pinned = null;
+    if (changed) {
+      state.pinned = null;
+      navStack.length = 0;
+    }
     syncPinnedRoute();
     stateLayerDirty = false;      /* 完整重绘这一条本来就要刷状态层（下一句） */
     layoutState();
@@ -1359,6 +1372,13 @@
   }
   JJS.send = send;
 
+  function stagePendingSnap(snap, seq) {
+    if (!state.pendingSnap || seq >= state.pendingSnap.seq) {
+      state.pendingSnap = { snap: snap, seq: seq };
+    }
+  }
+  JJS.stagePendingSnap = stagePendingSnap;
+
   /* 按住 / 松开重绘（门在派发真实输入时用；`state.hold` 可嵌套，最后一个松手的人触发补画）。
      松手补画的是**轮询**的那一帧，所以仍走短路比较：按住期间内核没变过就不必白画一次。 */
   JJS.holdRender = function (on) {
@@ -1388,8 +1408,8 @@
            标记放在 `applySnapshot` 之前、`holdRender` 之前：被按住的那一帧也要带上它。 */
         if (state.failures > 0) stateLayerDirty = true;
         state.failures = 0;
-        if (state.hold > 0) {          /* 有人按住了重绘：先把快照存着，松手再画一次 */
-          state.pendingSnap = { snap: snap, seq: seq };
+        if (state.hold > 0) {          /* 有人按住了重绘：按单调 seq 暂存最新快照，松手再画 */
+          stagePendingSnap(snap, seq);
           return;
         }
         /* 轮询这一条路走「文本与上一帧相同就短路」（票 04）：静止时只收数据、不重画。 */

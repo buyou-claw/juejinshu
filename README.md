@@ -51,7 +51,7 @@ flowchart LR
 | `juejinshu/data/` | `JJSPACK1` 单文件包与资源库读取器 |
 | `android/` | Android 容器壳（Chaquopy 内嵌 Python 3.12 + WebView） |
 | `tools/` | 回填建库、训练池生成、打包/分卷/校验、体验启动器 |
-| `analysis/` | `accept_v0.py`（40 步真点击验收）、`gate.py`（车道门禁）、`journey.py` / `tablet_journey.py`（真人与真机旅程）、`check_docs.py`（文档对齐） |
+| `analysis/` | `accept_v0.py`（40 步真点击验收）、`gate.py`（车道门禁）、`ux/`（12 维定量体验探针与基线棘轮）、`formal/`（TLA+/BFS 并发状态机模型核验）、`journey.py` / `tablet_journey.py`（真人与真机旅程）、`check_docs.py`（文档对齐） |
 
 ## 快速开始
 
@@ -71,11 +71,13 @@ PC 也支持目录形式资源库，按顺序探测：`YF_RESOURCE_LIB` → `JJS
 开发与门禁入口：
 
 ```powershell
-start.cmd                            # 交互式启动菜单（回车进首页）
-python tools\exp.py --check --all    # 7 个场景内核自检
-python analysis\gate.py --lane docs  # 文档对齐与公开面扫描
-python analysis\gate.py --lane fast  # 快车道（冒烟 + 纯逻辑/内核用例）
-python analysis\gate.py --lane full  # 收口全量门禁
+start.cmd                              # 交互式启动菜单（回车进首页）
+python tools\exp.py --check --all      # 7 个场景内核自检
+python analysis\gate.py --lane docs    # 文档对齐与公开面扫描
+python analysis\gate.py --lane fast    # 快车道（冒烟 + 纯逻辑/内核/性质测试）
+python analysis\gate.py --lane ux      # 12 维定量体验审计 + 基线棘轮 + 13 路真 DOM 金丝雀
+python analysis\gate.py --lane formal  # TLA+/BFS 并发状态机模型核验 + 6 项注错必红
+python analysis\gate.py --lane full    # 收口全量门禁
 ```
 
 ## 数据从哪来、怎么进库、怎么打包
@@ -155,7 +157,9 @@ python tools\pack_resume_check.py --codes 20                            # 续跑
 | [docs/10-自测记录.md](docs/10-自测记录.md) | 自测记录 |
 | [docs/11-发版说明-1.0.0.md](docs/11-发版说明-1.0.0.md) | 1.0.0 发版说明 |
 | [docs/12-发布检查单.md](docs/12-发布检查单.md) | 签名包出门检查单 |
-| [docs/adr/](docs/adr/) | 架构决策记录 |
+| [docs/adr/](docs/adr/) | 架构决策记录（含 [ADR-0032](docs/adr/0032-pstack-体验探针基线形式化与不变量门禁.md)：pstack 体验探针/基线棘轮/形式化门禁） |
+| [.agents/skills/verify-juejinshu/SKILL.md](.agents/skills/verify-juejinshu/SKILL.md) | 拟真端到端与 12 维体验验收技能（附 12 份 [features/](.agents/skills/verify-juejinshu/features/README.md) 功能地图） |
+| [.agents/skills/verify-juejinshu-formal/SKILL.md](.agents/skills/verify-juejinshu-formal/SKILL.md) | 导航/轮询/主题持久化/快照锁形式化状态机核验技能 |
 | [GLOSSARY.md](GLOSSARY.md) | 领域术语表 |
 | [AGENTS.md](AGENTS.md) | Agent 协作规矩 |
 

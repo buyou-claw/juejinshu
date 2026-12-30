@@ -100,11 +100,16 @@ _QUIET: contextvars.ContextVar[bool] = contextvars.ContextVar("jjs_gate_quiet", 
 SEED_MATRIX_JSON = "analysis/reports/seed-matrix.json"
 #: 780 那一档的平板旅程报告：与 909 的 sim 报告分开落盘，两条档位互不覆盖。
 TABLET_780_JSON = "analysis/reports/tablet-journey-780.json"
+#: 体验审计与形式化核验脚本（ADR-0032，独立车道 `ux` / `formal`，运行期报告落 `cache/.gate/`）。
+UX_AUDIT = "analysis/ux/audit.py"
+UX_REPORT = "cache/.gate/ux-audit.json"
+FORMAL_VERIFY = "analysis/formal/verify_formal.py"
+FORMAL_REPORT = "cache/.gate/formal.json"
 REPORT_DEFAULT = ROOT / "analysis" / "reports" / "gate.json"
 
 EXIT_OK, EXIT_RED, EXIT_ENV = 0, 1, 2
 VALID_LANES = ("docs", "fast", "pytest", "ui", "e2e", "teeth", "journey", "full", "soak",
-               "seeds", "doctor")
+               "seeds", "doctor", "ux", "formal")
 
 #: `heavy`：满载下会抖的两条（票 05）—— `test_accept_run` 里真跑整局 39 步的那条、
 #: `test_cdp_smoke` 里数进程树的那条。它们**不是不重要**，而是量大：一条自带一整套浏览器，
@@ -358,6 +363,12 @@ def plan(sel: Selection, *, timeout_s: int = 600) -> Plan:
         for index in range(max(1, sel.repeat)):
             steps.append(PlannedStep("pytest", "soak[%d]" % (index + 1), timeout_s,
                                      expr="ui", k=sel.k))
+    if "ux" in lanes:
+        # 12 维定量体验审计 + 基线棘轮 + 13 条实时 DOM 金丝雀（ADR-0032）
+        steps.append(PlannedStep("ux", "ux", max(int(timeout_s), 300)))
+    if "formal" in lanes:
+        # TLA+ 状态机穷举 + 6 项故障注入自证（ADR-0032）
+        steps.append(PlannedStep("formal", "formal", 120))
     return Plan(sel, tuple(steps), tuple(notes))
 
 
@@ -769,6 +780,10 @@ def _step_argv(step: PlannedStep) -> tuple[str, ...]:
         # 只跑一条、钉 780：真机那台平板的浏览器标签态就是这个高度（`docs/05` §12.2 `tab`）。
         return (PY, TABLET_JOURNEY, "--mode", "sim", "--only", "drawings_touch",
                 "--viewport", "1363x780", "--json", TABLET_780_JSON)
+    if step.kind == "ux":
+        return (PY, UX_AUDIT, "--canaries", "--report", UX_REPORT)
+    if step.kind == "formal":
+        return (PY, FORMAL_VERIFY, "--report", FORMAL_REPORT)
     argv: list[str] = [PY, "-m", "pytest"]
     argv += list(step.files) if step.files else [TESTS]
     argv += ["-q", "--tb=short"]
@@ -949,6 +964,20 @@ def _run_step(step: PlannedStep, env: dict[str, str]) -> dict[str, Any]:
                 result["failure_details"] = {"tools_scan_public.py::未豁免命中":
                                              "退出 1 但没解析出命中行（输出格式变了？）："
                                              "看 output_tail，别把 0 条当干净"}
+    elif step.kind == "ux":
+        if code == EXIT_ENV:
+            result.update(env_reason="ux 审计判为环境失败（退出 2）")
+        elif code != EXIT_OK:
+            result["failed"] = 1
+        else:
+            result["passed"] = 1
+    elif step.kind == "formal":
+        if code == EXIT_ENV:
+            result.update(env_reason="formal 核验判为环境失败（退出 2）")
+        elif code != EXIT_OK:
+            result["failed"] = 1
+        else:
+            result["passed"] = 1
     else:
         if code == EXIT_ENV:
             result.update(env_reason="check_docs / accept_v0 判为环境失败")
@@ -1202,7 +1231,7 @@ def run(plan_obj: Plan, *, json_path: str | Path | None = None, keep: bool = Fal
             if result["exit"] != EXIT_OK:
                 for line in tail[-(24 if step.kind == "scan" else 12):]:
                     print("[gate]   | " + line[:160], flush=True)
-            elif step.kind in ("seeds", "smoke", "scan"):
+            elif step.kind in ("seeds", "smoke", "scan", "ux", "formal"):
                 # 这三步的读数**就是**它们自己那几行（种子一局一行 / 冒烟一场景一行 /
                 # 扫描「多少个文件、多少处未豁免」）：绿的时候也带出来，
                 # 否则「绿」只是一句没有分母的话（要读数得另外去翻各自的报告）。
@@ -1336,7 +1365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="gate", description="车道入口：选 → 跑 → 判 → 写 analysis/reports/gate.json")
     parser.add_argument("--lane", default=None,
                         help="docs / fast / pytest / ui / e2e / seeds / teeth / journey / full /"
-                             " soak / doctor，逗号并列")
+                             " soak / doctor / ux / formal，逗号并列")
     parser.add_argument("--changed", action="store_true", help="按 git diff 选车道（docs/05 §7）")
     parser.add_argument("--key", action="append", default=[],
                         help="按 docs/03 §14 的覆盖键选用例（2c 未落地，现在会拒绝）")

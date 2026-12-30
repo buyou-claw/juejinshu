@@ -1,0 +1,9 @@
+{
+  "version": "1.0",
+  "profile": "audit",
+  "note": "由 analysis/ux/audit.py --update-baseline 生成；条目修好后须重跑刷新销账",
+  "findings": [
+    "color.contrast|desktop_live_day|status.account_pnl|对比度不足 .: < .:（'…'，rgb(, , ) on r",
+    "color.contrast|tablet_live_day|status.account_pnl|对比度不足 .: < .:（'…'，rgb(, , ) on r"
+  ]
+}

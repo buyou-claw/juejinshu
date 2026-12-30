@@ -199,7 +199,7 @@ button{ font: inherit; color: inherit; }
   appearance: none; cursor: pointer;
   padding: 6px 12px;
   font-size: calc(13px * var(--fs));
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 88%, var(--fg));
   background: var(--panel2);
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
@@ -233,7 +233,7 @@ body[data-screen="home"] .nav-actions [data-id="nav.back"]{ display: none; }
 
 .data-bar{
   display: flex; align-items: center; gap: 8px;
-  font-size: var(--fs-sub); color: var(--muted);
+  font-size: var(--fs-sub); color: color-mix(in srgb, var(--muted) 88%, var(--fg));
   padding: 2px 4px;
 }
 .data-bar[hidden]{ display: none; }
@@ -414,7 +414,7 @@ body[data-touch="true"] kbd.key{ display: none; }
 .link{
   appearance: none; border: 0; background: none; padding: 4px 2px; cursor: pointer;
   font-size: calc(13px * var(--fs));
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 72%, var(--fg));
   text-align: left;
 }
 .start-card .link{ color: var(--hero-ink); opacity: .9; }
@@ -573,8 +573,8 @@ body[data-touch="true"] kbd.key{ display: none; }
 .periods button:hover:not([disabled]),
 .ind-chips button:hover:not([disabled]){ color: var(--fg); background: var(--panel2); }
 .periods button.on{
-  background: color-mix(in srgb, var(--accent) 13%, var(--panel2));
-  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: color-mix(in srgb, var(--accent) 72%, var(--fg));
   font-weight: 700;
 }
 .periods button[disabled], .ind-chips button[disabled]{ opacity: .45; cursor: not-allowed; }
@@ -658,7 +658,7 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .zoombar button{
   appearance: none; border: 0; background: transparent; color: var(--muted); cursor: pointer;
-  font-size: 13px; width: 26px; height: 22px; border-radius: 6px;
+  font-size: 13px; width: 26px; height: 26px; border-radius: 6px;
 }
 .zoombar button:hover:not([disabled]){ background: var(--panel); color: var(--fg); }
 .zoombar button[disabled]{ opacity: .45; cursor: not-allowed; }
@@ -926,7 +926,7 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .speed button.on{
   background: var(--panel);
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 72%, var(--fg));
   font-weight: 700;
 }
 
@@ -1012,8 +1012,8 @@ body[data-touch="true"] kbd.key{ display: none; }
 .trade-row .num:nth-child(3), .trade-row .num:last-child{ text-align: right; }
 .trade-row .dim:nth-child(4){ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag{ display: inline-block; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; font-weight: 700; width: fit-content; }
-.tag.b{ background: color-mix(in srgb, var(--up) 14%, transparent); color: var(--up); }
-.tag.s{ background: color-mix(in srgb, var(--down) 14%, transparent); color: var(--down); }
+.tag.b{ background: color-mix(in srgb, var(--up) 10%, var(--panel)); color: color-mix(in srgb, var(--up) 78%, var(--fg)); }
+.tag.s{ background: color-mix(in srgb, var(--down) 10%, var(--panel)); color: color-mix(in srgb, var(--down) 64%, var(--fg)); }
 
 .actions-row{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .btn-primary{
@@ -1062,7 +1062,7 @@ body[data-touch="true"] kbd.key{ display: none; }
 }
 .settings-tabs button:hover{ color: var(--fg); }
 .settings-tabs button[aria-selected="true"]{
-  color: var(--accent); font-weight: 700;
+  color: color-mix(in srgb, var(--accent) 72%, var(--fg)); font-weight: 700;
   background: var(--bg);
   border-color: var(--line);
   margin-bottom: -1px;
@@ -1419,6 +1419,19 @@ body:has([data-id="draw.snackbar"]:not([hidden])) .toast{
   .acct{ margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px 10px; }
   .result-body{ grid-template-columns: 1fr; }
   .stat-row{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px){
+  .topbar{ padding: 0 8px; gap: 6px; }
+  .brand{ gap: 6px; flex: 0 0 auto; }
+  .brand-sub{ display: none; }
+  .brand-name{ font-size: 14px; white-space: nowrap; }
+  .nav-actions{ gap: 4px; flex: 1 1 auto; justify-content: flex-end; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .nav-actions::-webkit-scrollbar{ display: none; }
+  .nav-actions .ghost{ padding: 4px 7px; font-size: 12px; flex: 0 0 auto; }
+  .arch-head,
+  .arch-row{ grid-template-columns: minmax(0, 1fr) 64px 52px 58px; gap: 6px; padding: 8px 10px; }
+  .arch-head span{ white-space: nowrap; }
 }
 
 body[data-touch="true"] .act{ min-height: 68px; min-width: 104px; }

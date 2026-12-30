@@ -27,11 +27,12 @@
 | 改了代码，问这一批还绿吗 | `python analysis\gate.py --lane fast`（默认迭代门） |
 | 只想知道全量用例绿不绿 | `python analysis\gate.py --lane pytest` |
 | 动过门 / 断言 / 覆盖键 | `python analysis\gate.py --lane teeth`（故意改坏一条断言，门必须红） |
-| 改过 `juejinshu/ui/**` | `python analysis\gate.py --lane ui`；平板在手边再跑 `python analysis\tablet_lab.py` |
+| 改过 `juejinshu/ui/**` | `python analysis\gate.py --lane ui`、`python analysis\gate.py --lane ux`（12 维定量体验审计 + 基线棘轮 + 13 路金丝雀）；平板在手边再跑 `python analysis\tablet_lab.py` |
+| 改过并发锁 / 主题持久化 / 导航状态机 | `python analysis\gate.py --lane formal`（TLA+/BFS 穷举状态模型 + 6 项注错必红核验） |
 | 新树第一天 / 门红得莫名其妙 | `python analysis\gate.py --lane doctor`（环境体检，逐条说缺什么） |
 | 收工、合进集成分支前 | `python analysis\gate.py --lane full` |
 
-**唯一入口是 `analysis/gate.py`**，`--lane` 接车道名（`docs` / `fast` / `pytest` / `ui` / `e2e` /
+**唯一入口是 `analysis/gate.py`**，`--lane` 接车道名（`docs` / `fast` / `pytest` / `ui` / `ux` / `formal` / `e2e` /
 `teeth` / `journey` / `full` / `soak` / `seeds` / `doctor`，可逗号并列；**全表与逐条读数在
 `docs/05` §2**，这一页不数条数 —— 数会烂）—— 选 → 跑 → 判 → 写 `analysis/reports/gate.json`；
 退出码与门同口径：`0` 绿 / `1` 产品红 / `2` 环境（或库在施工，见下）。
@@ -113,8 +114,8 @@
 - **Issue tracker**：票据是本仓库自己的 markdown（`.scratch/<批次>/issues/`），不用 GitHub Issues —— 生命周期、
   票格式、五种提交前缀、收尾见 `docs/agents/issue-tracker.md`；triage 五个标签见 `docs/agents/triage-labels.md`。
 - **Domain docs**：单上下文 —— 根 `GLOSSARY.md` + `docs/adr/`，见 `docs/agents/domain.md`。
-- **验证技能 `verify-juejinshu`**：驱动真实界面（PC 浏览器 + Android 平板）并出证据，冷启动先读它；真身在
-  `.agents/skills/verify-juejinshu/SKILL.md`，功能地图在同目录 `features/`。本仓库的 harness 只认 `.agents/skills/`
+- **验证技能 `verify-juejinshu` 与 `verify-juejinshu-formal`**：驱动真实界面（PC 浏览器 + Android 平板 + 12 维定量体验审计）并出证据，冷启动先读它；真身在
+  `.agents/skills/verify-juejinshu/SKILL.md`（功能地图在同目录 `features/`），并发与导航状态机形式化核验在 `.agents/skills/verify-juejinshu-formal/SKILL.md`（门禁接线与静态不变量守卫见 `docs/adr/0032-pstack-体验探针基线形式化与不变量门禁.md` 与 `analysis/tests/test_pstack_contracts.py`）。本仓库的 harness 只认 `.agents/skills/`
   这个根（`.cursor/skills`、`.claude/skills`、仓库内 `skills/` 都不加载）；要在别的仓库里 `/` 出来就 junction 到
   `~\.agents\skills\verify-juejinshu`。
 - **多棵树并行**：worktree / 分支 / 生成物 `merge=ours` / `--no-verify` 的时点 / 清残留 / 收票 / **一批票一张
