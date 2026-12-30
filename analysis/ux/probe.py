@@ -43,7 +43,7 @@ CLIP_TOLERANCE_PX = 1
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 _RANK = {HIGH: 3, MEDIUM: 2, LOW: 1}
 
-#: 全部 12 类定量探针标识（含错误/布局/命中/重叠/遮挡/裁切/文字压盖/字号/对比度/语义色/无标签/SVG/减动效）
+#: 全部 15 类定量与语义体验探针标识（含错误/布局/命中/重叠/遮挡/裁切/文字压盖/字号/对比度/语义色/无标签/SVG/死控件/语义完整性/减动效）
 ALL_PROBE_IDS = (
     "js.error",
     "layout.overflow",
@@ -58,6 +58,7 @@ ALL_PROBE_IDS = (
     "ui.unlabeled_control",
     "svg.text",
     "dead.control",
+    "semantic.integrity",
     "motion.reduced",
 )
 

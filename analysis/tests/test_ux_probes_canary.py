@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""12 维定量体验探针的 13 条实时 DOM 变异金丝雀与端到端审计回归（ADR-0032）。
+"""15 维定量与语义体验探针的 16 条实时 DOM 变异金丝雀与端到端审计回归（ADR-0032）。
 
 遵循 `docs/agents/review-checklist.md` §1「判据必须能红」：
-在真实 headless Edge + 真实内核上，对 13 类体验缺陷逐一注入坏 DOM 并验证对应探针必抓红。
+在真实 headless Edge + 真实内核上，对 16 类体验与防假绿缺陷逐一注入坏 DOM 并验证对应探针必抓红。
 """
 from __future__ import annotations
 

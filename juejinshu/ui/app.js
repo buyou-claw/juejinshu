@@ -232,10 +232,18 @@
   var pushTimer = 0;
   var dirtyThemes = {};           /* { day?: true, night?: true } 待落盘的调色集 */
   var themeGen = 0;               /* reset 时自增，丢弃尚未发送的旧代调色 */
+  var themeOpsInFlight = 0;       /* 在途串行主题写计数：在途期间禁止 syncTheme 抢发 theme.set */
   var themeQueue = Promise.resolve();
 
   function enqueueThemeOp(fn) {
-    themeQueue = themeQueue.then(fn, fn);
+    themeOpsInFlight += 1;
+    function run() {
+      return Promise.resolve().then(fn).then(
+        function (v) { themeOpsInFlight = Math.max(0, themeOpsInFlight - 1); return v; },
+        function (e) { themeOpsInFlight = Math.max(0, themeOpsInFlight - 1); throw e; }
+      );
+    }
+    themeQueue = themeQueue.then(run, run);
     return themeQueue;
   }
 
@@ -275,10 +283,11 @@
     }
     var next = state.theme === "day" ? "night" : "day";
     state.localTheme = next;
+    state.pushed = true; // 已由显式切换接管同步，禁止首帧兜底在途抢发 theme.set
     applyThemeName(next); // 界面层先记住（内核写失败也不丢）
     syncTweaks();
     enqueueThemeOp(function () {
-      return send("theme.set", { theme: next, activate: true }, { quiet: true });
+      return send("theme.toggle", {}, { quiet: true });
     });
   }
 
@@ -1218,7 +1227,7 @@
       if (name !== state.theme) applyThemeName(name, { persist: false });
       return;
     }
-    if (name !== state.theme && !state.pushed) {
+    if (name !== state.theme && !state.pushed && themeOpsInFlight === 0) {
       state.pushed = true;
       /* 用**幂等的 set** 把内核拉齐，不要 `theme.toggle`：`toggle` 是「翻转」，
          当两边本来就不同步（或上一发在路上/丢了）时，翻转会把内核翻到第三个状态，
