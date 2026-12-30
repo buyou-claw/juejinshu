@@ -517,6 +517,111 @@ REDUCED_MOTION_JS = """(() => {
   return {prefers, scanned, animated: animated.slice(0, 6)};
 })()"""
 
+# 业务语义不变量 + 占位符崩坏 + 错误面防泄露探针（防几何满分/内容失明）
+SEMANTIC_INTEGRITY_JS = """(() => {
+  const placeholders = [];
+  const domain = [];
+  const errorLeaks = [];
+  let scanned = 0;
+
+  const PLACEHOLDER_RE = /\\b(?:undefined|NaN|Infinity)\\b|\\[object Object\\]/;
+  const ERROR_LEAK_RE = /Traceback \\(most recent call last\\)|\\b(?:RuntimeError|TypeError|ReferenceError|SyntaxError|JSONDecodeError|KeyError|ValueError|AttributeError|WinError)\\b|File "[^"]+"|\\b[A-Z0-9_]+_API_KEY\\b|Expecting (?:value|property name)|OpenCode Go|DeepSeek|[A-Za-z]:\\\\(?:Users|ai_project|Windows|Program Files)\\\\/i;
+
+  function isVis(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const st = window.getComputedStyle(el);
+    return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) > 0.01;
+  }
+
+  function whereOf(el) {
+    return el.getAttribute('data-test') || el.getAttribute('data-id') || el.id || el.className || el.tagName;
+  }
+
+  // 1) 全页可见叶节点与 SVG text 扫描占位符崩坏（NaN / undefined / Infinity / [object Object]）
+  const nodes = document.querySelectorAll('span, b, strong, p, h1, h2, h3, h4, div, td, th, button, a, label, svg text');
+  for (const el of nodes) {
+    if (!isVis(el)) continue;
+    let direct = '';
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) direct += n.nodeValue || '';
+    }
+    const text = direct.trim();
+    if (!text) continue;
+    scanned += 1;
+    const m = text.match(PLACEHOLDER_RE);
+    if (m) {
+      placeholders.push({where: String(whereOf(el)), token: m[0], text: text.slice(0, 80)});
+    }
+  }
+
+  // 2) 用户可见错误面（Toast / 错误层 / alert）防内部堆栈、本机路径与第三方通道名泄露
+  const errEls = document.querySelectorAll('[data-id="app.toast"], #state-error-title, #state-error-hint, [role="alert"]');
+  for (const el of errEls) {
+    if (!isVis(el)) continue;
+    const text = (el.innerText || el.textContent || '').trim();
+    if (!text) continue;
+    scanned += 1;
+    const m = text.match(ERROR_LEAK_RE);
+    if (m) {
+      errorLeaks.push({where: String(whereOf(el)), leak: m[0], text: text.slice(0, 100)});
+    }
+  }
+
+  // 3) 分屏业务语义不变量：站在真实用户角度验证画面不是空壳或错退化
+  const screen = document.body.dataset.screen || '';
+  if (screen === 'live') {
+    scanned += 4;
+    const svg = document.querySelector('svg.chart-svg');
+    const sr = svg ? svg.getBoundingClientRect() : null;
+    const shapes = svg ? svg.querySelectorAll('rect, line, path').length : 0;
+    if (!svg || !sr || sr.width < 200 || sr.height < 120 || shapes < 10) {
+      domain.push({where: 'chart.svg', detail: `实战屏 K 线图未正常渲染（shapes=${shapes}, size=${sr ? Math.round(sr.width)+'x'+Math.round(sr.height) : 'none'}）`});
+    }
+    const symEl = document.querySelector('[data-test="session.symbol_label"]');
+    const symTxt = (symEl ? symEl.textContent : '').trim();
+    if (!symTxt || symTxt === '—') {
+      domain.push({where: 'session.symbol_label', detail: `实战屏标的名称为空或占位符（${symTxt || 'empty'}）`});
+    }
+    const priceEl = document.querySelector('[data-test="status.price"]');
+    const priceTxt = (priceEl ? priceEl.textContent : '').trim();
+    if (!/\\d/.test(priceTxt)) {
+      domain.push({where: 'status.price', detail: `实战屏现价未显示有效数字（${priceTxt || 'empty'}）`});
+    }
+    const progEl = document.querySelector('[data-test="status.progress"]');
+    const progTxt = (progEl ? progEl.textContent : '').trim();
+    if (!/\\d/.test(progTxt)) {
+      domain.push({where: 'status.progress', detail: `实战屏进度条未显示有效数字（${progTxt || 'empty'}）`});
+    }
+  } else if (screen === 'settle') {
+    scanned += 3;
+    const retEl = document.querySelector('[data-test="settle.return"]');
+    const retTxt = (retEl ? retEl.textContent : '').trim();
+    if (!/\\d/.test(retTxt)) {
+      domain.push({where: 'settle.return', detail: `结算屏主收益率未渲染数字（${retTxt || 'empty'}）`});
+    }
+    const sumEl = document.querySelector('[data-test="settle.summary"]');
+    const sumTxt = (sumEl ? sumEl.textContent : '').trim();
+    if (!sumTxt || sumTxt === '—') {
+      domain.push({where: 'settle.summary', detail: `结算屏摘要为空（${sumTxt || 'empty'}）`});
+    }
+    const statVals = Array.from(document.querySelectorAll('[data-test="settle.stats"] .v'))
+      .map(el => (el.textContent || '').trim())
+      .filter(t => /\\d/.test(t));
+    if (statVals.length < 4) {
+      domain.push({where: 'settle.stats', detail: `结算屏核心统计项有效数字不足（仅 ${statVals.length}/6 项）`});
+    }
+  }
+
+  return {
+    scanned,
+    placeholders: placeholders.slice(0, 8),
+    errorLeaks: errorLeaks.slice(0, 6),
+    domain: domain.slice(0, 8),
+  };
+})()"""
+
 DEV_TITLE = ("票", "接入", "TODO", "待")
 
 
@@ -818,6 +923,36 @@ class Probes:
                 f"{row.get('name')} ({row.get('duration')})",
                 dict(row)))
 
+    def semantic_integrity(self) -> None:
+        """业务语义不变量、占位符崩坏与错误面防泄露探针（防几何满分/语义失明）。"""
+        try:
+            got = self.app.eval_js(SEMANTIC_INTEGRITY_JS) or {}
+        except Exception:                     # noqa: BLE001
+            self.skipped += 1
+            return
+        self._bump("semantic.integrity", int(got.get("scanned") or 0))
+        for row in got.get("placeholders") or []:
+            if not isinstance(row, dict):
+                continue
+            self.findings.append(Finding(
+                "semantic.placeholder_text", HIGH, str(row.get("where")),
+                f"界面可见文本出现崩坏占位符 {row.get('token')!r}（{row.get('text')!r}）",
+                dict(row)))
+        for row in got.get("errorLeaks") or []:
+            if not isinstance(row, dict):
+                continue
+            self.findings.append(Finding(
+                "semantic.error_hygiene", HIGH, str(row.get("where")),
+                f"用户错误提示泄露内部技术细节 {row.get('leak')!r}（{row.get('text')!r}）",
+                dict(row)))
+        for row in got.get("domain") or []:
+            if not isinstance(row, dict):
+                continue
+            self.findings.append(Finding(
+                "semantic.domain_integrity", HIGH, str(row.get("where")),
+                str(row.get("detail") or "业务语义退化"),
+                dict(row)))
+
     def screen(self) -> None:
         """一屏落地后量基础 5 类（供 `journey.py` 沿用，零性能退化）。"""
         self.drain()
@@ -827,7 +962,7 @@ class Probes:
         self.dead_controls()
 
     def audit_all(self, *, include_reduced_motion: bool = False) -> None:
-        """运行全部 12 维定量体验探针（供 `analysis/ux/audit.py` 与金丝雀）。"""
+        """运行全部 15 维定量 + 语义体验探针（供 `analysis/ux/audit.py` 与金丝雀）。"""
         self.drain()
         self.overflow()
         self.hit_sizes()
@@ -840,6 +975,7 @@ class Probes:
         self.unlabeled_controls()
         self.svg_text()
         self.dead_controls()
+        self.semantic_integrity()
         if include_reduced_motion:
             self.reduced_motion()
 

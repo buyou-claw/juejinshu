@@ -75,7 +75,7 @@ start.cmd                              # 交互式启动菜单（回车进首页
 python tools\exp.py --check --all      # 7 个场景内核自检
 python analysis\gate.py --lane docs    # 文档对齐与公开面扫描
 python analysis\gate.py --lane fast    # 快车道（冒烟 + 纯逻辑/内核/性质测试）
-python analysis\gate.py --lane ux      # 12 维定量体验审计 + 基线棘轮 + 13 路真 DOM 金丝雀
+python analysis\gate.py --lane ux      # 15 维定量+业务语义体验审计 + 基线棘轮 + 16 路真 DOM 金丝雀
 python analysis\gate.py --lane formal  # TLA+/BFS 并发状态机模型核验 + 6 项注错必红
 python analysis\gate.py --lane full    # 收口全量门禁
 ```

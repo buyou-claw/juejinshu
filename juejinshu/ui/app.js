@@ -1309,7 +1309,7 @@
     layoutState();
     // 各屏自己的渲染（04 起的票只往这里挂，不改上面那套壳）
     if (typeof JJS.afterRender === "function") {
-      try { JJS.afterRender(snap); } catch (e) { toast("界面出错：" + (e && e.message ? e.message : e)); }
+      try { JJS.afterRender(snap); } catch (e) { toast("界面刷新异常，请重试或重启窗口"); }
     }
     // 票 11：`screens.live.js` 只认三选一，二元确认框要在它之后摆正
     renderArchiveConfirm(snap);

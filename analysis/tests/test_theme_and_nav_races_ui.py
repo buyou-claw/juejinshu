@@ -115,3 +115,101 @@ def test_hold_render_pending_snap_ignores_out_of_order_older_poll():
             return got;
         })()""")
         assert kept_seq == 99999, f"holdRender 旧序轮询覆盖了新 pendingSnap：kept_seq={kept_seq}"
+
+
+def test_real_user_live_seam_parity_and_sanitized_error_recovery():
+    """站在真实用户角度走完零 Mock 全链路：
+    1. 真开局 → 验证浏览器画面上的标的、现价、进度与 K 线图形跟真实内核 `/api/snapshot` 1:1 语义一致；
+    2. 故障注入（发送非法命令/坏请求）→ 确认页面 Toast 给人看的是友好中文、零技术堆栈泄露，且用户仍可立刻继续下一根；
+    3. 真下单 + 结算 → 验证结算页揭晓真实股票与有效收益率数字，与内核 settlement 一致。
+    """
+    lib = _lib_or_skip()
+    with uiapp.App(resource_lib=lib, seed=DEFAULT_SEED, timeout=60.0, headless=True) as app:
+        app.wait_until(lambda: app.eval_js("document.body.dataset.screen") == "home", timeout=15.0)
+        app.wait_until(lambda: not app.eval_js("document.querySelector('[data-id=\"train.start\"]').disabled"),
+                       timeout=15.0)
+
+        # 1) 真点击开局并核对真实内核 <-> 真实浏览器 DOM 语义一致（零手写假契约）
+        app.click("train.start")
+        app.wait_ui_phase("training", screen="live", timeout=15.0)
+        app.click("replay.next")
+        time.sleep(0.3)
+
+        snap = app.snapshot()
+        assert snap["phase"] == "training"
+        dom = app.eval_js("""(() => {
+            const svg = document.querySelector('svg.chart-svg');
+            return {
+                sym: (document.querySelector('[data-test="session.symbol_label"]')?.textContent || '').trim(),
+                price: (document.querySelector('[data-test="status.price"]')?.textContent || '').trim(),
+                progress: (document.querySelector('[data-test="status.progress"]')?.textContent || '').trim(),
+                shapes: svg ? svg.querySelectorAll('rect, line, path').length : 0,
+            };
+        })()""")
+        assert dom["shapes"] >= 10, f"K 线图未画出真实蜡烛：{dom}"
+        assert dom["sym"] == snap["session"]["symbol_label"], (
+            f"实战屏标的 {dom['sym']!r} 与内核真实 symbol_label {snap['session']['symbol_label']!r} 不一致"
+        )
+        expected_close = snap["chart"]["bars"][-1]["c"]
+        assert f"{expected_close:.2f}" in dom["price"], (
+            f"画面现价 {dom['price']!r} 与内核真实最新收盘价 {expected_close:.2f} 不一致"
+        )
+        expected_day = int(snap["session"]["index"]) + 1
+        expected_total = int(snap["session"]["total"])
+        assert f"{expected_day} / {expected_total}" in dom["progress"], (
+            f"画面进度 {dom['progress']!r} 与内核真实进度 {expected_day}/{expected_total} 不一致"
+        )
+
+        # 2) 故障注入：向真实内核发坏 JSON 触发错误提示，验证不泄底层解析/堆栈且不阻断后续操作
+        bad_err = app.eval_js("""(async () => {
+            const r = await fetch('/api/command', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: '{broken-json',
+            });
+            const data = await r.json();
+            if (data && data.error && data.error.text) JJS.toast(data.error.text);
+            return {
+                ok: data.ok,
+                code: data.error && data.error.code,
+                toast: (document.querySelector('[data-test="toast.text"]')?.textContent || '').trim(),
+                visible: !document.querySelector('[data-id="app.toast"]').hidden,
+            };
+        })()""")
+        assert bad_err["ok"] is False and bad_err["code"] == "BAD_REQUEST"
+        assert bad_err["visible"] is True and bad_err["toast"]
+        for bad in ("Expecting", "JSONDecodeError", "Traceback", "RuntimeError", "line 1"):
+            assert bad not in bad_err["toast"], f"用户 Toast 泄露底层异常细节 {bad!r}: {bad_err['toast']}"
+
+        # 故障后立刻恢复操作：用户照常点击下一根与买入，应立刻推进无须刷新
+        prev_idx = int(snap["session"]["index"])
+        app.click("replay.next")
+        assert app.wait_until(lambda: int(app.snapshot()["session"]["index"]) > prev_idx, timeout=5.0)
+        app.click("order.buy")
+        app.wait_until(lambda: app.visible("order.submit"), timeout=6.0)
+        app.click("order.submit")
+        app.wait_until(lambda: not app.visible("order.submit"), timeout=6.0)
+        app.click("replay.next")
+        time.sleep(0.3)
+
+        # 3) 真实结算：核对结算页真实收益率与统计非空且与内核一致
+        app.click("session.finish")
+        app.wait_until(lambda: app.visible("confirm.settle"), timeout=6.0)
+        app.click("confirm.settle")
+        app.wait_ui_phase("reviewing", screen="settle", timeout=10.0)
+        time.sleep(0.3)
+        settle_snap = app.snapshot()
+        settle_dom = app.eval_js("""(() => ({
+            ret: (document.querySelector('[data-test="settle.return"]')?.textContent || '').trim(),
+            summary: (document.querySelector('[data-test="settle.summary"]')?.textContent || '').trim(),
+            trades: document.querySelectorAll('#trade-list .trade-row').length,
+        }))()""")
+        assert "%" in settle_dom["ret"], f"结算收益率异常：{settle_dom}"
+        assert settle_dom["summary"] and settle_dom["summary"] != "—", f"结算摘要为空：{settle_dom}"
+        assert settle_dom["trades"] >= 1, f"刚买过一笔但结算页买卖点列表为空：{settle_dom}"
+        # 核对真实结算收益数字与内核 settlement 口径一致
+        settled = settle_snap.get("settlement") or {}
+        if "return_pct" in settled and settled["return_pct"] is not None:
+            assert f"{abs(float(settled['return_pct'])):.2f}" in settle_dom["ret"], (
+                f"结算页收益率 {settle_dom['ret']!r} 与内核 settlement.return_pct={settled['return_pct']} 不一致"
+            )

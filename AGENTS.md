@@ -27,7 +27,7 @@
 | 改了代码，问这一批还绿吗 | `python analysis\gate.py --lane fast`（默认迭代门） |
 | 只想知道全量用例绿不绿 | `python analysis\gate.py --lane pytest` |
 | 动过门 / 断言 / 覆盖键 | `python analysis\gate.py --lane teeth`（故意改坏一条断言，门必须红） |
-| 改过 `juejinshu/ui/**` | `python analysis\gate.py --lane ui`、`python analysis\gate.py --lane ux`（12 维定量体验审计 + 基线棘轮 + 13 路金丝雀）；平板在手边再跑 `python analysis\tablet_lab.py` |
+| 改过 `juejinshu/ui/**` | `python analysis\gate.py --lane ui`、`python analysis\gate.py --lane ux`（15 维定量与业务语义体验审计 + 基线棘轮 + 16 路真 DOM 金丝雀）；平板在手边再跑 `python analysis\tablet_lab.py` |
 | 改过并发锁 / 主题持久化 / 导航状态机 | `python analysis\gate.py --lane formal`（TLA+/BFS 穷举状态模型 + 6 项注错必红核验） |
 | 新树第一天 / 门红得莫名其妙 | `python analysis\gate.py --lane doctor`（环境体检，逐条说缺什么） |
 | 收工、合进集成分支前 | `python analysis\gate.py --lane full` |

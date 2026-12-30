@@ -86,3 +86,13 @@ def test_gate_wires_ux_and_formal_lanes_without_mutating_existing_lanes():
     assert [s.kind for s in formal_steps] == ["formal"]
     assert gate.UX_AUDIT in gate._step_argv(ux_steps[0])
     assert gate.FORMAL_VERIFY in gate._step_argv(formal_steps[0])
+
+
+def test_anti_false_green_error_hygiene_and_semantic_probes_wired():
+    """防假绿永久护栏：HTTP 边界必须脱敏 INTERNAL/坏 JSON，且 UX 探针包含语义与错误面防泄露。"""
+    server_src = (ROOT / "juejinshu" / "kernel" / "server.py").read_text(encoding="utf-8")
+    assert "def _client_error(" in server_src, "server.py 缺失 HTTP 边界错误脱敏函数"
+    assert 'f"请求体不是 JSON：{exc}"' not in server_src
+    probe_src = (ROOT / "analysis" / "ux" / "probe.py").read_text(encoding="utf-8")
+    for token in ("semantic.placeholder_text", "semantic.error_hygiene", "semantic.domain_integrity"):
+        assert token in probe_src, f"probe.py 缺失语义防假绿探针：{token}"

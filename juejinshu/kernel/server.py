@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import mimetypes
 import os
 import threading
@@ -25,6 +26,15 @@ from ..core.errors import KernelError
 from . import api, bridge
 
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+_LOG = logging.getLogger("juejinshu.kernel.server")
+
+
+def _client_error(exc: KernelError) -> dict[str, Any]:
+    """HTTP 边界错误脱敏：INTERNAL 异常只写本地日志，绝不向界面/用户泄露底层堆栈与本机路径。"""
+    if exc.code == "INTERNAL":
+        _LOG.error("内核内部异常已脱敏拦截：%s", exc.text)
+        return {"code": "INTERNAL", "text": "操作未能完成，请重试（详情已记入本地日志）"}
+    return exc.to_dict()
 
 #: 关于页静态首帧里的版本占位符（`ui/index.html`）。**发出去之前**由 `render_index_html()`
 #: 换成 `juejinshu.version()`：静态首帧与运行时值是同一个来源，刷新/首帧都不闪，
@@ -297,7 +307,7 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                     bridge.dispatch(ctx, cmd, args)
                 except KernelError as exc:
                     snap = snapshot_payload(ctx)
-                    self._json(200, {"ok": False, "error": exc.to_dict(), "snapshot": snap})
+                    self._json(200, {"ok": False, "error": _client_error(exc), "snapshot": snap})
                     return
                 snap = snapshot_payload(ctx)
             self._json(200, {"ok": True, "snapshot": snap})
@@ -313,8 +323,8 @@ def _make_handler(ctx: api.KernelContext, ui_dir: Path) -> type[BaseHTTPRequestH
                 raise KernelError("BAD_REQUEST", "请求体是空的")
             try:
                 data = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise KernelError("BAD_REQUEST", f"请求体不是 JSON：{exc}") from None
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise KernelError("BAD_REQUEST", "请求格式不正确，请重试") from None
             if not isinstance(data, dict):
                 raise KernelError("BAD_REQUEST", "请求体必须是 JSON 对象")
             return data

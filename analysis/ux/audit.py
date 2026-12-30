@@ -208,6 +208,30 @@ def run_canaries(app: uiapp.App) -> list[dict[str, Any]]:
          "d.style.cssText='position:fixed;left:20px;top:280px;width:40px;height:20px;'; "
          "document.head.appendChild(st); document.body.appendChild(d); })()",
          f"(() => {{ {rm}('c_rm_el'); {rm}('c_rm_st'); }})()", "reduced_motion", True),
+        ("canary_semantic_placeholder", "semantic.placeholder_text",
+         "(() => { const s = document.createElement('span'); s.id='c_sp'; "
+         "s.textContent='收益 NaN% (undefined)'; "
+         "s.style.cssText='position:fixed;left:20px;top:300px;font-size:13px;color:#000;background:#fff;'; "
+         "document.body.appendChild(s); })()",
+         f"{rm}('c_sp')", "semantic_integrity", False),
+        ("canary_semantic_empty_chart", "semantic.domain_integrity",
+         "(() => { const svg = document.querySelector('svg.chart-svg'); if (!svg) return; "
+         "window.__c_saved_svg = Array.from(svg.childNodes); while (svg.firstChild) svg.removeChild(svg.firstChild); })()",
+         "(() => { const svg = document.querySelector('svg.chart-svg'); "
+         "if (svg && Array.isArray(window.__c_saved_svg)) { "
+         "for (const n of window.__c_saved_svg) svg.appendChild(n); delete window.__c_saved_svg; } })()",
+         "semantic_integrity", False),
+        ("canary_error_surface_leak", "semantic.error_hygiene",
+         "(() => { const el = document.querySelector('[data-id=\"app.toast\"]'); "
+         "const tx = document.querySelector('[data-test=\"toast.text\"]'); "
+         "if (!el || !tx) return; window.__c_toast_prev = {hidden: el.hidden, text: tx.textContent}; "
+         "tx.textContent = 'RuntimeError: Traceback (most recent call last): File \"srv.py\"'; "
+         "el.hidden = false; })()",
+         "(() => { const el = document.querySelector('[data-id=\"app.toast\"]'); "
+         "const tx = document.querySelector('[data-test=\"toast.text\"]'); "
+         "if (el && tx && window.__c_toast_prev) { tx.textContent = window.__c_toast_prev.text; "
+         "el.hidden = window.__c_toast_prev.hidden; delete window.__c_toast_prev; } })()",
+         "semantic_integrity", False),
     ]
     return [_run_canary(app, *c[:5], reduced_motion=c[5]) for c in cases]
 

@@ -1,24 +1,24 @@
 {
  "version": "1.0",
- "lane": "docs",
- "ok": true,
- "exit": 0,
- "verdict": "green",
- "started_at": "2026-12-26T11:37:28+08:00",
- "finished_at": "2026-12-26T11:37:37+08:00",
- "duration_ms": 8783,
+ "lane": "docs,fast",
+ "ok": false,
+ "exit": 1,
+ "verdict": "red",
+ "started_at": "2026-12-30T11:47:21+08:00",
+ "finished_at": "2026-12-30T11:50:53+08:00",
+ "duration_ms": 211896,
  "git": {
-  "branch": "main",
-  "head": "d1bd77a",
+  "branch": "feat/pstack-verify-framework",
+  "head": "0800bb2",
   "dirty": "1",
-  "head_after": "d1bd77a"
+  "head_after": "0800bb2"
  },
  "stale": false,
  "seed": 20261205,
  "seed_source": "pinned",
  "seed_applied": false,
  "repeat": 3,
- "timeout_s": 120,
+ "timeout_s": 600,
  "filters": {
   "lane_spec": "显式 --lane",
   "markers": [],
@@ -35,7 +35,7 @@
    "kind": "docs",
    "ok": true,
    "exit": 0,
-   "duration_ms": 4907,
+   "duration_ms": 2456,
    "passed": 0,
    "failed": 0,
    "skipped": 0,
@@ -45,29 +45,91 @@
    "selector": "docs",
    "report": null,
    "env_reason": null,
-   "output_tail": "[ok] 文档与代码对齐（471 条检查）\n"
+   "output_tail": "[ok] 文档与代码对齐（477 条检查）\n"
   },
   {
    "name": "scan",
    "kind": "scan",
+   "ok": false,
+   "exit": 1,
+   "duration_ms": 2551,
+   "passed": 0,
+   "failed": 1,
+   "skipped": 0,
+   "errors": 0,
+   "retries": null,
+   "instances": null,
+   "selector": "analysis/tools_scan_public.py（510 个文件）",
+   "report": null,
+   "env_reason": null,
+   "failed_ids": [
+    "analysis/ux/audit.py:228"
+   ],
+   "failure_details": {
+    "analysis/ux/audit.py:228": "绝对路径｜改成相对路径 / 环境变量；改不动就进 POLICY 并写理由"
+   },
+   "output_tail": "[scan] 仓库：C:\\Users\\Administrator\\orca\\workspaces\\juejinshu\\pstack-verify\n[scan] 扫描文件：510 个（已跟踪 + 未被忽略的新文件）\n[scan] 原始命中：绝对路径 157\n[scan] 已登记豁免：156 处（理由见 --list-policy）\n  - 绝对路径：156 处\n[scan] 未豁免命中：1 处\n  [绝对路径] analysis/ux/audit.py:228  X:/app/srv.py\\  ← 改成相对路径 / 环境变量；改不动就进 POLICY 并写理由\n[scan] 怎么处理：① 删掉命中的内容（私人路径能改就改：相对路径 / 环境变量 / tmp_path）；\n[scan]           ② 确实拆不掉的（生成物 / 冻结面 / 不归这张票管的文件）就加进 analysis/tools_scan_public.py 的 POLICY，\n[scan]              写清「为什么它必须留在这里」—— `--list-policy` 可逐条复核。改豁免必须在 POLICY 里写理由，不许靠改扫描逻辑让它消失。\n[scan] 结论：有未豁免命中（退出 1）\n"
+  },
+  {
+   "name": "smoke",
+   "kind": "smoke",
    "ok": true,
    "exit": 0,
-   "duration_ms": 3727,
-   "passed": 1,
+   "duration_ms": 6184,
+   "passed": 7,
    "failed": 0,
    "skipped": 0,
    "errors": 0,
    "retries": null,
    "instances": null,
-   "selector": "analysis/tools_scan_public.py（487 个文件）",
+   "selector": "smoke",
+   "report": "cache/.gate/smoke.json",
+   "env_reason": null,
+   "output_tail": "- 体验自检 · 7 个场景（seed=42） -----------------------------------\n场景      数据                  主题     阶段        结论\nonboard   3789 只               day      idle        PASS  OK  (0.84s)\ntrain     3789 只 / 313 根      day      training    PASS  OK  (0.87s)\nnight     3789 只 / 313 根      night    training    PASS  OK  (0.94s)\npro       3789 只 / 120 根      day      training    PASS  OK  (0.85s)\nlong      3789 只 / 1897 根     day      training    PASS  OK  (0.84s)\nquick     3789 只 / 40 根       day      training    PASS  OK  (0.83s)\nempty     -                     day      idle        PASS  OK  (0.47s)\n- 合计 7/7 通过（5.7 s） -------------------------------------------\n",
+   "failed_ids": [],
+   "failure_details": {}
+  },
+  {
+   "name": "fast",
+   "kind": "pytest",
+   "ok": false,
+   "exit": 1,
+   "duration_ms": 200610,
+   "passed": 2138,
+   "failed": 1,
+   "skipped": 5,
+   "errors": 0,
+   "retries": null,
+   "instances": null,
+   "selector": "analysis/tests -q --tb=short -m not ui and not slow",
    "report": null,
    "env_reason": null,
-   "failed_ids": [],
-   "failure_details": {},
-   "output_tail": "[scan] 仓库：E:\\ai_project\\juejinshu\n[scan] 扫描文件：487 个（已跟踪 + 未被忽略的新文件）\n[scan] 原始命中：绝对路径 157\n[scan] 已登记豁免：157 处（理由见 --list-policy）\n  - 绝对路径：157 处\n[scan] 未豁免命中：0 处\n[scan] 结论：0 处未豁免（退出 0）\n"
+   "failed_ids": [
+    "analysis/tests/test_build_marker_lanes.py::test_gate_runs_after_the_marker_goes_stale"
+   ],
+   "output_tail": "est_build_marker_lanes.py:154: in test_gate_runs_after_the_marker_goes_stale\n    assert done.returncode == 0, \"过期标记挡住了车道：%s\" % done.stdout\nE   AssertionError: 过期标记挡住了车道：[gate] 检测到过期标记，已忽略（pid 32300 已不在）：C:\\Users\\Administrator\\AppData\\Roaming\\orca\\acp-temp\\antigravity\\run-Lz76LA\\pytest-of-Administrator\\pytest-5\\test_gate_runs_after_the_marke0\\state\\f1b952a1e4c2ca1b1ec17d7492f910b621f999d6.json\nE     [gate] seed=20261205（来源 $JJS_SEED；这一跑没有 accept 步，没有步掷骰子（seeds 车道用自己的那 8 只））\nE     [gate] docs      docs    exit=0   2.2s  docs\nE     [gate] scan      scan    exit=1   0.8s  analysis/tools_scan_public.py（510 个文件）\nE     [gate]   | [scan] 仓库：C:\\Users\\Administrator\\orca\\workspaces\\juejinshu\\pstack-verify\nE     [gate]   | [scan] 扫描文件：510 个（已跟踪 + 未被忽略的新文件）\nE     [gate]   | [scan] 原始命中：绝对路径 157\nE     [gate]   | [scan] 已登记豁免：156 处（理由见 --list-policy）\nE     [gate]   |   - 绝对路径：156 处\nE     [gate]   | [scan] 未豁免命中：1 处\nE     [gate]   |   [绝对路径] analysis/ux/audit.py:228  X:/app/srv.py\\  ← 改成相对路径 / 环境变量；改不动就进 POLICY 并写理由\nE     [gate]   | [scan] 怎么处理：① 删掉命中的内容（私人路径能改就改：相对路径 / 环境变量 / tmp_path）；\nE     [gate]   | [scan]           ② 确实拆不掉的（生成物 / 冻结面 / 不归这张票管的文件）就加进 analysis/tools_scan_public.py 的 POLICY，\nE     [gate]   | [scan]              写清「为什么它必须留在这里」—— `--list-policy` 可逐条复核。改豁免必须在 POLICY 里写理由，不许靠改扫描逻辑让它消失。\nE     [gate]   | [scan] 结论：有未豁免命中（退出 1）\nE     [gate] lane=docs verdict=red ok=0 exit=1 0 passed 1 failed 0 skipped 3.1s seed=20261205 HEAD=0800bb2 dirty=1\nE     \nE   assert 1 == 0\nE    +  where 1 = CompletedProcess(args=['E:\\\\ai_project\\\\juejinshu\\\\.venv\\\\Scripts\\\\python.exe', 'C:\\\\Users\\\\Administrator\\\\orca\\\\works...e] lane=docs verdict=red ok=0 exit=1 0 passed 1 failed 0 skipped 3.1s seed=20261205 HEAD=0800bb2 dirty=1\\n', stderr='').returncode\n=========================== short test summary info ===========================\nFAILED analysis/tests/test_build_marker_lanes.py::test_gate_runs_after_the_marker_goes_stale\n1 failed, 2138 passed, 5 skipped, 266 deselected in 199.35s (0:03:19)\n"
   }
  ],
- "failures": [],
+ "failures": [
+  {
+   "lane": "scan",
+   "test": "analysis/ux/audit.py:228",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "绝对路径｜改成相对路径 / 环境变量；改不动就进 POLICY 并写理由"
+  },
+  {
+   "lane": "fast",
+   "test": "analysis/tests/test_build_marker_lanes.py::test_gate_runs_after_the_marker_goes_stale",
+   "key": null,
+   "status": "fail",
+   "retries": 0,
+   "bundle": null,
+   "detail": "没有浏览器现场（纯逻辑失败）：见该车道输出尾"
+  }
+ ],
  "artifacts_failed": 0,
  "notes": [
   "显式 --lane"
@@ -75,6 +137,6 @@
  "host": {
   "python": "3.12.14",
   "os": "win32",
-  "lane_env": "docs"
+  "lane_env": "docs,fast"
  }
 }

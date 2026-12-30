@@ -34,6 +34,6 @@ def test_all_thirteen_ux_probe_canaries_catch_injected_defects():
         time.sleep(0.3)
 
         results = audit.run_canaries(app)
-        assert len(results) == 13
+        assert len(results) == 16
         missed = [c for c in results if not c["caught"]]
         assert not missed, f"以下金丝雀探针失明未抓红：{missed}"

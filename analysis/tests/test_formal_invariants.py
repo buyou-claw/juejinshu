@@ -117,3 +117,49 @@ def test_theme_set_activate_false_preserves_active_theme(tmp_path):
     assert ctx.theme["day"]["accent"] == "#112233"
     disk = theme_mod.load(path=tmp_path / "theme.json")
     assert disk["theme"] == "night" and disk["day"]["accent"] == "#112233"
+
+
+def test_unexpected_command_error_and_bad_json_are_sanitized_no_leak(tmp_path, monkeypatch):
+    """故障注入防假绿：未知内部异常与坏 JSON 不得断连、不得向用户泄露 Traceback/异常类名/本机路径。"""
+    ctx = api.KernelContext(root=tmp_path, resource_lib=None)
+    srv = server.KernelServer(ctx=ctx, port=0)
+    srv.start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    orig_handler = bridge._HANDLERS.get("theme.toggle")
+
+    def explode(c, args):
+        raise RuntimeError(r'Traceback internal failure at X:\secret_host\kernel\boom.py')
+
+    try:
+        monkeypatch.setitem(bridge._HANDLERS, "theme.toggle", explode)
+        req1 = urllib.request.Request(
+            f"{srv.url}api/command",
+            data=json.dumps({"cmd": "theme.toggle", "args": {}}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with opener.open(req1, timeout=5.0) as resp1:
+            body1 = json.loads(resp1.read().decode("utf-8"))
+        assert body1["ok"] is False
+        assert body1["error"]["code"] == "INTERNAL"
+        msg1 = str(body1["error"]["text"])
+        for forbidden in ("Traceback", "RuntimeError", "secret_host", "boom.py", "X:\\"):
+            assert forbidden not in msg1, f"错误文案泄露内部细节 {forbidden!r}: {msg1}"
+
+        req2 = urllib.request.Request(
+            f"{srv.url}api/command",
+            data=b"{not-valid-json",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with opener.open(req2, timeout=5.0) as resp2:
+            body2 = json.loads(resp2.read().decode("utf-8"))
+        assert body2["ok"] is False
+        assert body2["error"]["code"] == "BAD_REQUEST"
+        msg2 = str(body2["error"]["text"])
+        for forbidden in ("Expecting", "JSONDecodeError", "line 1 column"):
+            assert forbidden not in msg2, f"坏 JSON 报错泄露底层解析细节 {forbidden!r}: {msg2}"
+    finally:
+        srv.shutdown()
+        if orig_handler is not None:
+            bridge._HANDLERS["theme.toggle"] = orig_handler
